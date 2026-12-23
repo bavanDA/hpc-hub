@@ -268,3 +268,163 @@ def test_a_summary_with_a_saved_policy_of_another_shape_still_reads(monkeypatch,
     monkeypatch.setattr(backup, "_summaries", {})
     got = backup._summary("wulver", "s1")
     assert got["files"] == 3 and isinstance(got["purge"], dict) and isinstance(got["destinations"], list)
+
+
+# -- a scan that did not see all of scratch ----------------------------------------------------------------------------
+
+FIND = """#!/bin/bash
+case "$*" in *-printf*) %s;; esac
+PATH=${PATH#*:}; exec find "$@"
+"""
+SOME = "PATH=${PATH#*:} find \"$@\" | head -c 700"  # the first files, the last of them cut off
+ENDS = {  # how the search ends: what stands in the place of find, or of timeout
+    "killed": ("find", f"{SOME}; kill -9 $$"),
+    "out of time": ("timeout", "PATH=${PATH#*:}; shift; \"$@\" | head -c 700; exit 124"),
+    "no timeout": ("timeout", "exit 127"),
+    "breaks off": ("find", f"{SOME}; echo 'find: memory exhausted' >&2; exit 1"),
+    "scratch closed": ("find", "echo \"find: '${2%/}': Stale file handle\" >&2; exit 1"),
+}
+
+
+def stand_in(env, how):
+    name, does = ENDS[how]
+    (env.bin / name).write_text(FIND % does if name == "find" else f"#!/bin/bash\n{does}\n")
+    (env.bin / name).chmod(0o755)
+
+
+def copied_now(env, scan_id, scope="at_risk"):
+    """Plan, trial run and copy: (the plan, the result, what the job said, the notes in project)."""
+    (env.bin / "sbatch").write_text('#!/bin/bash\nbash "${@: -1}" > job.out 2>&1\necho 4242\n')
+    backup_plan.make_plan("wulver", scan_id, scope=scope)
+    backup_copy.dry_run("wulver", scan_id)
+    p = backup_plan.make_plan("wulver", scan_id, scope=scope)
+    backup_copy.start("wulver", scan_id, confirm=p["hash"])
+    assert backup_copy.progress("wulver", scan_id)["state"] == "done"
+    said = (env.home / ".hpc-hub/backup" / scan_id / "job.out").read_text()
+    notes = (env.project / "from-scratch/BACKUP-NOTES.md").read_text()
+    return p, backup_copy.result("wulver", scan_id), said, notes
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("how", ENDS)
+def test_a_search_that_did_not_end_well_is_never_a_whole_scan(env, how):
+    stand_in(env, how)
+    scan_id = backup.start_scan("wulver", horizon_days=14)["id"]
+    [row] = backup.scans("wulver")
+    assert (row["state"], row["partial"], row["detail"]) == ("done", True, "The check did not see all of scratch")
+    s = backup.summary("wulver", scan_id)
+    assert s["partial"] and s["unseen"] == ("time" if how == "out of time" else "stopped") and s["files"] < 18
+    if how in ("no timeout", "scratch closed"):
+        assert s["files"] == 0
+    (env.bin / ENDS[how][0]).unlink()
+    p, res, said, notes = copied_now(env, scan_id)
+    assert p["unseen"] == res["unseen"] == s["unseen"] and res["copied_files"] == p["files"]
+    for text in (said, notes):
+        assert "are in project" not in text and "The check did not see all of scratch" in text
+        assert "Check scratch again before you delete anything there." in text
+    end = backup_copy.last_copy("wulver")
+    assert end["result"]["unseen"] == s["unseen"]
+
+
+@pytest.mark.gnu
+def test_a_folder_that_cant_be_read_is_named_and_the_scan_is_whole(env):
+    if os.geteuid() == 0:
+        pytest.skip("root reads every folder")
+    shut = env.scratch / "runs" / "shut 'one'"
+    shut.mkdir()
+    (shut / "in.csv").write_text("x")
+    shut.chmod(0)
+    try:
+        scan_id = backup.start_scan("wulver", horizon_days=14)["id"]
+        s = backup.summary("wulver", scan_id)
+        assert (s["partial"], s["unseen"], s["at_risk_files"], s["unread_count"]) == (False, "", 18, 1)
+        assert s["unread"] == [["runs/shut 'one'", "Permission denied"]]
+        p, res, said, notes = copied_now(env, scan_id)
+    finally:
+        shut.chmod(0o755)
+    assert (p["unseen"], p["scan_unread"], res["unseen"], res["unread_count"]) == ("", 1, "", 1)
+    for text in (said, notes):
+        assert "are in project" not in text and "could not read, so they were not copied: 1." in text
+
+
+@pytest.mark.gnu
+def test_a_whole_scan_says_so_and_a_copy_of_nothing_does_not(env):
+    scan_id = backup.start_scan("wulver", horizon_days=14)["id"]
+    _, res, said, _ = copied_now(env, scan_id)
+    assert f"All {res['copied_files']} files are in project." in said and res["unseen"] == ""
+    empty = env.scratch.with_name("empty")
+    env.scratch.rename(env.scratch.with_name("away"))
+    empty.mkdir()
+    env.scratch.symlink_to(empty)
+    scan_id = backup.start_scan("wulver", horizon_days=14)["id"]
+    s = backup.summary("wulver", scan_id)
+    assert (s["files"], s["partial"]) == (0, False)
+    _, _, said, _ = copied_now(env, scan_id)
+    assert "There were no files to copy." in said and "are in project" not in said
+
+
+@pytest.mark.gnu
+def test_a_scratch_that_is_a_link_is_looked_through(env):
+    env.scratch.rename(env.scratch.with_name("disk"))
+    env.scratch.symlink_to(env.scratch.with_name("disk"))
+    s = backup.summary("wulver", backup.start_scan("wulver", horizon_days=14)["id"])
+    assert (s["at_risk_files"], s["partial"]) == (18, False)
+
+
+@pytest.mark.gnu
+def test_a_scan_whose_sum_was_cut_off_did_not_finish(env, monkeypatch):
+    real = backup.scan.script
+    monkeypatch.setattr(backup.scan, "script", lambda *a, **k: real(*a, **k).replace(
+        'python3 -I "$DIR/summarize.py"', 'timeout -s KILL 0.01 python3 -I "$DIR/summarize.py"'))
+    scan_id = backup.start_scan("wulver", horizon_days=14)["id"]
+    [row] = backup.scans("wulver")
+    assert row["state"] == "failed"
+    with pytest.raises(RuntimeError, match="no results yet"):
+        backup.summary("wulver", scan_id)
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("change, unseen", [
+    ({}, ""), ({"find.rc": "137\n"}, "stopped"), ({"find.rc": "124\n"}, "time"), ({"find.rc": None}, "stopped"),
+    ({"files": 0}, "stopped"), ({"many": True}, "stopped")])
+def test_a_scan_of_an_earlier_version_is_judged_by_what_it_kept(env, monkeypatch, change, unseen):
+    scan_id = backup.start_scan("wulver", horizon_days=14)["id"]
+    d = env.home / ".hpc-hub/backup" / scan_id
+    if "find.rc" in change:
+        (d / "find.rc").unlink()
+        if change["find.rc"]:
+            (d / "find.rc").write_text(change["find.rc"])
+    summary = json.loads((d / "summary.json").read_text())
+    for key in ("unseen", "old_only", "unread", "unread_count"):
+        del summary[key]
+    (d / "summary.json").write_text(json.dumps({**summary, "partial": False, "files": change.get("files", 18)}))
+    if change.get("many"):  # there it may have been lfs find, whose errors were not kept
+        meta = json.loads((d / "meta.json").read_text())
+        meta["policy"]["files_in_scratch"] = 5_000_000
+        (d / "meta.json").write_text(json.dumps(meta))
+    s = backup.summary("wulver", scan_id)
+    assert (s["unseen"], s["partial"], s["unread_count"]) == (unseen, bool(unseen), 0)
+
+
+LFS = """#!/bin/bash
+echo "$*" >> "$HOME/lfs.log"
+/usr/bin/env find "$2" -type f -print0
+%s
+"""
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("does, unseen", [
+    ("", ""), ("case $* in *--mtime*) echo 'lfs find: failed' >&2; exit 5;; esac", "stopped")])
+def test_the_search_on_a_big_lustre_scratch(env, monkeypatch, does, unseen):
+    for name, text in (("lfs", LFS % does), ("findmnt", "#!/bin/bash\n")):
+        (env.bin / name).write_text(text)
+        (env.bin / name).chmod(0o755)
+    monkeypatch.setattr(backup.scan, "LFS_CANDIDATES", 5)
+    scan_id = backup.start_scan("wulver", horizon_days=14)["id"]
+    s = backup.summary("wulver", scan_id)
+    assert len((env.home / "lfs.log").read_text().splitlines()) == 3
+    assert (s["unseen"], s["old_only"], s["files"] > 0) == (unseen, True, True)
+    assert backup_plan.make_plan("wulver", scan_id)["unseen"] == unseen
+    p, res, said, _ = copied_now(env, scan_id, scope="everything")  # its list never had the others
+    assert p["unseen"] == res["unseen"] == (unseen or "old") and "are in project" not in said

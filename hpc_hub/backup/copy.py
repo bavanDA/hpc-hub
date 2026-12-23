@@ -85,8 +85,10 @@ def _differ(check: list[str], to: str) -> str:
 
 
 def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, plan_hash: str, profile: ComputeProfile,
-           *, cluster_id: str = "", hardlinks: bool = False, total_bytes: int = 0) -> str:
-    """The batch script; mode: dry (the trial run) or copy (copy, then check)."""
+           *, cluster_id: str = "", hardlinks: bool = False, total_bytes: int = 0, unseen: str = "",
+           unread: int = 0) -> str:
+    """The batch script; mode: dry (the trial run) or copy (copy, then check). unseen, unread: what the scan didn't see
+    of scratch (model.Result). The files on its list are copied all the same, but nothing is said of all of scratch."""
     if mode not in ("dry", "copy"):
         raise ValueError(mode)
     checksum = total_bytes <= CHECKSUM_UP_TO
@@ -207,14 +209,18 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         ]
     lines += [
         f'VERIFIED={"checksum" if checksum else "quick"}',
-        'run python3 -I listfilter.py result "$S" "$DIR" "$DEST" "$HOME_DEST" "$VERIFIED" || '
+        'run python3 -I listfilter.py result "$S" "$DIR" "$DEST" "$HOME_DEST" "$VERIFIED" '
+        f'{shlex.quote(unseen)} {int(unread)} || '
         'fail "$(why "Could not check the copy.")"',
         'FIRST=$(js filter.json first_time)',
         'COPIED=$(js result.json copied_files)',
         'LEFT=$(( $(js result.json busy_count) + $(js result.json gone_count) + $(js result.json mismatches) ))',
-        'if [ "$LEFT" = 0 ]; then SAID="All $COPIED files are in project."; else SAID="Copied $COPIED of '
+        f"MORE={shlex.quote(_not_seen(unseen, int(unread)))}",
+        'if [ "$LEFT$COPIED" = 00 ]; then SAID="There were no files to copy."; elif [ "$LEFT" = 0 ] && '
+        '[ -n "$MORE" ]; then SAID="Copied $COPIED files."; elif [ "$LEFT" = 0 ]; then '
+        'SAID="All $COPIED files are in project."; else SAID="Copied $COPIED of '
         '$((COPIED + LEFT)) files. Open Backup in HPC Hub, look at the others and copy again before you delete '
-        'anything in scratch."; fi',
+        'anything in scratch."; fi; SAID="$SAID${MORE:+ $MORE}"',
         "{",
         '  echo "## $(date "+%F %H:%M") from $S"',
         '  echo',
@@ -227,7 +233,7 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         'check: $DATED files."',
         '  GONE=$(js result.json gone_count)',
         '  [ "${GONE:-0}" = 0 ] || echo "Not copied: $GONE files that are no longer in scratch."',
-        '  [ "$LEFT" = 0 ] || echo "$SAID"',
+        '  [ "$LEFT" = 0 ] && [ -z "$MORE" ] || echo "$SAID"',
         '  [ "$(js result.json scratch_empty)" != True ] || echo "These files had been copied before. None of them '
         'were in scratch any more at this check."',
         '  [ "${FIRST:-0}" = 0 ] || echo "First copied now: $FIRST files whose names begin with # or ;"',
@@ -243,6 +249,20 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         "",
     ]
     return "\n".join(lines)
+
+
+def _not_seen(unseen: str, unread: int) -> str:
+    """What a copy's job says of files that were never on its list."""
+    said = []
+    if unseen == "old":
+        said.append("The check listed only files that are deleted soon, so other files in scratch were not copied.")
+    elif unseen:
+        said.append("The check did not see all of scratch, so there can be files that were not copied. Check scratch "
+                    "again before you delete anything there.")
+    if unread:
+        said.append(f"Folders or files in scratch that the check could not read, so they were not copied: {unread}. "
+                    "Look at them before you delete anything in scratch.")
+    return " ".join(said)
 
 
 JS = ("js() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], \"\"))' "

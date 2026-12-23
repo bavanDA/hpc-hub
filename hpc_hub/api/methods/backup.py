@@ -7,7 +7,7 @@ from dataclasses import asdict
 
 from ...agents import catalog
 from ...backup import agent as backup_agent
-from ...backup import policy, scan
+from ...backup import policy, scan, summarize
 from ...backup.model import Destination
 from ...compute import limits
 from ...compute.usage import storage as quotas
@@ -134,6 +134,23 @@ def scans(cluster: str, limit: int = 10) -> list[dict]:
     return scan.parse_list(_run(hub().connected(cluster).ssh, scan.list_command(int(limit))))
 
 
+def _seen_by_an_older(cluster: str, scan_id: str, data: dict, pol: dict) -> dict:
+    """What a scan of an earlier version didn't see of scratch. It noted find's exit code and errors, but not those of
+    lfs find, which it used where scratch has very many files; and it found nothing where scratch is a link."""
+    code = _fetch(cluster, scan_id, "find.rc").strip()
+    said = _fetch(cluster, scan_id, "find.err").encode("utf-8", "surrogateescape").split(b"\n")[:-1]
+    unseen, unread, count = summarize.judge(code, said, str(data.get("scratch", "")))
+    many = pol.get("files_in_scratch", 0)
+    if not data.get("files") or isinstance(many, int) and many > scan.LFS_CANDIDATES:
+        unseen = unseen or "stopped"
+    return {"unseen": unseen, "partial": bool(unseen), "unread": unread, "unread_count": count}
+
+
+def unseen(data: dict, scope: str) -> str:
+    """model.Result's unseen for a copy of this scope from the scan's summary."""
+    return data.get("unseen") or ("old" if scope == "everything" and data.get("old_only") else "")
+
+
 def _summary(cluster: str, scan_id: str) -> dict:
     text = _fetch(cluster, scan_id, "summary.json")
     if not text.strip():
@@ -157,6 +174,8 @@ def _summary(cluster: str, scan_id: str) -> dict:
     fill = pol.get("scratch_fill_pct", 0)
     data["scratch_fill_pct"] = fill if isinstance(fill, (int, float)) and not isinstance(fill, bool) else 0
     data["destinations"] = part(pol, "destinations", list, [])
+    if "unseen" not in data:
+        data.update(_seen_by_an_older(cluster, scan_id, data, pol))
     with _lock:
         _summaries[cluster] = data
     return data

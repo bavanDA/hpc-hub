@@ -5,6 +5,7 @@ never opens a file. classify.py is pasted in front."""
 import heapq
 import json
 import os
+import re
 import sys
 import time
 
@@ -12,6 +13,10 @@ from hpc_hub.backup.classify import classify  # local only: on the cluster class
 
 SEP = "\x1f"
 BIGGEST = 30
+UNREAD_SHOWN = 100  # names of places that couldn't be read; their count is of all
+# find: '/scratch/me/a': Permission denied. An earlier version's job had the person's own language's quotes
+UNREAD = re.compile(rb"^find: (?:'|`|\xe2\x80\x98)(/.*)(?:'|\xe2\x80\x99): ([^']+)$", re.S)
+ESCAPES = {b"n": b"\n", b"t": b"\t", b"r": b"\r", b"a": b"\a", b"b": b"\b", b"f": b"\f", b"v": b"\v"}
 PROGRESS_EVERY = 200000
 
 
@@ -99,6 +104,49 @@ def outside(scratch, path, target):
     return not (real == root or real.startswith(root + os.sep))
 
 
+def unquoted(name):
+    """A name as find writes it in what it couldn't do: \\n, \\' and \\377 stand for a byte."""
+    def byte(m):
+        c = m.group(1)
+        return bytes([int(c, 8) & 255]) if len(c) == 3 else ESCAPES.get(c, c)
+    return re.sub(rb"\\([0-7]{3}|.)", byte, name).decode("utf-8", "replace")
+
+
+def judge(code, said, scratch):
+    """Whether find went through all of scratch, from its exit code and what it said (lines of bytes): ("" when it
+    did, "time" when it ran out of time, "stopped" for every other end and one that isn't known; the first places
+    below scratch that it couldn't read, [path, why]; how many there are). One such place doesn't stop the search, and
+    find ends with 1 then. It does so too when scratch itself isn't there, or when it could not go on."""
+    top = os.path.normpath(scratch)
+    places, count, below, other = [], 0, 0, 0
+    for line in said:
+        m = UNREAD.match(line.rstrip(b"\n"))
+        path = os.path.normpath(unquoted(m.group(1))) if m else ""
+        if not path.startswith(top.rstrip("/") + "/"):
+            other += 1
+            continue
+        below += 1
+        why = m.group(2).decode("utf-8", "replace")
+        if why != "No such file or directory":  # else it went while the search was on
+            count += 1
+            if count <= UNREAD_SHOWN:
+                places.append([os.path.relpath(path, top), why])
+    if code == "0" or code == "1" and below and not other:
+        return "", places, count
+    return "time" if code == "124" else "stopped", places, count
+
+
+def ended(out, scratch):
+    """judge() on what the scan's job kept in its folder."""
+    try:
+        with open(os.path.join(out, "find.rc")) as fh:
+            code = fh.read().strip()
+        with open(os.path.join(out, "find.err"), "rb") as fh:
+            return judge(code, fh, scratch)
+    except OSError:  # quiet: how it ended isn't known: then nobody can say that it saw everything
+        return "stopped", [], 0
+
+
 def summarize(stream, args, out):
     folders, deadlines = {}, {}
     totals = {"files": 0, "bytes": 0, "at_risk_files": 0, "at_risk_bytes": 0, "soonest_days": None,
@@ -106,7 +154,7 @@ def summarize(stream, args, out):
     busy = [b.strip("/") for b in args["busy"] if b.strip("/")]
     days, basis, horizon, now = args["days"], args["basis"], args["horizon"], args["now"]
     listing = open(os.path.join(out, "files.list0"), "wb")
-    n = 0
+    n, old_only = 0, False
     for f, path in entries(stream):
         if not path:  # the place scanned itself, not a file in it
             continue
@@ -114,6 +162,7 @@ def summarize(stream, args, out):
         size, blocks, nlink = (int(number(x)) for x in f[4:7])
         kind, target = f[7], f[8]
         if path.startswith("/"):  # lfs find's candidates come as full paths
+            old_only = True
             path = os.path.relpath(path, args["scratch"])
         stamp, guessed = when(atime, mtime, ctime, btime, basis)
         left = days - int((now - stamp) // 86400) if days > 0 else None
@@ -174,18 +223,15 @@ def summarize(stream, args, out):
         elif fo["by_class"]:
             fo["kind"] = max(sorted(fo["by_class"]), key=lambda k: fo["by_class"][k]["bytes"])
         fo["biggest"] = [[p, b, c, d] for b, p, c, d in sorted(fo["biggest"], reverse=True)]
-    rc = ""
-    try:
-        with open(os.path.join(out, "find.rc")) as fh:
-            rc = fh.read().strip()
-    except OSError:  # quiet: no find.rc, so how find ended is unknown: the scan is not called partial
-        pass
+    unseen, unread, unread_count = ended(out, args["scratch"])
     summary = dict(totals, id=args["id"], scratch=args["scratch"], started=int(now), horizon_days=horizon,
-                   purge={"days": days, "basis": basis}, partial=rc == "124",
+                   purge={"days": days, "basis": basis}, partial=bool(unseen), unseen=unseen,
+                   old_only=old_only, unread=unread, unread_count=unread_count,
                    deadlines=[{"days": k, "files": v[0], "bytes": v[1]} for k, v in sorted(deadlines.items())],
                    folders=sorted(folders.values(), key=lambda x: (-x["at_risk_bytes"], -x["bytes"], x["path"])))
     write_json(os.path.join(out, "summary.json"), summary)
-    write_json(os.path.join(out, "progress.json"), {"checked": n, "expected": args["expected"], "done": True})
+    write_json(os.path.join(out, "progress.json"), {"checked": n, "expected": args["expected"], "done": True,
+                                                    "unseen": unseen})
     return summary
 
 

@@ -385,8 +385,9 @@ def check(scratch, out, dest, home):
         json.dump({"files": seen, "by_date": dated, "bytes": size_there, "scratch_empty": bool(seen and not here)}, fh)
 
 
-def result(scratch, out, dest, home, verified):
-    """After the second copy: result.json, from another look at what differed before it."""
+def result(scratch, out, dest, home, verified, unseen=None, unread="0"):
+    """After the second copy: result.json, from another look at what differed before it. unseen, unread: what the scan
+    didn't see of scratch (model.Result); an earlier version's job doesn't say it."""
     whys = failures(os.path.join(out, "copy.err"), (scratch, dest, home))
     still, reasons, gone, late = [], {}, read_names(os.path.join(out, "gone.list0")), []
     dated = closed = 0
@@ -430,13 +431,14 @@ def result(scratch, out, dest, home, verified):
                         "verified": verified, "mismatches": len(still), "busy": f["busy"],
                         "busy_count": f["busy_count"], "notes_path": os.path.join(dest, NOTES)},
                        **some("failed", failed), **some("differ", [p for p in still if not reasons[p]]),
-                       **some("gone", gone + late)), fh)
+                       **some("gone", gone + late), **({} if unseen is None else {
+                           "unseen": unseen, "unread_count": int(unread)})), fh)
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "check":
         check(*sys.argv[2:6])
     elif sys.argv[1] == "result":
-        result(*sys.argv[2:7])
+        result(*sys.argv[2:9])
     else:
         main(sys.argv[1], sys.argv[2], float(sys.argv[3]), *sys.argv[4:7])

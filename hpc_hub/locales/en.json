@@ -1246,6 +1246,17 @@
         },
         "full": "Scratch is {pct}% full. {cluster} may delete files sooner than {days} days.",
         "partial": "The check ran out of time before it saw every file. The numbers here are the least it found.",
+        "headlineAtLeast": "At least {count} files in scratch will be deleted in the next {days} days",
+        "headlinePart": "The check did not see all of scratch",
+        "nothingPart": "In what it saw, nothing gets deleted in the next {days} days. There can be more files, so check again before you delete anything in scratch.",
+        "nothingUnread": "Nothing that the check could read gets deleted soon.",
+        "stopped": "The check stopped before it saw every file, or did not say whether it did. The numbers here are the least there is. Check again before you delete anything in scratch.",
+        "old": "Scratch has very many files, so the check listed only the ones that are deleted soon. The others are not in this plan.",
+        "unread": {
+          "one": "The check could not read {n} folder or file in scratch. What is in it is not in these numbers.",
+          "other": "The check could not read {n} folders or files in scratch. What is in them is not in these numbers."
+        },
+        "unreadTitle": "Could not be read",
         "busy": "A job is writing here right now.",
         "plan": "Make a plan",
         "again": "Check again",
@@ -1366,6 +1377,17 @@
         "weekly": "Check again next week",
         "partial": "Copied {copied} of {total} files.",
         "copyFirst": "Copy again before you delete anything in scratch.",
+        "some": "Copied {count} files.",
+        "none": "There were no files to copy.",
+        "checkFirst": "Check again before you delete anything in scratch.",
+        "part": "The check did not see all of scratch, so there can be files that were not copied.",
+        "old": "The check listed only files that are deleted soon. Other files in scratch were not copied.",
+        "othersFirst": "Look at the other files before you delete anything in scratch.",
+        "notNoted": "An earlier version of HPC Hub made this copy and did not note whether the check saw all of scratch.",
+        "unread": {
+          "one": "The check could not read {n} folder or file in scratch, so it was not copied. Look at it before you delete anything in scratch.",
+          "other": "The check could not read {n} folders or files in scratch, so they were not copied. Look at them before you delete anything in scratch."
+        },
         "copyNext": "Copy again opens Space first. The copy starts when you select Copy there.",
         "lookProject": "Look at what is in project before you delete anything in scratch.",
         "when": "This copy ended {when}.",
@@ -1431,6 +1453,7 @@
         "done": "Your backup is done",
         "doneText": "{count} files are safe in project.",
         "part": "Your backup is not complete",
+        "copied": "Your copy has ended",
         "partText": {
           "one": "Copied {copied} of {n} file. Before you delete anything in scratch, open Backup and copy again.",
           "other": "Copied {copied} of {n} files. Before you delete anything in scratch, open Backup and copy again."
@@ -7431,6 +7454,7 @@
       "agentReading": "The agent is reading your folders",
       "done": "Done",
       "stopped": "Stopped",
+      "donePart": "The check did not see all of scratch",
       "scanDidNotFinish": "The scan didn't finish",
       "makingList": "Making the list of files",
       "ready": "Ready",

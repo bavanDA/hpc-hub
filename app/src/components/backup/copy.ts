@@ -1,7 +1,7 @@
 // The backup flow's words, read from the text file (clusters.backup.*) each time they are used, so they follow the
 // language; the getters keep the old shape (start.check, risk.headline(n, d)) for the desktop and the phone.
 import { t, tn, type TextKey } from '../../i18n'
-import type { CopyResult, Purge } from '../../types/backup'
+import type { CopyResult, Purge, Unseen } from '../../types/backup'
 import { count, gb, when } from './format'
 
 export const start = {
@@ -30,9 +30,10 @@ const BASIS: Record<Purge['basis'], TextKey> = {
 }
 
 export const risk = {
-  headline: (files: number, horizon: number) => files
-    ? t('clusters.backup.risk.headline', { count: count(files), days: horizon })
-    : t('clusters.backup.risk.headlineNothing', { days: horizon }),
+  headline: (files: number, horizon: number, partial = false) => files
+    ? t(partial ? 'clusters.backup.risk.headlineAtLeast' : 'clusters.backup.risk.headline',
+      { count: count(files), days: horizon })
+    : partial ? t('clusters.backup.risk.headlinePart') : t('clusters.backup.risk.headlineNothing', { days: horizon }),
   sub: (bytes: number, folders: number, soonest: number | null) => {
     const size = tn('clusters.backup.risk.size', folders, { size: gb(bytes) })
     if (soonest == null) return size
@@ -44,11 +45,15 @@ export const risk = {
     [14, 'clusters.backup.risk.groups.twoWeeks'], [Infinity, 'clusters.backup.risk.groups.later']] as const,
   basis: (_cluster: string, p: Purge) => t(BASIS[p.basis]),
   full: (pct: number, cluster: string, days: number) => t('clusters.backup.risk.full', { pct, cluster, days }),
-  get partial() { return t('clusters.backup.risk.partial') },
+  unseen: (why: Unseen) => t(why === 'time' ? 'clusters.backup.risk.partial' : why === 'old'
+    ? 'clusters.backup.risk.old' : 'clusters.backup.risk.stopped'),
+  unread: (n: number) => tn('clusters.backup.risk.unread', n),
   get busy() { return t('clusters.backup.risk.busy') },
   get plan() { return t('clusters.backup.risk.plan') },
   get again() { return t('clusters.backup.risk.again') },
-  get nothing() { return t('clusters.backup.risk.nothing') },
+  nothing: (partial: boolean, unread: number, horizon: number) =>
+    partial ? t('clusters.backup.risk.nothingPart', { days: horizon })
+      : t(unread > 0 ? 'clusters.backup.risk.nothingUnread' : 'clusters.backup.risk.nothing'),
 }
 
 export const plan = {
@@ -126,6 +131,8 @@ export const done = {
     empty ? t('clusters.backup.done.scratchEmpty')
       : verified !== 'checksum' ? dated ? tn('clusters.backup.done.checkedSizePartly', dated) : t('clusters.backup.done.checkedSize')
         : dated ? tn('clusters.backup.done.checkedPartly', dated) : t('clusters.backup.done.checkedChecksum'),
+  some: (files: number) => files ? t('clusters.backup.done.some', { count: count(files) }) : t('clusters.backup.done.none'),
+  unread: (n: number) => tn('clusters.backup.done.unread', n),
   get notes() { return t('clusters.backup.done.notes') },
   get open() { return t('clusters.backup.done.open') },
   get weekly() { return t('clusters.backup.done.weekly') },

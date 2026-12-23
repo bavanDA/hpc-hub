@@ -23,6 +23,7 @@ ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4}$")
 STATES = ("starting", "waiting_for_node", "scanning", "thinking", "done", "failed", "cancelled")
 SCAN_MINUTES = 90
 MAX_PLAN = 4 * 1024 * 1024  # bytes of the agent's answer
+NO_LIST = 91  # walk_command's own exit code: lfs find or sort failed
 LFS_CANDIDATES = 3_000_000  # more files than this on Lustre: lfs find picks candidates instead of a full walk
 # the link's target and the path each end in NUL: either can hold \037, never a NUL (summarize.py pairs them)
 FIELDS = r"%A@\037%T@\037%C@\037%B@\037%s\037%b\037%n\037%y\037%l\000%P\000"
@@ -59,20 +60,26 @@ def job_profile(base: ComputeProfile, cluster_id: str, minutes: int = SCAN_MINUT
 
 
 def walk_command(scratch: str, group: bool, purge: Purge, horizon: int, expected: int, seconds: int) -> str:
-    """find over scratch (or lfs find's candidates on big Lustre scratch), records on stdout."""
+    """find over scratch (or lfs find's candidates on big Lustre scratch), records on stdout. Its exit code and what it
+    says tell whether it went through all of it (summarize.judge, which reads the C locale's words). "$S/": scratch
+    may be a link."""
     user = "" if group else ' -user "$USER"'
-    find = f'timeout {int(seconds)} find -P "$S" -xdev{user} \\( -type f -o -type l \\) -printf {shlex.quote(FIELDS)}'
+    find = (f'LC_ALL=C timeout {int(seconds)} find -P "$S/" -xdev{user} \\( -type f -o -type l \\) '
+            f'-printf {shlex.quote(FIELDS)}')
     if purge.days <= 0 or expected <= LFS_CANDIDATES:
         return find
     # anything one of its dates says could go within the horizon; one pass per date, merged
     age = max(purge.days - horizon - 1, 0)
     lfs_user = "" if group else ' --user "$USER"'
-    picks = " ".join(f'lfs find "$S" --type f{lfs_user} --{d} +{age} -0 2>/dev/null;' for d in ("atime", "mtime",
-                                                                                              "ctime"))
+    picks = " ".join(f'lfs find "$S/" --type f{lfs_user} --{d} +{age} -0 || r=1;'
+                     for d in ("atime", "mtime", "ctime"))
     printf = shlex.quote(FIELDS.replace("%P", "%p"))
     return (f'if command -v lfs >/dev/null && findmnt -n -t lustre -T "$S" >/dev/null 2>&1; then '
-            f"{{ {picks} }} | sort -zu | timeout {int(seconds)} xargs -0 -r sh -c "
-            f"'find -P \"$@\" -maxdepth 0 -printf \"$0\"' {printf}; else {find}; fi")
+            f"{{ r=0; {picks} exit $r; }} | LC_ALL=C sort -zu | LC_ALL=C timeout {int(seconds)} xargs -0 -r sh -c "
+            f"'find -P \"$@\" -maxdepth 0 -printf \"$0\"' {printf}; "
+            # xargs says 123 when find couldn't look at one of them. No list, or not all of it: a code find never has
+            'ends="${PIPESTATUS[*]}"; case $ends in "0 0 123") (exit 1);; "0 0 "*) (exit "${ends##* }");; '
+            f'*" 124") (exit 124);; *) (exit {NO_LIST});; esac; else {find}; fi')
 
 
 def script(scan_id: str, scratch: str, purge: Purge, horizon: int, profile: ComputeProfile, *, group: bool = False,
@@ -99,7 +106,8 @@ def body(scratch: str, purge: Purge, horizon: int, *, group: bool = False, expec
         'trap \'state cancelled; exit 1\' TERM',
         "state scanning",
         'squeue -u "$USER" -h -t R -o %Z > "$DIR/busy.txt" 2>/dev/null',
-        f'{{ {walk_command(scratch, group, purge, horizon, expected, seconds)} 2>"$DIR/find.err"; '
+        'whole() {', f'  {walk_command(scratch, group, purge, horizon, expected, seconds)}', "}",
+        '{ echo running > "$DIR/find.rc"; whole 2> "$DIR/find.err"; '
         f'echo $? > "$DIR/find.rc"; }} | {summarize} || {{ state failed; exit 1; }}',
     ]
     if agent_cmd:
@@ -207,11 +215,18 @@ def parse_list(text: str) -> list[dict]:
             progress = {}
         state = parts[1].strip() or "starting"
         out.append({**meta, "state": state if state in STATES else "failed", "progress": progress,
-                    "partial": parts[3].strip() == "124", "detail": detail(state, progress)})
+                    "partial": state == "done" and partial(progress, parts[3].strip()),
+                    "detail": detail(state, progress, parts[3].strip())})
     return out
 
 
-def detail(state: str, progress: dict) -> str:
+def partial(progress: dict, code: str) -> bool:
+    """Whether a scan that ended didn't see all of scratch, or that isn't known. code: find.rc, for a scan of an earlier
+    version, which noted nothing else."""
+    return bool(progress["unseen"]) if "unseen" in progress else code not in ("0", "1")
+
+
+def detail(state: str, progress: dict, code: str = "0") -> str:
     if state == "starting":
         return t("backend.backup.waitingForNode")
     if state == "scanning":
@@ -220,15 +235,17 @@ def detail(state: str, progress: dict) -> str:
     if state == "thinking":
         return t("backend.backup.agentReading")
     if state == "done":
-        return t("backend.backup.done")
+        return t("backend.backup.donePart" if partial(progress, code) else "backend.backup.done")
     if state == "cancelled":
         return t("backend.backup.stopped")
     return t("backend.backup.scanDidNotFinish")
 
 
 def fetch_command(scan_id: str, name: str) -> str:
-    """One of the scan's small result files (summary.json, plan.agent.json, context/index.json)."""
+    """One of the scan's small result files (summary.json, plan.agent.json, context/index.json), or how its search
+    ended."""
     if name not in ("summary.json", "plan.agent.json", "progress.json", "context/index.json", "dry.json",
-                    "result.json", "copy.state"):
+                    "result.json", "copy.state", "find.rc", "find.err"):
         raise ValueError(f"No file {name}")
-    return f'f={folder(scan_id)}/{name}; [ -f "$f" ] && [ ! -L "$f" ] && cat "$f" 2>/dev/null'
+    return (f'f={folder(scan_id)}/{name}; [ -f "$f" ] && [ ! -L "$f" ] && '
+            f'{"head -c 1000000" if name == "find.err" else "cat"} "$f" 2>/dev/null')

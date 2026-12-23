@@ -1,4 +1,8 @@
 // Sizes are bytes unless the name says GB, days are whole days, times are seconds since 1970.
+/** What a check didn't see of scratch: nothing, it ran out of time, it stopped or its end isn't known, or it listed only
+ *  what is deleted soon though everything was to be copied. */
+export type Unseen = '' | 'time' | 'stopped' | 'old'
+
 export type FileClass = 'results' | 'code' | 'writing' | 'inputs' | 'logs' | 'regen' | 'checkpoint' | 'unsure'
 
 export type Purge = {
@@ -47,7 +51,7 @@ export type Scan = {
   state: ScanState
   detail: string
   progress: { checked?: number; expected?: number; done?: boolean }
-  partial: boolean  // the walk ran out of time: numbers are a floor
+  partial: boolean  // the search didn't see all of scratch, or that isn't known: numbers are a floor
 }
 
 export type ClassCount = { files: number; bytes: number; at_risk_files: number; at_risk_bytes: number }
@@ -84,6 +88,10 @@ export type Summary = {
   hardlinks: number
   guessed_dates: number
   partial: boolean
+  unseen?: Unseen  // these four are missing from an older HPC Hub
+  old_only?: boolean  // it listed only what is deleted soon
+  unread?: [string, string][]  // the first folders and files that it couldn't read, and why
+  unread_count?: number
   scratch_fill_pct: number
   deadlines: { days: number; files: number; bytes: number }[]
   folders: Folder[]
@@ -134,6 +142,8 @@ export type Plan = {
   busy_count?: number  // these three are missing from an older HPC Hub
   gone_count?: number  // found by the scan, no longer in scratch
   unread_count?: number  // can't be looked at now
+  unseen?: Unseen
+  scan_unread?: number  // folders and files that the check couldn't read
 }
 
 /** One change from you: a folder (no class) or one kind of file in it. */
@@ -169,6 +179,8 @@ export type CopyResult = {
   scratch_empty?: boolean  // all of it had been copied, and scratch has none of it now
   differ_count?: number
   gone_count?: number
+  unseen?: Unseen | null  // null or missing: an earlier version's copy, which didn't note it
+  unread_count?: number  // folders and files that the check couldn't read
   notes_path: string
 }
 

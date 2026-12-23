@@ -3,10 +3,11 @@ import type { Plan, PlanItem } from '../../types/backup'
 import { agentIcon } from '../agents/AgentIcon'
 import { EButton } from '../e/EButton'
 import { IconToggleRow } from '../e/IconToggleRow'
+import { Note } from '../e/Note'
 import { Section } from '../e/Section'
 import { Spinner } from '../ui/Spinner'
 import { Actions } from './Actions'
-import { plan as copy } from './copy'
+import { plan as copy, risk } from './copy'
 import type { Options } from './flow'
 import { count, gb } from './format'
 import { PlanItems } from './PlanItems'
@@ -22,6 +23,7 @@ export function PlanView({ plan, options, busy, onToggle, onOptions, onNext, onB
     <>
       {plan.agent_summary && <p className="flex items-start gap-3 px-5 text-md">
         <Claude size={18} className="mt-0.5 shrink-0" />{plan.agent_summary}</p>}
+      {plan.unseen ? <Note>{risk.unseen(plan.unseen)}</Note> : null}
       <Section title={t(plan.exact ? 'clusters.backup.plan.keepTitle' : 'clusters.backup.plan.keepTitleAbout',
         { count: count(plan.files), size: gb(plan.bytes) })}>
         {plan.items.length ? <PlanItems items={plan.items} busy={busy} onToggle={onToggle} />
