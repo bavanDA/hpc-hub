@@ -7,9 +7,11 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -102,6 +104,49 @@ class World:
 @pytest.fixture
 def world(tmp_path):
     return World(tmp_path)
+
+
+FULL = """#!/bin/bash
+set=; for a in "$@"; do [ "$next" != 1 ] || set=$a; next=; [ "$a" != --settings ] || next=1; done
+own=${set%/*}
+case $set in */check.json) : > "$own/check.ran"; exit ;; esac
+mkdir "$own/many"; cd "$own/many"; seq 1 "$FILES" | xargs touch
+echo "$own" > "$HOME/own"
+[ -z "$WAITS" ] || sleep 60
+exit 7
+"""
+
+
+@pytest.mark.parametrize("waits", ["", "1"], ids=["it ended by itself", "it was stopped"])
+def test_its_private_folder_goes_whole_however_often_stop_asks(world, waits):
+    """The folder can hold your sign-in. It has many files here, so that clearing it takes a while."""
+    fake = Path(world.env["PATH"].split(os.pathsep)[0]) / "claude"
+    fake.write_text(FULL)
+    own, asked = world.home / "own", 0
+    p = subprocess.Popen(["bash", "-c", ask_all.headless(CLAUDE, ON, '"$OUT/prompt.md"')], cwd=world.project,
+                         env={**world.env, "FILES": "60000", "WAITS": waits}, start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        until = time.monotonic() + 60
+        while not (own.exists() and own.read_text()) and time.monotonic() < until:
+            time.sleep(0.002)
+        folder = Path(own.read_text().strip())
+        if not waits:  # the clearing has begun
+            while len(os.listdir(folder / "many")) == 60000 and time.monotonic() < until:
+                time.sleep(0.002)
+        while time.monotonic() < until:
+            os.killpg(p.pid, signal.SIGTERM)
+            p.poll()
+            asked += folder.exists()
+            time.sleep(0.01)
+    except (ProcessLookupError, FileNotFoundError):  # all of it ended, or the folder is gone
+        pass
+    p.wait(timeout=30)
+    for _ in range(300):
+        if not folder.exists():
+            break
+        time.sleep(0.01)
+    assert not folder.exists() and asked > 3
 
 
 def test_your_deny_and_ask_rules_still_count(world):

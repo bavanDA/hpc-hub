@@ -197,6 +197,17 @@ def test_cancel(h, repo, tmp_path):
     assert not e["ok"] and e["cancelled"] and "result" not in e
 
 
+def test_a_cancel_that_does_not_end_the_agent_says_so(h, repo, tmp_path, monkeypatch):
+    (tmp_path / "slow").write_text("")
+    job = write.agent_write("wulver", str(repo))
+    wait(h, "latex-agent", lambda e: e["id"] == job["id"] and e.get("stage") == "running")
+    real = agent.noted.ask
+    monkeypatch.setattr(agent.noted, "ask", lambda *a, **kw: real(*a, **kw) and agent.noted.Answer("running"))
+    with pytest.raises(RuntimeError, match="still runs"):
+        agent.agent_cancel(job["id"])
+    assert end(h, job)["cancelled"]
+
+
 def test_notes_and_check_my_list(h, repo, tmp_path):
     a = notes_api.note_add("wulver", str(repo), "Say where Section 14 comes in", {"path": "main.tex", "line": 3})
     b = notes_api.note_add("wulver", str(repo), "Send the reply to mygroup")

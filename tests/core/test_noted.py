@@ -192,10 +192,69 @@ def test_the_first_program_and_so_every_program_is_never_signalled(two, proc):
     assert "KILL" not in two.on("n0001", f"{SAYS}\n{transfer.cancel_command(f'n0001 1 {start}')}").stdout
 
 
-def test_the_program_and_all_it_started_are_asked_to_end(two):
-    p, note = two.start()  # bash, and the sleep it waits for
-    res = two.on("n0001", f"{noted.SH}\n{SAYS}\nhh_end '{note}'; echo hh=$hh_is")
-    assert res.stdout == f"KILL -TERM -- -{p.pid}\nhh=stopped\n" and runs_on(p)
+@pytest.fixture
+def program(two):
+    """A program of the test's own in its own group: (process, its note)."""
+    def start(text, shell="bash", **env):
+        p = subprocess.Popen([shell, "-c", text], stdin=subprocess.DEVNULL, start_new_session=True,
+                             env={**two.env("n0001"), **env})
+        two.started.append(p)
+        return p, two.on("n0001", f"{noted.SH}\nhh_note {p.pid}").stdout.strip()
+    return start
+
+
+PROC = pytest.mark.parametrize("proc", [True, False], ids=["proc", "ps"])
+
+
+def shell_part(proc):
+    return noted.SH if proc else noted.SH.replace("/proc/self/stat", "/nowhere")
+
+
+@PROC
+def test_the_program_and_all_it_started_are_asked_a_few_times_and_said_to_run_on(two, proc):
+    p, _ = two.start()  # bash, and the sleep it waits for
+    sh = shell_part(proc)
+    note = two.on("n0001", f"{sh}\nhh_note {p.pid}").stdout.strip()
+    res = two.on("n0001", f"{sh}\n{SAYS}\nhh_end '{note}'; echo hh=$hh_is")
+    assert res.stdout == f"KILL -TERM -- -{p.pid}\n" * 5 + "hh=running\n" and runs_on(p)
+
+
+def left_in(group) -> bool:
+    out = subprocess.run(["ps", "-A", "-o", "pgid=", "-o", "stat="], capture_output=True, text=True).stdout
+    return any(x.split()[0] == str(group) and x.split()[1][0] != "Z" for x in out.splitlines())
+
+
+@PROC
+def test_one_that_starts_just_after_it_was_asked_is_asked_again(two, program, tmp_path, proc):
+    """An agent in a ( ) with a trap, whose first shell ends at once: the group is still there without it."""
+    go = tmp_path / "go"
+    p, _ = program(f"( trap ': > {go}' TERM; while [ ! -e {go} ]; do sleep 0.05; done; trap - TERM; sleep 60 ); :")
+    sh = shell_part(proc)
+    note = two.on("n0001", f"{sh}\nhh_note {p.pid}").stdout.strip()
+    time.sleep(0.5)
+    res = two.on("n0001", f"{sh}\nhh_end '{note}'; echo hh=$hh_is")
+    assert res.stdout == "hh=stopped\n" and res.stderr == "" and go.exists() and ended(p) and not left_in(p.pid)
+
+
+def test_one_that_does_not_end_is_never_said_to_be_stopped(two, program):
+    p, note = program("trap '' TERM; sleep 60")
+    time.sleep(0.3)
+    assert two.on("n0001", end_line(note)).stdout == "hh=running\n" and runs_on(p)
+
+
+def test_when_the_programs_can_not_be_listed_it_is_not_said_to_be_stopped(two):
+    p, note = two.start()
+    res = two.on("n0001", f"{noted.SH}\nawk() {{ return 1; }}\nhh_end '{note}'; echo hh=$hh_is")
+    assert res.stdout == "hh=running\n" and ended(p)
+
+
+def test_a_group_with_none_of_the_programs_seen_before_is_left_alone(two):
+    """It can be a new one with that number: it isn't asked, nor is the program said to be stopped."""
+    p, note = two.start()
+    looks = ('n=0; hh_group() { echo read; [ -e "$HOME/looked" ] && echo "$hh_pid:9" || echo "$hh_pid:8"; '
+             ': > "$HOME/looked"; }')
+    res = two.on("n0001", f"{noted.SH}\n{SAYS}\n{looks}\nhh_end '{note}'; echo hh=$hh_is")
+    assert res.stdout == f"KILL -TERM -- -{p.pid}\nhh=running\n" and runs_on(p)
 
 
 def test_a_note_without_a_start_names_no_program(two):
@@ -260,6 +319,15 @@ def test_cancel_stops_the_scan_on_its_machine(two):
     d = a_scan(two, note)
     assert backup_copy.cancel("wulver", SCAN) == {}
     assert ended(p) and (d / "state").read_text() == "cancelled\n"
+
+
+def test_a_scan_that_runs_on_is_not_marked_as_stopped(two, program):
+    p, note = program("trap '' TERM; : scan.sbatch; sleep 60")
+    d = a_scan(two, note)
+    time.sleep(0.3)
+    with pytest.raises(RuntimeError, match="still runs"):
+        backup_copy.cancel("wulver", SCAN)
+    assert runs_on(p) and (d / "state").read_text() == "scanning\n"
 
 
 def test_cancel_leaves_a_number_used_again_alone(two):
@@ -368,6 +436,14 @@ def test_a_sign_ins_cancel_without_an_answer_says_so(two, monkeypatch):
     assert runs_on(p)
 
 
+def test_a_sign_in_that_runs_on_says_so(two, program):
+    _, note = program("trap '' TERM; sleep 60")
+    a_sign_in(two, note.replace("n0001", "login01"))
+    time.sleep(0.3)
+    with pytest.raises(RuntimeError, match="still waits"):
+        research.gh_login_cancel("wulver")
+
+
 def test_a_new_sign_in_stops_the_one_that_waits_on_another_machine(two):
     p, note = two.start(*gh_words(), machine="n0002")
     a_sign_in(two, note)
@@ -417,6 +493,15 @@ def test_an_ask_is_stopped_only_as_noted(two, monkeypatch, change, stops):
     d = an_ask(two, change(note))
     code_ask.ask_cancel("wulver", ASK)
     assert (d / "cancelled").exists() and (ended(p) if stops else runs_on(p))
+
+
+def test_an_ask_that_runs_on_is_not_shown_as_stopped(two, program):
+    p, note = program("trap '' TERM; sleep 60")
+    d = an_ask(two, note, "n0001")
+    time.sleep(0.3)
+    with pytest.raises(RuntimeError, match="n0001 was asked to stop several times, but it still runs"):
+        code_ask.ask_cancel("wulver", ASK)
+    assert runs_on(p) and (d / "state").read_text() == "running"
 
 
 def test_an_ask_on_a_node_out_of_reach_says_so(two):

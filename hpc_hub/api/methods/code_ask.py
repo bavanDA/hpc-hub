@@ -194,6 +194,8 @@ def ask_cancel(cluster: str, id: str) -> dict:  # noqa: A002
         raise RuntimeError(t("backend.code.nodeGone", node=got.host))
     if not got.word:
         raise RuntimeError(t("backend.code.stopNoAnswer"))
+    if got.word == noted.RUNNING:
+        raise RuntimeError(t("backend.code.stillRuns", node=node or s.cfg.name))
     if got.word == noted.OLD:
         number = next((x[7:] for x in got.out.splitlines() if x.startswith("number=")), "").strip()
         applog.note(f"code: {cluster}: ask {id} was started by an earlier version, and its agent ({number}) couldn't "
