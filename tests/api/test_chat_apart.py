@@ -334,8 +334,8 @@ def test_a_claude_in_the_tab_itself_is_asked_for_nothing(tab, how):
 
 def test_the_stand_in_is_told_from_a_shell_on_a_mac_too(tmp_path, monkeypatch):
     """There ps shows a linked Python by another name, and bash writes over the agent's last screen."""
-    if not shutil.which("tmux"):
-        pytest.skip("needs tmux")
+    if sys.platform == "darwin" or not shutil.which("tmux"):
+        pytest.skip("needs tmux; on a Mac itself the tests beside this one show it")
     macs_python_and_bash(tmp_path / "mac", monkeypatch)
     for apart in (False, True):
         (tmp_path / str(apart)).mkdir()
