@@ -788,6 +788,28 @@ def test_the_right_chat_gets_nothing_while_the_cursor_is_outside_its_box(codex, 
     assert sends(s) == "typed"
 
 
+def test_a_chat_that_turns_out_unsure_while_the_box_is_emptied_gets_no_message(codex, sends, monkeypatch):
+    c, panes, look = codex
+    s = "hpchub-codex-1-143024"
+    mine = c.new()
+    c.say(mine, "say one")
+    empty = codex_pane("say one")
+    panes[s] = empty
+    look(s, mine)
+    panes[s] = empty.replace("\x1b[2mAsk Codex to do anything\x1b[0m", "old words")
+    typed = []
+
+    def _typed(ssh, a, session, node, line, now, **more):
+        typed.append(line)
+        panes[s] = empty
+        chat_codex._apart[s] = "unsure"  # as a read of the view finds out meanwhile
+        return True
+    monkeypatch.setattr(chat, "_typed", _typed)
+    with pytest.raises(RuntimeError, match="nothing was sent"):
+        chat.send("wulver", s, "go on", over="old words")
+    assert len(typed) == 1  # the box was emptied, and that was all
+
+
 def test_a_side_panel_is_no_sign_of_another_chat(codex):
     c, panes, look = codex
     s = "hpchub-codex-1-143023"

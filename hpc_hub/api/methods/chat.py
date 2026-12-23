@@ -209,12 +209,12 @@ def say(cluster: str, session: str, text: str, node: str = "", over: str = "") -
     s = hub().connected(cluster)
     ssh = s.ssh
     a = chat_agents.agent(session)
-    if a.module is chat_codex and chat_codex.unsure(session):
-        raise RuntimeError(t("backend.chat.unsureChat", agent=a.name))
     at_once, cleared, waited = getattr(a.module, "send_at_once", None), 0, False
     for tries in range(SCREEN_TRIES + CLEARS + 1):
         now = a.module.screen(ssh, session, node)
         _there(now, a)
+        if a.module is chat_codex and chat_codex.unsure(session):
+            raise RuntimeError(t("backend.chat.unsureChat", agent=a.name))
         if a.module is chat_codex and chat_codex.shows_another(ssh, session):
             raise RuntimeError(t("backend.chat.otherChat", agent=a.name))
         if not now.get("box"):
