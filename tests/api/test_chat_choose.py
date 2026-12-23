@@ -19,37 +19,48 @@ SIX = ["a", "b", "c", "d", "e", "f"]
 class Menu:
     """An agent's menu in a terminal, on a clock of its own. late: seconds until a key lands; each: seconds it is at
     work on one; drops: first keys that are lost; ready: seconds it drops keys at first; ends: does the mark go round
-    at the ends; numbers: choices with numbers, picked by them; next: the question after this one."""
+    at the ends; numbers: choices with numbers, picked by them; then: the labels and the mark of the next question."""
 
-    def __init__(self, labels, mark=0, drops=0, after=None, late=0.0, each=0.0, ready=0.0, ends=True, numbers=False):
+    def __init__(self, labels, mark=0, drops=0, after=None, late=0.0, each=0.0, ready=0.0, ends=True, numbers=False,
+                 then=None):
         self.labels, self.mark, self.drops, self.after = labels, mark, drops, after
         self.late, self.each, self.ready, self.ends, self.numbers = late, each, ready, ends, numbers
         self.now, self.free, self.coming = 1000.0, 0.0, []
         self.drawn = self.now
         self.chose, self.after_that, self.sent = None, [], []
+        self.title, self.then, self.answers = "Do you trust this folder?", then, []
 
     def sleep(self, s):
         self.now += s
 
     def land(self):
         while self.coming and self.coming[0][0] <= self.now:
-            k = self.coming.pop(0)[1]
-            if self.chose is not None:
-                self.after_that.append(k)
-            elif k == "Enter":
-                self.chose = self.labels[self.mark]
-            elif k in ("Down", "Up"):
-                to = self.mark + (1 if k == "Down" else -1)
-                self.mark = to % len(self.labels) if self.ends else min(max(to, 0), len(self.labels) - 1)
-            elif self.numbers:
-                self.chose = self.labels[int(k) - 1]
+            if self.chose is None:
+                self.land_one()
+                if self.chose is not None:
+                    self.answers.append(self.chose)
+                    if self.then:
+                        (self.labels, self.mark), self.then = self.then, None
+                        self.chose, self.title = None, "And the next one?"
+            else:
+                self.after_that.append(self.coming.pop(0)[1])
+
+    def land_one(self):
+        k = self.coming.pop(0)[1]
+        if k == "Enter":
+            self.chose = self.labels[self.mark]
+        elif k in ("Down", "Up"):
+            to = self.mark + (1 if k == "Down" else -1)
+            self.mark = to % len(self.labels) if self.ends else min(max(to, 0), len(self.labels) - 1)
+        elif self.numbers:
+            self.chose = self.labels[int(k) - 1]
 
     def screen(self, ssh, session, node=""):
         self.now += 0.02
         self.land()
         if self.chose is not None:
             return {"ask": self.after, "box": not self.after}
-        return {"ask": {"question": "Do you trust this folder?", "detail": "ls", "pane": "ls", "options": [
+        return {"ask": {"question": self.title, "detail": "ls", "pane": "ls", "options": [
             {"key": str(i + 1) if self.numbers else f"move:{i - self.mark:+d}", "label": x}
             for i, x in enumerate(self.labels)], "marked": self.mark}}
 
@@ -111,7 +122,7 @@ def test_no_speed_makes_it_another_choice(show, labels, session, ends):
         menu.sleep(60)
         menu.land()
         assert menu.chose in (labels[at], None if late + each >= 5 else labels[at]), how
-        assert "Enter" not in menu.after_that and menu.sent.count(["Enter"]) <= 1, how
+        assert menu.after_that == [] and menu.sent.count(["Enter"]) <= 1, how
 
 
 @pytest.mark.parametrize("drops", range(1, 4))
@@ -147,13 +158,20 @@ def test_a_question_that_showed_for_a_while_is_answered_at_once(show):
     assert menu.now - before < 0.5
 
 
-def test_an_enter_that_was_lost_is_told_by_an_arrow_after_it(show):
-    """Agents take keys in order: once an arrow after it moved the mark, that Enter is on its way no more."""
-    menu = show(Menu(SIX[:3], mark=2, drops=1))
-    with pytest.raises(RuntimeError, match="did not take the answer yet"):
-        press(menu, CLAUDE, 2)
-    assert press(menu, CLAUDE, 2) == {"pressed": True}
-    assert menu.chose == "c" and menu.sent == [["Enter"], ["Up"], ["Down"], ["Enter"]]
+def test_a_key_that_did_nothing_holds_every_other_back_until_its_time_is_over(show):
+    """Enter or a number: no arrow goes to find out either, as it could land on the next question."""
+    for numbers, sent in ((False, "Enter"), (True, "1")):
+        menu = show(Menu(SIX[:3], drops=1, numbers=numbers))
+        for n in (0, 1, 2):
+            try:
+                assert press(menu, CLAUDE, n) == {"pressed": True} and numbers and n == 0
+            except RuntimeError as e:
+                assert "did not take the answer yet" in str(e)
+        assert menu.sent == [[sent]] and menu.chose is None
+        menu.sleep(chat.KEY_HELD)
+        assert press(menu, CLAUDE, 0) == {"pressed": True}
+        menu.land()
+        assert menu.chose == "a" and menu.sent == [[sent], [sent]]
 
 
 def test_a_number_goes_once(show):
@@ -170,16 +188,60 @@ def test_a_number_goes_once(show):
                 break
         menu.sleep(60)
         menu.land()
-        assert menu.chose == "b" and menu.sent.count(["2"]) == 1 and "Enter" not in menu.after_that
+        assert menu.chose == "b" and menu.sent == [["2"]] and menu.after_that == []
 
 
-def test_a_number_that_was_lost_is_pressed_again(show):
-    menu = show(Menu(SIX[:3], drops=1, numbers=True))
-    press(menu, CLAUDE, 1)
-    assert press(menu, CLAUDE, 1) == {"pressed": True}
+@pytest.mark.parametrize("numbers", [False, True])
+@pytest.mark.parametrize("late", [3, 9, 20, 60])
+def test_a_key_still_on_its_way_never_changes_the_answer_to_the_next_question(show, late, numbers):
+    """Clicked, clicked again on another choice, and then the next question shows."""
+    for again, after in itertools.product((3, 9, 30), (0, 1, 2)):
+        menu = show(Menu(SIX[:3], mark=2, late=late, numbers=numbers, then=(SIX[:3], 2)))
+        for n, pause in ((2, again), (0, again), (0, 0)):
+            menu.land()
+            if not menu.answers:  # else the next question shows
+                try:
+                    press(menu, CLAUDE, n)
+                except RuntimeError as e:
+                    assert "did not take the answer yet" in str(e)
+                menu.sleep(pause)
+        menu.sleep(70)
+        menu.screen("ssh", CLAUDE)
+        assert menu.answers == ["c"]
+        press_slow(menu, after)
+        assert menu.answers in (["c"], ["c", SIX[after]])
+
+
+def press_slow(menu, n):
+    try:
+        press(menu, CLAUDE, n)
+    except RuntimeError as e:
+        assert "did not take the answer yet" in str(e)
+    menu.sleep(300)
     menu.land()
-    assert menu.chose == "b"
-    assert menu.sent == [["2"], ["Down"], ["2"]]
+
+
+def test_an_arrow_on_its_way_is_remembered_when_the_question_changes_by_itself(show):
+    menu = show(Menu(SIX[:3], late=20))
+    with pytest.raises(RuntimeError, match="did not take the answer yet"):
+        press(menu, CLAUDE, 1)
+    menu.labels, menu.title, menu.late = TRUST, "Another one?", 0
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="did not take the answer yet"):
+            press(menu, CLAUDE, 0)
+    menu.sleep(chat.KEY_HELD)
+    assert press(menu, CLAUDE, 0) == {"pressed": True}
+    assert menu.chose == "No, exit"
+
+
+def test_a_page_from_before_is_told_to_load_again_also_for_no(show):
+    """Its key says how far a choice was from the mark, and the mark may have moved since."""
+    menu = show(Menu(SIX[:3]))
+    ask = chat.screen("wulver", CLAUDE)["ask"]
+    menu.mark = 1
+    with pytest.raises(RuntimeError, match="Load this page again"):
+        chat.key("wulver", CLAUDE, "move:+1", ask=ask["id"])
+    assert menu.sent == []
 
 
 def test_an_arrow_that_landed_after_you_were_told_counts(show):

@@ -25,9 +25,10 @@ CLAUDE = r'''
 import os, sys, textwrap, time, tty
 log, how = sys.argv[1], sys.argv[2]
 words, at, asks, normal = "", 0, False, how == "vim"
+thin, how = how == "thin", "pick" if how == "thin" else how  # thin: a narrow pane
 field = how in ("write", "pick")  # a question whose third choice takes words; pick: several may be picked
 opts = dict(a.split("=", 1) for a in sys.argv[3:] if "=" in a)
-late, across, other = float(opts.get("late", 0)), int(opts.get("wide", 80)), opts.get("other")
+late, across, other = float(opts.get("late", 0)), int(opts.get("wide", 56 if thin else 80)), opts.get("other")
 title, asked, paris = "City", "Which city?", "Paris"
 # wraps: up from the first choice is the last one, but down from there is nothing
 mark, wraps = 2, sys.argv[3:] == ["wraps"]
@@ -410,7 +411,7 @@ def test_an_answer_goes_only_to_a_claude_that_is_there(tab, prompt, order):
     tab.kill()
     for act in order.split(", "):
         press = {"words": lambda: chat.answer("w", NAME, "3", "Lisbon", ask=ask["id"]),
-                 "up": lambda: chat.key("w", NAME, "move:-1", ask=ask["id"]),
+                 "up": lambda: chat.key("w", NAME, "pick:3", ask=ask["id"]),
                  "Submit": lambda: chat.key("w", NAME, submit, ask=ask["id"])}[act]
         try:
             assert press() == {"pressed": False, "changed": True}
@@ -592,6 +593,20 @@ def test_where_several_may_be_picked_your_words_wait_for_submit(tab):
     ask = chat.screen("w", NAME)["ask"]
     assert chat.answer("w", NAME, "3", "Lisbon", ask=ask["id"]) == {"pressed": True, "sent": False}
     assert tab.said() == [] and "Lisbon" in tab.pane()
+
+
+@pytest.mark.parametrize("apart", [False, True])
+@pytest.mark.parametrize("words", ["", "Lisbon", "Lisbon and the towns along the river there"])
+def test_submit_is_reached_past_the_choice_for_your_words_in_a_narrow_pane(tab, words, apart):
+    """Where the hints and the words' rows are others while the mark is on them."""
+    tab.start("thin", apart=apart)
+    if words:
+        tab.keys(f"-l {shlex.quote(words)}")
+    tab.keys("Up Up")
+    ask = chat.screen("w", NAME)["ask"]
+    assert [bool(o.get("type")) for o in ask["options"]] == [False, False, True, False]
+    assert chat.key("w", NAME, ask["options"][3]["key"], ask=ask["id"]) == {"pressed": True}
+    assert tab.said() == ["chose 4"]
 
 
 # -- the last moment, two at once, and a command that was cut off

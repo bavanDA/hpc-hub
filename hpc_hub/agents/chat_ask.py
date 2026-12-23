@@ -67,21 +67,6 @@ def ask_id(ask: dict) -> str:
     return _hash(said) + call + (f".{picked}" if picked else "")
 
 
-def but_your_words(ask: dict) -> dict:
-    """The question without what stands in the choice that takes your own words: long ones wrap at other places once the
-    mark has left them. All else of it stays: its title, its other choices and which of them are picked."""
-    options = ask.get("options") or []
-    n = next((i for i, o in enumerate(options) if o.get("type")), -1)
-    rows = (ask.get("rows") or "").split("\n")
-    starts = [i for i, r in enumerate(rows) if re.match(rf"^\W{{0,4}}{n + 1}\. ", r)]
-    if n < 0 or not starts:
-        return ask
-    end = starts[-1] + 1
-    while end < len(rows) and rows[end].startswith(" " * 6) and rows[end].strip() not in ("Submit", "Next"):
-        end += 1
-    return {**ask, "rows": "\n".join(rows[:starts[-1]] + rows[end:]), "options": options[:n] + options[n + 1:]}
-
-
 def choice(ask: dict, key: str) -> int:
     """Which choice has this key, -1 when none has. "pick:2" is the second one wherever the mark is by now: move:+1, the
     way there from the mark, is another choice once the mark has moved."""
@@ -90,6 +75,27 @@ def choice(ask: dict, key: str) -> int:
         n = int(m.group(1)) - 1
         return n if 0 <= n < len(options) and options[n]["key"].startswith("move:") else -1
     return next((n for n, o in enumerate(options) if o["key"] == key), -1)
+
+
+def asked(ask: dict) -> str:
+    """What stands in the question's rows, whichever choice is marked, whatever is picked, and however it wraps: your
+    own words wrap in another way once the mark is on them."""
+    rows = ask.get("rows")
+    if rows is None:
+        rows = json.dumps([ask.get("question"), ask.get("detail"), [o.get("label") for o in ask.get("options") or []]])
+    rows = "\n".join(MARK.sub(lambda m: m.group(1) + " ", r) for r in rows.split("\n"))
+    return "".join(CHECK.sub(r"\1[ ]", rows).split())
+
+
+def alike(ask: dict, other: dict) -> bool:
+    """Are these the same question, with the same picks, as ask_id tells it, or but for how your own words wrap?"""
+    if ask_id(ask) == ask_id(other):
+        return True
+
+    def rest(q: dict) -> tuple:
+        return asked(q), [o.get("checked") for o in q["options"]], q.get("call")
+
+    return all(any(o.get("type") for o in q.get("options") or []) for q in (ask, other)) and rest(ask) == rest(other)
 
 
 def same(ask: dict, given: str, key: str) -> bool:
