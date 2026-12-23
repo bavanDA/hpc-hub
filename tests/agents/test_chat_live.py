@@ -1,6 +1,7 @@
 """Which program has a tab's pane: read from ps's rows (its number, its parent, its group, the group in front, its
 state, its command)."""
 
+import os
 import subprocess
 
 import pytest
@@ -73,3 +74,28 @@ def test_the_look_says_that_the_agent_has_ended():
     assert chat_view.over(Said) is None
     Said.returncode, Said.stdout = 1, ""
     assert chat_view.over(Said)["gone"]
+
+
+BLOCK = "\x1b[7m \x1b[0m"
+
+
+def sign(before, after):
+    """What MARKS says after a "," was typed between two looks at the pane, the cursor in the same row."""
+    def look(text, was=""):
+        got = subprocess.run(["awk", chat_live.MARKS], input=f"Done.\n\n{text}\n2 0\n", capture_output=True, text=True,
+                             env={**os.environ, "was": was, "LC_ALL": "C"})
+        assert not got.stderr
+        return got.stdout.strip("\n")
+    return look(after, look(before))
+
+
+@pytest.mark.parametrize("before, after, said", [
+    ("❯ run it", "❯ run it,", "yes"),
+    ("  the end of a full row", "  ,", "yes"),  # it goes on in a new row, which moves the full one up
+    ("  ", "  ,", "yes"),
+    ("  ", " ,", ""),
+    ("  ", ",", ""),
+    ("    ", "  ,", ""),
+])
+def test_a_row_that_was_blank_is_no_full_row_of_claudes_box(before, after, said):
+    assert sign(before + BLOCK, after + BLOCK) == said

@@ -596,12 +596,13 @@ def _columns(row: str) -> int:
 
 # the box's upper edge with the chat's name in it: "──────── Fix the parser ─". A long name leaves no line before it
 NAMED = re.compile(r"^(?:─+ | )\S.* ─$")
+HISTORY = re.compile(r"^─+ History \d+/\d+ ─+$")  # or with where Up has brought you in what you sent before
 
 
 def _box_top(row: str, bottom: str) -> bool:
     """Is row the upper edge of the box whose lower one is bottom? As wide as it, a name in it or not. The terminal and
     Claude count some emoji (joined ones, "❤️") differently, so for each of those it may be off by two."""
-    if row == bottom or len(row) == len(bottom) and EDGE.match(row):
+    if row == bottom or len(row) == len(bottom) and (EDGE.match(row) or HISTORY.match(row)):
         return True
     unsure = 2 * (row.count("\ufe0f") + row.count("\u200d"))
     return bool(NAMED.match(row)) and abs(_columns(row) - _columns(bottom)) <= unsure
@@ -732,7 +733,7 @@ def _draft(lines: list[str], raw: list[str]) -> str:
 
 # the hints under a menu of Claude's own (/auto-mode-setup, /config, /permissions...) that has no numbered choices
 MENU_HINTS = ("esc to cancel", "to navigate", "space to toggle", "esc to close", "esc to exit", "enter to select",
-              "enter to confirm", "esc to go back", "enter to continue")
+              "enter to confirm", "esc to go back", "enter to continue", "space to select", "esc to reject")
 
 
 def waiting(agent: str, lines: list[str]) -> dict:
@@ -751,7 +752,9 @@ def _terminal_menu(lines: list[str]) -> dict | None:
     """Something in the input box's place the view has no form for: no choices, and in the view's own words, so it
     says that it is open and offers the terminal or Esc (2026-11-30 report: /auto-mode-setup was open, and sending
     said only "Claude is still starting or has a menu open")."""
-    if any(h in ln.lower() for ln in lines[-6:] for h in MENU_HINTS):
+    # in one row: in a narrow pane a hint goes on in the next one ("... · esc to", "close")
+    under = " ".join(" ".join(lines[-6:]).split()).lower()
+    if any(h in under for h in MENU_HINTS):
         title = lines[max((i for i, ln in enumerate(lines) if chat_forms.EDGE.match(ln)), default=-2) + 1:][:1]
         named = title and chat_forms.CLAUDE_MENUS.match(title[0])
         return {**waiting("Claude", lines), "question": named.group(1) if named else
@@ -787,7 +790,7 @@ def _question(lines: list[str], form: chat_forms.Form) -> dict:
         rule = max((i for i in above if chat_forms.EDGE.match(lines[i])), default=-1)
         start, cut = (0, form.more) if form.more else (rule + 1, 0) if rule >= 0 else (0, -1)
         opened = next((i + 1 for i in above if i >= start and chat_forms.DOTS.match(lines[i])), start)
-    options = form.options(form.kind not in ("trust", "folder", "theme"))
+    options = form.options(form.numbers and form.kind not in ("trust", "folder", "theme"))
     if form.write_in:
         options[-2 if form.go_on else -1]["type"] = True
     said = [i for i in range(start, form.first) if lines[i].strip(BOX)]
@@ -798,7 +801,7 @@ def _question(lines: list[str], form: chat_forms.Form) -> dict:
     elif form.kind == "ask":
         question, detail = " ".join(lines[i].strip() for i in said), ""
     else:
-        end = form.first if form.kind == "permission" else form.asked + 1
+        end = form.first if form.kind == "permission" else form.told or form.asked + 1
         if form.kind in ("trust", "folder"):  # its question ends in the row with the question mark
             end = next(i for i in range(form.asked, form.first) if "?" in lines[i]) + 1
         asked = [i for i in said if form.asked <= i < end]
@@ -952,6 +955,7 @@ def parse_screen(text: str) -> dict:
         out["lost"] = True  # its lower edge without the rest: a long text in it, or its shell mode ("!"); or _left
     if where and box:  # what a message, or a switch of the mode, is typed into (chat_ask.guarded)
         out["at"] = {"box": chat_ask.rows_of(lines[where[0]:where[1] + 1]), "rows": where,
+                     "high": where[1] - where[0] - 1,
                      "foot": chat_ask.rows_of(lines[where[1]:where[1] + 2 + row])}
         if working is not None:  # what Esc goes to, to stop it
             out["at"]["busy"] = chat_ask.rows_of(lines[where[0]:working + 1])
@@ -1037,17 +1041,18 @@ MOVE = re.compile(r"^(move|go):([+-]\d)$")  # move: to a choice and Enter; go: o
 CLEAR_MAX = 60  # lines of a draft cleared at most (each line takes two rounds of keys)
 
 
-def clear_keys(draft: str) -> list[str]:
+def clear_keys(draft: str, high: int = 0) -> list[str]:
     """Rounds of keys that empty Claude's input box wherever the cursor is: the lines below it (start of line, cut to
     its end, Delete joins the next), then those above (end of line, cut to its start, Backspace joins the one before).
-    Never Esc: twice on an idle Claude opens its rewind menu. Never Ctrl+C: twice quits Claude."""
-    n = min(draft.count("\n") + 2 + len(draft) // 100, CLEAR_MAX)
+    Never Esc: twice on an idle Claude opens its rewind menu. Never Ctrl+C: twice quits Claude. A line here is a row of
+    the box, so one that wraps in a narrow pane is several. high: how many rows the box has."""
+    n = min(max(draft.count("\n") + 2 + len(draft) // 100, high + 1), CLEAR_MAX)
     return ["C-a C-k Delete"] * n + ["C-e C-u BSpace"] * n
 
 
-def _clear(session: str, draft: str, at_once: int = 2) -> str:
+def _clear(session: str, draft: str, high: int, at_once: int = 2) -> str:
     """The line that presses them, a few rounds at a time: dozens of keys in one go are text to Claude, not keys."""
-    target, rounds = shlex.quote(session + ":"), clear_keys(draft)
+    target, rounds = shlex.quote(session + ":"), clear_keys(draft, high)
     return tmux.leave_scroll(target) + " && sleep 0.02 && ".join(
         f"tmux send-keys -t {target} {' '.join(rounds[i:i + at_once])}" for i in range(0, len(rounds), at_once))
 
@@ -1055,11 +1060,11 @@ def _clear(session: str, draft: str, at_once: int = 2) -> str:
 WHOLE_MAX = 14  # rounds Claude still takes as keys in one go (2.1.354: 14 always, 16 never, and then nothing changes)
 
 
-def clear_whole(session: str, draft: str, node: str = "") -> str:
+def clear_whole(session: str, draft: str, node: str = "", high: int = 0) -> str:
     """The same in one go, so that the draft goes whole or stays as it was; "" for one too long for that."""
-    if len(clear_keys(draft)) > WHOLE_MAX:
+    if len(clear_keys(draft, high)) > WHOLE_MAX:
         return ""
-    return tmux.on(node, _clear(session, draft, WHOLE_MAX))
+    return tmux.on(node, _clear(session, draft, high, WHOLE_MAX))
 
 
 def send_at_once(session: str, text: str) -> tuple[str, str, str]:
@@ -1073,14 +1078,14 @@ def send_command(session: str, text: str, draft: str = "", node: str = "") -> st
     message is sent on its own, never added to what was there."""
     line = tmux.send_text(session, text, "", True)
     if draft:
-        line = f"{_clear(session, draft)} && {line}"
+        line = f"{_clear(session, draft, 0)} && {line}"
     return tmux.on(node, line)
 
 
-def clear_command(session: str, draft: str, node: str = "") -> str:
+def clear_command(session: str, draft: str, node: str = "", high: int = 0) -> str:
     """Empty Claude's input box without sending anything: text typed there in the terminal, or a message it gave back
     that you don't want (2026-11-30 report: a "۵" typed on a Persian keyboard sat in the box)."""
-    return tmux.on(node, _clear(session, draft))
+    return tmux.on(node, _clear(session, draft, high))
 
 
 def key_command(session: str, key: str, node: str = "") -> str:

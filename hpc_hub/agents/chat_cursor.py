@@ -636,7 +636,7 @@ def parse_screen(text: str) -> dict:
     out = {"busy": busy, "background": False, "mode": mode, "ask": ask, "ready": up or ask is not None,
            "box": up, "draft": _draft(lines, raw, where) if up and where else ""}
     if up and where:  # what keys go to (chat_ask.guarded)
-        out["at"] = {"box": chat_ask.rows_of(lines[where[0]:where[1] + 1])}
+        out["at"] = {"box": chat_ask.rows_of(lines[where[0]:where[1] + 1]), "high": where[1] - where[0] + 1}
     if warn := chat_view.limit_warning(lines):
         out["warning"] = warn
     return out
@@ -683,15 +683,16 @@ def _keys(session: str, keys: list[str]) -> str:
     return tmux.leave_scroll(target) + f" && {GAP} && ".join(f"tmux send-keys -t {target} {k}" for k in keys)
 
 
-def clear_keys(draft: str) -> list[str]:
-    """Keys that empty Cursor's input box from its end: each line's text, then the line break before it."""
-    n = min(draft.count("\n") + 1 + len(draft) // 100, CLEAR_MAX)
+def clear_keys(draft: str, high: int = 0) -> list[str]:
+    """Keys that empty Cursor's input box from its end: each line's text, then the line break before it. high: how
+    many rows the box has, for a line that wraps in a narrow pane."""
+    n = min(max(draft.count("\n") + 1 + len(draft) // 100, high), CLEAR_MAX)
     return ["C-e", "C-u", "BSpace"] * n
 
 
-def clear_command(session: str, draft: str, node: str = "") -> str:
+def clear_command(session: str, draft: str, node: str = "", high: int = 0) -> str:
     """Empty Cursor's input box without sending."""
-    return tmux.on(node, _keys(session, clear_keys(draft)))
+    return tmux.on(node, _keys(session, clear_keys(draft, high)))
 
 
 def send_command(session: str, text: str, draft: str = "", node: str = "") -> str:

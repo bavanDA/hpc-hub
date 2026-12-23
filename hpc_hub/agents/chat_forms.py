@@ -6,7 +6,7 @@ those. Each form here is one seen on a captured screen (tests/agents/screens). A
 the view then says that the agent waits, and the terminal answers it."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 EDGE = re.compile(r"^(?:─{20,}|▔{20,})$")
 DOTS = re.compile(r"^╌{20,}$")  # Claude's, around what it wants to do
@@ -27,6 +27,8 @@ class Form:
     go_on: str = ""  # Submit or Next, under choices of which several may be picked
     write_in: bool = False  # its last choice takes words of your own
     more: int = 0  # rows of it above the pane, as the agent says
+    told: int = 0  # the row after its question, where what it says about that begins; 0: the kind tells
+    numbers: bool = True  # are its choices picked by their numbers?
 
     def options(self, numbered: bool = True) -> list[dict]:
         """As the view gets them: key (the number, or the way there from the marked one) and label."""
@@ -90,7 +92,8 @@ def _hints(rows: list[str], needs: str, plan: bool = False) -> bool:
 
 def hint_row(row: str) -> bool:
     """Is this row one under a question of Claude's: "Enter to confirm · Esc to cancel", or the last of its themes?"""
-    return _hints([" " + row.strip()], "esc to cancel") or row.startswith("  Syntax theme: ")
+    hints = [" " + row.strip()]
+    return _hints(hints, "esc to cancel") or _hints(hints, "enter to continue") or row.startswith("  Syntax theme: ")
 
 
 def _claude_edge(lines: list[str]) -> int:
@@ -119,7 +122,7 @@ def claude(lines: list[str]) -> Form | None:
     elif ASK.match(top) or CLAUDE_MENUS.match(top):
         form = _box(lines, edge, under[0])
     else:
-        form = _trust(lines, edge) or _folder(lines, edge)
+        form = _trust(lines, edge) or _folder(lines, edge) or _worded(lines, edge)
     if form is None or form.kind == "theme":
         return form
     form.edge = edge
@@ -174,7 +177,8 @@ def _box(lines: list[str], edge: int, title: int) -> Form | None:
     ask = bool(ASK.match(lines[title]))
     if title != edge + 1:
         return None
-    needs = "↑/↓ to navigate" if ask else "enter to confirm"
+    # in a narrow pane Claude leaves "↑/↓ to navigate" out while the mark is on the choice you write
+    needs = "esc to cancel" if ask else "enter to confirm"
     fits = []
     for i in range(title + 1, len(lines)):
         if re.match(r"^  [❯ ] 1\. ", lines[i]) and (form := _list(lines, i, "  ", "❯")):
@@ -252,22 +256,130 @@ def _folder(lines: list[str], edge: int) -> Form | None:
     return Form("folder", edge, title[0], picks[0], picks[-1] + 1, [{"label": "No, exit"}, {"label": yes}], marks[0])
 
 
+@dataclass
+class Worded:
+    """A question of Claude's that is known by its very words (2.1.356)."""
+    lead: str  # what each of its rows begins with
+    title: re.Pattern  # all of its question
+    says: tuple[str, ...]  # what stands between that and the choices, in this order; the first begins it
+    choices: list[str]
+    hint: str
+    numbered: bool = False
+
+
+WORDED = [
+    Worded("  ", re.compile(r"New MCP server found in this project: \S.*"),
+           ("MCP servers may execute code or access system resources. All tool calls require approval.",),
+           ["Use this MCP server", "Use this and all future MCP servers in this project",
+            "Continue without using this MCP server"], "esc to reject"),
+    Worded("  ", re.compile(r"Allow external CLAUDE\.md file imports\?"),
+           ("This project's CLAUDE.md or .claude/rules imports files outside the current working directory.",
+            "External imports:", "Important: Only use Claude Code with files you trust."),
+           ["No, disable external imports", "Yes, allow external imports"], "esc to disable"),
+    Worded(" ", re.compile(r"Adding a new directory:"),
+           ("/", "Is this a directory you created or one you trust?",
+            "be able to read, edit, and execute files here."),
+           ["No, leave it out", "Yes, add it"], "esc to cancel"),
+    Worded("  ", re.compile(r"Add directory to workspace"),  # after that Yes, or alone for a folder it knows
+           ("/", "be able to read files in this directory and make edits"),
+           ["Yes, for this session", "Yes, and remember this directory", "No"], "esc to cancel", numbered=True)]
+
+
+def _worded(lines: list[str], edge: int) -> Form | None:
+    """One of WORDED: its question, what it says, the choices, hints. Any of them goes on in more rows in a narrow pane,
+    and in a low one there are no empty rows between them. Over the whole pane some stand under ▔▔▔, further in."""
+    rows = [i for i in range(edge + 1, len(lines)) if lines[i].strip()]
+    for q in WORDED:
+        if lines[edge].startswith("▔") and all(lines[i].startswith("   ") for i in rows):
+            q = replace(q, lead="   ")
+        if any(not lines[i].startswith(q.lead) for i in rows):
+            continue
+        for at, first in enumerate(rows):
+            if form := _in_words(lines, rows[at:], q):
+                told = _asks(lines, rows[:at], q)
+                if told:
+                    form.edge, form.asked, form.told = edge, rows[0], told
+                    return form
+                return None
+            if lines[first][len(q.lead):].startswith("❯"):
+                break  # the marked choice: they don't begin under it
+    return None
+
+
+def _in_words(lines: list[str], rows: list[int], q: Worded) -> Form | None:
+    """Are these rows its choices, all of them and one marked, and then its hints?"""
+    marks, n, said = [], 0, ""
+    first = rows[0]
+    for at, i in enumerate(rows):
+        mark, text = lines[i][len(q.lead):len(q.lead) + 2], lines[i][len(q.lead) + 2:]
+        if q.numbered:
+            before = "   " if said else f"{n + 1}. "
+            if not text.startswith(before):
+                return None
+            text = text[3:]
+        if text.startswith(" ") or mark not in ("  ", "❯ ") or mark == "❯ " and said:
+            return None
+        if mark == "❯ ":
+            marks.append(n)
+        said = f"{said} {text}".strip()
+        if said == q.choices[n]:
+            n, said = n + 1, ""
+            if n == len(q.choices):
+                hints = [lines[k] for k in rows[at + 1:]]
+                ok = len(marks) == 1 and _hints(hints, "enter to confirm") and _hints(hints, q.hint)
+                picks = [{"label": x} for x in q.choices]
+                return Form("worded", -1, first, first, i + 1, picks, marks[0], numbers=q.numbered) if ok else None
+        elif not q.choices[n].startswith(said + " "):
+            return None
+    return None
+
+
+def _asks(lines: list[str], rows: list[int], q: Worded) -> int:
+    """The row where what it says about its question begins, if these rows are the question and that; 0: they aren't."""
+    text = [lines[i].strip() for i in rows]
+    listed = False  # the files under "External imports:"; anything else that far in may be one more choice
+    for i, words in zip(rows, text, strict=True):
+        listed = words == "External imports:" or listed and not words.startswith("Important:")
+        if lines[i][len(q.lead)] == " " and not listed:
+            return 0
+    for at in range(1, len(rows)):
+        says, where = " ".join(text[at:]), 0
+        if q.title.fullmatch(" ".join(text[:at])) and says.startswith(q.says[0]):
+            for words in q.says:
+                where = says.find(words, where)
+                if where < 0:
+                    return 0
+            return rows[at]
+    return 0
+
+
 THEMES = ["Auto (match terminal)", "Dark mode", "Light mode", "Dark mode (colorblind-friendly)",
           "Light mode (colorblind-friendly)", "Dark mode (ANSI colors only)", "Light mode (ANSI colors only)"]
-THEME = " Choose the text style that looks best with your terminal"
+THEME = "Choose the text style that looks best with your terminal"
+THEME_SAYS = "To change this later, run /theme"
 
 
 def _theme(lines: list[str]) -> Form | None:
-    """Claude's first start: nothing an agent wrote is on the pane yet. A sample of the style stands under it."""
-    asked = max((i for i, ln in enumerate(lines) if ln == THEME), default=-1)
-    if asked < 0 or lines[asked + 1:asked + 3] != [" To change this later, run /theme", ""]:
+    """Claude's first start: nothing an agent wrote is on the pane yet. A sample of the style stands under it, then the
+    sample's own name or, in a newer Claude, hints. A narrow pane wraps its rows and cuts its choices ("Dark mo…")."""
+    asked = max((i for i, ln in enumerate(lines) if ln.startswith(" Choose the text ")), default=-1)
+    first = next((i + 1 for i in range(asked, len(lines)) if not lines[i].strip()), 0) if asked >= 0 else 0
+    said = [ln.strip() for ln in lines[asked:first - 1]]
+    told = next((n for n in range(1, len(said)) if " ".join(said[:n]) == THEME), 0)
+    if not told or " ".join(said[told:]) != THEME_SAYS:
         return None
-    form = _exact(lines, THEMES, asked + 3)
-    under = lines[form.end:] if form else []
-    if not form or not under or under[0].strip() or not lines[-1].startswith("  Syntax theme: ") \
-            or sum(1 for ln in under if DOTS.match(ln)) != 2 or any(MARKED.match(ln) for ln in under):
+    rows = lines[first:first + len(THEMES)]
+    whole = [ln[:5] + x if len(ln) > 20 and ln.endswith("…") and x.startswith(ln[5:-1]) else ln
+             for ln, x in zip(rows, THEMES, strict=False)]
+    form = _exact([*lines[:first], *whole], THEMES, first)
+    under = lines[first + len(THEMES):]
+    drawn = [n for n, ln in enumerate(under) if DOTS.match(ln.removeprefix(" "))]
+    if not form or not under or under[0].strip() or len(drawn) != 2 or any(MARKED.match(ln) for ln in under):
         return None
-    form.kind, form.asked, form.edge = "theme", asked, asked - 1
+    last = [ln for ln in under[drawn[1] + 1:] if ln.strip()]
+    if not (len(last) == 1 and last[0].startswith("  Syntax theme: ") or _hints(last, "enter to continue")):
+        return None
+    form.kind, form.asked, form.told, form.edge = "theme", asked, asked + told, asked - 1
     return form
 
 

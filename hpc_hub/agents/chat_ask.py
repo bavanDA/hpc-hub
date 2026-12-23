@@ -67,12 +67,43 @@ def ask_id(ask: dict) -> str:
     return _hash(said) + call + (f".{picked}" if picked else "")
 
 
+def choice(ask: dict, key: str) -> int:
+    """Which choice has this key, -1 when none has. "pick:2" is the second one wherever the mark is by now: move:+1, the
+    way there from the mark, is another choice once the mark has moved."""
+    options = ask.get("options") or []
+    if m := re.fullmatch(r"pick:(\d{1,2})", key):
+        n = int(m.group(1)) - 1
+        return n if 0 <= n < len(options) and options[n]["key"].startswith("move:") else -1
+    return next((n for n, o in enumerate(options) if o["key"] == key), -1)
+
+
+def asked(ask: dict) -> str:
+    """What stands in the question's rows, whichever choice is marked, whatever is picked, and however it wraps: your
+    own words wrap in another way once the mark is on them."""
+    rows = ask.get("rows")
+    if rows is None:
+        rows = json.dumps([ask.get("question"), ask.get("detail"), [o.get("label") for o in ask.get("options") or []]])
+    rows = "\n".join(MARK.sub(lambda m: m.group(1) + " ", r) for r in rows.split("\n"))
+    return "".join(CHECK.sub(r"\1[ ]", rows).split())
+
+
+def alike(ask: dict, other: dict) -> bool:
+    """Are these the same question, with the same picks, as ask_id tells it, or but for how your own words wrap?"""
+    if ask_id(ask) == ask_id(other):
+        return True
+
+    def rest(q: dict) -> tuple:
+        return asked(q), [o.get("checked") for o in q["options"]], q.get("call")
+
+    return all(any(o.get("type") for o in q.get("options") or []) for q in (ask, other)) and rest(ask) == rest(other)
+
+
 def same(ask: dict, given: str, key: str) -> bool:
     """Is ask the question the answer was given to? A box may be checked while others are on their way; sending
     what is picked (Submit) only as it was seen."""
     mine = ask_id(ask)
-    one = next((o for o in ask.get("options") or [] if o["key"] == key), {})
-    if "checked" in one:
+    n = choice(ask, key)
+    if n >= 0 and "checked" in ask["options"][n]:
         return mine.partition(".")[0] == given.partition(".")[0]
     if not approves(ask, key):  # a No to these rows, also when the call behind them can't be read just now
         return re.split(r"[-.]", mine)[0] == re.split(r"[-.]", given)[0]
@@ -104,7 +135,8 @@ def typed(text: str) -> str:
 
 
 def for_view(screen: dict) -> dict:
-    """The screen as the app gets it: the question with its id, without the rows it was read from."""
+    """The screen as the app gets it: the question with its id, without the rows it was read from. A choice reached with
+    the arrows is named by its place (choice)."""
     out = {k: v for k, v in screen.items() if k != "at"}
     if ask := out.get("ask"):
         out["ask"] = {**{k: v for k, v in ask.items() if k not in OURS}, "id": ask_id(ask),
@@ -113,6 +145,8 @@ def for_view(screen: dict) -> dict:
         if ask.get("cut"):  # a Yes to what isn't all here: the view asks you to look first
             out["ask"]["options"] = [{**o, "look": True} if approves(ask, o["key"]) else o
                                      for o in out["ask"]["options"]]
+        out["ask"]["options"] = [{**o, "key": f"pick:{n}"} if o["key"].startswith("move:") else o
+                                 for n, o in enumerate(out["ask"]["options"], 1)]
     return out
 
 
@@ -130,25 +164,28 @@ def trimmed(detail: str) -> bool:
 
 def approves(ask: dict, key: str) -> bool:
     """Does this key say yes to something, or could it? Not a No, nor a choice you write words for."""
-    o = next((o for o in ask.get("options") or [] if o["key"] == key), None)
+    n = choice(ask, key)
+    o = ask["options"][n] if n >= 0 else None
     return not (o and (o.get("type") or re.match(r"(no|cancel|skip|reject)\b", o["label"], re.I)))
 
 
-def answers(session: str, ask: dict, line: str, node: str = "", choice: bool = False) -> str:
+def answers(session: str, ask: dict, line: str, node: str = "", choice: bool = False, first: bool = False) -> str:
     """line (keys that answer ask) run only while the pane ends in the very rows ask was read from: its menu is still
-    the lowest one, with the same words at each number. choice: as guarded's."""
-    return guarded(session, ask.get("pane") or ask.get("rows", ""), line, node, last=True, choice=choice)
+    the lowest one, with the same words at each number. choice, first: as guarded's."""
+    return guarded(session, ask.get("pane") or ask.get("rows", ""), line, node, last=True, choice=choice,
+                   first=first)
 
 
 def guarded(session: str, rows: str, line: str, node: str = "", last: bool = False, below: bool = True,
-            sign: bool = False, choice: bool = False, at_once: tuple[str, str, str] | None = None) -> str:
+            sign: bool = False, choice: bool = False, first: bool = False,
+            at_once: tuple[str, str, str] | None = None) -> str:
     """line (keys for the session, without its node) run only while rows still show in the pane (last: as its last
     ones; below: False when a row under them that starts at the pane's edge isn't the agent's) and the agent itself is
     in front there (chat_live): the rows are looked at last, right before the keys. sign: where only a program that
     runs Claude is in front, Claude first shows that it is there itself (chat_live.signed); choice: the same where it
-    asks something (chat_live.moved). at_once: a message (tmux.text_at_once) in line's place: it lies ready in tmux
-    before the looks, and tmux types it in one go only if, at that very moment, the pane still has the same program in
-    front and its cursor in the same column."""
+    asks something (chat_live.moved; first: its first choice is the marked one). at_once: a message (tmux.text_at_once)
+    in line's place: it lies ready in tmux before the looks, and tmux types it in one go only if, at that very moment,
+    the pane still has the same program in front and its cursor in the same column."""
     if not rows:
         raise ValueError("no rows to look for: nothing may be pressed")
     target = shlex.quote(session + ":")
@@ -160,8 +197,8 @@ def guarded(session: str, rows: str, line: str, node: str = "", last: bool = Fal
              f"now=$(tmux capture-pane -p -t {target} 2>/dev/null | sed 's/\u00a0/ /g; s/[ \t]*$//' | grep -v '^$'); "
              f"case \"$now\" in *\"$want\"{'' if last else '*'}) ;; *) echo '{CHANGED}' >&2; exit 97;; esac"
              f"{left} )")
-    proof = chat_live.signed if sign else chat_live.moved if choice else None
-    apart = f"{check} && {proof(session, check)}" if proof else ":"
+    proof = chat_live.signed(session, check) if sign else chat_live.moved(session, check, first) if choice else ""
+    apart = f"{check} && {proof}" if proof else ":"
     if not at_once:
         return tmux.on(node, chat_live.only(session, f"{check} && {line}", apart=apart))
     ready, buf, commands = at_once

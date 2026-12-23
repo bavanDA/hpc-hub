@@ -7927,6 +7927,7 @@
       "programEnded": "{agent} has ended here, so nothing was sent. Press Continue to go on with this chat",
       "notStopped": "{agent}'s screen keeps changing, so it was not stopped. Try again, or press Esc in the terminal",
       "answerNotTaken": "{agent} did not take the answer. Try it again, or answer in the terminal.",
+      "keyNotYet": "{agent} did not take the answer yet, so nothing more was pressed: a key may still be on its way. Look in the terminal, and answer there if it still runs. Here you can try again after 2 minutes",
       "screenBusy": "{agent}'s screen keeps changing. Your message wasn't sent. Try again, or look in the terminal",
       "sendAnswers": "Send these answers?",
       "fromHelper": "From one of Claude's helpers",

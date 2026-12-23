@@ -279,13 +279,25 @@ def test_working_and_the_mode_come_from_the_footer():
     line = "─" * 60
     working = f"● Reading files…\n\n{line}\n> \n{line}\n  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt\n"
     got = chat_view.parse_screen(working)
-    assert set(got.pop("at")) == {"box", "foot", "busy", "rows"}
+    at = got.pop("at")
+    assert set(at) == {"box", "foot", "busy", "rows", "high"} and at["high"] == 1
     assert got == {"busy": True, "background": False, "mode": "edits", "ask": None, "ready": True, "box": True,
                    "draft": "", "agents": []}
     assert chat_view.parse_screen("> \n  ⏸ plan mode on (shift+tab to cycle)\n")["mode"] == "plan"
     assert chat_view.parse_screen("> \n  ? for shortcuts\n")["mode"] == "ask"
     # a numbered list in Claude's answer is not a menu: nothing is marked as picked
     assert chat_view.parse_screen("Steps:\n1. Build\n2. Test\n\n> \n")["ask"] is None
+
+
+@pytest.mark.parametrize("wide", [32, 100])
+def test_the_box_shows_while_claude_goes_through_what_you_sent(wide):
+    """Up in an empty box brings back an earlier message; the edge over it says which."""
+    at, line = "─── History 4/6 ", "─" * wide
+    got = chat_view.parse_screen(f"● Done.\n\n{at.ljust(wide, '─')}\n❯\u00a0run it again\n{line}\n  ? for shortcuts\n")
+    assert got["box"] and got["ready"] and got["draft"] == "run it again"
+    # not as wide as the lower edge, or in other words: something Claude wrote
+    for top in (at.ljust(wide - 1, "─"), "─── History ".ljust(wide, "─"), "─── Results 4/6 ".ljust(wide, "─")):
+        assert not chat_view.parse_screen(f"● Done.\n\n{top}\n❯\u00a0run it again\n{line}\n  ? for shortcuts\n")["box"]
 
 
 def test_only_known_keys_are_sent():
@@ -432,6 +444,19 @@ def test_claudes_first_start_text_style_is_a_question_with_its_choices():
     assert [o["label"] for o in ask["options"]][:3] == ["Auto (match terminal)", "Dark mode", "Light mode"]
     assert len(ask["options"]) == 7 and ask["options"][0]["key"] == "move:+0" and ask["options"][1]["key"] == "move:+1"
     assert not r["box"]
+
+
+@pytest.mark.parametrize("wide", [76, 40, 32])
+def test_the_text_styles_are_read_with_the_hints_of_a_newer_claude(wide):
+    """A narrow pane wraps the question and cuts the choices: all of it is there again."""
+    screen = (SCREENS / f"claude-theme-{wide}.txt").read_text(encoding="utf-8")
+    old = chat_view.parse_screen((SCREENS / "claude-theme.txt").read_text(encoding="utf-8"))["ask"]
+    r = chat_view.parse_screen(screen)
+    assert not r["box"] and (r["ask"]["question"], r["ask"]["options"]) == (old["question"], old["options"])
+    assert " ".join(r["ask"]["detail"].split()) == old["detail"]
+    for what, other in (("enter to continue", "enter to erase all"), ("text style", "text colour"),
+                        ("     Light mode\n", "     Lights off\n")):
+        assert not (chat_view.parse_screen(screen.replace(what, other, 1))["ask"] or {}).get("options"), what
 
 
 def test_picking_a_text_style_moves_to_it_and_presses_enter():

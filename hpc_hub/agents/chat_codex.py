@@ -1145,7 +1145,8 @@ def parse_screen(text: str, working: bool = False) -> dict:
     if up:  # what a message is typed into (chat_ask.guarded), with the rows under it
         # its last row is an empty one, or, where the footer stands right under it, your text's
         last = where[1] - (_compact(lines) != where[1])
-        out["at"] = {"box": chat_ask.rows_of(whole[where[0]:]), "rows": (where[0], last)}
+        out["at"] = {"box": chat_ask.rows_of(whole[where[0]:]), "rows": (where[0], last),
+                     "high": where[1] - where[0]}
     if warn := chat_view.limit_warning(lines):
         out["warning"] = warn
     return out
@@ -1208,9 +1209,9 @@ def send_command(session: str, text: str, draft: str = "", node: str = "") -> st
     return chat_view.send_command(session, text, draft, node)
 
 
-def clear_command(session: str, draft: str, node: str = "") -> str:
+def clear_command(session: str, draft: str, node: str = "", high: int = 0) -> str:
     """Empty Codex's input box without sending (its box takes Claude's keys)."""
-    return chat_view.clear_command(session, draft, node)
+    return chat_view.clear_command(session, draft, node, high)
 
 
 def key_command(session: str, key: str, node: str = "") -> str:

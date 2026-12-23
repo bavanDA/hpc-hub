@@ -22,29 +22,51 @@ ROWS = "\n".join(f"row, {n}" for n in range(5))
 
 # Draws Claude's box: the cursor hidden and parked in it, and a reversed block of its own there. Says what it was sent.
 CLAUDE = r'''
-import os, sys, time, tty
+import os, sys, textwrap, time, tty
 log, how = sys.argv[1], sys.argv[2]
 words, at, asks, normal = "", 0, False, how == "vim"
+thin, how = how == "thin", "pick" if how == "thin" else how  # thin: a narrow pane
 field = how in ("write", "pick")  # a question whose third choice takes words; pick: several may be picked
-mark, wraps = 2, len(sys.argv) > 3  # wraps: up from the first choice is the last one, but down from there is nothing
+opts = dict(a.split("=", 1) for a in sys.argv[3:] if "=" in a)
+late, across, other = float(opts.get("late", 0)), int(opts.get("wide", 56 if thin else 80)), opts.get("other")
+title, asked, paris = "City", "Which city?", "Paris"
+# wraps: up from the first choice is the last one, but down from there is nothing
+mark, wraps = 2, sys.argv[3:] == ["wraps"]
+wide = int(sys.argv[3]) - 4 if how == "low" else 76
 def say(what):
     with open(log, "a") as f: f.write(what + "\n")
 def draw():
     on = "\x1b[7m%s\x1b[0m" if how != "shown" else "%s"
     if field:
         tick = ["", "", ""] if how == "write" else ["[ ] ", "[ ] ", "[\u2714] " if words else "[ ] "]
-        shown = words + on % " " if words else on % "T" + "ype something else"
+        each = across - (24 if mark == 2 else 20)  # long words wrap, with the mark on them at other places
+        cut = [words[n:n + each] for n in range(0, len(words), each)] or [""]
+        shown = "\n           ".join(cut)
+        shown = shown + on % " " if words else on % "T" + "ype something else"
         at_ = ["\u276f" if n == mark else " " for n in range(4)]
-        if mark != 2: shown = words or "Type something else"
-        rows = ["\u2500" * 80, "  Ask \u00b7 City", "", "  Which city?", "  " + at_[0] + " 1. " + tick[0] + "Paris",
+        if mark != 2: shown = "\n           ".join(cut) if words else "Type something else"
+        rows = ["\u2500" * across, "  Ask \u00b7 " + title, "", "  " + asked, "  " + at_[0] + " 1. " + tick[0] + paris,
                 "  " + at_[1] + " 2. " + tick[1] + "Rome", "  " + at_[2] + " 3. " + tick[2] + shown,
                 *(["  " + at_[3] + "    Submit"] if how == "pick" else []), "",
-                "  \u2191/\u2193 to navigate \u00b7 enter to submit \u00b7 ctrl+g to edit in Vim \u00b7 esc to cancel"]
-        line, col = (7, 8 + len(tick[2] + words)) if mark == 2 else (5 + mark, 3)
+                *textwrap.wrap(("" if mark == 2 and across < 78 else "\u2191/\u2193 to navigate \u00b7 ")
+                               + "enter to submit \u00b7 ctrl+g to edit in Vim \u00b7 esc to cancel", across,
+                               initial_indent="  ", subsequent_indent="  ")]
+        rows = "\n".join(rows).split("\n")
+        line, col = 5 + mark + (len(cut) - 1 if mark > 1 else 0), 8 + len(tick[2] + cut[-1]) if mark == 2 else 3
     elif asks:
         rows = ["", " Do you want to proceed?", " \u276f " + on % "1" + ". Yes", "   2. No", "", " Esc to cancel"]
         line, col = 3, 4
     else:
+        if how == "low":  # a box that wraps, on the pane's last rows: a new row there moves the others up
+            high = max((len(words) - 1) // wide + 1, 1)
+            cut = [words[n * wide:(n + 1) * wide] for n in range(high)]
+            col = 3 + len(cut[-1])
+            cut[-1] += on % " "
+            rows = ["\u2500" * (wide + 4), "\u276f\u00a0" + cut[0], *("  " + x for x in cut[1:]), "\u2500" * (wide + 4),
+                    "  ? for shortcuts"]
+            rows = [""] * (24 - len(rows)) + rows
+            os.write(1, ("\x1b[?25l\x1b[2J\x1b[H" + "\r\n".join(rows) + "\x1b[22;%dH" % col).encode())
+            return
         here = words[at:at + 1].strip("\n")
         first = words[:at] + on % (here or " ") + words[at + len(here):]
         if not words and how == "hint": first = on % "T" + "\x1b[2mry \"fix it\"\x1b[0m"
@@ -60,6 +82,11 @@ draw()
 while True:
     data = os.read(0, 65536).decode()
     if how == "slow": time.sleep(.3)
+    time.sleep(late)
+    if other and data[:2] == "\x1b[":  # another question takes its place as the arrow comes
+        if other == "title": title = "Town"
+        elif other == "question": asked = "Which other city?"
+        else: paris = "Oslo"
     if how == "asks" and "," in data: asks = True; say("asks"); draw(); continue
     if data.count("\x01") + data.count("\x05") > 15: continue  # as the real one: dozens of keys in one go are none
     before, paste, rest = data.partition("\x1b[200~")
@@ -69,6 +96,8 @@ while True:
     while data:
         k, data = data[0], data[1:]
         start, end = words.rfind("\n", 0, at) + 1, (words + "\n").index("\n", at)
+        if how == "low":  # its keys go by the rows it draws
+            start, end = max(at - 1, 0) // wide * wide, min((at // wide + 1) * wide, len(words))
         if k + data[:5] == "\x1b[200~":
             end = data.index("\x1b[201~")
             words, at, data = words[:at] + data[5:end] + words[at:], at + end - 5, data[end + 6:]
@@ -77,7 +106,10 @@ while True:
             last, step = 3 if how == "pick" else 2, 1 if data[1] == "B" else -1
             mark, data = last if wraps and mark + step < 0 else min(max(mark + step, 0), last), data[2:]
         elif field and k in "12" and not words and mark == 2: words, at = k, 1
-        elif field and mark != 2 and k in "12\r": say("chose " + (k if k != "\r" else str(mark + 1)))
+        elif field and mark == 3 and k in "12": pass
+        elif field and mark != 2 and k in "12\r":
+            say("chose " + (k if k != "\r" else str(mark + 1)))
+            if mark == 3: field, words, at = False, "", 0  # Submit: its question goes, and the box is back
         elif k == "\r": say(("answer " if field else "message ") + words); words, at = "", 0
         elif normal: say("vim %r" % k)
         elif k == "\x7f": words, at = words[:max(at - 1, 0)] + words[at:], max(at - 1, 0)
@@ -128,7 +160,7 @@ class Tab:
         return subprocess.run(["sh", "-c", command], env=self.env, input=data, capture_output=True, text=True,
                               timeout=timeout)
 
-    def start(self, how="plain", prompt="$ ", apart=True, last=""):
+    def start(self, how="plain", prompt="$ ", apart=True, last="", wide=80):
         """The tab, with the stand-in in it. prompt and last: what its terminal has once the stand-in is gone."""
         rc = self.tmp / "rc"
         rc.write_text(f"PS1={shlex.quote(prompt)}\nhistory -s {shlex.quote(last or 'true')}\n")
@@ -139,9 +171,10 @@ class Tab:
                   f"exec bash --noprofile --rcfile {rc} -i")
         away = f"{shlex.quote(sys.executable)} {self.tmp}/elsewhere.py bash -c {shlex.quote(inside)}"
         line = away if apart else claude
-        res = self.run(f"tmux -u new-session -d -s {NAME} -x 80 -y 24 "
-                       f"{shlex.quote(remote.node_shell(str(self.tmp), line))}")
-        assert res.returncode == 0, res.stderr
+        res = self.run(f"tmux -u new-session -d -s {NAME} -x {wide} -y 24 "
+                       f"{shlex.quote(remote.node_shell(str(self.tmp), line))} "
+                       f"';' resize-window -t {NAME}: -x {wide} -y 24 ';' display-message -p '#{{pane_width}}'")
+        assert res.returncode == 0 and res.stdout.strip() == str(wide), res.stderr + res.stdout
         self.until(lambda: (now := chat.screen("w", NAME))["box"] or now["ask"])
 
     def until(self, ok):
@@ -172,6 +205,7 @@ def tab(tmp_path, monkeypatch):
     if not shutil.which("tmux"):
         pytest.skip("needs tmux")
     c = Tab(tmp_path, monkeypatch)
+    chat.no_key(NAME)  # every test has a tab of this name
     yield c
     c.run("tmux kill-server")
 
@@ -254,7 +288,7 @@ def test_a_draft_too_long_to_clear_in_one_go_stays_until_you_clear_it(tab):
 def test_a_draft_that_its_keys_do_not_clear_stays(tab, monkeypatch):
     tab.start(apart=False)
     tab.keys("-l 'my own'")
-    monkeypatch.setattr(chat_view, "clear_keys", lambda draft: ["C-e"])
+    monkeypatch.setattr(chat_view, "clear_keys", lambda draft, high=0: ["C-e"])
     with pytest.raises(RuntimeError, match="the text is still there"):
         chat.send("w", NAME, "words", over="my own")
     assert tab.said() == [] and "my own" in tab.pane()
@@ -377,7 +411,7 @@ def test_an_answer_goes_only_to_a_claude_that_is_there(tab, prompt, order):
     tab.kill()
     for act in order.split(", "):
         press = {"words": lambda: chat.answer("w", NAME, "3", "Lisbon", ask=ask["id"]),
-                 "up": lambda: chat.key("w", NAME, "move:-1", ask=ask["id"]),
+                 "up": lambda: chat.key("w", NAME, "pick:3", ask=ask["id"]),
                  "Submit": lambda: chat.key("w", NAME, submit, ask=ask["id"])}[act]
         try:
             assert press() == {"pressed": False, "changed": True}
@@ -410,6 +444,38 @@ def test_a_choice_of_a_claude_elsewhere_is_taken(tab, apart, up, wraps):
     assert tab.said() == (["chose 2"] if up else ["answer Lisbon"])
 
 
+def narrow(tab, rows, more=0, apart=False, wide=32):
+    """A Claude in a pane this wide, its box low in it and with a text of so many full rows, and more of the next."""
+    tab.start(f"low {wide}", apart=apart, wide=wide)
+    text = "".join(chr(ord("a") + n) * (wide - 4) for n in range(rows)) + "z" * more
+    tab.run(f"tmux send-keys -t {NAME}: -l {text}")
+    tab.until(lambda: text.split("z")[0][-9:] in tab.pane() and (not more or "z" * more in tab.pane()))
+    return chat.screen("w", NAME)["draft"]
+
+
+@pytest.mark.parametrize("rows", [1, 2, 4, 5])
+@pytest.mark.parametrize("more", [0, 3])
+@pytest.mark.parametrize("apart", [False, True])
+def test_a_text_that_wraps_in_a_narrow_pane_is_replaced_whole(tab, rows, more, apart):
+    was = narrow(tab, rows, more, apart)
+    assert chat.send("w", NAME, "words", over=was) == {"replaced": True}
+    assert tab.said() == ["message words"]
+
+
+def test_one_too_high_for_that_stays_as_it_was(tab):
+    was = narrow(tab, 9, 3)
+    with pytest.raises(RuntimeError, match="holds a long text"):
+        chat.send("w", NAME, "words", over=was)
+    assert chat.screen("w", NAME)["draft"] == was and tab.said() == []
+
+
+@pytest.mark.parametrize("wide", [22, 32, 45])
+def test_clear_empties_a_box_of_many_narrow_rows(tab, wide):
+    narrow(tab, 13, 3, wide=wide)
+    assert chat.clear("w", NAME) == {"cleared": True}
+    tab.until(lambda: not chat.screen("w", NAME)["draft"])
+
+
 @pytest.mark.parametrize("how,apart", [("write", False), ("write", True), ("write wraps", True), ("pick", False)])
 @pytest.mark.parametrize("words", ["", "Lisbon"])
 def test_a_number_takes_its_choice_while_the_mark_is_where_your_words_go(tab, how, apart, words):
@@ -422,6 +488,83 @@ def test_a_number_takes_its_choice_while_the_mark_is_where_your_words_go(tab, ho
     assert chat.key("w", NAME, "1", ask=ask["id"]) == {"pressed": True}
     assert tab.said() == ["chose 1"]
     assert (words or "Type something else") in tab.pane()  # what you wrote there stays
+
+
+@pytest.mark.parametrize("how,apart", [("write", False), ("pick", False), ("pick", True)])
+def test_a_number_takes_its_choice_beside_long_words_of_your_own(tab, how, apart):
+    tab.start(how, apart=apart)
+    tab.keys("-l " + shlex.quote("many words that go on " * 9 + "end"))
+    ask = chat.screen("w", NAME)["ask"]
+    assert chat.key("w", NAME, "1", ask=ask["id"]) == {"pressed": True}
+    assert tab.said() == ["chose 1"]
+    assert "end" in tab.pane()
+
+
+@pytest.mark.parametrize("apart", [False, True])
+def test_a_number_takes_its_choice_while_the_mark_is_on_submit(tab, apart):
+    """Claude takes no number there."""
+    tab.start("pick", apart=apart)
+    tab.keys("Down")
+    ask = chat.screen("w", NAME)["ask"]
+    assert "\u276f    Submit" in tab.pane()
+    assert chat.key("w", NAME, "1", ask=ask["id"]) == {"pressed": True}
+    assert tab.said() == ["chose 1"]
+
+
+LONG = "many words that go on " * 4 + "end"
+
+
+@pytest.mark.parametrize("wide", [32, 45, 80])
+@pytest.mark.parametrize("late", [0, 0.7, 2])
+@pytest.mark.parametrize("how, words, down", [("write", "", 0), ("write", LONG, 0), ("pick", LONG, 0),
+                                              ("pick", LONG, 1)])
+def test_a_slow_claude_takes_the_number_you_clicked_at_every_width(tab, how, words, down, late, wide):
+    """With the mark on your own words, or down from there on Submit: each arrow is seen before the next key."""
+    tab.start(f"{how} late={late} wide={wide}", apart=False, wide=wide)
+    if words:
+        tab.keys("-l " + shlex.quote(words))
+        tab.until(lambda: "end" in tab.pane())
+    if down:
+        tab.keys("Down")
+        tab.until(lambda: "\u276f    Submit" in tab.pane())
+    ask = chat.screen("w", NAME)["ask"]
+    tab.lines.clear()
+    assert chat.key("w", NAME, "1", ask=ask["id"]) == {"pressed": True}
+    tab.until(lambda: tab.said())
+    assert tab.said() == ["chose 1"]
+    sent = [x for x in tab.lines if "send-keys" in x]
+    assert len(sent) == 3 + down  # an arrow a choice, then the number
+
+
+@pytest.mark.parametrize("wide", [32, 40, 56, 76, 80])
+@pytest.mark.parametrize("words", ["", LONG])
+@pytest.mark.parametrize("up", [0, 2])
+def test_submit_is_reached_past_your_own_words_at_every_width(tab, up, words, wide):
+    """On the row of your own words a narrow pane leaves out the hint of the arrows."""
+    tab.start(f"pick wide={wide}", apart=False, wide=wide)
+    if words:
+        tab.keys("-l " + shlex.quote(words))
+        tab.until(lambda: "end" in tab.pane())
+    for n in range(up):
+        tab.keys("Up")
+        tab.until(lambda n=n: f"\u276f {2 - n}." in tab.pane())
+    now = chat.screen("w", NAME)["ask"]
+    assert chat.key("w", NAME, now["options"][3]["key"], ask=now["id"]) == {"pressed": True}
+    assert tab.said() == ["chose 4"]
+
+
+@pytest.mark.parametrize("wide", [32, 80])
+@pytest.mark.parametrize("other", ["title", "question", "choice"])
+@pytest.mark.parametrize("words", ["", LONG])
+def test_another_question_that_comes_with_the_arrow_gets_no_number(tab, words, other, wide):
+    """Also one that differs in its title only, or has the same choices, with long words of yours that wrap anew."""
+    tab.start(f"write wide={wide} other={other}", apart=False, wide=wide)
+    if words:
+        tab.keys("-l " + shlex.quote(words))
+        tab.until(lambda: "end" in tab.pane())
+    ask = chat.screen("w", NAME)["ask"]
+    assert chat.key("w", NAME, "1", ask=ask["id"]) == {"pressed": False, "changed": True}
+    assert tab.said() == []
 
 
 def test_a_number_is_not_called_pressed_when_the_mark_stays_where_your_words_go(tab, monkeypatch):
@@ -450,6 +593,20 @@ def test_where_several_may_be_picked_your_words_wait_for_submit(tab):
     ask = chat.screen("w", NAME)["ask"]
     assert chat.answer("w", NAME, "3", "Lisbon", ask=ask["id"]) == {"pressed": True, "sent": False}
     assert tab.said() == [] and "Lisbon" in tab.pane()
+
+
+@pytest.mark.parametrize("apart", [False, True])
+@pytest.mark.parametrize("words", ["", "Lisbon", "Lisbon and the towns along the river there"])
+def test_submit_is_reached_past_the_choice_for_your_words_in_a_narrow_pane(tab, words, apart):
+    """Where the hints and the words' rows are others while the mark is on them."""
+    tab.start("thin", apart=apart)
+    if words:
+        tab.keys(f"-l {shlex.quote(words)}")
+    tab.keys("Up Up")
+    ask = chat.screen("w", NAME)["ask"]
+    assert [bool(o.get("type")) for o in ask["options"]] == [False, False, True, False]
+    assert chat.key("w", NAME, ask["options"][3]["key"], ask=ask["id"]) == {"pressed": True}
+    assert tab.said() == ["chose 4"]
 
 
 # -- the last moment, two at once, and a command that was cut off
