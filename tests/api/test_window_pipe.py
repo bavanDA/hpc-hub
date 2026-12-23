@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from hpc_hub.api.server import Server
+
 ROOT = Path(__file__).resolve().parents[2]
 # a child that does to its stdin what ssh did: non-blocking, for a while
 GRAB = ("import os, fcntl, time; fl = fcntl.fcntl(0, fcntl.F_GETFL); "
@@ -121,3 +123,32 @@ def test_the_stdin_check_reads_the_mutation_jobs_copy_too():
     """As mutmut 3.10 writes a changed file: the function under its own name (wrapped), its original again as
     x_<name>__mutmut_orig, and each mutant as x_<name>__mutmut_<n>."""
     _check_run_ssh(MUTMUT_COPY)
+
+
+@pytest.mark.parametrize("first", ["", "sys.__stdout__ = None"], ids=["as it starts", "nothing else holds stdout"])
+def test_answers_and_what_is_printed_go_two_ways(first):
+    """As python -m hpc_hub.api starts: the window's stream gets the answers only, stderr (the log) all the rest. Also
+    when nothing holds the old sys.stdout any more: Python then closes it, and the answers' pipe must stay open."""
+    script = f"""
+import gc, sys
+from hpc_hub.api.server import Server, server_output
+{first}
+print("before", end=";")
+out = server_output()
+sys.stdout = sys.stderr
+gc.collect()
+print("stray")
+Server(out).send({{"id": 1, "result": "typed-word"}})
+print("stray again")
+"""
+    res = subprocess.run([sys.executable, "-c", script], capture_output=True, cwd=ROOT, timeout=60)
+    assert res.stdout == b'before;{"id":1,"result":"typed-word"}\n', res.stderr  # no \r, on Windows neither
+    assert res.stderr.split() == [b"stray", b"stray", b"again"]
+
+
+@pytest.mark.source_scan
+def test_the_backend_answers_on_the_windows_own_stream():
+    main = (ROOT / "hpc_hub" / "api" / "__main__.py").read_text()
+    assert "protocol = server_output()\nsys.stdout = sys.stderr" in main and "Server(out=protocol)" in main
+    with pytest.raises(TypeError):
+        Server()  # no way of its own to stdout: the one who makes it says where answers go

@@ -104,6 +104,21 @@ def test_an_answer_that_cant_be_sent_is_an_error_not_a_silence(capsys):
     assert "rpc: the answer to test.unsayable couldn't be sent" in capsys.readouterr().err
 
 
+class Gone:
+    """The window's stream once the window is gone."""
+
+    def write(self, s):
+        raise BrokenPipeError("the window is gone")
+
+
+def test_a_method_nobody_knows_is_not_named_in_the_log(capsys):
+    """The log gets a method's name as it is registered: any other word is the window's own, and may be typed text."""
+    Server(out=Gone())._call({"id": 7, "method": "hunter2-no-method"})
+    err = capsys.readouterr().err
+    assert "rpc: the answer to an unknown method couldn't be sent" in err and "the window is gone" in err
+    assert "hunter2" not in err
+
+
 def test_a_line_that_isnt_json_is_logged_without_its_words(capsys):
     """It may be a password the window sent: its length goes in the log, never the line."""
     out = io.StringIO()

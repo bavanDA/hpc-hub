@@ -3,6 +3,7 @@
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -48,7 +49,7 @@ def test_the_folder_is_in_the_prompt_as_it_is(tmp_path, bash):
     assert "$OUT" in PROMPT and (tmp_path / "prompt.md").read_text().strip() == PROMPT.replace("$OUT", str(out)).strip()
 
 
-SWAP = re.compile(r'''\$\{+\w+(?:\[[^]]*\])?//?(?:\\.|\{\w+\}|[^}/"])*/[^}"]*"''')
+SWAP = re.compile(r'''\$\{+\w+(?:\[[^]]*\])?//?(?:\\.|\{(?:\w+\})?|[^{}/"\\])*/[^}"]*"''')
 
 
 def quoted_twice(line: str) -> bool:
@@ -61,6 +62,7 @@ def quoted_twice(line: str) -> bool:
 
 @pytest.mark.parametrize("line, twice", [
     (r'echo "${P//\$OUT/"$OUT"}"', True), (r'P=${P//\$OUT/"$OUT"}', False),
+    (r'echo "${P//\/a\}/"$OUT"}"', True),
     ('echo "to ${P//a/"$b"}"', True), ('echo "a" to ${P//a/"$b"}', False),
     ('echo "${P//a/in "$b"}"', True), ('P=${P//a/in "$b"}', False),
     ('echo "${A[@]//a/"$b"}" "${A[0]/a/"$b"}"', True), ('A=("${A[@]//a/$b}" ${A[0]//a/"$b"})', False),
@@ -69,6 +71,13 @@ def quoted_twice(line: str) -> bool:
     ('echo "${P//a/$b}" "${P#"$b"}"', False)])
 def test_a_value_in_quotes_inside_quotes_is_seen(line, twice):
     assert quoted_twice(line) is twice
+
+
+@pytest.mark.parametrize("many", [r"\!", "{a", "{a}", "{", "/", "[", '"${a/', "a"])
+def test_a_long_line_is_looked_through_at_once(many):
+    began = time.monotonic()
+    assert not quoted_twice('"${a/' + many * 5000)
+    assert time.monotonic() - began < 5
 
 
 @pytest.mark.source_scan

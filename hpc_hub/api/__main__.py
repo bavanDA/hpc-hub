@@ -13,9 +13,9 @@ applog.start(app_version())  # stderr (every error's traceback) also into hpc-hu
 desktop_icon.refresh()  # Linux: the app menu gets the icon this version brought
 
 from . import health, hub, methods  # noqa: E402
-from .server import Server, server_input  # noqa: E402
+from .server import Server, server_input, server_output  # noqa: E402
 
-protocol = sys.stdout
+protocol = server_output()
 sys.stdout = sys.stderr  # a stray print must never land in the protocol stream
 window = server_input()  # and no program started here may share the window's pipe
 methods.load_all()

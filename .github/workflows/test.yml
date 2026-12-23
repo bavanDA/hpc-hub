@@ -73,7 +73,7 @@ jobs:
   python-windows:
     # on every push too: the repository is public, so GitHub's Windows runners cost nothing
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 45  # the tests alone take 16 to 20 minutes there (2026-12-22)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -177,7 +177,7 @@ jobs:
       image: mirror.gcr.io/library/fedora:latest@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
       # an init that reaps: a stopped background job (a scan on the node) must not stay a zombie, as on a real system
       options: --init
-    timeout-minutes: 20
+    timeout-minutes: 45  # the tests alone take 16 to 20 minutes there (2026-12-22)
     steps:
       # the container is a bare Fedora: rsync and hostname are on every cluster and desktop, so the stand-in needs them
       - run: dnf install -y -q git python3 python3-pip tmux bash openssh-clients procps-ng which findutils diffutils rsync hostname util-linux
