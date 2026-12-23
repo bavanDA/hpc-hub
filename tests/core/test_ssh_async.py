@@ -611,7 +611,7 @@ def test_terminal_channel(master):
 
 def test_lost_connection(master, sshd):
     sshd.stop()
-    master._conn.abort()
+    ssh_async.soon(master._conn.abort)  # on its own thread, as all that touches the connection
     deadline = time.monotonic() + 5
     while master.alive() and time.monotonic() < deadline:
         time.sleep(0.05)
