@@ -163,6 +163,11 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         "trap resubmit USR1",
         "trap '[ -n \"$PID\" ] && kill \"$PID\" 2>/dev/null; state cancelled; exit 1' TERM",
         f"STAMP={stamp}",
+        # Before rsync: two of its processes make this folder when they need it, and where both do at once, one gives up
+        # and what it had to replace stays as it was, a link without a word. For you alone, as it holds older files.
+        # It stays when nothing was replaced: these jobs take nothing away, and nothing reads or counts it
+        'replaced() { mkdir -p -m 700 "$1/.hpc-hub-replaced" && mkdir -p -m 700 "$1/.hpc-hub-replaced/$STAMP" || '
+        'fail "Can not make $1/.hpc-hub-replaced."; }',
         "state copying",
         ": > copy.err",
     ]
@@ -171,6 +176,7 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         argv = [a.replace("$STAMP", '"$STAMP"') if a.startswith("--backup-dir=") else a for a in argv]
         lines += [
             f'if [ -s {lst} ] && [ -n {d} ]; then',
+            f'  replaced {d}',
             f'  run {_words(argv[:-2])} $NOATIME {_words(argv[-2:])} > copy.progress 2>> copy.err',
             '  case $? in 0|23|24) ;; *) fail "The copy stopped. rsync said: $(grep -m 1 -iE '
             '"No space left|quota exceeded" copy.err || tail -n 3 copy.err)";; esac',
@@ -190,6 +196,7 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         lines += [
             f": > {DIFFER[i]}",
             f"if [ -s {differs} ] && [ -n {d} ]; then",
+            f'  replaced {d}',
             f'  run {_words(again[:-2])} $NOATIME {_words(again[-2:])} > /dev/null 2>> copy.err',
             _differ(recheck, DIFFER[i]),
             "fi",

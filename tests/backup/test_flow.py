@@ -410,6 +410,78 @@ def tried(cluster, *files):
     return scan_id, p, do(cluster, scan_id, p, "dry")
 
 
+# rsync where one of its two processes loses the race for the folder of the replaced files, each time that folder isn't
+# there yet: links stay as they are and it says nothing (0), or it stops before the first file (11)
+LOSES = r"""#!/bin/bash
+for a in "$@"; do case $a in --backup-dir=*) old=${a#*=};; esac; done
+case " $* " in *"--files-from=LIST"*) [ -z "${old:-}" ] || [ -d "$old" ] || LOSER;; esac
+exec REAL "$@"
+"""
+
+
+def loses(cluster, listed, loser):
+    real = cluster.bin / "rsync-real"
+    (cluster.bin / "rsync").rename(real)
+    (cluster.bin / "rsync").write_text(LOSES.replace("LIST", listed).replace("LOSER", loser)
+                                       .replace("REAL", str(real)))
+    (cluster.bin / "rsync").chmod(0o755)
+
+
+def an_older_one(cluster, name):
+    """name is in project already, with an older text."""
+    return put(cluster.project / "from-scratch" / name, b"older", 60)
+
+
+def test_a_changed_link_is_mended_however_rsyncs_processes_meet(cluster):
+    put(cluster.scratch / "a.csv", b"a", 40)
+    os.symlink("a.csv", cluster.scratch / "link")
+    t = time.time() - 40 * 86400
+    os.utime(cluster.scratch / "link", (t, t), follow_symlinks=False)
+    scan_id, summary = run_scan(cluster)
+    p = make_plan(cluster, summary)
+    do(cluster, scan_id, p, "dry")
+    link = cluster.project / "from-scratch/link"
+    loses(cluster, "mismatch", 'set -- "${@/#-l/--no-links}"')
+    result = do(cluster, scan_id, p, "copy", lambda j: j.replace(
+        "\nstate verifying", f"\nln -sfn b.csv {link}\nstate verifying"))
+    assert os.readlink(link) == "a.csv" and (result["copied_files"], result["mismatches"]) == (2, 0)
+    kept = list(link.parent.glob(".hpc-hub-replaced/*/link"))
+    assert len(kept) == 1 and os.readlink(kept[0]) == "b.csv"
+
+
+@pytest.mark.parametrize("listed", ["copy", "mismatch"])
+def test_a_changed_file_is_replaced_however_rsyncs_processes_meet(cluster, listed):
+    old = cluster.project / "from-scratch/a.csv"
+    if listed == "copy":  # else the first copy replaces nothing, and only the second needs the folder
+        an_older_one(cluster, "a.csv")
+    scan_id, p, _ = tried(cluster, "a.csv")
+    loses(cluster, listed, "exit 11")
+    spoil = f"\nprintf '?.csv' > {old}; touch -r {cluster.scratch}/a.csv {old}\nstate verifying"
+    result = do(cluster, scan_id, p, "copy", lambda j: j.replace("\nstate verifying", spoil))
+    assert old.read_text() == "a.csv" and (result["copied_files"], result["mismatches"]) == (1, 0)
+
+
+def test_the_folder_of_replaced_files_is_for_you_alone(cluster):
+    """Also an empty one, which stays: the next copy goes on beside it and takes nothing for a replaced file."""
+    dest = cluster.project / "from-scratch"
+    scan_id, p, _ = tried(cluster, "a.csv", "d/b.csv")
+
+    def open_to_all(j):
+        return j.replace("set -u", "set -u\numask 000", 1)
+    do(cluster, scan_id, p, "copy", open_to_all)
+    old = dest / ".hpc-hub-replaced"
+    (first,) = old.iterdir()
+    assert not list(first.iterdir()) and copied(cluster) == {"a.csv", "d/b.csv"}
+    an_older_one(cluster, "d/b.csv")
+    assert do(cluster, scan_id, p, "dry")["will_replace"] == 1
+    time.sleep(1.1)  # the folder's name has the second
+    result = do(cluster, scan_id, p, "copy", open_to_all)
+    assert (result["copied_files"], result["mismatches"]) == (2, 0)
+    (second,) = set(old.iterdir()) - {first}
+    assert (second / "d/b.csv").read_text() == "older" and (dest / "d/b.csv").read_text() == "d/b.csv"
+    assert [oct(d.stat().st_mode)[-3:] for d in (old, first, second)] == ["700"] * 3
+
+
 def failed_copy(cluster, scan_id, p, before):
     with pytest.raises(AssertionError) as e:
         do(cluster, scan_id, p, "copy", before=before)
