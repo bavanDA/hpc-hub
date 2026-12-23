@@ -38,6 +38,7 @@ REAL_SSH_ANSWERS = vpn_android.ssh_answers  # the world below replaces them; sce
 RIDE_OUT = session_mod.RIDE_OUT  # the app's own, which the world below makes short
 REAL_GATEWAY_ANSWERS = getattr(vpn_sso, "gateway_answers", None)
 DUO = "Duo two-factor login for jdoe\n\n 1. Duo Push to XXX-XXX-0042\n 2. Phone call\n\nPasscode or option (1-2): "
+REAL_EARLIER_REQUEST = ClusterSession._wait_for_earlier_request
 FIRST_PID = 9_000_000  # never a real process: Linux's pids end at 4194304
 
 
@@ -1028,6 +1029,109 @@ def test_connect_pressed_before_disconnect_is_through_goes_on(world):
     assert s.state == State.CONNECTED and s.ssh.alive(), rec.lines
     disconnect(s, rec)
     assert s.state == State.DISCONNECTED and s.ssh is None
+
+
+@pytest.mark.parametrize("way", ["asked for", "for an agent", "from before"])
+@pytest.mark.parametrize("next_one", [True, False])
+def test_11_a_node_request_that_comes_back_late_says_nothing_on_the_card(world, monkeypatch, way, next_one):
+    from hpc_hub.compute import salloc, slurm
+    held, stopped, got = Held(), [], []
+
+    def allocate(ssh, profile, log, on_pending=None, cancelled=None, **_):
+        held()
+        on_pending("77")  # Slurm has the job by now: allocate goes on to its own look at cancelled, which ends it
+        stopped.append(cancelled())
+        raise slurm.SlurmError("stopped")
+
+    def waiting(ssh):
+        return slurm.Waiting("77", "Priority") if way == "from before" and held() else None
+    monkeypatch.setattr(salloc, "allocate", allocate)
+    monkeypatch.setattr(slurm, "waiting_job", waiting)
+    monkeypatch.setattr(ClusterSession, "runs_slurm", True)
+    monkeypatch.setattr(ClusterSession, "fit", lambda self, profile: profile)
+    monkeypatch.setattr(ClusterSession, "_reuse_running_job", lambda self, quiet=False: False)
+    s, rec = connected(world)
+    monkeypatch.setattr(ClusterSession, "_wait_for_earlier_request", REAL_EARLIER_REQUEST)
+    if way == "for an agent":
+        s.ensure_node(got.append)
+    elif way == "asked for":
+        s.request_node()
+    else:  # as adopt does
+        s._thread = s._part_thread(s._guarded, s._wait_for_earlier_request)
+        s._thread.start()
+    given_up = s._cancel
+    given_up_while(held, s, rec, monkeypatch)
+    if next_one:
+        next_one_waits(s, world)
+    states = len(rec.states)
+    held.ends()
+    assert len(rec.states) == states and s.waiting_job == "" and s.allocation is None, rec.states[states:]
+    assert given_up.is_set() and stopped == ([] if way == "from before" else [True])
+    assert got == ([None] if way == "for an agent" else [])  # whoever waits for the node hears of it
+    if next_one:
+        next_one_connects(s, rec, world)
+    else:
+        assert s.state == State.DISCONNECTED
+
+
+def test_11_a_vpn_that_starts_again_too_late_leaves_the_next_one_up(world, monkeypatch):
+    s, rec = connected(world)
+    downs, vpn = [], type(s.vpn)
+
+    def resume(self, cancelled=None):
+        s._cancel_now = threading.Event()  # the next sign-in has begun
+        return False
+    monkeypatch.setattr(vpn, "resume", resume)
+    with monkeypatch.context() as m, s._part_of(s._cancel_now), pytest.raises(session_mod.GivenUp):
+        m.setattr(vpn, "down", lambda self: downs.append(1))
+        s._resume_vpn()
+    assert not downs
+    disconnect(s, rec)
+
+
+def test_11_connect_pressed_on_the_thread_of_a_sign_in_that_was_given_up_begins_its_own(world):
+    s, rec = new_session()
+    with s._part_of(threading.Event()):
+        s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    wait(s, rec)
+    assert s.state == State.CONNECTED, rec.lines
+    disconnect(s, rec)
+
+
+def test_11_a_sign_in_refused_after_it_was_given_up_keeps_the_next_ones_password(world, monkeypatch):
+    held, master, forgotten = Held(), session_mod.new_master, []
+
+    class Master(master):
+        def start(self, timeout=180, cancelled=lambda: False):
+            held()
+            raise SshError("Permission denied")
+    monkeypatch.setattr(session_mod, "new_master", Master)
+    s, rec = new_session()
+    rec.password_refused = lambda session, kind: forgotten.append(kind)
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    given_up_while(held, s, rec, monkeypatch)
+    s.wrong_password = True  # the next one's, which asks again by itself
+    held.ends()
+    assert not forgotten and s.wrong_password
+
+
+def test_disconnect_ends_a_sign_in_that_began_since_and_was_stopped_too(world):
+    s, rec = new_session()
+    next_one_waits(s, world)
+    first = s._thread
+
+    class Ended:
+        def join(self, timeout):
+            first.join(timeout)
+            world.duo = "approve"
+            rec.done.clear()
+            s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+            wait(s, rec)
+            assert s.state == State.CONNECTED
+            s.cancel()
+    s._thread = Ended()
+    disconnect(s, rec)
+    assert s.state == State.DISCONNECTED and s.ssh is None, rec.lines
 
 
 # -- 12. a network that keeps dropping ----------------------------------------------------------------------------

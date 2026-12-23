@@ -71,6 +71,21 @@ def test_a_runtime_folder_too_deep_for_a_socket_is_said(tmp_path):
         assert "XDG_RUNTIME_DIR" in res.stderr  # and in the log
 
 
+def test_an_agents_question_stays_open_when_the_sign_in_stops():
+    events, got = [], []
+    h = Hub(lambda name, data: events.append((name, data)))
+    asks = threading.Thread(target=lambda: got.append(h.yes_no("Submit?", "2 jobs", "Submit", "wulver", "Wulver")))
+    asks.start()
+    while not events:
+        pass
+    h.drop_questions("wulver")
+    asks.join(0.3)
+    assert asks.is_alive() and not got
+    h.answer(events[0][1]["id"], "yes")
+    asks.join(5)
+    assert got == [True]
+
+
 def test_second_app_leaves_the_clusters_alone(monkeypatch):
     from hpc_hub.core import single
     monkeypatch.setattr(single, "take", lambda wait=0.0: False)

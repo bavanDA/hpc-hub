@@ -175,13 +175,13 @@ class Hub:
             raise RuntimeError(f"Connect to {s.cfg.name} first")
         return s
 
-    def question(self, kind: str, data: dict, future: Future | None = None) -> str | None:
+    def question(self, kind: str, data: dict, future: Future | None = None, sign_in: bool = True) -> str | None:
         """Ask the UI and wait (worker thread). None: cancelled or no answer in time. Pass a future to answer it
-        from elsewhere too."""
+        from elsewhere too. sign_in: a sign-in to data's cluster asks it, so it goes with that one."""
         qid = secrets.token_hex(8)
         future = Future() if future is None else future
         self._questions[qid] = future
-        future.cluster = data.get("cluster", "")  # what it is about, for drop_questions
+        future.cluster = data.get("cluster", "") if sign_in else ""  # for drop_questions
         self.emit("question", {"id": qid, "kind": kind, **data})
         try:
             return future.result(QUESTION_SECONDS)
@@ -198,10 +198,11 @@ class Hub:
             self.emit("question-done", {"id": qid})
 
     def drop_questions(self, cluster: str) -> None:
-        """Stop waiting for every open question about this cluster (Stop signing in): the sign-in window, a code,
-        Duo. The waits answer None, as if cancelled, instead of holding the connect for up to QUESTION_SECONDS."""
+        """Stop waiting for every open question of a sign-in to this cluster (Stop signing in, Disconnect): the sign-in
+        window, a code, Duo. The waits answer None, as if cancelled, instead of holding the connect for up to
+        QUESTION_SECONDS. An agent's question about the cluster stays open."""
         for qid, future in list(self._questions.items()):
-            if getattr(future, "cluster", "") == cluster:
+            if cluster and getattr(future, "cluster", "") == cluster:
                 self.answer(qid, None)
 
     def answer(self, qid: str, answer: str | None) -> None:
@@ -274,13 +275,14 @@ class Hub:
 
     def confirm(self, s: ClusterSession, title: str, text: str, yes: str = "") -> bool:
         """yes: the main button's words (else Set up)."""
-        return self.yes_no(title, text, yes, s.cfg.id, s.cfg.name)
+        return self.yes_no(title, text, yes, s.cfg.id, s.cfg.name, sign_in=True)
 
-    def yes_no(self, title: str, text: str, yes: str = "", cluster: str = "", name: str = "") -> bool:
+    def yes_no(self, title: str, text: str, yes: str = "", cluster: str = "", name: str = "",
+               sign_in: bool = False) -> bool:
         """The same question about anything (an agent's hpchub request, multirun/handlers.py), no session needed.
-        cluster: the one it is about, so Stop signing in there drops it too."""
+        cluster: the one it is about. sign_in: a sign-in there asks it (question)."""
         return self.question("confirm", {"cluster": cluster, "name": name, "title": title, "prompt": text,
-                                         **({"yes": yes} if yes else {})}) == "yes"
+                                         **({"yes": yes} if yes else {})}, sign_in=sign_in) == "yes"
 
     def pick_browser(self, s: ClusterSession) -> str:
         """Where to sign in to the VPN: the choice saved in the cluster's settings (vpn.browser), never a question

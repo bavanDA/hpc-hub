@@ -48,7 +48,7 @@ from .network import (
     ssh_greets,
 )
 from .nodes import NodesMixin
-from .state import State
+from .state import GivenUp, State
 from .vpn import NeedsWebLogin, Vpn, VpnError
 from .vpn_android import AndroidVpn, ssh_answers
 
@@ -92,10 +92,6 @@ def say(s, line: str) -> None:
         log(line)
     else:
         applog.note(f"{getattr(getattr(s, 'cfg', None), 'id', '?')}: {line}")
-
-
-class GivenUp(Exception):
-    """This sign-in is no longer the one the card is about: Disconnect was pressed, or another one began."""
 
 
 class OnCard:
@@ -312,7 +308,7 @@ class ClusterSession(NodesMixin):
             self.vpn_only = bool(vpn_only) and not self.vpn_setup
             self._set(State.VPN if self.cfg.vpn.enabled else State.SIGNING_IN)  # busy now: a double-click is ignored
         self._thread = threading.Thread(
-            target=self._attempt, args=(cancel, ssh_login, vpn_login), daemon=True)
+            target=self._as_part, args=(cancel, self._guarded, self._connect, ssh_login, vpn_login), daemon=True)
         self._thread.start()
 
     @property
@@ -325,12 +321,17 @@ class ClusterSession(NodesMixin):
         with self._changing:
             self._cancel_now = event
 
-    def _attempt(self, cancel: threading.Event, ssh_login: Login, vpn_login: Login | None) -> None:
+    def _as_part(self, cancel: threading.Event, fn, *args) -> None:
+        """fn as a part of the sign-in with this event: it ends there once that was given up."""
         with self._part_of(cancel):
             try:
-                self._guarded(self._connect, ssh_login, vpn_login)
+                fn(*args)
             except GivenUp:
                 self._log("The sign-in that was given up has ended")
+
+    def _part_thread(self, fn, *args) -> threading.Thread:
+        """A thread for fn, not started yet: a part of the sign-in that the card, or this thread, has now."""
+        return threading.Thread(target=self._as_part, args=(self._cancel, fn, *args), daemon=True)
 
     def _guarded(self, fn, *args) -> None:
         """Worker wrapper: an unexpected error shows on the card instead of hanging it."""
@@ -375,8 +376,7 @@ class ClusterSession(NodesMixin):
             self._log("Picked up running " + ("SSH session" if alive else "VPN"))
             self._set(State.CONNECTED, "" if alive else t("backend.connect.vpnOnly"))
         if alive and not self.allocation and self.runs_slurm:  # a node request still in the queue shows again
-            self._thread = threading.Thread(target=self._guarded, args=(self._wait_for_earlier_request,),
-                                            daemon=True)
+            self._thread = self._part_thread(self._guarded, self._wait_for_earlier_request)
             self._thread.start()
 
     def cancel(self) -> None:
@@ -1155,6 +1155,7 @@ class ClusterSession(NodesMixin):
         if vpn.resume(cancelled=self._over()):
             self._log("VPN connected again, with the same sign-in")
             return True
+        self._go_on()  # the VPN may be the next sign-in's by now
         try:
             vpn.down()
         except OSError as e:  # the helper's VpnError goes on to the card, as before
