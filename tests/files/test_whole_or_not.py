@@ -302,13 +302,14 @@ class LosesStop(LocalShell):
     runs, else an exit code, or the connection breaks), and nothing is told."""
 
     def __init__(self, *answers):
-        self.answers, self.asked, self.lines = list(answers), 0, []
+        self.answers, self.asked, self.lines, self.on_ask = list(answers), 0, [], lambda: None
         self.log = self.lines.append
 
     def on_login(self, command, timeout=60, fast=None):
         if "kill" not in command:
             return self.run(command, timeout)
         self.asked += 1
+        self.on_ask()
         if not self.answers:
             return self.run(command, timeout)
         if (code := self.answers.pop(0)) is None:
@@ -336,12 +337,18 @@ def test_stop_is_asked_again_until_the_script_has_heard_it(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("road", EACH_ROAD)
-def test_a_copy_that_ended_whole_before_it_heard_stop_says_so(tmp_path, road):
+def test_a_copy_that_ended_whole_before_it_heard_stop_says_so(tmp_path, monkeypatch, road):
     src, dst, new = _many(tmp_path, 60)
-    p = transfer.Progress()
+    asked = tmp_path / "asked"  # the last file, 9, waits until Stop was asked for once
+    _program(tmp_path, monkeypatch, "cmp", f"""case "${{@: -1}}" in */9)
+  for i in {{1..2400}}; do [ ! -e {asked} ] || break; sleep 0.05; done;; esac
+exec {{real}} "$@"
+""")
+    p, ssh = transfer.Progress(), LosesStop(*[0] * 200)
+    ssh.on_ask = asked.touch
     _stop_after(p, 10)
     with pytest.raises((transfer.TransferError, RuntimeError), match="Everything was copied before Stop could act"):
-        _run(road, src, dst, p, LosesStop(*[0] * 200))
+        _run(road, src, dst, p, ssh)
     assert new() == 60
 
 
@@ -653,7 +660,7 @@ def _on_node(src, dst, p, answer="replace"):
     transfer.copy_here(LocalShell(), str(src), str(dst.parent), p, job="7", answer=answer)
 
 
-def _until(f, secs=30):
+def _until(f, secs=120):  # long: in a thread of its own its end means that Stop is never asked for
     end = time.monotonic() + secs
     while not f() and time.monotonic() < end:
         time.sleep(0.01)
@@ -710,7 +717,7 @@ def test_a_file_written_in_place_on_a_jobs_node_ends_whole(tmp_path, monkeypatch
         # the new text waits half way until Stop has reached the step, so the copy is never whole before Stop comes
         _program(tmp_path, monkeypatch, "cat", f"""if [ "$(head -c 1 -- "${{@: -1}}" 2> /dev/null)" = N ]; then
   head -c {size // 2} -- "${{@: -1}}"; touch {tmp_path}/half
-  for i in {{1..600}}; do [ ! -e {srun} ] || break; sleep 0.05; done
+  for i in {{1..2400}}; do [ ! -e {srun} ] || break; sleep 0.05; done
   exec tail -c {size - size // 2} -- "${{@: -1}}"
 fi
 exec {{real}} "$@"
@@ -719,7 +726,7 @@ exec {{real}} "$@"
         t.start()
         _until((tmp_path / "half").exists)
         p.cancelled.set()
-        t.join(60)
+        t.join(180)
         assert srun.exists() and got and got[0].startswith("Everything was copied before Stop")
     raw = (dst / "f").read_bytes()
     assert len(raw) == size and raw.count(raw[:1]) == size
@@ -736,7 +743,8 @@ def test_a_new_folder_stopped_on_a_jobs_node_holds_no_half_file(tmp_path, monkey
     src.mkdir()
     for i in range(6):
         (src / str(i)).write_bytes(b"\1" * 20 * 1024 * 1024)
-    slow = tmp_path / "slow"  # two seconds for each file, until Stop has come
+    os.truncate(src / "5", 2 * 1024 ** 3)  # minutes for the last one: it is never done before Stop comes
+    slow = tmp_path / "slow"  # two seconds for each of the others, until Stop has come
     slow.touch()
     _program(tmp_path, monkeypatch, "rsync", f'[ ! -e {slow} ] || set -- --bwlimit=10m "$@"\nexec {{real}} "$@"\n')
     p = transfer.Progress()
@@ -747,6 +755,7 @@ def test_a_new_folder_stopped_on_a_jobs_node_holds_no_half_file(tmp_path, monkey
     assert names[0].startswith(".hpchub-filling-") and set(names[1:]) < set("012345"), names
     assert {(dst / n).stat().st_size for n in names[1:]} == {20 * 1024 * 1024}
     slow.unlink()
+    os.truncate(src / "5", 1)
     _on_node(src, dst, transfer.Progress(), "skip")
     assert sorted(x.name for x in dst.iterdir()) == list("012345")
 
@@ -1002,7 +1011,7 @@ def test_stop_while_a_chats_files_are_placed_says_what_was_done(monkeypatch):
         p.cancelled.set()
         raise transfer.TransferError("Cancelled. Already done before that: 69 replaced, 0 added")
     projects_copy._start("chats", work)
-    _until(lambda: told and told[-1]["finished"], 5)
+    _until(lambda: told and told[-1]["finished"])
     assert "69 replaced" in told[-1]["error"] and told[-1]["cancelled"]
 
 
