@@ -138,7 +138,7 @@ def find(cluster: str) -> dict:
     return {"job": {"id": job.job_id, "node": job.node} if job else None}
 
 
-@method("desktop.start")
+@method("desktop.start", slow=True)
 def start(cluster: str, profile: dict | None = None, width: int = 1600, height: int = 900) -> dict:
     """Submit a desktop job (profile: its size and time; the cluster's usual one when not given). width x height:
     the screen, the viewer's window. One desktop per cluster."""

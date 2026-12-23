@@ -250,7 +250,7 @@ def test_the_long_methods_are_slow_and_the_quick_ones_stay_quick():
     methods.load_all()
     for name in ("clusters.connect", "clusters.check_login", "keys.test", "jobs.submit", "files.zip",
                  "files.extract", "files.move", "files.delete", "latex.git_pull", "latex.git_push", "chat.mode",
-                 "servers.check"):
+                 "servers.check", "desktop.start", "tools.vscode_start", "backup.scan"):
         assert name in METHODS and name in SLOW, name
     for name in ("clusters.list", "app.version", "files.list", "question.answer", "clusters.cancel",
                  "sessions.list", "updates.quick_fix"):

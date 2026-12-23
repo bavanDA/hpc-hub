@@ -2647,6 +2647,7 @@
       "withKey": "{label} ({key})",
       "explain": "Explain lines {lines}",
       "submit": "Submit job",
+      "submitting": "Submitting…",
       "following": "Following",
       "follow": "Follow",
       "seePage": "See this page in your browser",
@@ -5406,6 +5407,7 @@
       "fileBar": {
         "more": "{path}, more",
         "submitJob": "Submit job",
+        "submitting": "Submitting…",
         "following": "Following",
         "follow": "Follow",
         "reload": "Reload",
@@ -7421,6 +7423,7 @@
     },
     "backup": {
       "clusterSaidNo": "The cluster said no",
+      "maybeStarted": "The cluster didn't answer in time, so the scan may be running. Look at your scans before you start another.",
       "noTricks": "HPC Hub never touches files to keep them longer. Clusters do not allow that.",
       "noScratch": "No scratch folder found on {cluster}",
       "noAgent": "No agent {agent}",
@@ -7838,6 +7841,7 @@
       "partsUnread": "HPC Hub couldn't check whether this cluster can cancel one part alone, so nothing was cancelled. Try again soon.",
       "noNode": "Job {job} has no node",
       "openScript": "Open a job script first",
+      "maybeSubmitted": "The cluster didn't answer in time, so the job may be submitted. Look on the Jobs page before you submit it again.",
       "sizeFailed": "Could not check the job size",
       "badIdWords": "That job id looks wrong",
       "stopFailed": "Couldn't stop job {job}. It may still be running."

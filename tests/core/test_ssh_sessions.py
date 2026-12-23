@@ -12,11 +12,14 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
 asyncssh = pytest.importorskip("asyncssh")
 
+from hpc_hub.connect import network  # noqa: E402
+from hpc_hub.connect.session import ClusterSession  # noqa: E402
 from hpc_hub.core import fastshell, ssh, ssh_async, ssh_bridge, ssh_keeper, stall  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from hpc_hub.files import remote_fs  # noqa: E402
@@ -87,6 +90,7 @@ def full(server, tmp_path):
         getpass.getuser(), {}, lambda line: None)
     m.start(timeout=30)
     held = [ssh_async.call(m._conn.create_process("cat"), 30) for _ in range(SESSIONS)]
+    m.sshd = server[0].pid
     m.free = lambda after=0.0: threading.Timer(after, lambda: ssh_async.soon(held.pop().stdin.write_eof)).start()
     yield m
     m.stop()
@@ -267,7 +271,7 @@ def test_a_quick_command_takes_a_session_that_gets_free_before_a_place_does(with
 def test_a_quick_command_that_gets_no_place_in_time_says_that_it_never_ran(with_shells, tmp_path, monkeypatch,
                                                                          plain_free):
     monkeypatch.setattr(ssh_async, "REFUSED_WAITS", (0.1, 0.1))
-    monkeypatch.setattr(ssh_async, "PLACE_WAIT", 2.0)
+    monkeypatch.setattr(ssh, "PLACE_WAIT", 2.0)
     m = with_shells
     if not plain_free:
         for _ in range(ssh.PLAIN_SESSIONS):
@@ -286,7 +290,7 @@ def test_a_quick_command_that_gets_no_place_in_time_says_that_it_never_ran(with_
 
 
 def test_a_quick_command_has_its_whole_time_however_late_it_starts(with_shells, tmp_path, monkeypatch):
-    monkeypatch.setattr(ssh_async, "PLACE_WAIT", 8.0)
+    monkeypatch.setattr(ssh, "PLACE_WAIT", 8.0)
     m = with_shells
     taken = [m._take_shell() for _ in range(2 * ssh_async.SLOTS)]
     threading.Timer(7, m._return_shell, (taken.pop(),)).start()
@@ -318,9 +322,197 @@ def test_a_quick_command_leaves_the_next_session_to_what_waits_for_one(with_shel
             m._return_shell(shell)
 
 
-def test_the_app_waits_longer_than_a_command_may_take_with_its_wait():
+def connection(m) -> list[int]:
+    """The sshd processes of this login."""
+    return children(m.sshd)
+
+
+@pytest.mark.parametrize("fast", [True, False])
+def test_a_command_whose_connection_drops_after_it_ran_says_that_the_connection_broke(with_shells, tmp_path, fast):
+    m = with_shells
+    m.close_shells()
+    m._fast_off_until = time.monotonic() + 60
+    got = []
+    line = f"echo ran > {tmp_path}/ran; echo part; sleep 20"
+    ask = threading.Thread(target=lambda: got.append(m.run(line, 60, fast)))
+    ask.start()
+    for _ in range(100):
+        if (tmp_path / "ran").exists():
+            break
+        time.sleep(0.05)
+    end(connection(m))
+    ask.join(10)
+    assert got and got[0].returncode == 255 and " broke: " in got[0].stderr
+
+
+def all_taken(m) -> list:
+    """No session and no place left, and some wait for one."""
+    taken = [m._take_shell() for _ in range(2 * ssh_async.SLOTS)]
+    for _ in range(ssh.PLAIN_SESSIONS):
+        m._plain.acquire()
+    for _ in range(3):
+        threading.Thread(target=m.run, args=("true", 60), daemon=True).start()
+    for _ in range(200):
+        if len(m._queue) == 3:
+            break
+        time.sleep(0.05)
+    assert None not in taken and len(m._queue) == 3
+    return taken
+
+
+@pytest.mark.parametrize("busy", [True, False])
+def test_a_connection_that_works_is_healthy_also_when_all_places_are_taken(with_shells, busy):
+    m = with_shells
+    if busy:
+        all_taken(m)
+    s = ClusterSession(m.cfg, None, SimpleNamespace(log=lambda *_: None, state_changed=lambda *_: None))
+    s.ssh, began = m, time.monotonic()
+    assert s.healthy() and network.link_works(m) and time.monotonic() - began < 3
+
+
+@pytest.mark.parametrize("shells", ["busy", "idle", "none"])
+def test_a_dead_connection_is_noticed_as_soon_when_all_places_are_taken(with_shells, shells):
+    m = with_shells
+    if shells == "busy":
+        all_taken(m)
+    elif shells == "none":
+        m.close_shells()
+        time.sleep(0.5)
+    stopped = connection(m)
+    for pid in stopped:
+        os.kill(pid, signal.SIGSTOP)  # it is there, and answers nothing
+    began = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        m.on_login(ssh.CHECK, timeout=2)
+    assert 1.5 < time.monotonic() - began < 4
+    end(stopped)
+    for _ in range(100):
+        if not m.alive():
+            break
+        time.sleep(0.05)
+    assert m.on_login(ssh.CHECK, timeout=2).returncode == 255
+
+
+def test_long_commands_wait_for_our_own_to_end_when_the_server_refuses_them(with_shells, tmp_path, monkeypatch):
+    monkeypatch.setattr(ssh_async, "REFUSED_WAITS", (0.3, 0.7))
+    m = with_shells
+    m.close_shells()
+    got = []
+    asked = [threading.Thread(target=lambda i=i: got.append(m.run(f"sleep 1; echo {i}", 90))) for i in range(8)]
+    for t in asked:
+        t.start()
+    for t in asked:
+        t.join(40)
+    assert sorted(r.stdout.strip() or r.stderr for r in got) == [str(i) for i in range(8)] and not m._plain_open
+
+
+def test_a_long_command_says_soon_that_others_hold_every_session(full, monkeypatch):
+    monkeypatch.setattr(ssh_async, "REFUSED_WAITS", (0.1, 0.2))
+    began = time.monotonic()
+    res = full.run("echo long", 90)
+    assert "never ran" in res.stderr and time.monotonic() - began < 5
+
+
+def test_the_app_waits_longer_than_a_command_may_take_with_its_wait(monkeypatch):
     opening = inspect.signature(fastshell.FastShell.__init__).parameters["timeout"].default
-    assert opening + ssh_async.PLACE_WAIT + 10 <= ssh_keeper.ANSWER_WAIT
+    asked = []
+    monkeypatch.setattr(ssh_keeper, "_rpc", lambda state, msg, timeout: asked.append(timeout) or {"kind": "none"})
+    m = SimpleNamespace(_get_state=lambda: {"port": 1}, cfg=SimpleNamespace(id="x"))
+    for seconds, wait in ((60, ssh.NO_SHELL_WAIT), (300, 300)):
+        assert ssh.place_wait(seconds) <= ssh.longest_wait(seconds) == wait
+        ssh_keeper.PersistentSshMaster._remote_cmd(m, "run", "true", seconds, ["true"], {})
+        assert asked.pop() >= opening + wait + seconds + 10 + 5  # some to spare
+
+
+def test_quick_commands_go_on_in_the_open_shell_while_something_waits_for_a_session(with_shells, monkeypatch):
+    """However long that lasts: none asks for a session, and each has its turn."""
+    m = with_shells
+    waited, wrong, end, plain = [], [], time.monotonic() + 12, m._try_plain
+    monkeypatch.setattr(m, "_try_plain", lambda *a: (wrong.append("asked for a session"), plain(*a))[1])
+
+    def page(i):
+        while time.monotonic() < end:
+            began = time.monotonic()
+            res = m.run(f"sleep 0.5; echo {i}")
+            waited.append(time.monotonic() - began)
+            if res.stdout != f"{i}\n":
+                wrong.append(res.stderr)
+    with m._wanting() as refused:
+        assert refused() and not refused() and len(m._open) == 1
+        pages = [threading.Thread(target=page, args=(i,)) for i in range(3 * ssh_async.SLOTS)]
+        for t in pages:
+            t.start()
+        for t in pages:
+            t.join(40)
+    assert not wrong and len(waited) > 40 and max(waited) < 6
+
+
+def test_a_quick_command_takes_a_session_as_soon_as_nothing_waits_for_one(with_shells, monkeypatch):
+    m, got, asked = with_shells, [], []
+    plain = m._try_plain
+    monkeypatch.setattr(m, "_try_plain", lambda *a: (asked.append(a), plain(*a))[1])
+    with m._wanting() as refused:
+        assert refused() and not refused()
+        taken = [m._take_shell() for _ in range(ssh_async.SLOTS)]
+        ask = threading.Thread(target=lambda: got.append(m.run("echo quick").stdout))
+        ask.start()
+        time.sleep(sum(ssh_async.REFUSED_WAITS) + 2)
+        assert not got and not asked
+    ask.join(5)
+    assert got == ["quick\n"] and len(asked) == 1
+    for shell in taken:
+        m._return_shell(shell)
+
+
+def test_a_burst_while_no_quick_shell_opens_waits_longer(with_shells, tmp_path, monkeypatch):
+    monkeypatch.setattr(ssh, "PLACE_WAIT", 1.0)
+    m = with_shells
+    m.close_shells()
+    m._fast_off_until = time.monotonic() + 60
+    count = 8
+    assert sorted(quick_commands(m, tmp_path, count, 1)) == sorted(str(i) for i in range(count))
+    assert not m._open
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_long_command_waits_for_its_turn_and_then_has_its_whole_time(with_shells, tmp_path, monkeypatch, late):
+    """late: later than it waits for."""
+    monkeypatch.setattr(ssh_async, "place_wait", lambda timeout: 3.0)
+    m = with_shells
+    for _ in range(ssh.PLAIN_SESSIONS):
+        m._plain.acquire()
+    free = threading.Timer(6 if late else 2, m._plain.release, (ssh.PLAIN_SESSIONS,))
+    free.start()
+    res = m.run(f"echo ran >> {tmp_path}/ran; sleep 3; echo long", 4, fast=False)
+    if late:
+        assert res.returncode == 255 and "never ran" in res.stderr
+    else:
+        assert res.stdout == "long\n"
+    free.join()
+    assert m.run("echo next", fast=False).stdout == "next\n" and (tmp_path / "ran").exists() != late
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_command_on_the_node_has_its_whole_time_once_a_place_there_is_free(with_shells, tmp_path, monkeypatch, late):
+    monkeypatch.setattr(ssh_async, "place_wait", lambda timeout: 3.0)
+    m = with_shells
+    node = m._take_shell()
+    monkeypatch.setattr(m, "work_node", "n1")
+    monkeypatch.setattr(m, "_shell_on", lambda name: node)
+    busy = [threading.Thread(target=node.run, args=(f"sleep {6 if late else 2}", 20)) for _ in range(ssh_async.SLOTS)]
+    for t in busy:
+        t.start()
+    time.sleep(0.5)
+    res = m.run(f"echo ran >> {tmp_path}/ran; sleep 3; echo node", 4)
+    once = m.once_on_host("n1", "echo once", 4)
+    for t in busy:
+        t.join()
+    if late:
+        assert res.returncode == 255 and "never ran" in res.stderr
+    else:
+        assert res.stdout == "node\n"
+    assert once.stdout == "once\n" and (tmp_path / "ran").exists() != late
+    m._return_shell(node)
 
 
 def test_a_quick_command_is_told_of_a_free_place_at_once(with_shells, monkeypatch):
