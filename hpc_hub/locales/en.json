@@ -3384,6 +3384,8 @@
       "pending": {
         "waiting": "Waiting for {who}…",
         "sending": "Sending…",
+        "checking": "Checking whether {who} took it…",
+        "unsure": "HPC Hub can't tell whether {who} took this. Look in the chat before you send it again.",
         "notSent": "Not sent: the chat ended before {who} took it. It is back in the message box."
       },
       "menu": {

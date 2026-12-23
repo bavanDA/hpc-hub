@@ -64,14 +64,13 @@ function attached(raw: string | null, h: Held): Pick<Held, 'pics' | 'files'> {
   }
 }
 
-/** The written messages, and this window's that are back in the box already. The last one another window sent may show
- * in the agent's box on its way in: here too it is no text to bring back. */
+/** The written messages. The last one another window sent may show in the agent's box on its way in: here too it is no
+ * text to bring back. */
 function pending(raw: string | null, h: Held): Pick<Held, 'pending' | 'sent'> {
   const list = parsed<{ list: Pending[] }>(raw).list ?? []
   const last = list.at(-1)
   const news = last && !h.pending.some((x) => x.id === last.id) && last.at > (h.sent.current?.at ?? 0)
-  return { pending: [...list, ...h.pending.filter((x) => x.back && !list.some((p) => p.id === x.id))],
-    sent: news ? { current: { text: last.text, at: last.at, seen: false } } : h.sent }
+  return { pending: list, sent: news ? { current: { text: last.text, at: last.at, seen: false } } : h.sent }
 }
 
 function put(t: Place, h: Held) {
@@ -84,8 +83,7 @@ function put(t: Place, h: Held) {
     write(ATTACHED + at, raw?.attached, pics.length || files.length ? JSON.stringify({ pics, files }) : null)
   }
   if (h.pending !== was?.pending) {
-    const list = h.pending.filter((x) => !x.back)  // back: its text is in the box, and written with it
-    write(PENDING + at, raw?.pending, list.length ? JSON.stringify({ list }) : null)
+    write(PENDING + at, raw?.pending, h.pending.length ? JSON.stringify({ list: h.pending }) : null)
   }
   raws.set(at, read(t) ?? raw ?? { text: '', attached: null, pending: null })
   for (const fn of watchers) fn()
@@ -164,13 +162,16 @@ export async function onTheWay(ms = WAIT_MS) {
   }
 }
 
-/** With the text (draft.ts moveDraft): the chat came back under a new session name. */
+/** With the text (draft.ts moveDraft): the chat came back under a new session name. So does each message nobody knows the
+ * fate of; one that was not sent went with the text. */
 export function moveHeld(cluster: string, from: string, to: string) {
   const old = fresh({ cluster, session: from })
-  if (!old.pics.length && !old.files.length) return
+  if (!old.pics.length && !old.files.length && !old.pending.length) return
   const there = fresh({ cluster, session: to })
-  put({ cluster, session: to }, { ...there, pics: [...old.pics, ...there.pics], files: [...old.files, ...there.files] })
-  put({ cluster, session: from }, { ...old, pics: [], files: [] })
+  const lost = old.pending.filter((p) => p.fate !== 'notSent').map((p): Pending => ({ ...p, fate: 'unsure' }))
+  put({ cluster, session: to }, { ...there, pics: [...old.pics, ...there.pics], files: [...old.files, ...there.files],
+    pending: [...lost, ...there.pending] })
+  put({ cluster, session: from }, { ...old, pics: [], files: [], pending: [] })
 }
 
 /** With the drafts (Settings > Clear chat previews and drafts); your messages on their way stay in this window. */
@@ -179,7 +180,7 @@ export function clearHeld(from: Pick<Storage, 'length' | 'key' | 'removeItem'>) 
     .filter((k) => k?.startsWith(ATTACHED) || k?.startsWith(PENDING))
   for (const k of keys) from.removeItem(k!)
   for (const [at, h] of all) {
-    all.set(at, { ...h, text: '', pics: [], files: [] })
+    all.set(at, { ...h, text: '', pics: [], files: [], pending: h.pending.filter((p) => !p.fate || p.fate === 'checking') })
     raws.set(at, { text: '', attached: null, pending: null })
   }
   for (const fn of watchers) fn()
