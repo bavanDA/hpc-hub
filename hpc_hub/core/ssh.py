@@ -89,6 +89,7 @@ CHANNEL = "hpc-hub-channel"  # argv(tty=True) of a login no local ssh can ride: 
 
 REFUSED = "Session open refused by peer"
 REFUSED_WAITS = (0.5, 1.5, 3)
+CHECK = ": the connection check"  # does nothing: ClusterSession.healthy and network.link_works send it to on_login
 PLACE_WAIT = 15.0  # seconds a command of up to a minute waits for a place to start in (place_wait)
 NO_SHELL_WAIT = 45.0  # the same while no quick shell is open: then PLAIN_SESSIONS commands run at once, not 12 more
 PLAIN_SESSIONS = 4  # plain ssh commands at once: with the fast shells and terminals, under the server's MaxSessions
@@ -183,7 +184,8 @@ class NoPlace(FastShellError):
 def place_wait(timeout: float) -> float:
     """Seconds a command may wait to start; its timeout counts from its start. A page or an sbatch waits for one of up
     to a minute, so that one says soon that it never ran. A longer one (a fetch, a folder's size) is worth a longer
-    wait, and those before it are often long too: as long as its own timeout."""
+    wait, and those before it are often long too: as long as its own timeout. That is the wait for our own commands to
+    end; where terminals and copies hold every session, a refused one says so after REFUSED_WAITS."""
     return timeout if timeout > 60 else PLACE_WAIT
 
 
@@ -208,6 +210,7 @@ class SshMaster:
         self._short = 0  # how many wait for a session that the server refused: no shell opens beside an open one then
         self._shell_lock = threading.Lock()
         self._turn = threading.Condition(self._shell_lock)  # a place in a shell may be free
+        self._plain_open = 0  # how many commands run in a session of their own (ssh_async)
         self._queue: list[tuple[float, int]] = []  # who waits for one: since when, and its thread; the first is next
         self._plain = threading.BoundedSemaphore(PLAIN_SESSIONS)
         self._streams = threading.BoundedSemaphore(STREAM_SESSIONS)

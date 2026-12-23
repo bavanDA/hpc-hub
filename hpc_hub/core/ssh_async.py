@@ -37,7 +37,18 @@ from . import applog, loopback, remote_shell, ssh_bridge, ssh_copy, stall, tunne
 from .config import ClusterConfig
 from .fastshell import SLOTS, START, FastShellError, stop_line, wrap
 from .paths import runtime_dir
-from .ssh import CHANNEL, REFUSED, REFUSED_WAITS, STREAM_ENDS, NoPlace, SshError, SshMaster, longest_wait, place_wait
+from .ssh import (
+    CHANNEL,
+    CHECK,
+    REFUSED,
+    REFUSED_WAITS,
+    STREAM_ENDS,
+    NoPlace,
+    SshError,
+    SshMaster,
+    longest_wait,
+    place_wait,
+)
 from .text import t
 from .toml_file import try_lock, unlock
 
@@ -120,6 +131,7 @@ SAY_WAITS = 1.5  # seconds a copy waits for a session before it says so
 
 
 ROOM_WAIT = 0.5  # seconds the server gets to free the session of a shell that was closed for it
+NO_END = "connection to the cluster broke: no exit code came"  # the command may have run
 PLAIN_POLL = 0.25  # seconds between two looks of a quick command for one of the plain sessions
 Wanting = Callable[[], AbstractContextManager[Callable[[], bool]]]  # SshMaster._wanting
 
@@ -874,6 +886,42 @@ class AsyncSshMaster(SshMaster):
     def _new_shell(self, **kwargs) -> _SyncShell:
         return _SyncShell(self, **self._launch(kwargs))
 
+    def on_login(self, command: str, timeout: float = 60, fast: bool | None = None) -> subprocess.CompletedProcess:
+        return self._check(timeout) if command == CHECK else super().on_login(command, timeout, fast)
+
+    def _check(self, timeout: float) -> subprocess.CompletedProcess:
+        """Whether the server answers, for the connection check: that waits for no place, so a busy connection isn't
+        taken for a lost one, and a lost one is noticed in timeout also when it is busy. A free place in a shell that is
+        open, else a session, whose refusal is an answer as well (network.answered)."""
+        with self._shell_lock:
+            shell = None if self._queue else self._place()
+        if shell:
+            try:
+                return shell.run(CHECK, timeout)
+            except FastShellError as e:
+                if e.sent:
+                    return subprocess.CompletedProcess(CHECK, 255, "", f"connection to the cluster broke: {e}")
+            finally:
+                self._return_shell(shell)
+        conn = self._conn
+        if conn is None or not self.alive():
+            return subprocess.CompletedProcess(CHECK, 255, "", "Not connected to the cluster")
+
+        async def ask() -> int | None:
+            async with asyncio.timeout(timeout):  # opening it too: a dead link never answers that
+                return (await self._exec(conn, CHECK, timeout))[0]
+        try:
+            rc, err = call(ask(), timeout + 10), ""
+        except TimeoutError:
+            raise subprocess.TimeoutExpired(CHECK, timeout)
+        except (OSError, asyncssh.Error) as e:
+            if _refused(e):
+                return _never_ran(CHECK, _why(e))
+            rc, err = 255, f"connection to the cluster broke: {_why(e)}"
+        if rc is None:
+            rc, err = 255, NO_END
+        return subprocess.CompletedProcess(CHECK, rc, "", err)
+
     def _run_plain(self, command: str, timeout: float) -> subprocess.CompletedProcess:
         """In a session of its own, with its whole timeout once it starts. A burst waits here for place_wait's time
         instead of being refused by the server; one that can't start then says that it never ran."""
@@ -892,7 +940,9 @@ class AsyncSshMaster(SshMaster):
                 if not refused:
                     return res
                 pause = ROOM_WAIT if no_session() else next(left, None)
-                if pause is None:
+                if pause is None and self._plain_open:  # one of ours ends, and then the server needs a moment
+                    pause, left = min(REFUSED_WAITS[-1], until - time.monotonic()), iter(REFUSED_WAITS)
+                if pause is None or pause <= 0 and time.monotonic() >= until:
                     self._said_plain(res)
                     return res
                 time.sleep(pause)
@@ -931,7 +981,8 @@ class AsyncSshMaster(SshMaster):
                     return res
                 pause = next(left, None)
                 if pause is None:
-                    pause = min(REFUSED_WAITS[-1], until - time.monotonic()) if self._open else 0
+                    ours = self._open or self._plain_open  # as in _run_plain
+                    pause, left = min(REFUSED_WAITS[-1], until - time.monotonic()) if ours else 0, iter(REFUSED_WAITS)
             else:  # a burst
                 res = _never_ran(command, "all sessions for commands are in use")
                 pause = min(PLAIN_POLL, until - time.monotonic())
@@ -948,8 +999,15 @@ class AsyncSshMaster(SshMaster):
             return subprocess.CompletedProcess(command, 255, "", "Not connected to the cluster"), False
         if asker_gone.get()():
             return _nobody_asks(command), False
+        has = []
+
+        def has_it() -> None:
+            opened()
+            with self._shell_lock:
+                has.append(1)
+                self._plain_open += 1
         try:
-            rc, out, err = call(self._exec(conn, self.wrap(command), timeout, opened), timeout + 10)
+            rc, out, err = call(self._exec(conn, self.wrap(command), timeout, has_it), timeout + 10)
         except TimeoutError:
             raise subprocess.TimeoutExpired(command, timeout)
         except (OSError, asyncssh.Error) as e:
@@ -960,13 +1018,22 @@ class AsyncSshMaster(SshMaster):
             res = subprocess.CompletedProcess(command, 255, "", f"connection to the cluster broke: {_why(e)}")
             self._said_plain(res)
             return res, False
+        finally:
+            with self._shell_lock:
+                self._plain_open -= len(has)
+        if rc is None:
+            said = "\n".join(x for x in (err.decode(errors="replace").strip(), NO_END) if x)
+            res = subprocess.CompletedProcess(command, 255, out.decode(errors="replace"), said)
+            self._said_plain(res)
+            return res, False
         self._plain_said = ""
         return subprocess.CompletedProcess(command, rc, out.decode(errors="replace"),
                                            err.decode(errors="replace")), False
 
     @staticmethod
     async def _exec(conn, command: str, timeout: float,
-                    opened: Callable[[], None] = lambda: None) -> tuple[int, bytes, bytes]:
+                    opened: Callable[[], None] = lambda: None) -> tuple[int | None, bytes, bytes]:
+        """Its exit code is None when the connection ended before that came."""
         command.encode()  # as in _process
         mark = remote_shell.new_mark()
         proc = await conn.create_process(remote_shell.line(command, mark), encoding=None, stdin=asyncssh.DEVNULL)
@@ -976,7 +1043,7 @@ class AsyncSshMaster(SshMaster):
         finally:
             proc.close()
         out, err = (remote_shell.Output(mark).whole(x) for x in (out, err))
-        return (255 if proc.exit_status is None else proc.exit_status), out, err
+        return proc.exit_status, out, err
 
     def forward(self, remote_host: str, remote_port: int) -> int:
         """Forward a free local port to remote_host:remote_port over the connection."""

@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable
 from contextlib import contextmanager
 
-from ..core.ssh import SshMaster
+from ..core.ssh import CHECK, REFUSED, SshMaster
 
 _why = threading.local()  # why the last reachable() or link_works() on this thread said no (last_failure)
 _cancel = threading.local()  # optional Callable[[], bool] active on this worker thread (cancel_with)
@@ -201,17 +201,22 @@ def network_name(dev: str) -> str:
     return ""
 
 
+def answered(res: subprocess.CompletedProcess) -> bool:
+    """Whether the server answered a test command: a refusal, because all its sessions are taken, is an answer too."""
+    return res.returncode == 0 or REFUSED in (res.stderr or "")
+
+
 def link_works(ssh: SshMaster) -> bool:
     """The login is alive and a command really gets through (not just a stale socket). No: last_failure says why."""
     _why.text = ""
     try:
         if not ssh.alive():
             return _failed("the SSH login is gone")
-        res = ssh.on_login("true", timeout=15)
+        res = ssh.on_login(CHECK, timeout=15)
     except subprocess.TimeoutExpired:
         return _failed("the cluster didn't answer in 15 s")
     except (OSError, subprocess.SubprocessError) as e:
         return _failed(f"{type(e).__name__}: {e}")
-    if res.returncode != 0:
+    if not answered(res):
         return _failed(f"a test command failed (exit code {res.returncode}): {(res.stderr or '').strip()[:200]}")
     return True

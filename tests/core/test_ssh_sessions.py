@@ -18,6 +18,8 @@ import pytest
 
 asyncssh = pytest.importorskip("asyncssh")
 
+from hpc_hub.connect import network  # noqa: E402
+from hpc_hub.connect.session import ClusterSession  # noqa: E402
 from hpc_hub.core import fastshell, ssh, ssh_async, ssh_bridge, ssh_keeper, stall  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from hpc_hub.files import remote_fs  # noqa: E402
@@ -87,6 +89,7 @@ def full(server, tmp_path):
         getpass.getuser(), {}, lambda line: None)
     m.start(timeout=30)
     held = [ssh_async.call(m._conn.create_process("cat"), 30) for _ in range(SESSIONS)]
+    m.sshd = server[0].pid
     m.free = lambda after=0.0: threading.Timer(after, lambda: ssh_async.soon(held.pop().stdin.write_eof)).start()
     yield m
     m.stop()
@@ -318,6 +321,97 @@ def test_a_quick_command_leaves_the_next_session_to_what_waits_for_one(with_shel
             m._return_shell(shell)
 
 
+def connection(m) -> list[int]:
+    """The sshd processes of this login."""
+    return children(m.sshd)
+
+
+@pytest.mark.parametrize("fast", [True, False])
+def test_a_command_whose_connection_drops_after_it_ran_says_that_the_connection_broke(with_shells, tmp_path, fast):
+    m = with_shells
+    m.close_shells()
+    m._fast_off_until = time.monotonic() + 60
+    got = []
+    line = f"echo ran > {tmp_path}/ran; echo part; sleep 20"
+    ask = threading.Thread(target=lambda: got.append(m.run(line, 60, fast)))
+    ask.start()
+    for _ in range(100):
+        if (tmp_path / "ran").exists():
+            break
+        time.sleep(0.05)
+    end(connection(m))
+    ask.join(10)
+    assert got and got[0].returncode == 255 and " broke: " in got[0].stderr
+
+
+def all_taken(m) -> list:
+    """No session and no place left, and some wait for one."""
+    taken = [m._take_shell() for _ in range(2 * ssh_async.SLOTS)]
+    for _ in range(ssh.PLAIN_SESSIONS):
+        m._plain.acquire()
+    for _ in range(3):
+        threading.Thread(target=m.run, args=("true", 60), daemon=True).start()
+    for _ in range(200):
+        if len(m._queue) == 3:
+            break
+        time.sleep(0.05)
+    assert None not in taken and len(m._queue) == 3
+    return taken
+
+
+@pytest.mark.parametrize("busy", [True, False])
+def test_a_connection_that_works_is_healthy_also_when_all_places_are_taken(with_shells, busy):
+    m = with_shells
+    if busy:
+        all_taken(m)
+    s = ClusterSession(m.cfg, None, SimpleNamespace(log=lambda *_: None, state_changed=lambda *_: None))
+    s.ssh, began = m, time.monotonic()
+    assert s.healthy() and network.link_works(m) and time.monotonic() - began < 3
+
+
+@pytest.mark.parametrize("shells", ["busy", "idle", "none"])
+def test_a_dead_connection_is_noticed_as_soon_when_all_places_are_taken(with_shells, shells):
+    m = with_shells
+    if shells == "busy":
+        all_taken(m)
+    elif shells == "none":
+        m.close_shells()
+        time.sleep(0.5)
+    stopped = connection(m)
+    for pid in stopped:
+        os.kill(pid, signal.SIGSTOP)  # it is there, and answers nothing
+    began = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        m.on_login(ssh.CHECK, timeout=2)
+    assert 1.5 < time.monotonic() - began < 4
+    end(stopped)
+    for _ in range(100):
+        if not m.alive():
+            break
+        time.sleep(0.05)
+    assert m.on_login(ssh.CHECK, timeout=2).returncode == 255
+
+
+def test_long_commands_wait_for_our_own_to_end_when_the_server_refuses_them(with_shells, tmp_path, monkeypatch):
+    monkeypatch.setattr(ssh_async, "REFUSED_WAITS", (0.3, 0.7))
+    m = with_shells
+    m.close_shells()
+    got = []
+    asked = [threading.Thread(target=lambda i=i: got.append(m.run(f"sleep 1; echo {i}", 90))) for i in range(8)]
+    for t in asked:
+        t.start()
+    for t in asked:
+        t.join(40)
+    assert sorted(r.stdout.strip() or r.stderr for r in got) == [str(i) for i in range(8)] and not m._plain_open
+
+
+def test_a_long_command_says_soon_that_others_hold_every_session(full, monkeypatch):
+    monkeypatch.setattr(ssh_async, "REFUSED_WAITS", (0.1, 0.2))
+    began = time.monotonic()
+    res = full.run("echo long", 90)
+    assert "never ran" in res.stderr and time.monotonic() - began < 5
+
+
 def test_the_app_waits_longer_than_a_command_may_take_with_its_wait(monkeypatch):
     opening = inspect.signature(fastshell.FastShell.__init__).parameters["timeout"].default
     asked = []
@@ -374,7 +468,6 @@ def test_a_burst_while_no_quick_shell_opens_waits_longer(with_shells, tmp_path, 
     m = with_shells
     m.close_shells()
     m._fast_off_until = time.monotonic() + 60
-    m._plain = threading.Semaphore(2)  # as many as there are free sessions
     count = 8
     assert sorted(quick_commands(m, tmp_path, count, 1)) == sorted(str(i) for i in range(count))
     assert not m._open

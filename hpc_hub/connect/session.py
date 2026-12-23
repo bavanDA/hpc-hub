@@ -16,7 +16,7 @@ from ..core import applog, people, ssh_keys, tunnels
 from ..core.config import ClusterConfig
 from ..core.credentials import Login
 from ..core.paths import log_dir
-from ..core.ssh import SshError, SshMaster, new_master
+from ..core.ssh import CHECK, SshError, SshMaster, new_master
 from ..core.text import message, t
 from . import chrome_window, duo_pushes, key_added, prompts, vpn_helper, vpn_local, vpn_sso
 from .askpass_server import AskpassServer
@@ -38,6 +38,7 @@ from .messages import (
     says_expired,
 )
 from .network import (
+    answered,
     cancel_with,
     hears_nothing,
     last_failure,
@@ -483,8 +484,8 @@ class ClusterSession(NodesMixin):
             return False
         for attempt in range(2):  # after sleep the master can look alive while its link is dead
             try:
-                res = ssh.on_login("true", timeout=15)
-                if res.returncode == 0:
+                res = ssh.on_login(CHECK, timeout=15)
+                if answered(res):
                     return True
                 why = f"a test command failed (exit code {res.returncode}): {(res.stderr or '').strip()[:200]}"
                 said = t("backend.connect.lostWhy.checkFailed")
