@@ -591,7 +591,7 @@ def test_a_link_that_became_a_file_and_was_copied_is_there_when_it_goes(tmp_path
 @pytest.mark.parametrize("files, said", [
     (["d/a"], "Files that are not in project: 1. Names: d/a."),
     (["a", "b\nc", "d", "e", "f"], "Files that are not in project: 5. Names: a, b?c, d and 2 more."),
-    ([os.fsdecode(b"r\xe9s")], "Files that are not in project: 1. Names: r?s.")])
+    (["r\udce9s"], "Files that are not in project: 1. Names: r?s.")])
 def test_a_job_that_stops_names_the_first_files_and_says_that_copying_again_is_no_help(tmp_path, files, said):
     try:
         b = Backup(tmp_path, {f: "project" for f in files})
