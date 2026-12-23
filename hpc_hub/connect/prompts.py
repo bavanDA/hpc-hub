@@ -17,8 +17,14 @@ UNKNOWN = "unknown"
 _DUO = re.compile(r"duo|passcode|second password|secondary password|push|password ?[2-9]\b", re.I)
 # PAM's questions when the password has expired: "(current) UNIX password:", "Current password:", "New password:",
 # "Retype new password:", "Old Password:". They come after the right password, so they never mean a wrong one.
-_CHANGE = re.compile(r"\b(current|old|new|retype|re-enter|reenter|confirm)\b[^:]*password", re.I)
+_CHANGE = re.compile(r"\b(current|old|new|retype|re-enter|reenter|confirm)\b", re.I)  # with "password" before a colon
+_PASSWORD = re.compile("password", re.I)
 _CODE = re.compile(r"totp|verification code|one[- ]time|\botp\b|authenticator|token code", re.I)
+
+
+def _asks_for_a_new_one(p: str) -> bool:
+    """Is there one of those words, and "password" after it before the next colon? The first word of each part tells."""
+    return any((m := _CHANGE.search(part)) and _PASSWORD.search(part, m.end()) for part in p.split(":"))
 
 
 def classify(prompt: str) -> str:
@@ -29,7 +35,7 @@ def classify(prompt: str) -> str:
         return CODE
     if _DUO.search(p):
         return DUO
-    if _CHANGE.search(re.sub(r"(?<!\S)\S*@\S*", "", p)):  # not the user's name in "(new@host) Password:"
+    if _asks_for_a_new_one(re.sub(r"(?<!\S)\S*@\S*", "", p)):  # not the user's name in "(new@host) Password:"
         return CHANGE
     if "password" in p:
         return PASSWORD
