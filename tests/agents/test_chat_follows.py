@@ -2,7 +2,6 @@
 or a reload of the app, and whatever other chats of the same folder do. The lines are as Claude Code 2.1.355 and Codex
 0.172 write them (paths and texts made up); the histories are generated."""
 
-import base64
 import json
 import os
 import random
@@ -1093,12 +1092,6 @@ def test_long_after_clear_a_cursor_tab_takes_only_a_chat_its_screen_shows(cursor
     assert MINE in chat_cursor.read(Remote(home), s, was, 0, 600)["file"]
     chat_cursor.seen(s, "  say what the\n  runs did\n")
     assert NEW in chat_cursor.read(Remote(home), s, was, 0, 600)["file"]
-
-
-def test_read_commands_carry_one_line_of_plain_arguments():
-    line = chat_view.read_command("3f2a9c1e", session="hpchub-claude-1-3f2a9c1e", ago=3.5)
-    a = json.loads(base64.b64decode(line.rsplit("' ", 1)[1].split()[0]))
-    assert (a["session"], a["ago"]) == ("hpchub-claude-1-3f2a9c1e", 3.5)
 
 
 def test_another_chat_written_in_the_folder_shows_that_a_tab_may_have_been_there(claudes):

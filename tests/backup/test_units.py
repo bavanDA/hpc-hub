@@ -1,6 +1,7 @@
 import ast
 import io
 import json
+import ntpath
 import os
 import posixpath
 import re
@@ -358,6 +359,15 @@ def test_the_places_that_could_not_be_read_are_all_counted_and_the_first_named()
     lines = [b"find: '/s/me/%d': Permission denied\n" % i for i in range(1000)]
     unseen, places, count = summarize.judge("1", lines, "/s/me")
     assert (unseen, len(places), count) == ("", summarize.UNREAD_SHOWN, 1000)
+
+
+def test_the_clusters_paths_are_read_the_same_on_every_system(monkeypatch):
+    """The app reads what an earlier version's scan said on your own computer: Windows has other paths there."""
+    said = [b"find: '/s/me/a/b': Permission denied\n", b"find: '/s/me/a/../c': Permission denied\n"]
+    with monkeypatch.context() as m:
+        m.setattr(summarize.os, "path", ntpath)
+        got = summarize.judge("1", said, "/s/me/")
+    assert got == ("", [["a/b", "Permission denied"], ["c", "Permission denied"]], 2)
 
 
 def test_a_scan_that_kept_nothing_of_its_search_is_not_whole(tmp_path):

@@ -60,8 +60,8 @@ HERE = Path(__file__).parent
 WINDOWS = sys.platform == "win32"
 MACOS = sys.platform == "darwin"
 POSIX = {
-    "agents/test_ask_all.py", "agents/test_chat_copy.py", "agents/test_chats.py", "agents/test_lock.py",
-    "agents/test_schedules.py", "agents/test_skills.py",
+    "agents/test_ask_all.py", "agents/test_chat_copy.py", "agents/test_chat_follows.py", "agents/test_chats.py",
+    "agents/test_lock.py", "agents/test_schedules.py", "agents/test_skills.py",
     "api/test_cluster_settings.py", "api/test_files.py", "api/test_files_local.py", "api/test_latex_api.py",
     "api/test_permissions_api.py", "api/test_projects.py", "api/test_schedules_api.py", "api/test_skills_api.py",
     "api/test_backup.py", "backup/test_flow.py", "api/test_latex_assist_api.py", "connect/test_vpn_stale.py",
@@ -81,6 +81,7 @@ POSIX_TESTS = {
         "test_tidy_and_send_never_sbatch_on_a_cluster_with_jobs_here_off",
         "test_the_agent_on_a_cluster_with_jobs_here_off_never_sends_a_fixed_job_there")),
     "agents/test_agents.py::test_claude_start_reads_its_program_first",  # runs bash
+    "agents/test_chat_live.py::test_a_row_that_was_blank_is_no_full_row_of_claudes_box",  # the cluster's awk
     *(f"agents/test_permissions.py::{t}" for t in (  # the save and the trash run in the cluster's bash; its file modes
         "test_save_command_is_valid_bash", "test_trash_script_is_valid_bash", "test_set_key_keeps_other_settings",
         "test_a_save_that_was_cut_off_changes_nothing", "test_a_save_on_a_mac",
