@@ -148,7 +148,7 @@ jobs:
 
   # 2026-11-24, owner: "I fix a bug in fedora, and then I see I got same error in mac". The same tests on macOS and on
   # Fedora (newer Python, OpenSSL and glib than Ubuntu's)
-  # in three parts at once (tests/parts.py): in one job they took 31 to 40 minutes (2026-12-22)
+  # in three parts at once (tests/parts.py): in one job they took 31 to 52 minutes (2026-12-22)
   python-macos-part:
     strategy:
       fail-fast: false
