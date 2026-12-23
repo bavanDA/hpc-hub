@@ -16,6 +16,7 @@ NAME = "backup-check"
 DEFAULT_DAYS = [1]  # Mondays
 DEFAULT_TIME = "03:00"
 WARN_DAYS = 7
+GRACE = 36 * 3600  # seconds a check may come later than its day: the queue is long, the cluster is down for a day
 
 
 def schedule(scratch: str, purge: Purge, cluster_id: str, *, enabled: bool = True, days: list[int] | None = None,
@@ -42,7 +43,7 @@ def scheduled_script(s: schedules.Schedule, profile: ComputeProfile) -> str:
     profile = scan.job_profile(profile, str(o.get("cluster", "")))
     days = " ".join(str(d) for d in (s.days or range(1, 8)))
     meta = {"scratch": o.get("scratch", ""), "horizon": int(o.get("horizon", 14)), "group": bool(o.get("group")),
-            "agent": "", "scheduled": True}
+            "agent": "", "scheduled": True, "cluster": str(o.get("cluster", ""))}
     lines = [
         "#!/bin/bash -l",
         f"#SBATCH {slurm_args.directive('--job-name=' + s.job_name)}",
@@ -69,6 +70,37 @@ def scheduled_script(s: schedules.Schedule, profile: ComputeProfile) -> str:
         *scan.body(str(o.get("scratch", "")), purge, int(o.get("horizon", 14)), group=bool(o.get("group"))),
     ]
     return "\n".join(lines)
+
+
+def look_command(ask: bool) -> str:
+    """When the weekly check was switched on (nothing when it is off), its schedule, and its newest runs."""
+    return (f"s={schedules.folder_of(NAME)}; {scan.SHOW}"
+            '[ ! -f "$s/enabled" ] || date -r "$s/enabled" +%s; '
+            "printf '\\037'; show \"$s/schedule.json\"; printf '\\035'; "
+            f"{scan.list_command(5, ask, weekly=True)}")
+
+
+def parse_look(text: str) -> tuple[int, list[int], str, str]:
+    """From look_command: since when it is on (0: it is off), its days, the cluster it is for, and the runs' text."""
+    head, _, runs = text.partition("\x1d")
+    since, _, kept = head.partition("\x1f")
+    try:
+        raw = json.loads(kept) if kept.strip() else {}
+    except ValueError as e:
+        applog.note(f"backup: the weekly check's schedule can't be read: {e}")
+        raw = {}
+    raw = raw if isinstance(raw, dict) else {}
+    days = [d for d in raw.get("days") or [] if d in range(1, 8)] if isinstance(raw.get("days"), list) else DEFAULT_DAYS
+    sc = schedules.Schedule(name=NAME, task=str(raw.get("task", "")))
+    return (int(since) if since.strip().isdigit() else 0, days, str(options(sc).get("cluster", "")) if sc.task else "",
+            runs)
+
+
+def lasts(days: list[int]) -> int:
+    """For how many seconds a check on these days is the newest there should be: until the next one, and GRACE."""
+    on = sorted(set(days)) or list(range(1, 8))
+    gaps = [b - a for a, b in zip(on, [*on[1:], on[0] + 7], strict=True)]
+    return max(gaps) * 86400 + GRACE
 
 
 def alert(summary: dict, now: float, warn_days: int = WARN_DAYS, copied: int = 0) -> dict | None:

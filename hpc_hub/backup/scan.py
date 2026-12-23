@@ -197,40 +197,51 @@ ASKED = ('asked() { j=$(show "$1/job_id"); j=${j%%;*}; h=; [ -n "$j" ] || h=$(sh
          'else echo unknown; return; fi; [ -n "$q" ] && echo queued || echo gone; }; ')
 
 
-def list_command(limit: int = 10, ask: bool = False) -> str:
-    """The newest scans: meta, state, progress, find's exit code, and with ask, of one that runs, what Slurm says of its
-    job (asked before its files are read). Each record is ended by SEP."""
+def list_command(limit: int = 10, ask: bool = False, weekly: bool = False) -> str:
+    """The newest scans: meta, state, progress, find's exit code, with ask, of one that runs, what Slurm says of its
+    job (asked before its files are read), and when it began. Each record is ended by SEP. weekly: only those of the
+    weekly check."""
+    if weekly:  # json.dumps wrote its meta.json; among the newest few hundred scans
+        only = 'grep -q \'"scheduled": true\' "$d/meta.json" || continue; n=$((n + 1)); ' \
+               f'[ "$n" -le {int(limit)} ] || break; '
+    else:
+        only = ""
     asks = f'case "$(show "$d/state")" in ""|{"|".join(RUNNING)}) w=$(asked "$d") ;; esac; ' if ask else ""
     # plain files only
     return (f'cd "$HOME"/{ROOT} 2>/dev/null || exit 0; '
-            f"{SHOW}{ASKED if ask else ''}"
-            f"for d in $(ls -1d */ 2>/dev/null | sort -r | head -n {int(limit)}); do "
+            f"n=0; {SHOW}{ASKED if ask else ''}"
+            f"for d in $(ls -1d */ 2>/dev/null | sort -r | head -n {300 if weekly else int(limit)}); do "
             f'[ -f "$d/meta.json" ] && [ -f "$d/scan.sbatch" ] || continue; w=; '
-            f"{asks}"
+            f"{only}{asks}"
             "show \"$d/meta.json\"; printf '\\037'; show \"$d/state\"; printf '\\037'; "
             "show \"$d/progress.json\"; printf '\\037'; show \"$d/find.rc\"; "
-            f"printf '\\037%s{SEP}' \"$w\"; done")
+            f"printf '\\037%s\\037%s{SEP}' \"$w\" \"$(date -r \"$d/scan.sbatch\" +%s)\"; done")
 
 
 def parse_list(text: str) -> list[dict]:
     out = []
     for rec in text.split(SEP):
         parts = rec.split("\x1f")
-        if len(parts) != 5:
+        if len(parts) != 6:
             continue
         try:
             meta = json.loads(parts[0])
         except ValueError as e:  # this scan is left out of the list: say so
             applog.note(f"backup: a scan's details can't be read, so it isn't listed: {e}")
             continue
+        if not isinstance(meta, dict):
+            applog.note(f"backup: a scan's details are a {type(meta).__name__}, not an object, so it isn't listed")
+            continue
         try:
             progress = json.loads(parts[2]) if parts[2].strip() else {}
         except ValueError:  # quiet: caught mid-write; the next look reads it whole
             progress = {}
+        progress = progress if isinstance(progress, dict) else {}
         state = parts[1].strip() or "starting"
         out.append({**meta, "state": state if state in STATES else "failed", "progress": progress,
                     "partial": state == "done" and partial(progress, parts[3].strip()),
-                    "detail": detail(state, progress, parts[3].strip()), "gone": parts[4].strip() == "gone"})
+                    "detail": detail(state, progress, parts[3].strip()), "gone": parts[4].strip() == "gone",
+                    "began": int(parts[5]) if parts[5].strip().isdigit() else 0})
     return out
 
 

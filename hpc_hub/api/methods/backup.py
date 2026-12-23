@@ -4,11 +4,11 @@ delete. Its files live in ~/.hpc-hub/backup/<id>/ on the cluster, so it goes on 
 import json
 import threading
 import time
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 
 from ...agents import catalog
 from ...backup import agent as backup_agent
-from ...backup import policy, scan, summarize
+from ...backup import policy, remind, scan, summarize
 from ...backup.model import Destination
 from ...compute import limits
 from ...compute.usage import storage as quotas
@@ -145,15 +145,27 @@ def scans(cluster: str, limit: int = 10) -> list[dict]:
 
 
 def _listed(cluster: str, limit: int = 10) -> list[dict]:
-    """The newest scans. One whose job was killed can't write its end: it comes as failed once Slurm has had the job no
-    more for a while, each time it was asked."""
+    ask = _may_ask(cluster)
+    rows = scan.parse_list(_run(hub().connected(cluster).ssh, scan.list_command(limit, ask)))
+    return [{k: v for k, v in row.items() if k != "began"} for row in _ended(cluster, rows, ask)]
+
+
+def _may_ask(cluster: str) -> bool:
+    """Whether to ask Slurm again about the scans that run."""
     now = clock()
     with _lock:
         ask = cluster not in _asked or now - _asked[cluster] >= ASK_EVERY
         if ask:
             _asked[cluster] = now
+    return ask
+
+
+def _ended(cluster: str, rows: list[dict], ask: bool) -> list[dict]:
+    """These scans. One whose job was killed can't write its end: it comes as failed once Slurm has had the job no more
+    for a while, each time it was asked."""
+    now = clock()
     out = []
-    for row in scan.parse_list(_run(hub().connected(cluster).ssh, scan.list_command(limit, ask))):
+    for row in rows:
         gone, key = row.pop("gone"), (cluster, str(row.get("id", "")))
         with _lock:
             if gone:
@@ -203,6 +215,7 @@ def _summary(cluster: str, scan_id: str) -> dict:
         return d.get(key) if isinstance(d.get(key), kind) else empty
     data["purge"] = {**part(data, "purge", dict, {}), **part(pol, "purge", dict, {})}
     fill = pol.get("scratch_fill_pct", 0)
+    data["cluster"] = str(meta.get("cluster") or cluster)
     data["scratch_fill_pct"] = fill if isinstance(fill, (int, float)) and not isinstance(fill, bool) else 0
     data["destinations"] = part(pol, "destinations", list, [])
     if "unseen" not in data:
@@ -222,28 +235,49 @@ def latest_summaries() -> dict[str, dict]:
         return out
 
 
-def weekly_check(cluster: str) -> dict | None:
-    """The newest weekly check of this cluster that ended: {id, state} and, of one that is done, what it found (kept, so
-    each is fetched once). None: there is none."""
-    row = next((r for r in _listed(cluster)
-                if r.get("scheduled") and r["state"] in ("done", "failed", "cancelled")), None)
+@dataclass
+class Weekly:
+    """What is known of a cluster's weekly check."""
+    cluster: str  # the one it is for: two clusters can have one home folder
+    since: int  # when it was switched on, 0 when it is off
+    lasts: int  # for how many seconds one is the newest there should be
+    scan: str = ""  # its newest run, and when that began
+    began: int = 0
+    check: dict | None = None  # its newest run that ended: {id, state, began} and, when it is done, what it found
+
+
+def weekly_check(cluster: str) -> Weekly:
+    s = hub().connected(cluster)
+    ask = _may_ask(cluster)
+    since, days, owner, runs = remind.parse_look(_run(s.ssh, remind.look_command(ask), timeout=30))
+    rows = [r for r in _ended(cluster, scan.parse_list(runs), ask) if scan.ID.match(str(r.get("id", "")))]
+    out = Weekly(owner or cluster, since, remind.lasts(days))
+    if not rows:
+        return out
+    out.cluster = str(rows[0].get("cluster") or out.cluster)
+    out.scan, out.began = rows[0]["id"], rows[0]["began"]
+    row = next((r for r in rows if r["state"] not in scan.RUNNING), None)
     if row is None:
-        return None
-    scan_id = scan.check_id(row.get("id", ""))
+        return out
+    scan_id = row["id"]
+    out.check = {"id": scan_id, "state": row["state"], "began": row["began"]}
     if row["state"] != "done":
-        return {"id": scan_id, "state": row["state"]}
+        return out
     with _lock:
-        data = _weekly.get(cluster)
+        data = _weekly.get(cluster)  # each is fetched once
     if not data or data.get("id") != scan_id:
         data = _fetch_json(cluster, scan_id, "summary.json")
         if not data or not isinstance(data.get("purge", {}), dict):
-            return None
+            say(s, f"Backup: the weekly check {scan_id} is done, but what it found is missing or can't be read")
+            out.check = None
+            return out
         if "unseen" not in data:
             data.update(_seen_by_an_older(cluster, scan_id, data, {}))
-        data["id"] = scan_id
+        data.update(id=scan_id, cluster=out.cluster)
         with _lock:
             _weekly[cluster] = data
-    return {**data, "state": "done"}
+    out.check = {**data, **out.check}
+    return out
 
 
 def _cached_summary(cluster: str, scan_id: str) -> dict:

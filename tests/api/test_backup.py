@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -67,6 +68,9 @@ def test_scan_plan_try_and_copy(env):
     assert listed[0]["id"] == started["id"] and listed[0]["state"] == "done" and listed[0]["detail"] == "Done"
     s = backup.summary("wulver", started["id"])
     assert s["at_risk_files"] == 18 and s["destinations"]
+    alerts = backup_reminders.alerts()
+    assert alerts[0]["cluster"] == "wulver" and alerts[0]["title"].startswith("Scratch on Wulver")
+    assert "—" not in alerts[0]["text"] and "–" not in alerts[0]["text"]
 
     with pytest.raises(RuntimeError, match="Make the plan first"):
         backup_copy.dry_run("wulver", started["id"])
@@ -93,9 +97,7 @@ def test_scan_plan_try_and_copy(env):
     end = backup_copy.last_copy("wulver")
     assert (end["copy_id"], end["result"]) == (started["id"], res)
 
-    alerts = backup_reminders.alerts()
-    assert alerts[0]["cluster"] == "wulver" and alerts[0]["title"].startswith("Scratch on Wulver")
-    assert "—" not in alerts[0]["text"] and "–" not in alerts[0]["text"]
+    assert backup_reminders.alerts() == []  # all of it was copied
 
 
 def test_a_copy_whose_job_was_killed_ends_without_a_word(env, monkeypatch):
@@ -619,3 +621,148 @@ def test_a_check_is_not_told_as_stopped_while_slurm_does_not_say_so(env, monkeyp
         (env.bin / "squeue").write_text(f"#!/bin/bash\n{answer}\n")
         assert backup.scans("wulver")[0]["state"] == "starting"
         now[0] += 45
+
+
+def earlier(env, d, days):
+    """That check, as if it had begun so many days ago."""
+    at = time.time() - days * 86400
+    if (d / "summary.json").exists():
+        s = json.loads((d / "summary.json").read_text())
+        (d / "summary.json").write_text(json.dumps({**s, "started": int(at)}))
+    os.utime(d / "scan.sbatch", (at, at))
+
+
+def switched_on(env, days):
+    at = time.time() - days * 86400
+    os.utime(env.home / ".hpc-hub/schedules/backup-check/enabled", (at, at))
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("weekdays, age, on, kinds", [
+    ([1], 0, 400, ["at_risk", "weekly"]), ([1], 6, 400, ["at_risk", "weekly"]), ([1], 8.4, 400, ["at_risk", "weekly"]),
+    ([1], 9, 400, ["late"]), ([1], 400, 500, ["late"]), ([1], 400, 3, []),  # it was switched on again
+    ([1], 400, None, []), ([1], 3, None, ["at_risk", "weekly"]),  # it is off
+    ([1, 3, 5], 4, 400, ["at_risk", "weekly"]), ([1, 3, 5], 5, 400, ["late"]), ([], 3, 400, ["late"])])
+def test_only_a_fresh_check_is_told_and_one_that_runs_no_more(env, weekdays, age, on, kinds):
+    """One of 400 days ago said that its files would be deleted any day now."""
+    backup_reminders.set_reminders("wulver", True, days=weekdays or list(range(1, 8)))
+    d = weekly_run(env)
+    earlier(env, d, age)
+    if on is None:
+        backup_reminders.set_reminders("wulver", False)
+    else:
+        switched_on(env, on)
+    told = backup_reminders.alerts()
+    assert ["late" if a.get("unseen") == "late" else a["kind"] for a in told] == kinds
+    if kinds == ["late"]:
+        assert abs(told[0]["last"] - (time.time() - age * 86400)) < 60 and told[0]["scan"] == d.name
+
+
+@pytest.mark.gnu
+def test_a_weekly_check_that_never_ran_is_told_after_its_day(env):
+    backup_reminders.set_reminders("wulver", True)
+    assert backup_reminders.alerts() == []
+    switched_on(env, 9)
+    [a] = backup_reminders.alerts()
+    assert (a["unseen"], a["last"], a["scan"]) == ("late", 0, "")
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("change, told", [
+    ({}, False), ({"failed_count": 1}, True), ({"busy_count": 1}, True), ({"differ_count": 2}, True),
+    ({"mismatches": 1}, True), ({"gone_count": 1}, False), ({"verified": ""}, True)])
+def test_files_that_a_later_copy_took_are_not_told(env, monkeypatch, change, told):
+    backup_reminders.set_reminders("wulver", True)
+    d = weekly_run(env)
+    kinds = [a["kind"] for a in backup_reminders.alerts()]
+    assert kinds == ["at_risk", "weekly"]
+    backup.summary("wulver", d.name)
+    copied_now(env, d.name)
+    parse = backup_reminders.copy.parse_last
+
+    def last(text):
+        got = parse(text)
+        assert got["copy_id"] == d.name and got["progress"]["state"] == "done"
+        return {**got, "result": {**got["result"], **change}}
+    monkeypatch.setattr(backup_reminders.copy, "parse_last", last)
+    assert [a["kind"] for a in backup_reminders.alerts()] == (["at_risk"] if told else []) + ["weekly"]
+    newer = weekly_run(env)  # a check after it, with the same files
+    assert newer.name > d.name
+    assert [a["kind"] for a in backup_reminders.alerts()] == ["at_risk", "weekly"]
+
+
+@pytest.fixture
+def two(env, monkeypatch):
+    """A second cluster with the same home folder."""
+    one = hub_module._hub.s
+    cfg = next(x for x in config.default_clusters() if x.id != "wulver")
+    other = SimpleNamespace(ssh=one.ssh, cfg=cfg, allocation=None, connected=True)
+    both = {cfg.id: other, "wulver": one}
+
+    class Hub:
+        sessions = both
+
+        def connected(self, cluster):
+            return both[cluster]
+        session = connected
+    monkeypatch.setattr(hub_module, "_hub", Hub())
+    return cfg.id
+
+
+@pytest.mark.gnu
+def test_two_clusters_with_one_home_tell_a_check_once(env, two):
+    backup_reminders.set_reminders("wulver", True)
+    d = weekly_run(env)
+    told = [(a["cluster"], a["kind"]) for a in backup_reminders.alerts()]
+    assert told == [("wulver", "at_risk"), ("wulver", "weekly")]
+    meta = json.loads((d / "meta.json").read_text())
+    assert meta.pop("cluster") == "wulver"
+    (d / "meta.json").write_text(json.dumps(meta))  # of an earlier version: its schedule knows
+    backup._weekly.clear()
+    assert {a["cluster"] for a in backup_reminders.alerts()} == {"wulver"}
+    assert len(backup_reminders.alerts()) == 2 and "Wulver" in backup_reminders.alerts()[0]["title"]
+
+
+@pytest.mark.gnu
+def test_a_cluster_that_does_not_answer_holds_no_other_up(env, two, monkeypatch):
+    backup_reminders.set_reminders("wulver", True)
+    weekly_run(env)
+    free = threading.Event()
+
+    def silent(command, **k):
+        free.wait(30)
+        raise OSError("no answer")
+    hub_module._hub.sessions[two].ssh = SimpleNamespace(run=silent)
+    monkeypatch.setattr(backup_reminders, "WAIT", 5.0)
+    began = time.monotonic()
+    try:
+        assert {a["cluster"] for a in backup_reminders.alerts()} == {"wulver"} and time.monotonic() - began < 20
+    finally:
+        free.set()
+
+
+@pytest.mark.gnu
+def test_a_weekly_check_is_found_behind_many_others(env):
+    backup_reminders.set_reminders("wulver", True)
+    d = weekly_run(env)
+    for n in range(12):
+        x = d.parent / f"20991222-1200{n:02d}-abcd"  # made by hand later, or not readable
+        x.mkdir()
+        (x / "meta.json").write_text("[1]" if n % 2 else '{"scratch": "/s"}')
+        (x / "scan.sbatch").write_text("")
+    assert weekly_alert()["scan"] == d.name
+    (d / "meta.json").write_text('["scheduled", {"scheduled": true}]')
+    assert backup_reminders.alerts()  # what it found is known, and nothing raises
+    assert backup.scans("wulver", 20)
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("text", ["", '{"files": 1', "[]"])
+def test_a_weekly_check_without_what_it_found_is_logged(env, monkeypatch, text):
+    lines = []
+    monkeypatch.setattr(backup, "say", lambda s, line: lines.append(line))
+    backup_reminders.set_reminders("wulver", True)
+    d = weekly_run(env)
+    (d / "summary.json").write_text(text)
+    assert backup_reminders.alerts() == []
+    assert any(d.name in line and "missing or can't be read" in line for line in lines)

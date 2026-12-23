@@ -3,8 +3,10 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { call } from '../../rpc'
 import type { AtRiskAlert, BackupAlert, WeeklyAlert } from '../../types/backup'
 import { useClusters } from '../clusters/store'
-import { canNotify, notify } from '../app/notify'
+import { t } from '../../i18n'
+import { notify } from '../app/notify'
 import { noted } from '../report/recent'
+import { time } from './format'
 
 const EVERY_MS = 30 * 60_000
 const FRESH_MS = 5 * 60_000
@@ -13,9 +15,11 @@ let alerts: BackupAlert[] = []
 let at = 0
 let loading: Promise<void> | null = null
 const subs = new Set<() => void>()
-const told = new Set<string>()
-const KEY = 'hpchub.backup.weekly'  // what was told of the weekly checks, across starts of the app
-let weeklyTold: Record<string, Weekly> | null = null
+// what was told, by cluster, across starts of the app: of the weekly checks, and the check whose files at risk were
+const WEEKLY = 'hpchub.backup.weekly'
+const RISK = 'hpchub.backup.risk'
+const known: Record<string, Record<string, unknown>> = {}
+const telling = new Set<string>()  // clusters whose notice is on its way
 
 function load(): Promise<void> {
   loading ??= call<BackupAlert[]>('backup.alerts').then((a) => {
@@ -25,6 +29,9 @@ function load(): Promise<void> {
   }).catch(noted('Could not read the backup alerts')).finally(() => { loading = null })
   return loading
 }
+
+/** Asks now: a look that is under way began before a cluster that connected since. */
+const loadAnew = () => loading ? loading.then(load) : load()
 
 function subscribe(f: () => void) {
   subs.add(f)
@@ -40,13 +47,15 @@ export function useScratchAlert(cluster: string): AtRiskAlert | undefined {
   return all.find((a): a is AtRiskAlert => a.kind === 'at_risk' && a.cluster === cluster && a.files > 0)
 }
 
-type Weekly = { part: boolean; places: string[]; count: number }  // what you were told that a check didn't see
+/** What you were told that a check didn't see, and whether that none has run for long. */
+type Weekly = { part: boolean; places: string[]; count: number; late?: boolean }
 
 /** Whether a weekly check has something to tell that the ones before it didn't, and what to keep of it. A check that
  *  saw everything ends it: what comes after that is told again. */
 export function weeklyNews(was: Weekly | undefined, a: WeeklyAlert): { tell: boolean; keep: Weekly } {
-  const part = a.unseen !== ''
   const known = was ?? { part: false, places: [], count: 0 }
+  if (a.unseen === 'late') return { tell: !known.late, keep: { ...known, late: true } }
+  const part = a.unseen !== ''
   const more = a.count > a.places.length  // only the first ones have a name, and those can be others each week
     ? a.count > 2 * known.count : a.places.some((p) => !known.places.includes(p))
   return { tell: part && !known.part || more, keep: part  // it may not have come to the places told before
@@ -54,33 +63,49 @@ export function weeklyNews(was: Weekly | undefined, a: WeeklyAlert): { tell: boo
     : { part, places: a.places, count: a.count } }
 }
 
-function kept(): Record<string, Weekly> {
+function kept(key: string): Record<string, unknown> {
   try {
-    return JSON.parse(localStorage.getItem(KEY) ?? '{}') as Record<string, Weekly>
-  } catch { return {} }  // quiet: no storage, or not ours: told once more
+    const got: unknown = known[key] ?? JSON.parse(localStorage.getItem(key) ?? '{}')
+    return known[key] = got && typeof got === 'object' ? got as Record<string, unknown> : {}
+  } catch { return known[key] = {} }  // quiet: no storage, or not ours: told once more
 }
 
-function tellWeekly(a: WeeklyAlert) {
-  const all = weeklyTold ??= kept()
-  const { tell, keep } = weeklyNews(all[a.cluster], a)
-  if (tell && !canNotify()) return  // at the next look, or as you leave the window
-  all[a.cluster] = keep
-  try { localStorage.setItem(KEY, JSON.stringify(all)) } catch { /* quiet: no storage: kept for this run */ }
-  if (!tell) return
-  notify(a.title, a.text, { kind: 'backup', page: 'backup',
-    params: { cluster: a.cluster, ...a.unseen === 'failed' ? {} : { step: 'risk', scan: a.scan } } })
-    .catch(() => {})  // quiet: notify() keeps its own failure
+function keep(key: string, cluster: string, value: unknown) {
+  kept(key)[cluster] = value
+  try { localStorage.setItem(key, JSON.stringify(known[key])) } catch { /* quiet: no storage: kept for this run */ }
+}
+
+/** Tells it, and keeps that only when it was shown: else at the next look, or as you leave the window. */
+async function tell(a: BackupAlert, text: string, params: Record<string, string>, then: () => void) {
+  const key = `${a.kind}:${a.cluster}`
+  if (telling.has(key)) return
+  telling.add(key)
+  try {
+    if (await notify(a.title, text, { kind: 'backup', page: 'backup', params: { cluster: a.cluster, ...params } })) then()
+  } finally { telling.delete(key) }
+}
+
+function tellWeekly(a: WeeklyAlert): Promise<void> | void {
+  const news = weeklyNews(kept(WEEKLY)[a.cluster] as Weekly | undefined, a)
+  const then = () => keep(WEEKLY, a.cluster, news.keep)
+  if (!news.tell) return then()
+  const text = a.unseen !== 'late' ? a.text
+    : a.last ? t('clusters.backup.notices.late', { when: time(a.last) }) : t('clusters.backup.notices.never')
+  return tell(a, text, a.unseen === 'failed' || a.unseen === 'late' ? {} : { step: 'risk', scan: a.scan }, then)
+}
+
+/** Once for each check: its id begins with its time. */
+function tellRisk(a: AtRiskAlert): Promise<void> | void {
+  const last = kept(RISK)[a.cluster]
+  const scan = a.scan ?? ''
+  if (!a.files || typeof last === 'string' && scan <= last) return
+  return tell(a, a.text, { step: 'plan', ...scan ? { scan } : {} }, () => keep(RISK, a.cluster, scan))
 }
 
 function tellAll() {
   for (const a of alerts) {
-    if (a.kind === 'weekly') { tellWeekly(a); continue }
-    const key = `${a.cluster}:${a.files}:${a.soonest_days}`
-    if (!a.files || told.has(key) || !canNotify()) continue
-    told.add(key)
-    notify(a.title, a.text, { kind: 'backup', page: 'backup',
-      params: { cluster: a.cluster, step: 'plan', ...a.scan ? { scan: a.scan } : {} } })
-      .catch(() => {})  // quiet: notify() keeps its own failure
+    Promise.resolve(a.kind === 'weekly' ? tellWeekly(a) : tellRisk(a))
+      .catch(noted('Could not tell what a check of scratch found'))
   }
 }
 
@@ -91,9 +116,9 @@ export function useBackupAlertWatch() {
   useEffect(() => {
     if (!up) return
     const look = () => load().then(tellAll)
-    look()
-    const t = setInterval(look, EVERY_MS)
+    loadAnew().then(tellAll)
+    const timer = setInterval(look, EVERY_MS)
     window.addEventListener('blur', tellAll)
-    return () => { clearInterval(t); window.removeEventListener('blur', tellAll) }
+    return () => { clearInterval(timer); window.removeEventListener('blur', tellAll) }
   }, [up])
 }

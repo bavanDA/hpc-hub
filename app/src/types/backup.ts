@@ -210,7 +210,8 @@ export type WeeklyAlert = {
   kind: 'weekly'
   scan: string
   files: 0
-  unseen: Unseen | 'failed'
+  unseen: Unseen | 'failed' | 'late'  // late: it is on, but should have run again since last
+  last?: number  // when it ran last, in seconds since 1970; 0: never
   places: string[]  // the first folders and files that it didn't read
   count: number  // of all of them
   title: string  // '' when it saw everything

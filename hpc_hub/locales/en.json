@@ -1458,6 +1458,8 @@
       },
       "notices": {
         "atRisk": "Scratch on {cluster}",
+        "late": "The check is on, but it last ran on {when}. To start it again, open Backup, choose Reminders and select Save.",
+        "never": "The check is on, but it has not run yet. To start it again, open Backup, choose Reminders and select Save.",
         "done": "Your backup is done",
         "doneText": {
           "one": "{n} file is safe in project.",

@@ -10,7 +10,7 @@ import { inTauri } from './platform'
 export type NoticeKind = 'duo' | 'connected' | 'node' | 'job' | 'copy' | 'ask' | 'backup' | 'backup_done'
 /** What a notification is about: its kind (the phone lets you turn kinds off) and the page tapping it opens. */
 export type Notice = { kind: NoticeKind; page: string; params?: Record<string, string> }
-type Notifier = (title: string, body: string, about?: Notice) => Promise<void>
+type Notifier = (title: string, body: string, about?: Notice) => Promise<boolean | void>  // false: it couldn't show it
 
 let allowed: Promise<boolean> | null = null
 let custom: Notifier | null = null
@@ -20,20 +20,20 @@ export function setNotifier(fn: Notifier | null) {
   custom = fn
 }
 
-/** Whether notify() would show one now. On the desktop it doesn't while you are in the window: what isn't also said on
- *  the screen has to wait. */
-export const canNotify = () => !!custom || inTauri && !document.hasFocus()
-
-/** Never fails: one that could not be shown is kept for a bug report ("I was never told my job ended"). */
-export async function notify(title: string, body: string, about?: Notice) {
+/** Whether it was shown: on the desktop none is while you are in the window, and what isn't also said on the screen has
+ *  to wait. Never fails: one that could not be shown is kept for a bug report ("I was never told my job ended"). */
+export async function notify(title: string, body: string, about?: Notice): Promise<boolean> {
   try {
-    if (custom) return await custom(title, body, about)
-    if (!inTauri || document.hasFocus()) return
+    if (custom) return await custom(title, body, about) !== false
+    if (!inTauri || document.hasFocus()) return false
     const n = await import('@tauri-apps/plugin-notification')
     allowed ??= n.isPermissionGranted().then((ok) => ok || n.requestPermission().then((p) => p === 'granted'))
-    if (await allowed) n.sendNotification({ title, body })
+    if (!await allowed) return false
+    n.sendNotification({ title, body })
+    return true
   } catch (e) {
     noted(`Could not show a notification (${about?.kind ?? 'other'})`)(e)
+    return false
   }
 }
 
