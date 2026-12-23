@@ -378,6 +378,12 @@ def key(cluster: str, session: str, key: str, node: str = "", ask: str = "", loo
             if not taken:
                 raise RuntimeError(t("backend.chat.answerNotTaken", agent=a.name))
             return {"pressed": True}
+        marked = now.get("marked")
+        if key.isdigit() and marked is not None and now["options"][marked].get("type") \
+                and now["options"][marked]["key"] != key:
+            now = _off_your_words(ssh, a, session, node, now, key)
+            if not now:
+                raise RuntimeError(t("backend.chat.answerNotTaken", agent=a.name))
         line = a.module.key_command(session, key)
         if _answered(ssh, a, session, node, now, line):
             return {"pressed": True}
@@ -407,6 +413,22 @@ def answer(cluster: str, session: str, key: str, text: str, node: str = "", ask:
 CHOOSE_TRIES = 5  # times the arrows or Enter are pressed at most, until the question goes
 CHOOSE_LOOKS = 6  # looks at the screen after each, CHOOSE_WAIT seconds apart, before pressing again
 CHOOSE_WAIT = 0.25
+
+
+def _off_your_words(ssh, a, session: str, node: str, ask: dict, key: str) -> dict | None:
+    """The question once the mark is on the choice with this number. On the choice that takes your own words Claude
+    writes a number there, as text. None when the mark isn't seen to move, or another question shows."""
+    at = next(i for i, o in enumerate(ask["options"]) if o["key"] == key)
+    if not _answered(ssh, a, session, node, ask, a.module.key_command(session, f"go:{at - ask['marked']:+d}")):
+        return None
+    for _ in range(CHOOSE_LOOKS):
+        time.sleep(CHOOSE_WAIT)
+        now = a.module.screen(ssh, session, node).get("ask")
+        if not now or chat_ask.ask_id(now) != chat_ask.ask_id(ask):
+            return None
+        if now.get("marked") == at:
+            return now
+    return None
 
 
 def _choose(ssh, a, session: str, node: str, ask: dict, key: str) -> bool | None:

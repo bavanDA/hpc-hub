@@ -411,6 +411,29 @@ def test_a_choice_of_a_claude_elsewhere_is_taken(tab, apart, up, wraps):
     assert tab.said() == (["chose 2"] if up else ["answer Lisbon"])
 
 
+@pytest.mark.parametrize("how,apart", [("write", False), ("write", True), ("write wraps", True), ("pick", False)])
+@pytest.mark.parametrize("words", ["", "Lisbon"])
+def test_a_number_takes_its_choice_while_the_mark_is_where_your_words_go(tab, how, apart, words):
+    """Claude writes a number into that choice while the mark is on it."""
+    tab.start(how, apart=apart)
+    if words:
+        tab.keys(words)
+    ask = chat.screen("w", NAME)["ask"]
+    assert "\u276f 3." in tab.pane()
+    assert chat.key("w", NAME, "1", ask=ask["id"]) == {"pressed": True}
+    assert tab.said() == ["chose 1"]
+    assert (words or "Type something else") in tab.pane()  # what you wrote there stays
+
+
+def test_a_number_is_not_called_pressed_when_the_mark_stays_where_your_words_go(tab, monkeypatch):
+    tab.start("write", apart=False)
+    ask = chat.screen("w", NAME)["ask"]
+    monkeypatch.setattr(chat, "_answered", lambda *a: True)  # the arrow is lost
+    with pytest.raises(RuntimeError, match="did not take the answer"):
+        chat.key("w", NAME, "1", ask=ask["id"])
+    assert tab.said() == [] and "1." in tab.pane()
+
+
 def test_a_tmux_too_old_for_the_last_look_is_named(tab):
     """Before 2.4 it knows no comparisons, and before 2.0 no names for what it holds."""
     tab.start(apart=False)
