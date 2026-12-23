@@ -9,7 +9,7 @@ from .model import ROOT, UNKEPT, check_id
 
 STATES = ("starting", "waiting_for_node", "running", "done", "failed", "cancelled")
 LIST_SEP = "\x1e"
-STOPPING = "stopping"  # said of one that is running and was asked to stop: its files are as the agent left them
+STOPPING = "stopping"  # said of one that still ran after Stop asked for seconds (then.json: how its files stood)
 
 
 def list_command(limit: int = 30, ask_id: str = "") -> str:
@@ -20,7 +20,7 @@ def list_command(limit: int = 30, ask_id: str = "") -> str:
             f"while read -r d; do d=${{d%/}}; s=; is() {{ [ -f \"$d/$1\" ] && [ ! -L \"$d/$1\" ]; }}; "
             f"is meta.json || continue; cat \"$d/meta.json\"; "
             f"printf '\\n{LIST_SEP}'; ! is state || s=$(cat \"$d/state\"); [ \"$s\" != running ] || "
-            f"! is cancelled || s={STOPPING}; echo \"$s\"; "
+            f"! is then.json || s={STOPPING}; echo \"$s\"; "
             f"! is log || tail -n 1 \"$d/log\" | cut -c1-200; "
             f"printf '\\n{LIST_SEP}\\n'; done")
 

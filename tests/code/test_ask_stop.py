@@ -27,6 +27,7 @@ case $set in */check.json) : > "${set%/*}/check.ran"; exit ;; esac
 echo changed > "$ROOT/a.py"
 """
 WRITES_LATE = "trap 'sleep 2; echo late > \"$ROOT/a.py\"; exit' TERM; while :; do sleep 0.1; done\n"
+OTHERS = ("b.py", "c.py", "d.py", "e.py")
 DEAF = """trap '' TERM
 while [ ! -e "$HOME/hear" ]; do sleep 0.1; done
 trap 'echo late > "$ROOT/a.py"; exit' TERM; while :; do sleep 0.1; done
@@ -39,6 +40,8 @@ class Run:
         self.home, self.file = tmp_path / "home", tmp_path / "home" / "p" / "a.py"
         self.file.parent.mkdir(parents=True)
         self.file.write_text("yours\n")
+        for name in OTHERS:
+            (self.file.parent / name).write_text("yours\n")
         made = tmp_path / "bin"
         made.mkdir()
         line = code_ask.agent_command(agent, AgentSettings(command=str(made / "agent")))
@@ -123,16 +126,77 @@ def test_an_agent_that_does_not_listen_is_said_to_run_and_a_later_stop_ends_it(s
         assert r.stop() == noted.RUNNING
         st = r.status()
         assert r.left() and r.file.read_text() == "changed\n" and st.state == "running"
-        assert "was asked to stop, but it still runs" in st.detail and "as it left them" in st.detail
+        assert "was asked to stop, but it still runs" in st.detail and "changed after you stopped it" in st.detail
         assert r.run.poll() is None and not (r.folder / "put_back").exists()
     (r.home / "hear").touch()
     time.sleep(0.5)
-    assert r.stop() == noted.STOPPED
-    r.over()
+    assert r.stop() == noted.STOPPED and r.run.wait(timeout=20) == 0
+    assert not r.left() and r.status().state == "cancelled" and r.status().detail == "Stopped"
+
+
+def ended_ask(r) -> asks.Result:
+    out = subprocess.run(["bash", "-c", asks.fetch_command(r.ask.id)], env=r.env, text=True, capture_output=True).stdout
+    return asks.parse_result(r.ask.id, out)
+
+
+@pytest.mark.parametrize("noted_how", ["whole", "empty"])
+def test_what_changes_after_stop_said_it_still_runs_stays(start, noted_how):
+    """The person goes on working, and the agent writes late too: whose change it is can't be told."""
+    r = start(AGENTS[0], "echo its > \"$ROOT/b.py\"; echo its > \"$ROOT/c.py\"; echo its > \"$ROOT/its.py\"\n"
+              + DEAF.replace("echo late >", "echo late | tee \"$ROOT/e.py\" >>"))
+    assert r.stop() == noted.RUNNING
+    if noted_how == "empty":  # it couldn't be noted: a full disk
+        (r.folder / "then.json").write_text("")
+    p = r.file.parent
+    r.file.write_text("mine\n")
+    (p / "b.py").write_text("mine\n")
+    (p / "mine.py").write_text("mine\n")
+    (p / "d.py").unlink()
+    (r.home / "hear").touch()
+    time.sleep(0.5)
+    assert r.stop() == noted.STOPPED and r.run.wait(timeout=20) == 0
+    texts = {f.name: f.read_text() for f in p.iterdir() if f.is_file()}
+    want = {"a.py": "mine\nlate\n", "b.py": "mine\n", "c.py": "yours\n", "e.py": "late\n", "mine.py": "mine\n"}
+    got = ended_ask(r)
+    if noted_how == "empty":
+        want.update({"c.py": "its\n", "its.py": "its\n"})
+    assert texts == want and got.state == "cancelled" and got.notes == []
+    assert set(got.put_back) == (set() if noted_how == "empty" else {"c.py", "its.py"})
+    assert set(got.left) == {"a.py", "b.py", "d.py", "e.py", "mine.py"} | (
+        {"c.py", "its.py"} if noted_how == "empty" else set())
+    for name in ("a.py", "b.py", "d.py", "e.py"):
+        assert (r.folder / "snapshot" / name).read_text() == "yours\n"
+
+
+@pytest.mark.parametrize("how", ["written in place", "another file in its place"])
+def test_an_edit_that_keeps_size_and_time_counts_as_one(start, how):
+    """As cp -p, a checkout or an editor that sets the time again leaves it."""
+    r = start(AGENTS[0], DEAF.replace("echo late >", ": >>"))
+    assert r.stop() == noted.RUNNING
+    was = r.file.stat()
+    to = r.file if how == "written in place" else r.file.with_name("new")
+    to.write_text("CHANGED\n")
+    os.utime(to, ns=(was.st_atime_ns, was.st_mtime_ns))
+    os.replace(to, r.file)
+    now = r.file.stat()
+    assert (now.st_size, now.st_mtime_ns) == (was.st_size, was.st_mtime_ns)
+    (r.home / "hear").touch()
+    time.sleep(0.5)
+    assert r.stop() == noted.STOPPED and r.run.wait(timeout=20) == 0
+    assert r.file.read_text() == "CHANGED\n" and ended_ask(r).left == ["a.py"]
+
+
+def test_a_late_write_of_the_agent_alone_stays_and_is_said(start):
+    r = start(AGENTS[0], DEAF)
+    assert r.stop() == r.stop() == noted.RUNNING
+    (r.home / "hear").touch()
+    time.sleep(0.5)
+    assert r.stop() == noted.STOPPED and r.run.wait(timeout=20) == 0
+    assert r.file.read_text() == "late\n" and ended_ask(r).left == ["a.py"] and ended_ask(r).put_back == []
 
 
 def test_an_agent_that_ends_by_itself_later_has_its_files_put_back_then(start):
-    r = start(AGENTS[0], "trap '' TERM; sleep 14; echo late > \"$ROOT/a.py\"\n")
+    r = start(AGENTS[0], "trap '' TERM; sleep 14\n")
     assert r.stop() == noted.RUNNING and r.file.read_text() == "changed\n"
     r.over()
 

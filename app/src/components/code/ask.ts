@@ -97,7 +97,7 @@ export async function loadResult(id: string): Promise<AskResult | null> {
   if (a.result) return a.result
   try {
     const result = await call<AskResult>('code.ask_result', { cluster: a.cluster, id })
-    update(id, { result })
+    if (a.status.state !== 'cancelled' || result.state === 'cancelled') update(id, { result })  // else not over yet
     return result
   } catch (e) {
     update(id, { error: (e as Error).message })

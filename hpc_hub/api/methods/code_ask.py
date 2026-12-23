@@ -150,7 +150,8 @@ def list_asks(cluster: str) -> list[dict]:
 @method("code.ask_result")
 def ask_result(cluster: str, id: str) -> dict:  # noqa: A002
     """The answer (Markdown), each proposed file as full text with its base, and Claude's chat id to keep talking.
-    put_back: files the agent changed in place, put back as they were and shown as proposals instead."""
+    put_back: files the agent changed in place, put back as they were and shown as proposals instead. left: those
+    that changed after it was asked to stop, while it still ran. notes: what HPC Hub couldn't do."""
     s = hub().connected(cluster)
     res = s.ssh.run(asks.fetch_command(id), timeout=120)
     if res.returncode != 0 or not res.stdout.strip():
@@ -160,6 +161,7 @@ def ask_result(cluster: str, id: str) -> dict:  # noqa: A002
     except (ValueError, OSError, EOFError) as e:
         raise ValueError(t("backend.code.answerUnread", error=message(e))) from e
     return {"id": r.id, "answer": r.answer, "chat_id": r.chat_id, "put_back": r.put_back, "state": r.state,
+            "left": r.left, "notes": r.notes, "folder": f"~/{asks.ROOT}/{r.id}",
             "files": [asdict(f) for f in r.files]}
 
 
@@ -182,7 +184,7 @@ def ask_cancel(cluster: str, id: str) -> dict:  # noqa: A002
         return asdict(st)
     s = hub().connected(cluster)
     node = _node_of(s, id)
-    got = noted.ask(s.ssh, asks.cancel_command(id, there=bool(node)), timeout=30, node=node)
+    got = noted.ask(s.ssh, asks.cancel_command(id, there=bool(node)), timeout=60, node=node)
     if got.unreachable:
         there = s.ssh.on_login(noted.job_there_command(got.host), timeout=30).stdout.strip()
         if there != "jobs=":  # your job is still there, or Slurm didn't say: the agent may run on

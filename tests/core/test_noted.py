@@ -473,8 +473,15 @@ def test_a_second_cancel_of_a_sign_in_that_runs_on_asks_it_again(two, program, t
     assert research.gh_login_cancel("wulver") == {} and ended(p) and research._still == {}
 
 
+@pytest.mark.parametrize("number", ["", "0", "1", "-1", "01", "x"])
+def test_a_number_that_names_no_program_is_never_asked(two, number):
+    res = two.on("n0001", f"{noted.SH}{noted.GROUP_SH}\nkill() {{ echo asked; }}\n"
+                 f"hh_group() {{ echo read; echo '{number}:5'; }}\nhh_num='{number}'; hh_again '{number}:5'; echo $?")
+    assert res.stdout == "1\n"
+
+
 def test_a_stop_that_waits_holds_no_quick_call_up():
-    assert {"code.ask_cancel", "latex.agent_cancel", "tools.gh_login_cancel"} <= server.SLOW
+    assert {"code.ask_cancel", "latex.agent_cancel", "tools.gh_login_cancel", "backup.cancel"} <= server.SLOW
 
 
 def test_a_new_sign_in_stops_the_one_that_waits_on_another_machine(two):

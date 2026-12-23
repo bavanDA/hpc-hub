@@ -125,6 +125,7 @@ GROUP_SH = r'''hh_wait() {
 }
 hh_again() {
   case ${1:-} in *:*) ;; *) return 1 ;; esac
+  case ${hh_num:-} in ''|0*|1|*[!0-9]*) return 1 ;; esac
   hh_pid=$hh_num; hh_now=$(hh_group)
   for hh_a in $1; do
     case $hh_a in *:*) case " $hh_now " in *[!0-9]"$hh_a"[!0-9]*) hh_ask; return 0 ;; esac ;; esac

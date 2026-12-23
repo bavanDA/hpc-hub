@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 
-import { cancelAsk, getAsk, isRunning, startAsk } from './ask'
+import { cancelAsk, getAsk, isRunning, loadResult, startAsk } from './ask'
 
 const call = vi.hoisted(() => vi.fn())
 vi.mock('../../rpc', () => ({ call: (...args: unknown[]) => call(...args) }))
@@ -18,4 +18,10 @@ it('an ask that could not be stopped stays running, says why, and can be stopped
   vi.stubGlobal('clearInterval', () => {})
   await cancelAsk('a1')
   expect(getAsk('a1')!.status.state).toBe('cancelled')
+  call.mockResolvedValueOnce({ state: 'running' })  // the files aren't put back yet
+  await loadResult('a1')
+  expect(getAsk('a1')!.result).toBe(null)
+  call.mockResolvedValueOnce({ state: 'cancelled', put_back: ['a.py'] })
+  await loadResult('a1')
+  expect(getAsk('a1')!.result!.put_back).toEqual(['a.py'])
 })
