@@ -261,7 +261,8 @@ def _accounted(text: str, sep: str) -> str:
     return "\n".join(f"{k}={' '.join(v.split())}" for row in first for k, v in zip(names, row) if v.strip())
 
 
-FIELD_RE = re.compile(r"([\w/:]+)=(.*?)(?=\s+[\w/:]+=|$)")
+# (the two lookbehinds: a long word and a long run of spaces are read once, not once from each of their characters)
+FIELD_RE = re.compile(r"(?<![\w/:])([\w/:]+)=(.*?)(?=(?<!\s)\s+[\w/:]+=|$)")
 # what a person typed, or a path: scontrol prints each to the end of its line, with whatever looks like a field in it
 FREE_TEXT = {"JobName", "Command", "SubmitLine", "WorkDir", "StdErr", "StdIn", "StdOut", "Comment", "AdminComment",
              "SystemComment", "Extra"}

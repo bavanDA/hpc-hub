@@ -157,7 +157,7 @@ def date_text(v: str) -> str:
 
 def mem_text(v: str) -> str:
     """"64 GB" for "64G", "500 MB" for "500M", "1.5 TB" for "1536G"."""
-    m = re.fullmatch(r"([\d.]+)([KMGT]?)\w*", v.strip())
+    m = re.fullmatch(r"([\d.]+)(?![\d.])([KMGT]?)\w*", v.strip())
     if not m:
         return v
     mb = float(m.group(1)) * {"K": 1 / 1024, "M": 1, "G": 1024, "T": 1024 ** 2, "": 1}[m.group(2)]

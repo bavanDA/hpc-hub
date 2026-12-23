@@ -374,6 +374,26 @@ def test_an_entry_of_path_that_leads_round_in_a_circle_is_to_go(world, agent):
     assert f"{world.project}/a/bin leads nowhere: take it out of your PATH" in res.stderr
 
 
+@pytest.mark.parametrize("where", ["in the project", "elsewhere"])
+def test_a_codex_that_finds_no_program_past_a_circle_in_path_says_which_entry(world, tmp_path, where):
+    """Codex's own search for sh ends at links that lead round in a circle, and its last words are a hint for its
+    developers."""
+    codex, sub = world.bin / "codex", (world.project if where == "in the project" else tmp_path) / "sub"
+    codex.write_text(codex.read_text().replace(
+        "echo closed", "{ echo 'note: run with `RUST_BACKTRACE=1` to display a backtrace' >&2; exit 101; }"))
+    (world.project / ".venv" / "bin").mkdir(parents=True)
+    sub.mkdir()
+    (sub / "a").symlink_to("b")
+    (sub / "b").symlink_to("a")
+    path = f"{world.project}/.venv/bin:{world.env['PATH']}"
+    res = world.run(world.project, PATH=f"{sub}/a/bin:{path}")
+    assert res.returncode == 1 and world.args() is None
+    assert f"{sub}/a/bin leads nowhere: take it out of your PATH" in res.stderr
+    assert "BACKTRACE" not in res.stderr and "pick a project folder" not in res.stderr
+    res = world.run(world.project, PATH=f"{path}:{sub}/a/bin")  # sh is found before it: something else is wrong
+    assert res.returncode == 1 and "leads nowhere" not in res.stderr and "BACKTRACE" in res.stderr
+
+
 def test_an_agent_without_a_sandbox_is_told_what_to_change(world, linked):
     res = world.run(world.project, AGY, PATH=linked(world.project / "venv"))
     assert f"write {world.home.parent}/elsewhere/venv/bin instead" in res.stderr

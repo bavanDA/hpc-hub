@@ -136,7 +136,7 @@ def plain(err: str, cfg: ClusterConfig, duo_asked: bool = True, username: str = 
     low = err.lower()
     if "permission denied" in low and (said := email_not_id(cfg, username)):
         return said
-    refused = SSH_REFUSED.search(err)
+    refused = SSH_REFUSED.search(err[:err.rfind(")") + 1])  # after the last ) none can match: long texts are read once
     if refused and cfg.key_page and not getattr(cfg, "is_server", False):
         if key_new:
             return t("backend.connect.keyNotYet", who=cfg.who)

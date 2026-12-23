@@ -80,7 +80,7 @@ def same_repo(a: str, b: str) -> bool:
     def key(u: str) -> str:
         u = re.sub(r"^(https?://|ssh://|git://)", "", u.strip().lower())
         u = re.sub(r"^[^@/]+@", "", u).replace(":", "/")
-        return re.sub(r"(\.git)?/*$", "", u)
+        return u.rstrip("/").removesuffix(".git")
     return bool(a.strip()) and key(a) == key(b)
 
 

@@ -36,7 +36,8 @@ LIST = ("printf '%s\\037%s\\037%s\\n' \"$(hostname)\" \"$HOME\" \"$(cd && pwd -P
         f'echo JOB_LIST; squeue -h -u "$USER" -t RUNNING -o "%i %N" 2>/dev/null || echo {JOBS_FAILED}; '
         'echo NODE_LIST; squeue -h -u "$USER" -t RUNNING -o "%j %N" 2>/dev/null | '
         "awk '$1 ~ /^hpc-hub/ {print $NF}' | xargs -r -n1 scontrol show hostnames 2>/dev/null | sort -u")
-SCREEN_RE = re.compile(r"^\s+(\d+)\.(\S+)\s+\((?:\d.*?\)\s+\()?(Attached|Detached)\)", re.M)
+# (blank lines before a session are read from the first one on, once)
+SCREEN_RE = re.compile(r"(?:\A|(?<!\s)[^\S\n]*\n)\s+(\d+)\.(\S+)\s+\((?:\d.*?\)\s+\()?(Attached|Detached)\)")
 AGENT_COLORS = {"claude": "#d97757", "codex": "#10a37f", "agy": "#4285f4", "cursor": "#8b8b8b",
                 "ask": "#9141ac", "vscode": "#3584e4"}
 

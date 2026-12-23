@@ -27,6 +27,7 @@ only what is checked here, is used; where a hook in it can't be judged here, the
 stops. trash is HPC Hub's own trash command, when its switch is on: the one in ~/.local/bin may be yours.
 Files, not arguments: settings can hold API keys, and a login node's process list is everyone's."""
 
+import errno
 import json
 import os
 import re
@@ -409,6 +410,19 @@ def instead(entry, open_=""):
         "In your PATH, write %s instead" % real
 
 
+def circle():
+    """The entry of PATH before the folder of sh whose links lead round in a circle, "" when there is none. Codex finds
+    no program behind one: its search ends there with an error, where a shell's goes on."""
+    for entry in os.environ.get("PATH", "").split(":"):
+        try:
+            os.stat(os.path.join(entry, "sh"))
+            return ""
+        except OSError as e:
+            if e.errno == errno.ELOOP:
+                return entry
+    return ""
+
+
 def pick(why):
     return Stop("%s. For an agent that nobody watches, pick a project folder" % why)
 
@@ -494,6 +508,8 @@ def codex(cwd, command, more):
         raise Stop("%s can't be started (%s)" % (program, e))
     if tried.stdout.strip() != "closed":
         left = re.search(r"^open: (.+)", tried.stdout, re.M)
+        if not left and circle():
+            raise Stop("Codex can't find its programs, as %s" % instead(circle()))
         why = "" if left else " (%s)" % (tried.stderr.strip().splitlines() or ["no reason given"])[-1][:300]
         raise pick("the sandbox of this Codex does not keep %s as it is on this node%s" % (
             named(left.group(1)) if left else cwd, why))
