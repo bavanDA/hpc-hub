@@ -136,26 +136,16 @@ def test_rename_and_stop_run_tmux(ssh):
     assert len(ssh.ran) == 2
 
 
-def test_rename_can_rename_the_claude_chat_too(ssh):
-    import base64
-    terminals.rename("wulver", "hpchub-claude-1234-a1b2c3d4", "Thesis\nfigures", node="n0042", chat=True)
-    label, typed = ssh.ran
-    assert "=hpchub-claude-1234-a1b2c3d4:" in typed and "send-keys" in typed and "Enter" in typed
-    sent = next(base64.b64decode(w).decode() for w in typed.split() if _b64(w))
-    assert sent == "/rename Thesis figures"  # one line
-    ssh.ran.clear()
+def test_rename_can_rename_the_claude_chat_too(ssh, monkeypatch):
+    said = []
+    monkeypatch.setattr(terminals.chat_methods, "say", lambda *a, **k: said.append((a, k)))
+    got = terminals.rename("wulver", "hpchub-claude-1234-a1b2c3d4", "Thesis\nfigures", node="n0042", chat=True)
+    assert got == {"note": ""} and len(ssh.ran) == 1  # its label; the rest goes as a message does
+    assert said == [(("wulver", "hpchub-claude-1234-a1b2c3d4", "/rename Thesis figures", "n0042"),
+                     {})]
     terminals.rename("wulver", "hpchub-term-1114-101010", "Build", chat=True)  # a plain terminal has no chat
     terminals.rename("wulver", "hpchub-claude-1234-a1b2c3d4", "Build")  # not asked
-    assert len(ssh.ran) == 2 and not any("send-keys" in r for r in ssh.ran)
-
-
-def _b64(word: str) -> bool:
-    import base64
-    import binascii
-    try:
-        return base64.b64decode(word, validate=True).decode().startswith("/rename")
-    except (binascii.Error, UnicodeDecodeError, ValueError):
-        return False
+    assert len(said) == 1
 
 
 def test_tmux_buffer(ssh):
@@ -172,10 +162,11 @@ def test_links_in_output():
     assert terminals.links_in("see https://example.com") == []
 
 
-def test_send_types_into_a_session_on_its_node(ssh):
+def test_send_goes_to_the_agent_as_a_message_does(ssh, monkeypatch):
+    said = []
+    monkeypatch.setattr(terminals.chat_methods, "say", lambda *a, **k: said.append((a, k)))
     terminals.send("wulver", "hpchub-claude-123-0900", "fix line 3\nplease", node="n0042")
-    (line,) = ssh.ran
-    assert "n0042" in line and "paste-buffer -p" in line and "Enter" in line
+    assert said == [(("wulver", "hpchub-claude-123-0900", "fix line 3\nplease", "n0042"), {})]
     with pytest.raises(ValueError, match="Nothing"):
         terminals.send("wulver", "s", "   ")
 
@@ -183,7 +174,7 @@ def test_send_types_into_a_session_on_its_node(ssh):
 def test_keys_go_through_the_shell_kept_on_the_node(ssh):
     """No ssh hop from the login node (about 0.5 s on Wulver) when a shell is kept on the session's node."""
     ssh.kept = True
-    terminals.send("wulver", "hpchub-claude-123-0900", "fix line 3", node="n0042")
+    tmux.run(ssh, tmux.send_text("hpchub-claude-123-0900", "fix line 3", "n0042"))
     ((node, line),) = ssh.ran
     assert node == "n0042" and "paste-buffer -p" in line and not line.startswith("ssh")
 

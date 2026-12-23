@@ -102,10 +102,10 @@ export function useChat(tab: Tab, shown: boolean) {
     return () => { stop = true; clearTimeout(timer); kicks.delete(tab.key) }
   }, [shown, tab, tab.key, tab.cluster, tab.session, tab.node, tab.ended, put])
 
-  /** Typed into Claude as one paste, then Enter, as if you typed it in the terminal; what was in Claude's input box
-   * is cleared first (chat.send), so your message never runs into it. */
-  const send = async (text: string) => {
-    await pressed(tab.key, () => call('chat.send', { ...where, text }))
+  /** Typed into Claude as one paste, then Enter, as if you typed it in the terminal; over: the
+   * text in Claude's input box that it takes the place of (takesPlaceOf); any other text there and it is refused. */
+  const send = async (text: string, over = '') => {
+    await pressed(tab.key, () => call('chat.send', { ...where, text, over }))
     const commands = chatAgentOf(tab.session)?.commands ?? COMMANDS
     if (commands.find((c) => c.newChat && text.trim().split(/\s/)[0] === c.name)) {
       put({ ...chatState(tab.key), since: Date.now() })

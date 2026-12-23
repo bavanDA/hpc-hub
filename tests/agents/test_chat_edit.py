@@ -93,12 +93,14 @@ def test_the_screen_is_read_with_its_colours():
 # -- sending over a draft --------------------------------------------------------------------------------------
 
 def test_clearing_never_presses_escape_or_ctrl_c():
-    keys = chat_view.clear_keys("a\nb\nc").split()
+    keys = chat_view.clear_keys("a\nb\nc")
+    assert len(keys) <= chat_view.WHOLE_MAX
+    keys = " ".join(keys).split()
     assert "Escape" not in keys and "C-c" not in keys
     # both ways from wherever the cursor is: the lines below it, then those above
     assert keys.count("Delete") == keys.count("BSpace") >= 4
     assert keys.index("Delete") < keys.index("BSpace")
-    assert chat_view.clear_keys("x\n" * 500).split().count("Delete") == chat_view.CLEAR_MAX  # a bounded command
+    assert " ".join(chat_view.clear_keys("x\n" * 500)).count("Delete") == chat_view.CLEAR_MAX  # a bounded command
 
 
 def test_a_draft_is_cleared_before_the_message_is_pasted():
@@ -108,6 +110,12 @@ def test_a_draft_is_cleared_before_the_message_is_pasted():
     assert "C-u" not in plain and "paste-buffer" in plain
     on_node = chat_view.send_command("hpchub-claude-1-ab12cd34", "hi", draft="x", node="n0042")
     assert on_node.startswith("ssh") and "n0042" in on_node and "C-u" in on_node
+
+
+def test_a_draft_goes_whole_in_one_press_or_not_at_all():
+    assert chat_view.clear_whole("hpchub-claude-1-ab12cd34", "a\nb\nc").count("send-keys -t") == 1
+    assert chat_view.clear_whole("hpchub-claude-1-ab12cd34", "x\n" * 12) == ""  # Claude takes no more keys at once
+    assert chat_view.clear_command("hpchub-claude-1-ab12cd34", "x\n" * 12).count("send-keys -t") > 5
 
 
 class Fake:
@@ -126,14 +134,26 @@ def session(monkeypatch):
     hub = type("H", (), {"connected": lambda self, c: type("S", (), {"ssh": fake})(),
                          "log": lambda self, s, line: fake.logged.append(line)})()
     monkeypatch.setattr(chat, "hub", lambda: hub)
-    monkeypatch.setattr(chat.tmux, "run", lambda ssh, line: fake.ran.append(line))
+
+    def ran(ssh, line):
+        fake.ran.append(line)
+        if "C-u" in line:
+            fake.screen = HINT  # it is empty then
+    monkeypatch.setattr(chat.tmux, "run", ran)
     return fake
 
 
 def test_chat_send_replaces_what_claude_gave_back(session):
-    assert chat.send("demo", "hpchub-claude-1-ab12cd34", "Just say OK.") == {"replaced": True}
-    (line,) = session.ran
-    assert "C-u" in line and "paste-buffer" in line
+    over = chat.screen("demo", "hpchub-claude-1-ab12cd34")["draft"]
+    assert chat.send("demo", "hpchub-claude-1-ab12cd34", "Just say OK.", over=over) == {"replaced": True}
+    clear, line = session.ran
+    assert "C-u" in clear and "paste-buffer" not in clear and "C-u" not in line and "paste-buffer" in line
+
+
+def test_chat_send_leaves_what_it_did_not_give_you_to_edit(session):
+    with pytest.raises(RuntimeError, match="text you haven't sent"):
+        chat.send("demo", "hpchub-claude-1-ab12cd34", "Just say OK.")
+    assert session.ran == []
 
 
 def test_chat_send_types_straight_into_an_empty_box(session):

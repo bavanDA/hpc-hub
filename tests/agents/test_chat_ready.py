@@ -128,14 +128,20 @@ def session(monkeypatch):
     hub = type("H", (), {"connected": lambda self, c: type("S", (), {"ssh": fake})(),
                          "log": lambda self, s, line: fake.logged.append(line)})()
     monkeypatch.setattr(chat, "hub", lambda: hub)
-    monkeypatch.setattr(chat.tmux, "run", lambda ssh, line: fake.ran.append(line))
+
+    def ran(ssh, line):
+        fake.ran.append(line)
+        if "C-u" in line:
+            fake.screen = fake.screen.replace(chat_view.parse_screen(fake.screen)["draft"], "")
+    monkeypatch.setattr(chat.tmux, "run", ran)
     return fake
 
 
 def test_chat_send_goes_in_and_replaces_the_draft(session):
-    assert chat.send("wulver", SESSION, "Use a log scale.", node="n0042") == {"replaced": True}
-    (line,) = session.ran
-    assert "n0042" in line and "C-u" in line and "paste-buffer" in line
+    over = chat.screen("wulver", SESSION, "n0042")["draft"]
+    assert chat.send("wulver", SESSION, "Use a log scale.", node="n0042", over=over) == {"replaced": True}
+    clear, line = session.ran
+    assert "n0042" in clear and "C-u" in clear and "n0042" in line and "paste-buffer" in line
 
 
 def test_chat_send_still_refuses_while_claude_starts(session):

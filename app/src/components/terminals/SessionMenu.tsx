@@ -17,6 +17,8 @@ import { canMoveOut, moveOut } from './window/tabWindow'
 /** What the menu acts on: a listed session, or an open tab's. */
 export type Target = { cluster: string; name: string; kind: 'tmux' | 'screen'; node: string; title: string }
 
+export type Renamed = { note: string }  // why the agent's own chat kept its name, when it did
+
 export const inputClass = 'h-10 w-full rounded-lg border border-line-strong bg-window px-3 outline-none '
   + 'focus:border-accent focus:ring-1 focus:ring-accent'
 
@@ -29,7 +31,7 @@ export function SessionMenu({ target, onChanged }: { target: Target; onChanged: 
   const key = tabKey(target.cluster, target.name)
   const open = getTab(key)
 
-  const run = (method: string, extra: Record<string, unknown>, after: () => void = () => {}) => {
+  const run = (method: string, extra: Record<string, unknown>, after: (got: unknown) => void = () => {}) => {
     call(method, { ...params, ...extra })
       .then(after)
       .catch((e: Error) => toast(t('terminals.menu.failed', { error: e.message })))
@@ -57,7 +59,11 @@ export function SessionMenu({ target, onChanged }: { target: Target; onChanged: 
       {dialog === 'rename' && (
         <RenameDialog target={target} onClose={() => setDialog(null)}
           onRename={(label, chat) => run('terminals.rename', { label, kind: target.kind, chat },
-            () => update(key, { title: label }))} />
+            (got) => {
+              update(key, { title: label })
+              const { note } = got as Renamed
+              if (note) toast(note, { stay: true })
+            })} />
       )}
       {dialog === 'stop' && (
         <AlertDialog title={t('terminals.menu.stopTitle', { title: target.title })} keep={t('terminals.menu.keep')} act={t('terminals.menu.stopAct')}

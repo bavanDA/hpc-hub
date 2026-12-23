@@ -39,7 +39,8 @@ while True:
         if now["panel"]:
             side = [" notes"] * (len(rows) - 1) + [" esc close"]
             rows = [r.ljust(60) + "\u2502" + s for r, s in zip(rows, side)]
-        os.write(1, ("\x1b[2J\x1b[H" + "\r\n".join(rows)).encode())
+        at = next(i for i, r in enumerate(rows, 1) if r.startswith("\u203a"))  # the cursor in its box, as the real one
+        os.write(1, ("\x1b[2J\x1b[H" + "\r\n".join(rows) + "\x1b[%d;3H" % at).encode())
         was = now
     if select.select([0], [], [], .02)[0] and os.read(0, 100) == b"\x1b":
         top = next(k for k in ("ask", "panel", "work", "seconds") if now[k])

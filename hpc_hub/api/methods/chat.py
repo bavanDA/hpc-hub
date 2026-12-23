@@ -2,6 +2,8 @@
 from the screen, and answers sent as keys. Messages go in as one paste, like typing them. Which agent a tab has, and
 the module that reads it, comes from its tmux name (agents/chat_agents.py says how to add one)."""
 
+import functools
+import inspect
 import time
 
 from ...agents import (
@@ -11,6 +13,8 @@ from ...agents import (
     chat_ask,
     chat_codex,
     chat_cursor,
+    chat_live,
+    chat_lock,
     chat_mode,
     chat_view,
     codex_where,
@@ -99,17 +103,38 @@ def agent_usage_read(cluster: str, fresh: bool = False, agent: str = "") -> dict
 def screen(cluster: str, session: str, node: str = "") -> dict:
     """What waits on you: {busy, mode, ask: {id, question, detail, options: [{key, label}], permission, cut}}. id
     goes back with your answer (chat.key); cut: lines of it that the pane doesn't show (-1: some)."""
-    return chat_ask.for_view(chat_agents.agent(session).module.screen(hub().connected(cluster).ssh, session, node))
+    now = chat_agents.agent(session).module.screen(hub().connected(cluster).ssh, session, node)
+    if now.get("mode") and not _is_held(session, now["mode"]):
+        forget(session)  # it moved on, or you switched it in the terminal
+    return chat_ask.for_view(now)
 
 
 SCREEN_TRIES = 3  # looks at a screen that changes between the look and the keys, before giving up
+
+
+class ProgramEnded(RuntimeError):
+    """The agent has ended in its tab, so nothing was typed."""
 
 
 def _press(ssh, a, line: str) -> bool:
     try:
         return chat_ask.press(ssh, line)
     except chat_ask.Ended:
-        raise RuntimeError(t("backend.chat.programEnded", agent=a.name)) from None
+        raise ProgramEnded(t("backend.chat.programEnded", agent=a.name)) from None
+    except chat_ask.Unmoved:
+        raise RuntimeError(t("backend.chat.noMove", agent=a.name)) from None
+    except chat_ask.OldTmux:
+        raise RuntimeError(t("backend.chat.oldTmux")) from None
+    except chat_ask.CursorShown:
+        raise RuntimeError(t("backend.chat.cursorShown", agent=a.name)) from None
+    except chat_ask.Unsigned:
+        raise RuntimeError(t("backend.chat.noSign", agent=a.name)) from None
+
+
+def _answered(ssh, a, session: str, node: str, ask: dict, line: str) -> bool:
+    """Run keys that answer ask, while it still shows. Where Claude's process can't be seen, only after its choices
+    took an arrow: a shell would keep the keys, and Enter there can run its last command."""
+    return _press(ssh, a, chat_ask.answers(session, ask, line, node, choice=a.module is chat_view))
 
 
 def _there(now: dict, a) -> None:
@@ -117,27 +142,71 @@ def _there(now: dict, a) -> None:
     if now.get("gone"):
         raise RuntimeError(t("backend.chat.ended", agent=a.name))
     if now.get("ended"):
-        raise RuntimeError(t("backend.chat.programEnded", agent=a.name))
+        raise ProgramEnded(t("backend.chat.programEnded", agent=a.name))
 
 
-def _typed(ssh, a, session: str, node: str, line: str, now: dict, part: str = "box") -> bool:
-    """Run keys for the agent's input box only while that box shows, in a form its reader knows."""
+def _typed(ssh, a, session: str, node: str, line: str, now: dict, part: str = "box",
+           sign: bool = False, at_once: tuple[str, str, str] | None = None) -> bool:
+    """Run keys for the agent's input box only while that box shows, in a form its reader knows. sign: words, so Claude
+    shows first that it is there where its process can't be seen."""
     at = now.get("at") or {}
     rows = now.get("box") and not now.get("ask") and (at.get(part) or at.get("box"))
-    return bool(rows) and _press(ssh, a, chat_ask.guarded(session, rows, line, node))
+    return bool(rows) and _press(ssh, a, chat_ask.guarded(session, rows, line, node, below=a.module is not chat_view,
+                                                          sign=sign and a.module is chat_view, at_once=at_once))
+
+
+def _alone(fn):
+    """A method that types into a tab: one at a time there (agents/chat_lock.py)."""
+    takes = inspect.signature(fn)
+
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        got = takes.bind(*args, **kwargs).arguments
+        with chat_lock.typing(got["cluster"], got.get("node", ""), got["session"]):
+            return fn(*args, **kwargs)
+    return run
+
+
+def _took_back(ssh, session: str, node: str) -> bool:
+    """Was a "," in Claude's box ours, left by a command that was cut off? Then it is gone now."""
+    try:
+        tmux.run(ssh, tmux.on(node, chat_live.take_back(session)))
+    except RuntimeError:  # quiet: it isn't, or it can't be told: it stays
+        return False
+    return True
+
+
+CLEARS = 2  # times a draft is cleared at most before a message, until the box is seen empty
+
+
+def _emptied(ssh, a, session: str, node: str) -> None:
+    """Wait a moment until the agent has drawn its box empty; whether it did, the next look says."""
+    for _ in range(8):
+        now = a.module.screen(ssh, session, node)
+        if not now.get("box") or not now.get("draft"):
+            return
+        time.sleep(0.1)
 
 
 @method("chat.send")
-def send(cluster: str, session: str, text: str, node: str = "") -> dict:
-    """Your message to the agent, as one paste and Enter. What it has in its input box (a message Claude gave back
-    when you stopped it, or one you went back to) is cleared first: the view showed it to you to edit, and your
-    text replaces it. Refused, never lost, when the box isn't there: a question or a menu is open."""
+def send(cluster: str, session: str, text: str, node: str = "", over: str = "") -> dict:
+    """Your message to the agent, as one paste and Enter. over: what is in its input box (chat.screen's draft), when
+    the view gave it to you to edit (a message Claude gave back when you stopped it) and your message takes its place.
+    Refused, never lost, when anything else is in that box, or it isn't there: a question or a menu is open."""
+    return say(cluster, session, text, node, over)
+
+
+@_alone
+def say(cluster: str, session: str, text: str, node: str = "", over: str = "") -> dict:
+    """The one way words and Enter go to an agent. What you wrote in its input box stays as it is, and nothing is
+    sent, unless it is over. The box is always empty, and seen so, when the message goes in."""
     if not text.strip():
         raise ValueError(t("backend.terminals.nothingToSend"))
     s = hub().connected(cluster)
     ssh = s.ssh
     a = chat_agents.agent(session)
-    for _ in range(SCREEN_TRIES):
+    at_once, cleared, waited = getattr(a.module, "send_at_once", None), 0, False
+    for tries in range(SCREEN_TRIES + CLEARS + 1):
         now = a.module.screen(ssh, session, node)
         _there(now, a)
         if not now.get("box"):
@@ -148,13 +217,34 @@ def send(cluster: str, session: str, text: str, node: str = "") -> dict:
             hub().log(s, f"Chat: no input box on {a.name}'s screen ({now.get('shape', '')})")
             why = "backend.chat.boxLost" if now.get("lost") else "backend.chat.stillStarting"
             raise RuntimeError(t(why, agent=a.name))
-        line = a.module.send_command(session, chat_ask.typed(text), now.get("draft", ""))
-        if _typed(ssh, a, session, node, line, now):
-            return {"replaced": bool(now.get("draft"))}
+        if draft := now.get("draft", ""):
+            if not tries and a.module is chat_view and "," in draft and _took_back(ssh, session, node):
+                continue
+            if draft.split() != over.split():
+                if not waited:  # it can be the message before this one, that the agent is just taking
+                    waited = True
+                    _emptied(ssh, a, session, node)
+                    continue
+                raise RuntimeError(t("backend.chat.draftThere", agent=a.name))
+            line = getattr(a.module, "clear_whole", a.module.clear_command)(session, draft)
+            if not line or cleared == CLEARS:
+                raise RuntimeError(t("backend.chat.draftStays", agent=a.name))
+            if _typed(ssh, a, session, node, line, now, sign=True):
+                cleared += 1
+                _emptied(ssh, a, session, node)
+            continue
+        text = chat_ask.typed(text)
+        if at_once:
+            gone = _typed(ssh, a, session, node, "", now, sign=True, at_once=at_once(session, text))
+        else:  # Cursor reads keys that come together as one: with pauses between them
+            gone = _typed(ssh, a, session, node, a.module.send_command(session, text), now)
+        if gone:
+            return {"replaced": bool(cleared)}
     raise RuntimeError(t("backend.chat.screenBusy", agent=a.name))
 
 
 @method("chat.clear")
+@_alone
 def clear(cluster: str, session: str, node: str = "") -> dict:
     """Empty the agent's input box, sending nothing: what was typed there in the terminal (a stray key, a Persian
     digit) or a message it gave back that you don't want. Nothing when the box is empty or not showing."""
@@ -167,6 +257,7 @@ def clear(cluster: str, session: str, node: str = "") -> dict:
 
 
 @method("chat.close_menu")
+@_alone
 def close_menu(cluster: str, session: str, node: str = "") -> dict:
     """Esc on a menu of the agent's own the view can't answer (/auto-mode-setup, /config...), only while it shows:
     on an idle Claude a second Esc opens its rewind menu."""
@@ -184,6 +275,7 @@ STOP_WAIT = 0.35
 
 
 @method("chat.stop", slow=True)
+@_alone
 def stop(cluster: str, session: str, node: str = "") -> dict:
     """Stop the agent (Esc) while it works. Nothing when it has already stopped: a second Esc on an idle Claude
     opens its rewind menu (Codex's goes back to an earlier message), which the view can't show. A side panel open over
@@ -205,7 +297,7 @@ def stop(cluster: str, session: str, node: str = "") -> dict:
         for _look in range(STOP_LOOKS):
             time.sleep(STOP_WAIT)
             now = look(ssh, session, node)
-            if not now.get("busy"):
+            if not now.get("busy") and not now.get("lost"):  # lost: its screen doesn't tell just now
                 return {"stopped": not now.get("ask") or _menu(now)}  # a question that came up waits: not stopped
         if not panel:  # the agent itself got the Esc
             break
@@ -219,6 +311,7 @@ def _menu(now: dict) -> bool:
 
 
 @method("chat.background")
+@_alone
 def background(cluster: str, session: str, node: str = "") -> dict:
     """The shell command Claude runs now goes on in the background (Ctrl+B), so Claude can go on. Only while Claude
     offers it: at other times Ctrl+B means something else to Claude. Other agents' screens never offer it."""
@@ -248,6 +341,7 @@ def _asked(ssh, a, session: str, node: str, key: str, ask: str, looked: bool) ->
 
 
 @method("chat.key", slow=True)
+@_alone
 def key(cluster: str, session: str, key: str, node: str = "", ask: str = "", looked: bool = False) -> dict:
     """Press an answer's key (a number, move:+N, a letter) in the session, or escape or mode (Shift+Tab). ask: the id
     of the question it answers (chat.screen); {pressed: false, changed: true} when another shows by now, or none:
@@ -277,12 +371,13 @@ def key(cluster: str, session: str, key: str, node: str = "", ask: str = "", loo
                 raise RuntimeError(t("backend.chat.answerNotTaken", agent=a.name))
             return {"pressed": True}
         line = a.module.key_command(session, key)
-        if _press(ssh, a, chat_ask.answers(session, now, line, node)):
+        if _answered(ssh, a, session, node, now, line):
             return {"pressed": True}
     return {"pressed": False, "changed": True}
 
 
 @method("chat.answer", slow=True)
+@_alone
 def answer(cluster: str, session: str, key: str, text: str, node: str = "", ask: str = "") -> dict:
     """An answer in your own words, for a choice that takes them ("Type something else", "Tell Claude what to
     change"): the mark goes to it, your words are pasted there, and Enter sends them. Where several may be picked
@@ -323,8 +418,7 @@ def _choose(ssh, a, session: str, node: str, ask: dict, key: str) -> bool | None
             return False  # its choices are others now: pressing on could take the wrong one
         enter = mine["key"] == "move:+0"
         press = "enter" if enter else "go:" + mine["key"][len("move:"):]
-        went = _press(ssh, a, chat_ask.answers(session, now, a.module.key_command(session, press),
-                                                    node))
+        went = _answered(ssh, a, session, node, now, a.module.key_command(session, press))
         for _look in range(CHOOSE_LOOKS):
             time.sleep(CHOOSE_WAIT)
             seen = a.module.screen(ssh, session, node).get("ask")
@@ -340,7 +434,7 @@ def _write(ssh, a, session: str, node: str, ask: dict, at: int, words: str) -> b
     """Your own words into choice at: the mark to it, what was written there cleared, the words pasted, and Enter
     once they show (not where several may be picked). False when a step doesn't show on the screen."""
     def press(line: str, now: dict) -> bool:
-        return _press(ssh, a, chat_ask.answers(session, now, line, node))
+        return _answered(ssh, a, session, node, now, line)
 
     def seen(ok) -> dict | None:
         for _ in range(CHOOSE_LOOKS * 2):
@@ -383,6 +477,11 @@ def _is_held(session: str, shows: str) -> bool:
     return bool(mode) and mode == shows and time.monotonic() - at < MODE_HELD
 
 
+def forget(session: str) -> None:
+    """No press is on its way any more: the mode moved, or the agent was started again."""
+    _held.pop(session, None)
+
+
 def _shift_tab(ssh, a, session: str, node: str, now: dict) -> bool:
     """Press Shift+Tab once, noted before it goes, so that a switch from another page presses none meanwhile."""
     if _is_held(session, now["mode"]):
@@ -390,11 +489,12 @@ def _shift_tab(ssh, a, session: str, node: str, now: dict) -> bool:
     _held[session] = now["mode"], time.monotonic()
     pressed = _typed(ssh, a, session, node, a.module.key_command(session, "mode"), now, "foot")
     if not pressed:
-        _held.pop(session, None)
+        forget(session)
     return pressed
 
 
 @method("chat.mode", slow=True)
+@_alone
 def mode(cluster: str, session: str, mode: str, node: str = "") -> dict:
     """Switch Claude's permission mode (ask, edits, plan, auto) as Shift+Tab does, checking the footer after each
     press. Some modes exist only when Claude was started with them; then it says so, in the mode it was in. Never
@@ -445,7 +545,7 @@ def mode(cluster: str, session: str, mode: str, node: str = "") -> dict:
         if now.get("mode") == last and not now.get("ask"):
             raise RuntimeError(t("backend.chat.modeSlow", agent=a.name))
         if now.get("mode") or now.get("ask"):  # a notice in the mode's place doesn't tell whether it landed
-            _held.pop(session, None)
+            forget(session)
         before, last = last, now.get("mode") or last
         if shows() == mode and not missing:
             return chat_ask.for_view(now)

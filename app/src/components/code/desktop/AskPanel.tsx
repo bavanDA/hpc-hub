@@ -13,7 +13,7 @@ import { IconButton } from '../../ui/IconButton'
 import { Spinner } from '../../ui/Spinner'
 import { StatusPill } from '../../ui/StatusPill'
 import { useToast } from '../../useToast'
-import { AGENT_NAMES, agentName, isRunning, loadAsks, type RunningAgent, useAsks } from '../ask'
+import { AGENT_NAMES, agentName, isRunning, loadAsks, type RunningAgent, stillRunning, useAsks } from '../ask'
 import { AskForm, type ErrorSource } from '../AskForm'
 import { Result } from '../Result'
 import { languageFor, useLanguages } from './lang'
@@ -38,20 +38,24 @@ export function AskPanel({ context, kind, logText, askId, onAsk, onOpenFile, onC
   const { asks } = useAsks()
   const [running, setRunning] = useState<RunningAgent[]>([])
   const [sessions, setSessions] = useState<TmuxSession[]>([])
+  const [look, setLook] = useState(0)  // one more when a tab refused a question: its agent may have ended
   const toast = useToast()
   const cluster = context?.cluster ?? ''
 
   useEffect(() => {
     if (!cluster) return
+    let left = false
     loadAsks(cluster).catch(noted('Could not read the asks'))
     call<Listing>('terminals.list', { cluster })
       .then((l) => {
         setSessions(l.sessions)
-        setRunning(l.sessions.filter((s) => s.agent in AGENT_NAMES).map((s) => ({
+        return stillRunning(l.sessions.filter((s) => s.agent in AGENT_NAMES && s.kind === 'tmux').map((s) => ({
           cluster, session: s.name, node: s.node, agent: s.agent, label: s.label || agentName(s.agent) })))
       })
-      .catch(() => setRunning([]))
-  }, [cluster])
+      .then((runs) => { if (!left) setRunning(runs) })
+      .catch(() => { if (!left) setRunning([]) })
+    return () => { left = true }
+  }, [cluster, look])
 
   const errorSources: ErrorSource[] = context && LOG.test(context.path)
     ? [{ label: t('code.ask.endOfFile'), load: async () => logText().split('\n').slice(-80).join('\n') }] : []
@@ -85,7 +89,8 @@ export function AskPanel({ context, kind, logText, askId, onAsk, onOpenFile, onC
         ) : context ? (
           <AskForm key={`${context.path}:${context.from_line ?? 0}:${context.to_line ?? 0}:${kind}`}
             context={context} kind={kind} errorSources={errorSources} running={running}
-            fileKey={`${context.cluster}:${context.path}`} onStarted={(id) => onAsk(id)} onSent={sent} />
+            fileKey={`${context.cluster}:${context.path}`} onStarted={(id) => onAsk(id)} onSent={sent}
+            onRefused={() => setLook((n) => n + 1)} />
         ) : (
           <p className="text-sm text-dim">{t('code.ask.openFirst')}</p>
         )}

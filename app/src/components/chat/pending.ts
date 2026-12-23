@@ -101,6 +101,9 @@ export function unsentInto(draft: string, waiting: Pick<Pending, 'text'>[]): str
   return text
 }
 
+/** Your message box with a refused message back in it: what you began to write since, or another refused one, stays. */
+export const backInto = (draft: string, text: string) => unsentInto(draft, [{ text }])
+
 /** What the dimmed copy says under it. Claude takes a message sent while it works only between two steps. */
 export const pendingNote = (p: Pending, busy: boolean, now: number, who = 'Claude', over = false) =>
   over ? t('terminals.chat.pending.notSent', { who })  // its session ended before it took this one

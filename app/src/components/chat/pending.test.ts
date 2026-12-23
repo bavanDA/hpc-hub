@@ -3,10 +3,19 @@
 import { describe, expect, it } from 'vitest'
 
 import type { Item } from './model'
-import { PENDING_MS, QUEUED_MS, pend, pendingNote, pends, settle, unsentInto } from './pending'
+import { backInto, PENDING_MS, QUEUED_MS, pend, pendingNote, pends, settle, unsentInto } from './pending'
 
 const user = (id: string, text: string): Item => ({ kind: 'user', id, text })
 const reply = (id: string, text: string): Item => ({ kind: 'text', id, text })
+
+describe('a message that was refused', () => {
+  it('comes back to the box, with what you began to write since and another that was refused', () => {
+    expect(backInto('', 'the first')).toBe('the first')
+    expect(backInto(backInto('', 'the first'), 'the second')).toBe('the first\n\nthe second')
+    expect(backInto('and then', 'the first')).toBe('and then\n\nthe first')
+    expect(backInto('the first', 'the first')).toBe('the first')
+  })
+})
 
 describe('a message you send', () => {
   it('shows at once, unless it is a / command or a ! shell line', () => {

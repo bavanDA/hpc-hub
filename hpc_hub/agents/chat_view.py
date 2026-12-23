@@ -14,6 +14,7 @@ import re
 import shlex
 import unicodedata
 from bisect import bisect_left
+from dataclasses import dataclass
 
 from ..core.ssh import SshMaster
 from ..core.text import t
@@ -554,7 +555,19 @@ def _box_top(row: str, bottom: str) -> bool:
     return bool(NAMED.match(row)) and abs(_columns(row) - _columns(bottom)) <= unsure
 
 
+def _left(lines: list[str], bottom: int) -> bool:
+    """Is there a row at the pane's edge under the box? Claude starts none there; what comes after Claude does, such as
+    a shell's prompt, on this computer or on one it was started on by ssh or srun."""
+    return any(ln and not ln[0].isspace() for ln in lines[bottom + 1:])
+
+
 def _box_rows(lines: list[str]) -> tuple[int, int] | None:
+    """Where the input box of a Claude that runs is (its two edges), or None."""
+    where = _box_shape(lines)
+    return None if where and _left(lines, where[1]) else where
+
+
+def _box_shape(lines: list[str]) -> tuple[int, int] | None:
     """Where Claude's input box is (its two edges), or None. Found by its shape: two
     edges of one width from the pane's edge on, with the prompt right under the first. Some Claudes leave nothing
     under the box once text is in it, others list background tasks there (2026-11-23 reports: "Claude is still
@@ -883,10 +896,10 @@ def parse_screen(text: str) -> dict:
     background = busy and not ask and "to run in background" in "\n".join(lines[-40:]).lower()
     out = {"busy": busy and not ask, "background": background, "mode": mode, "ask": ask, "ready": ready, "box": box,
            "draft": _draft(lines, raw) if box else "", "agents": working_agents(lines[where[1] + 1:]) if where else []}
-    if not up and not ask and any(re.match(r"^─{20,}$", ln) for ln in lines[-5:]):
-        out["lost"] = True  # the box's lower edge without the rest: a long text in it, or its shell mode ("!")
+    if not up and not ask and (any(re.match(r"^─{20,}$", ln) for ln in lines[-5:]) or _box_shape(lines)):
+        out["lost"] = True  # its lower edge without the rest: a long text in it, or its shell mode ("!"); or _left
     if where and box:  # what a message, or a switch of the mode, is typed into (chat_ask.guarded)
-        out["at"] = {"box": chat_ask.rows_of(lines[where[0]:where[1] + 1]),
+        out["at"] = {"box": chat_ask.rows_of(lines[where[0]:where[1] + 1]), "rows": where,
                      "foot": chat_ask.rows_of(lines[where[1]:where[1] + 2 + row])}
         if working is not None:  # what Esc goes to, to stop it
             out["at"]["busy"] = chat_ask.rows_of(lines[where[0]:working + 1])
@@ -897,12 +910,44 @@ def parse_screen(text: str) -> dict:
 
 def screen_line(session: str) -> str:
     # -e: with its colours, so Claude's dim hint in an empty box isn't taken for something you typed
-    return chat_live.with_look(session, f"tmux capture-pane -p -e -t {shlex.quote(session + ':')} 2>/dev/null")
+    pane = shlex.quote(session + ":")
+    return chat_live.with_look(session, f"tmux capture-pane -p -e -t {pane} ';' display-message -p -t {pane} "
+                                        f"'{CURSOR}#{{cursor_y}} #{{cursor_flag}}' 2>/dev/null")
 
 
-def read_screen(ssh: SshMaster, session: str, node: str = ""):
+CURSOR = "hpchub-cursor "  # the last row of a look: the cursor's row, also when it is hidden (0)
+
+
+@dataclass
+class Look:
+    """A pane as it showed: what the look's line said, and the row its cursor is in (-1: not told)."""
+    returncode: int
+    stdout: str
+    stderr: str
+    cursor: int = -1
+
+
+def read_screen(ssh: SshMaster, session: str, node: str = "") -> Look:
     """The pane as it shows now, every agent's; read through the node's kept shell (tmux.read_on)."""
-    return tmux.read_on(ssh, node, screen_line(session))
+    res = tmux.read_on(ssh, node, screen_line(session))
+    text, told, at = res.stdout.rpartition(CURSOR)
+    m = re.match(r"(\d+) ([01])\s*$", at) if told else None
+    if not m:
+        return Look(res.returncode, res.stdout, res.stderr)
+    row = len("".join(f"{r}\n" for r in text.split("\n")[:int(m.group(1))]).splitlines())  # as parse_screen counts them
+    return Look(res.returncode, text, res.stderr, row)
+
+
+def in_box(got: dict, look: Look, edge: int = 0) -> dict:
+    """got, what a reader made of the look, without its input box when the cursor is outside it: the agent keeps it in
+    there as long as it runs, hidden or not (Claude always hides it), and what comes after the agent has it under its
+    last screen. The box's last row is the line or the empty row under what you type: outside. edge: rows at its top
+    that are outside too."""
+    rows = (got.get("at") or {}).get("rows")
+    if not got["box"] or not rows or look.cursor < 0 or rows[0] + edge <= look.cursor < rows[1]:
+        return got
+    return {**{k: v for k, v in got.items() if k != "at"}, "busy": False, "background": False, "ready": False,
+            "box": False, "draft": "", "lost": True}
 
 
 def over(res, mode: str = "") -> dict | None:
@@ -919,7 +964,7 @@ def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
     res = read_screen(ssh, session, node)
     if nobody := over(res):
         return nobody
-    got = parse_screen(res.stdout)
+    got = in_box(parse_screen(res.stdout), res, edge=1)  # the line over it
     if not got["ready"]:
         got["shape"] = shape(res.stdout)
     if (got["ask"] or {}).get("cut"):
@@ -939,12 +984,35 @@ MOVE = re.compile(r"^(move|go):([+-]\d)$")  # move: to a choice and Enter; go: o
 CLEAR_MAX = 60  # lines of a draft cleared at most (each line takes two rounds of keys)
 
 
-def clear_keys(draft: str) -> str:
-    """Keys that empty Claude's input box wherever the cursor is: the lines below it (start of line, cut to its end,
-    Delete joins the next), then those above (end of line, cut to its start, Backspace joins the one before).
+def clear_keys(draft: str) -> list[str]:
+    """Rounds of keys that empty Claude's input box wherever the cursor is: the lines below it (start of line, cut to
+    its end, Delete joins the next), then those above (end of line, cut to its start, Backspace joins the one before).
     Never Esc: twice on an idle Claude opens its rewind menu. Never Ctrl+C: twice quits Claude."""
     n = min(draft.count("\n") + 2 + len(draft) // 100, CLEAR_MAX)
-    return " ".join(["C-a C-k Delete"] * n + ["C-e C-u BSpace"] * n)
+    return ["C-a C-k Delete"] * n + ["C-e C-u BSpace"] * n
+
+
+def _clear(session: str, draft: str, at_once: int = 2) -> str:
+    """The line that presses them, a few rounds at a time: dozens of keys in one go are text to Claude, not keys."""
+    target, rounds = shlex.quote(session + ":"), clear_keys(draft)
+    return tmux.leave_scroll(target) + " && sleep 0.02 && ".join(
+        f"tmux send-keys -t {target} {' '.join(rounds[i:i + at_once])}" for i in range(0, len(rounds), at_once))
+
+
+WHOLE_MAX = 14  # rounds Claude still takes as keys in one go (2.1.354: 14 always, 16 never, and then nothing changes)
+
+
+def clear_whole(session: str, draft: str, node: str = "") -> str:
+    """The same in one go, so that the draft goes whole or stays as it was; "" for one too long for that."""
+    if len(clear_keys(draft)) > WHOLE_MAX:
+        return ""
+    return tmux.on(node, _clear(session, draft, WHOLE_MAX))
+
+
+def send_at_once(session: str, text: str) -> tuple[str, str, str]:
+    """text as one paste and Enter, for chat_ask.guarded's at_once. Into an empty box only: clearing keys that reach
+    Claude in one go with a paste are text to it."""
+    return tmux.text_at_once(session, text)
 
 
 def send_command(session: str, text: str, draft: str = "", node: str = "") -> str:
@@ -952,16 +1020,14 @@ def send_command(session: str, text: str, draft: str = "", node: str = "") -> st
     message is sent on its own, never added to what was there."""
     line = tmux.send_text(session, text, "", True)
     if draft:
-        target = shlex.quote(session + ":")
-        line = f"{tmux.leave_scroll(target)}tmux send-keys -t {target} {clear_keys(draft)} && {line}"
+        line = f"{_clear(session, draft)} && {line}"
     return tmux.on(node, line)
 
 
 def clear_command(session: str, draft: str, node: str = "") -> str:
     """Empty Claude's input box without sending anything: text typed there in the terminal, or a message it gave back
     that you don't want (2026-11-30 report: a "۵" typed on a Persian keyboard sat in the box)."""
-    target = shlex.quote(session + ":")
-    return tmux.on(node, f"{tmux.leave_scroll(target)}tmux send-keys -t {target} {clear_keys(draft)}")
+    return tmux.on(node, _clear(session, draft))
 
 
 def key_command(session: str, key: str, node: str = "") -> str:

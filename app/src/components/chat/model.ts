@@ -206,6 +206,14 @@ export const hookBlocked = (events: ChatEvent[]) => {
   return last?.kind === 'note' && hookOf(last) === 'message'
 }
 
+/** What is in the agent's box (given) when your message may take its place there, or '': only a text that Chat put
+ * into your box to edit, and that the agent gave back or your message still holds. Anything else you wrote there stays. */
+export function takesPlaceOf(given: string, editing: string, message: string, back: boolean): string {
+  const flat = (s: string) => s.replace(/\s+/g, ' ').trim()
+  if (!given || (given !== editing && flat(message) !== flat(given))) return ''
+  return back || flat(message).includes(flat(given)) ? given : ''
+}
+
 /** Is what sits in the agent's input box your last message, given back unsent (you stopped it before it took it)?
  * Otherwise it was typed there some other way: in the terminal, a stray key, a 5 on a Persian keyboard (2026-11-30). */
 export function gaveBack(events: ChatEvent[], draft: string): boolean {

@@ -39,9 +39,9 @@ import { DRAFTS_CLEARED, isEcho } from './draft'
 import { looked } from './looked'
 import { mayHold, placeIn, spotAt, useHits, type Spot as HitSpot } from './findHits'
 import { earlierPrompt, nextPrompt, PROMPT_PAD, promptSpots, type PromptSpot } from './promptJump'
-import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, OTHER_MODES, modelFamily, modelsNow, needsTerminal, opensUsage, sameItem, starting, toolHolds, type Item, type Mode } from './model'
+import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, OTHER_MODES, modelFamily, modelsNow, needsTerminal, opensUsage, sameItem, starting, takesPlaceOf, toolHolds, type Item, type Mode } from './model'
 import { goesToSignIn, needsLoginPrompt } from './signIn'
-import { pend, pendingNote, pends, settle, unsentInto, type Pending } from './pending'
+import { backInto, pend, pendingNote, pends, settle, unsentInto, type Pending } from './pending'
 import { previewable } from './fileKind'
 import { openSpot } from './openSpot'
 import { mayHoldPicture, picturesIn, splitPictures, withPictures } from './pasteImage'
@@ -414,18 +414,20 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     [state.events, state.cwd, given, state.links])
   const picked = useMemo(() => pickedNow(shownItems), [shownItems])  // what it says it switched to since its last answer
   const took = useRef('')
+  const editing = useRef('')  // the text of the agent's box that came into yours to edit
   // read since the view opened: what it held from before may be old by now (the tab was in a window of its own)
   const read = landed > 0 || (!!tab.ended && !!state.file)
   useEffect(() => {
     if (!read) return
     if (echo) { sent.current!.seen = true; return }
     if (!given) {
-      took.current = ''
+      took.current = editing.current = ''
       if (sent.current?.seen) sent.current = null  // Enter took it: what shows there from now on is Claude's
       return
     }
     if (given === took.current) return
     took.current = given
+    if (!draft.trim()) editing.current = given
     setDraft((d) => d.trim() ? d : given)
   }, [given, echo, read])  // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {  // Settings > Clear chat previews and drafts: the open box empties too
@@ -727,17 +729,19 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     // not sent (a question or a menu is open): your text comes back to the box, never lost, and its copy goes
     const kept = pics, keptFiles = files
     const keep = (e: Error) => {
-      setDraft((d) => unsentInto(d, [{ text: text.trim() }]))  // after what you typed since, also when this view is gone
+      setDraft((d) => mine ? backInto(d, text.trim()) : d.trim() ? d : text.trim())  // also when this view is gone
       if (withPics) setPics((ps) => [...kept, ...ps])
       if (withOther) setFiles((fs) => [...keptFiles, ...fs])
       if (p) drop(p)
       fail(e)
     }
+    const back = gaveBack(state.events, given) || hookBlocked(state.events)
+    const place = mine ? takesPlaceOf(given, editing.current, msg, back) : ''
     if (needsTerminal(msg, agent.commands)) {
-      void during(send(msg).then(onTerminal).catch(keep))
+      void during(send(msg, place).then(onTerminal).catch(keep))
       toast(t('terminals.chat.view.commandMenu'))
     } else {
-      void during(send(msg).catch(keep))
+      void during(send(msg, place).catch(keep))
     }
     if (mine) {  // what went, and nothing that came in from another window meanwhile
       setDraft((d) => d === text ? '' : d)
@@ -1185,7 +1189,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
                 className={`shrink-0 rounded-md border border-line-strong bg-window hover:bg-hover ${phone ? 'h-9 px-3' : 'px-2 py-0.5 text-xs'}`}>
                 {t('terminals.chat.view.clear')}</button>
               {draft.trim() !== given.trim() && (
-                <button onClick={() => setDraft(given)}
+                <button onClick={() => { editing.current = given; setDraft(given) }}
                   className={`shrink-0 rounded-md border border-line-strong bg-window hover:bg-hover ${phone ? 'h-9 px-3' : 'px-2 py-0.5 text-xs'}`}>
                   {t('terminals.chat.view.editCopy', { who })}</button>
               )}

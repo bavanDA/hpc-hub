@@ -272,6 +272,17 @@ def send_text(name: str, text: str, node: str = "", enter: bool = True) -> str:
     return on(node, line)
 
 
+def text_at_once(name: str, text: str) -> tuple[str, str, str]:
+    """(line, buffer, commands) for the same, in two steps: line puts the text into a buffer of tmux's; commands, for
+    one call of tmux, paste it and press Enter, so nothing but that call comes after a look at the pane."""
+    if len(text) > SEND_MAX:
+        raise ValueError(t("backend.terminals.tooMuchText"))
+    buf, target = "hpchub-send-" + secrets.token_hex(3), _opt(name)
+    data = base64.b64encode(text.encode()).decode()
+    return (f"{leave_scroll(target)}printf %s {data} | base64 -d | tmux load-buffer -b {buf} -", buf,
+            f"paste-buffer -p -d -b {buf} -t {target} ; send-keys -t {target} Enter")
+
+
 def save_buffer(node: str) -> str:
     return on(node, "tmux save-buffer - 2>/dev/null")
 

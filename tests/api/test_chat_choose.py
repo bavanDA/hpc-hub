@@ -29,6 +29,7 @@ class Menu:
             {"key": f"move:{i - self.mark:+d}", "label": x} for i, x in enumerate(self.labels)]}}
 
     def press(self, ssh, line):
+        line = re.sub(r"\( mark\(\) .*?sleep 0\.03; done \)", "", line)  # not run here: Claude's process is seen
         keys = re.findall(r"\b(Down|Up|Enter)\b", line)
         self.sent.append(keys)
         for k in keys:

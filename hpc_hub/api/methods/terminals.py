@@ -10,12 +10,14 @@ import itertools
 import queue
 import re
 import shlex
+import subprocess
 import threading
 import time
 import traceback
 from dataclasses import asdict
 from pathlib import Path
 
+from ...agents import chat_agents
 from ...core import applog, downloads, hub_dir, remote
 from ...core.ssh import CHANNEL
 from ...core.text import t
@@ -23,6 +25,7 @@ from ...files import remote_fs
 from ...terminals import links, pages, tmux
 from ..hub import hub
 from ..server import method
+from . import chat as chat_methods
 
 
 def _session_json(x: tmux.Session) -> dict:
@@ -73,9 +76,10 @@ CHAT_RENAME = {"claude": "/rename"}  # agents whose chat takes a new name from i
 
 
 @method("terminals.rename")
-def rename(cluster: str, session: str, label: str, node: str = "", kind: str = "tmux", chat: bool = False) -> None:
+def rename(cluster: str, session: str, label: str, node: str = "", kind: str = "tmux", chat: bool = False) -> dict:
     """The session's name in HPC Hub. chat: also the agent's own name for the chat in it (Claude's /rename, which
-    its resume list shows), typed into the session."""
+    its resume list shows), sent to the agent as a message is. {note}: why the chat kept its name, "" when it didn't:
+    the session has its new one then all the same."""
     label = " ".join(label.split())  # one line: it is typed into the agent too
     if not label:
         raise ValueError(t("backend.terminals.giveName"))
@@ -83,7 +87,11 @@ def rename(cluster: str, session: str, label: str, node: str = "", kind: str = "
     x = _target(session, node, kind)
     tmux.run(ssh, tmux.set_label(x, label))
     if chat and (command := CHAT_RENAME.get(x.agent)) and kind == "tmux":
-        tmux.run(ssh, tmux.send_text(x.name, f"{command} {label}", node))
+        try:
+            chat_methods.say(cluster, x.name, f"{command} {label}", node)
+        except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as e:
+            return {"note": t("backend.terminals.chatKeptName", why=str(e))}
+    return {"note": ""}
 
 
 @method("terminals.stop")
@@ -93,11 +101,18 @@ def stop(cluster: str, session: str, node: str = "", kind: str = "tmux") -> None
 
 
 @method("terminals.send")
-def send(cluster: str, session: str, text: str, node: str = "", enter: bool = True) -> None:
-    """Type text into a running tmux session (an agent waiting for you) as one paste, then Enter."""
+def send(cluster: str, session: str, text: str, node: str = "") -> None:
+    """A message to the agent of a running tab (the code editor's Ask), as the Chat view sends one. Only to an agent:
+    any other session is a shell, which would run it."""
     if not text.strip():
         raise ValueError(t("backend.terminals.nothingToSend"))
-    tmux.run(hub().connected(cluster).ssh, tmux.send_text(_target(session, node).name, text, node, enter))
+    x = _target(session, node)
+    if not any(x.name.startswith(a.prefix) for a in chat_agents.AGENTS):
+        raise ValueError(t("backend.terminals.noAgentThere"))
+    try:
+        chat_methods.say(cluster, x.name, text, node)
+    except chat_methods.ProgramEnded:  # there is no Continue where this was asked
+        raise RuntimeError(t("backend.terminals.agentEnded", agent=chat_agents.agent(x.name).name)) from None
 
 
 PASTE_MAX = 20 * 1024 * 1024  # bytes of one pasted image

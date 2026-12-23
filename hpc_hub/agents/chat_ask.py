@@ -24,6 +24,7 @@ from . import chat_live
 
 MARK = re.compile(r"^([\s│|]*)[❯›→▶>](?=\s)")  # the picked choice: where it is says nothing about what is asked
 CHANGED = "hpchub: the screen shows something else"  # what guarded() says when the rows are gone
+OLD = "hpchub: this tmux is too old"  # and when the tmux there can't look and type in one go
 LOOK_EVERY = 10.0  # seconds the text found for a cut question is kept (an answer always looks again)
 CALLS_TAIL = 8_000_000  # bytes of Claude's file read back for the call that waits
 WHOLE_MAX = 200_000  # characters shown at most; a longer one is said to be cut
@@ -133,28 +134,73 @@ def approves(ask: dict, key: str) -> bool:
     return not (o and (o.get("type") or re.match(r"(no|cancel|skip|reject)\b", o["label"], re.I)))
 
 
-def answers(session: str, ask: dict, line: str, node: str = "") -> str:
+def answers(session: str, ask: dict, line: str, node: str = "", choice: bool = False) -> str:
     """line (keys that answer ask) run only while the pane ends in the very rows ask was read from: its menu is still
-    the lowest one, with the same words at each number."""
-    return guarded(session, ask.get("pane") or ask.get("rows", ""), line, node, last=True)
+    the lowest one, with the same words at each number. choice: as guarded's."""
+    return guarded(session, ask.get("pane") or ask.get("rows", ""), line, node, last=True, choice=choice)
 
 
-def guarded(session: str, rows: str, line: str, node: str = "", last: bool = False) -> str:
+def guarded(session: str, rows: str, line: str, node: str = "", last: bool = False, below: bool = True,
+            sign: bool = False, choice: bool = False, at_once: tuple[str, str, str] | None = None) -> str:
     """line (keys for the session, without its node) run only while rows still show in the pane (last: as its last
-    ones) and the agent itself is in front there (chat_live): the rows are looked at last, right before the keys."""
+    ones; below: False when a row under them that starts at the pane's edge isn't the agent's) and the agent itself is
+    in front there (chat_live): the rows are looked at last, right before the keys. sign: where only a program that
+    runs Claude is in front, Claude first shows that it is there itself (chat_live.signed); choice: the same where it
+    asks something (chat_live.moved). at_once: a message (tmux.text_at_once) in line's place: it lies ready in tmux
+    before the looks, and tmux types it in one go only if, at that very moment, the pane still has the same program in
+    front and its cursor in the same column. What is typed as the agent crashes can still reach the shell it leaves:
+    nothing can take keys back."""
     if not rows:
         raise ValueError("no rows to look for: nothing may be pressed")
     target = shlex.quote(session + ":")
     want = base64.b64encode(rows.encode()).decode()
     # in a shell of its own: "exit" there never ends the shell kept open on the cluster
+    left = "" if below else ("; rest=$(printf %s \"${now##*\"$want\"}\" | sed 1d | grep -c '^[^ ]'); "
+                             f"[ \"$rest\" = 0 ] || {{ echo '{CHANGED}' >&2; exit 97; }}")
     check = (f"( want=$(printf %s {want} | base64 -d); "
              f"now=$(tmux capture-pane -p -t {target} 2>/dev/null | sed 's/\u00a0/ /g; s/[ \t]*$//' | grep -v '^$'); "
-             f"case \"$now\" in *\"$want\"{'' if last else '*'}) ;; *) echo '{CHANGED}' >&2; exit 97;; esac ) && ")
-    return tmux.on(node, chat_live.only(session, check + line))
+             f"case \"$now\" in *\"$want\"{'' if last else '*'}) ;; *) echo '{CHANGED}' >&2; exit 97;; esac"
+             f"{left} )")
+    proof = chat_live.signed if sign else chat_live.moved if choice else None
+    apart = f"{check} && {proof(session, check)}" if proof else ":"
+    if not at_once:
+        return tmux.on(node, chat_live.only(session, f"{check} && {line}", apart=apart))
+    ready, buf, commands = at_once
+    look = (f"( raw=$(tmux capture-pane -p -t {target} ';' display-message -p -t {target} '#{{cursor_x}}' "
+            f"2>/dev/null); "
+            f"want=$(printf %s {want} | base64 -d); x=$(printf '%s\\n' \"$raw\" | tail -n 1); "
+            f"now=$(printf '%s\\n' \"$raw\" | sed '$d; s/\u00a0/ /g; s/[ \\t]*$//' | grep -v '^$'); "
+            f"case \"$now\" in *\"$want\"*) ;; *) echo '{CHANGED}' >&2; exit 97;; esac{left}; "
+            f"same=\"#{{==:#{{cursor_x}}/#{{pane_current_command}},$x/$front}}\"; "
+            f"case $front in ''|*[!A-Za-z0-9._-]*) same=\"#{{==:#{{cursor_x}},$x}}\";; esac; "
+            f"said=$(tmux if-shell -F -t {target} \"$same\" "
+            f"{shlex.quote(commands + ' ; display-message -p typed')} "
+            f"'display-message -p moved') || exit; "
+            f"case $said in *moved*) echo '{CHANGED}' >&2; exit 97;; esac )")
+    front = (f"front=$(tmux display-message -p -t {target} '#{{==:a,a}} #{{pane_current_command}}'); "
+             f"case $front in '1 '*) front=${{front#1 }};; *) echo '{OLD}' >&2; exit 96;; esac")
+    return tmux.on(node, f"( {front}; {ready} || exit; {{ {chat_live.only(session, look, apart=apart)}; }} || "
+                         f"{{ r=$?; tmux delete-buffer -b {buf} 2>/dev/null; exit $r; }} )")
 
 
 class Ended(RuntimeError):
     """The agent's program has ended."""
+
+
+class Unsigned(RuntimeError):
+    """The agent did not show that it is there: a shell may have the terminal it ran in."""
+
+
+class Unmoved(Unsigned):
+    """Its choices took no arrow."""
+
+
+class OldTmux(RuntimeError):
+    """The tmux there knows no comparisons (before 2.4), so it can't look and type in one go."""
+
+
+class CursorShown(Unsigned):
+    """And it can't be asked: the terminal's cursor shows."""
 
 
 def press(ssh: SshMaster, line: str) -> bool:
@@ -164,6 +210,14 @@ def press(ssh: SshMaster, line: str) -> bool:
     except RuntimeError as e:
         if chat_live.ENDED in str(e):
             raise Ended(str(e)) from e
+        if chat_live.SHOWN in str(e):
+            raise CursorShown(str(e)) from e
+        if chat_live.UNMOVED in str(e):
+            raise Unmoved(str(e)) from e
+        if OLD in str(e):
+            raise OldTmux(str(e)) from e
+        if chat_live.UNSIGNED in str(e):
+            raise Unsigned(str(e)) from e
         if CHANGED in str(e) or chat_live.UNSURE in str(e):
             return False
         raise

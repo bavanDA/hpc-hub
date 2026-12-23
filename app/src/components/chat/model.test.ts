@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { describe as describeTool, atRest, itemText, pickedNow, gaveBack, toolHolds, diff, items, needsTerminal, sameItem, shortPath, starting, type ChatEvent, type Screen } from './model'
+import { takesPlaceOf, describe as describeTool, atRest, itemText, pickedNow, gaveBack, toolHolds, diff, items, needsTerminal, sameItem, shortPath, starting, type ChatEvent, type Screen } from './model'
 
 describe('the chat as items', () => {
   const events: ChatEvent[] = [
@@ -194,5 +194,16 @@ describe('the model Claude says it switched to', () => {
     expect(pickedNow(items(said))).toEqual({ model: 'haiku', effort: 'low' })
     expect(pickedNow(items([...said, note('Set model to `Sonnet 5.6`')])).model).toBe('sonnet')
     expect(pickedNow(items([...said, { ...answer, id: 'b' }]))).toEqual({ model: '', effort: '' })
+  })
+})
+
+describe('a text that sits unsent in the box of the agent', () => {
+  it('is replaced only when Chat gave it to you to edit, and none of your words go lost', () => {
+    expect(takesPlaceOf('fix the plot', 'fix the plot', 'fix the second plot', true)).toBe('fix the plot')  // given back
+    expect(takesPlaceOf('fix the plot', 'fix the plot', 'fix the plot, please', false)).toBe('fix the plot')
+    expect(takesPlaceOf('fix the plot', '', 'fix  the plot', false)).toBe('fix the plot')
+    expect(takesPlaceOf('my own notes', 'my own notes', 'something else', false)).toBe('')
+    expect(takesPlaceOf('my own notes', '', 'my own notes and more', false)).toBe('')  // it never was in your box
+    expect(takesPlaceOf('', '', 'hello', true)).toBe('')
   })
 })

@@ -75,10 +75,11 @@ SCREEN = {"busy": False, "background": False, "mode": "ask", "ask": None, "ready
 
 
 def test_a_message_to_chatgpt_reads_codexs_screen_and_types_into_codex(hub, monkeypatch):
-    monkeypatch.setattr(chat_codex, "screen", lambda ssh, session, node="": dict(SCREEN, draft="half"))
+    monkeypatch.setattr(chat_codex, "screen", lambda *a, **k: dict(SCREEN, draft="" if hub.ran else "half"))
     monkeypatch.setattr(chat_view, "screen", lambda *a, **k: pytest.fail("Claude's screen read for a Codex tab"))
-    assert chat.send("wulver", CODEX, "What failed?", "n0042") == {"replaced": True}
-    assert len(hub.ran) == 1 and "paste-buffer -p" in hub.ran[0] and hub.ran[0].startswith("ssh")
+    assert chat.send("wulver", CODEX, "What failed?", "n0042", over="half") == {"replaced": True}
+    assert len(hub.ran) == 2 and "C-u" in hub.ran[0] and all(r.startswith("ssh") for r in hub.ran)
+    assert "paste-buffer -p" in hub.ran[1]
 
 
 def test_chatgpt_is_named_when_a_message_cant_go(hub, monkeypatch):

@@ -56,8 +56,10 @@ def inner(line: str) -> str:
 ])
 def test_restart_resumes_the_same_chat_in_the_same_session(env, agent, resume):
     session, _ = TABS[agent]
+    chat_methods._held[session] = ("ask", 0.0)  # the mode you chose last, for the agent that ran before
     got = tools.agent_restart("wulver", session, node="n0042", title="Claude · thesis")
     assert got == {"restarted": True, "resumed": True}
+    assert session not in chat_methods._held
     [line] = env.ran
     assert line.startswith("ssh") and " n0042 " in line  # on the tab's own node
     # the pane's program, hung or not (or the shell it left), replaced in the same session

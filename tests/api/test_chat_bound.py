@@ -48,7 +48,7 @@ def draw():
         if now.startswith("cut"):
             rows = rows[3:] + [" \u2191 9 more lines"]
         rows += ["", " tab to amend \u00b7 esc to cancel"]
-    os.write(1, ("\x1b[2J\x1b[H" + "\r\n".join(rows)).encode())
+    os.write(1, ("\x1b[2J\x1b[H" + "\r\n".join(rows) + ("\x1b[2;3H" if now == "box" else "")).encode())
 def done(said):
     global mark, picked, words
     log.write("%s: %s\n" % (plan.pop(0), said))
@@ -108,8 +108,10 @@ class Claude:
                               timeout=timeout)
 
     def line(self, plan, agent="agent.py"):
-        """What a tab runs: the agent in a shell that stays when it ends."""
-        return shlex.quote(remote.node_shell(str(self.tmp), f"{sys.executable} {self.tmp}/{agent} {plan} {self.log}"))
+        """What a tab runs: the agent, by its name, in a shell that stays when it ends."""
+        if not (self.tmp / "claude").exists():
+            (self.tmp / "claude").symlink_to(sys.executable)
+        return shlex.quote(remote.node_shell(str(self.tmp), f"{self.tmp}/claude {self.tmp}/{agent} {plan} {self.log}"))
 
     def asks(self, *plan):
         res = self.run(f"tmux -u new-session -d -s {NAME} -x 80 -y 24 {self.line(','.join(plan))}")

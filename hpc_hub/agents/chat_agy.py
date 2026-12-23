@@ -412,6 +412,10 @@ def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
     return got
 
 
+send_at_once = chat_view.send_at_once
+clear_whole = chat_view.clear_whole
+
+
 def send_command(session: str, text: str, draft: str = "", node: str = "") -> str:
     """Your message into agy as one paste, then Enter; what sat in its input box is emptied first (its box takes the
     same keys as Claude's: start or end of a line, cut, join)."""

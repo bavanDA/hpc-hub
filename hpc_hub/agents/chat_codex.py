@@ -586,6 +586,7 @@ MODE_ROW = re.compile(r"^ {3,}\S+ mode \(shift\+tab to cycle\)$")  # at the righ
 FOOTER_USING = re.compile(r"  \S.* (?:default|minimal|low|medium|high|extra high|xhigh|max|ultra) · [~/].*", re.I)
 FOOTER_HINTS = re.compile(
     r"  (?:(?:← for agents|\? for shortcuts|esc to interrupt|\d+% context left)(?:\s*·\s*|\s{2,}|$))+", re.I)
+NOTICE_ROW = re.compile(r"^ {3,}⚠ \d+ warnings? · f2 to view$")  # the same, alone while there is text in the box
 FOOT_REACH = 8  # rows the footer takes at most: on a narrow pane the folder and the chat's name go on over several
 
 
@@ -602,13 +603,16 @@ def _foot(lines: list[str]) -> int:
     in something else."""
     at = len(lines)
     while at and len(lines) - at < FOOT_REACH and (
-            re.match(r"^  \S", lines[at - 1]) or MODE_ROW.match(lines[at - 1])):
+            re.match(r"^  \S", lines[at - 1]) or MODE_ROW.match(lines[at - 1])
+            or NOTICE_ROW.match(lines[at - 1])):
         at -= 1
     rows = lines[at:]
     over = lines[at - 1] if at else "?"  # an empty row, or the box itself
     if not rows or over.strip() and not COMPOSER.match(over) or any(_hint(ln) for ln in rows):
         return -1
-    if USING.match(rows[0] + " ") and not re.match(r"^  (?:\$|\d+\.) ", rows[0]):
+    # a very narrow pane breaks it before the folder
+    first = rows[0] + (rows[1][1:] if rows[1:] and rows[1].startswith("  · ") else "")
+    if USING.match(first + " ") and not re.match(r"^  (?:\$|\d+\.) ", rows[0]):
         return at
     return at if len(rows) == 1 and UNDER.match(rows[0]) else -1
 
@@ -717,7 +721,9 @@ def parse_screen(text: str, working: bool = False) -> dict:
     if not up and not ask and _lost(lines):
         out["lost"] = True
     if up:  # what a message is typed into (chat_ask.guarded), with the rows under it
-        out["at"] = {"box": chat_ask.rows_of(whole[where[0]:])}
+        # its last row is an empty one, or, where the footer stands right under it, your text's
+        last = where[1] - (_compact(lines) != where[1])
+        out["at"] = {"box": chat_ask.rows_of(whole[where[0]:]), "rows": (where[0], last)}
     if warn := chat_view.limit_warning(lines):
         out["warning"] = warn
     return out
@@ -739,8 +745,8 @@ def _signing_in(lines: list[str]) -> bool:
 
 def _using(lines: list[str]) -> dict:
     """The model and reasoning level Codex shows under its box, for the Chat view's top ({} when it shows none)."""
-    for ln in reversed(lines[-8:]):
-        m = USING.match(ln)
+    for ln, under in zip(reversed(lines[-8:]), ["", *reversed(lines[-8:])]):
+        m = USING.match(ln + (under[1:] if under.startswith("  · ") else ""))
         if m:
             return {"model": m.group(1).strip(), "effort": m.group(2).lower()}
     return {}
@@ -750,7 +756,7 @@ def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
     res = chat_view.read_screen(ssh, session, node)
     if nobody := chat_view.over(res, "ask"):
         return nobody
-    return parse_screen(res.stdout, working(session))
+    return chat_view.in_box(parse_screen(res.stdout, working(session)), res)
 
 
 def look(ssh: SshMaster, session: str, node: str = "") -> dict:
@@ -765,6 +771,10 @@ def working(session: str) -> bool:
     """Is Codex working, as its file said at the last read (the view reads it every couple of seconds)?"""
     busy, at = _turn.get(session, (False, 0.0))
     return busy and time.monotonic() - at < TURN_FRESH
+
+
+send_at_once = chat_view.send_at_once
+clear_whole = chat_view.clear_whole
 
 
 def send_command(session: str, text: str, draft: str = "", node: str = "") -> str:

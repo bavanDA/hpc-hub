@@ -27,6 +27,11 @@ export function expectAgentChange(key: string, agent: string) {
   if (f) sent.set(key, { agent, before: f.saved, sha: f.sha })
 }
 
+/** The message didn't reach the agent: a change to the file is somebody else's. */
+export function expectNoChange(key: string) {
+  sent.delete(key)
+}
+
 /** Puts back the text from before the agent changed the file (Undo). Answers false when the file changed again. */
 export async function undoAgentChange(key: string, before: string): Promise<boolean> {
   const f = getFile(key)

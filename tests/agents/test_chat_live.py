@@ -22,9 +22,9 @@ def who(rows, session="hpchub-claude-1700001-ab12cd34"):
 
 @pytest.mark.parametrize("rows, said", [
     ([LINE.format(20), "20 10 20 20 Sl+ claude --model opus"], "live"),
-    ([LINE.format(20), "20 10 20 20 Sl+ my-own-script"], "live"),  # whatever command starts it
-    ([LINE.format(20), "20 10 20 20 Sl+ srun --pty claude", "21 20 20 20 S+ srun --pty claude"], "live"),
-    ([LINE.format(20), "20 10 20 20 S+ /bin/sh /home/jdoe/bin/start"], "live"),
+    ([LINE.format(20), "20 10 20 20 Sl+ my-own-script"], "apart"),  # whatever command starts it
+    ([LINE.format(20), "20 10 20 20 Sl+ srun --pty claude", "21 20 20 20 S+ srun --pty claude"], "apart"),
+    ([LINE.format(20), "20 10 20 20 S+ /bin/sh /home/jdoe/bin/start"], "apart"),
     ([LINE.format(10)], "unsure"),  # not started yet
     ([LINE.format(20), "20 10 20 20 T claude"], "unsure"),
     ([LINE.format(20), "20 10 20 20 S+ bash -i"], "unsure"),
@@ -38,8 +38,8 @@ def who(rows, session="hpchub-claude-1700001-ab12cd34"):
     ([SHELL.format(20), "20 10 20 20 Sl+ /home/jdoe/.local/share/claude/versions/2.1.355 --resume"], "live"),
     ([SHELL.format(20), "20 10 20 20 Sl+ node /home/jdoe/.npm/bin/claude"], "live"),
     ([SHELL.format(20), "20 10 20 20 Sl+ node /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js"], "live"),
-    ([SHELL.format(20), "20 10 20 20 S+ /bin/sh /home/jdoe/bin/claude"], "live"),
-    ([SHELL.format(20), "20 10 20 20 S+ ssh -t n0042 claude"], "live"),
+    ([SHELL.format(20), "20 10 20 20 S+ /bin/sh /home/jdoe/bin/claude"], "apart"),
+    ([SHELL.format(20), "20 10 20 20 S+ ssh -t n0042 claude"], "apart"),
     ([SHELL.format(20), "20 10 20 20 S+ ssh claude"], "unsure"),  # a computer's name
     ([SHELL.format(20), "20 10 20 20 S+ python3 /home/jdoe/claude/train.py"], "unsure"),  # a folder's
     ([SHELL.format(20), "20 10 20 20 S+ bash /home/jdoe/claude/run.sh"], "unsure"),
@@ -60,8 +60,8 @@ def test_each_agent_has_its_own_names(agent, command, said):
     assert who([SHELL.format(20), f"20 10 20 20 Sl+ {command}"], f"hpchub-{agent}-1700001-ab12cd34") == said
 
 
-def test_the_shell_gets_the_reader_of_the_rows_whole():
-    assert "'" not in chat_live.WHO  # it stands between single quotes there
+def test_the_shell_gets_the_readers_of_the_rows_whole():
+    assert "'" not in chat_live.WHO + chat_live.MARKS  # they stand between single quotes there
 
 
 def test_the_look_says_that_the_agent_has_ended():

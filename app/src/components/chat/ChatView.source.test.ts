@@ -142,7 +142,8 @@ describe('stopping and editing a message (2026-11-22 report: messages ran togeth
     expect(view).toMatch(/setDraft\(\(d\) => d\.trim\(\) \? d : given\)/)  // never over what you are writing
     expect(view).toContain("t('terminals.chat.view.gaveBack', { who })")
     expect(words.gaveBack).toContain('{who} gave your message back, unsent.')
-    expect(view).toContain("onClick={() => setDraft(given)}")
+    expect(view).toContain('onClick={() => { editing.current = given; setDraft(given) }}')
+    expect(view).toContain('takesPlaceOf(given, editing.current, msg, back)')
   })
   // 2026-11-30 report: /auto-mode-setup was open, the chat said only "still starting or has a menu open"
   it("a menu only the terminal can work is named, with the terminal and a safe Esc", () => {
@@ -166,9 +167,9 @@ describe('stopping and editing a message (2026-11-22 report: messages ran togeth
   it('Stop goes through chat.stop (Esc only while Claude works), and a message not sent comes back to the box', () => {
     expect(view).toContain('stop().catch(fail)')
     expect(view).not.toContain("key('escape')")
-    expect(view).toContain('setDraft((d) => unsentInto(d, [{ text: text.trim() }]))')  // your words back, and your pictures
+    expect(view).toContain('setDraft((d) => mine ? backInto(d, text.trim())')  // your words back, and your pictures
     expect(view).toContain('if (withPics) setPics((ps) => [...kept, ...ps])')
-    expect(view).toContain('void during(send(msg).catch(keep))')
+    expect(view).toContain('void during(send(msg, place).catch(keep))')
   })
 })
 

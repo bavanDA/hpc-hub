@@ -302,6 +302,7 @@ def agent_restart(cluster: str, session: str, node: str = "", title: str = "", f
         raise ValueError(t("backend.chat.badChatId"))
     folder = (found["folder"] or tmux.folder_of(s.ssh, session, node)) if chat_id else ""
     tmux.run(s.ssh, restart_line(a, run_as, session, node, chat_id, folder))
+    chat_methods.forget(session)
     hub().log(s, f"Restarted {a.name} in {session}" + (" (same chat)" if chat_id else " (new start)"))
     return {"restarted": True, "resumed": bool(chat_id)}
 
