@@ -381,16 +381,17 @@ def codex(cwd, command, more):
     def temporary(p):
         shut = [home] + ([cwd] if whole else [])
         return os.path.isdir(p) and not any(p == q or within(q, p) or within(p, q) for q in shut)
-    temp = os.path.realpath(os.environ.get("TMPDIR") or "/tmp")
+    slash = os.path.realpath("/tmp")  # a link on a Mac, and on a cluster that has it on another disk
+    temp = os.path.realpath(os.environ.get("TMPDIR") or slash)
     files = {":root": "read"}
-    if temporary("/tmp"):
+    if temporary(slash):
         files[":slash_tmp"] = "write"
     if temporary(temp):
         files[temp] = "write"
     else:
         os.environ["TMPDIR"] = "/tmp"
     # the topmost folder on the way: one further down could be put elsewhere with the folder it is in
-    ways = [(p, max([at for at in (cwd, "/tmp", temp) if within(p, at)] or [""], key=len)) for p in run]
+    ways = [(p, max([at for at in (cwd, slash, temp) if within(p, at)] or [""], key=len)) for p in run]
     run = sorted({os.path.join(at, os.path.relpath(p, at).split("/")[0]) for p, at in ways if at})
     if not whole:
         files[":workspace_roots"] = {".": "write"}
