@@ -977,6 +977,35 @@ def test_a_newer_copy_is_never_shown_as_the_one_before_it(cluster, what, state):
         assert shown(cluster) == (scan_id, state)
 
 
+@pytest.mark.parametrize("mode, end", [("copy", "done"), ("copy", "failed"), ("dry", "tried")])
+def test_what_ends_as_it_is_stopped_stays_what_it_is(cluster, mode, end):
+    """Stop wrote over a copy that was done that it was stopped."""
+    scan_id, p, _ = tried(cluster, "a.csv")
+    d = work(cluster, scan_id)
+    script = copy.script(mode, scan_id, str(cluster.scratch), p.dest, "", p.hash, ComputeProfile(),
+                         total_bytes=p.bytes)
+    if end == "failed":
+        script = script.replace("\nstate copying", '\nfail "no space"', 1)
+    (cluster.bin / "sbatch").write_text(QUEUE)
+    cluster.run(copy.start_command(scan_id, mode, script, plan.rules_json(p)))
+    (cluster.bin / "scancel").write_text(f"#!/bin/bash\ncd {d} && bash {mode}.sbatch > /dev/null 2>&1\n")
+    cluster.run(copy.cancel_command(scan_id))
+    assert (d / "copy.state").read_text() == end + "\n"
+    if mode == "copy":
+        assert shown(cluster) == (scan_id, end)
+
+
+def test_a_stop_after_the_check_of_a_copy_leaves_it_done(cluster):
+    scan_id, p, _ = tried(cluster, "a.csv")
+    script = copy.script("copy", scan_id, str(cluster.scratch), p.dest, "", p.hash, ComputeProfile(),
+                         total_bytes=p.bytes)
+    for at in ("\nCOPIED=", "\nkeep done", "\nstate done"):
+        assert script.count(at) == 1
+        cluster.run(copy.start_command(scan_id, "copy", script.replace(at, "\nkill -TERM $$" + at)))
+        assert (work(cluster, scan_id) / "copy.state").read_text() == "done\n"
+        assert shown(cluster) == (scan_id, "done")
+
+
 def test_a_copy_is_not_started_when_nothing_can_be_kept_of_it(cluster):
     scan_id, p, _ = tried(cluster, "a.csv")
     (work(cluster, scan_id).parent / "last-copy").mkdir()
@@ -1011,6 +1040,9 @@ def test_of_two_copies_at_once_the_one_that_started_last_counts(cluster):
     ("", {"job_id": "7"}, "scanning", True), ("echo 17; echo 70", {"job_id": "7;main"}, "thinking", True),
     ("", {"job_id": "7"}, "", True), ("", {"job_id": "7"}, "starting", True), ("", {"job_id": "7"}, "done", False),
     ("", {"job_id": "7"}, "cancelled", False), ("echo 7", {"job_id": "7"}, "scanning", False),
+    *((f"echo 6 RUNNING; echo 7 {of}", {"job_id": "7"}, "scanning", of in scan.ENDED) for of in (
+        *scan.ENDED, "PENDING", "RUNNING", "SUSPENDED", "COMPLETING", "CONFIGURING", "STOPPED", "REQUEUE_HOLD",
+        "REQUEUED", "SPECIAL_EXIT", "STAGE_OUT", "SIGNALING", "RESIZING", "NEW_IN_SOME_VERSION")),
     ("echo 6; echo 7; echo 8", {"job_id": "7;main"}, "scanning", False),
     ("echo 'Unable to contact slurm controller' >&2; exit 1", {"job_id": "7"}, "scanning", False),
     ("exit 1", {"job_id": "7"}, "scanning", False), ("", {}, "scanning", False),
@@ -1026,7 +1058,7 @@ def test_a_scans_job_is_gone_only_when_slurm_says_so(cluster, squeue, files, sta
     assert row["gone"] is gone and row["state"] == (state or "starting")
     asked = (cluster.root / "asked").read_text() if (cluster.root / "asked").exists() else ""
     assert bool(asked) == (bool(files) and state not in ("done", "cancelled"))
-    assert not asked or ("-o %A" in asked if "job_id" in files else "-w n0007 " in asked)
+    assert not asked or ("-t all -o %A %T" in asked if "job_id" in files else "-w n0007 " in asked)
     [row] = scan.parse_list(cluster.run(scan.list_command()).stdout)
     assert not row["gone"]
     assert not asked or asked == (cluster.root / "asked").read_text()  # not asked for: Slurm is left alone

@@ -96,8 +96,10 @@ def _newest(found: list[tuple[str, str, dict]]) -> dict[str, tuple[str, dict]]:
     return out
 
 
-def _copied(cluster: str, scan_id: str) -> bool:
-    """Whether the last copy, from this check or a newer one, took all, with nothing left out of its plan."""
+def _not_copied(cluster: str, data: dict) -> dict:
+    """The summary data with only the deadlines of files that the last copy, from this check or a newer one, left out
+    of its plan. All of them when it didn't end well, or when what it left out isn't known."""
+    scan_id = str(data.get("id", ""))
     ssh = hub().connected(cluster).ssh
 
     def said(command: str) -> str:
@@ -108,21 +110,25 @@ def _copied(cluster: str, scan_id: str) -> bool:
     try:
         last = copy.parse_last(said(copy.last_command()))
         if not last or last["copy_id"] < scan_id or last["progress"]["state"] != "done":
-            return False
+            return data
         r = last["result"]
         if not r["verified"] or any(r[k] for k in ("mismatches", "busy_count", "failed_count", "differ_count")):
-            return False
-        return copy.took_all(said(copy.plan_command(last["copy_id"])))
+            return data
+        plan = said(copy.plan_command(last["copy_id"]))
+        left = copy.left_out(plan) if last["copy_id"] == scan_id else None
+        if left is None and copy.took_all(plan, int(data.get("horizon_days", HORIZON_DAYS))):
+            left = []
+        return data if left is None else {**data, "deadlines": left}
     except BROKEN as e:  # then what is at risk is told
         applog.note(f"backup: could not read the last copy: {type(e).__name__}: {e}")
-        return False
+        return data
 
 
 def _at_risk(owner: str, cluster: str, data: dict, now: float, lasts: int) -> list[dict]:
     if now - data.get("started", now) > lasts:  # by now other files are there, and the timer has taken some
         return []
-    a = remind.alert(data, now)
-    if not a or _copied(cluster, str(data.get("id", ""))):
+    a = remind.alert(data, now) and remind.alert(_not_copied(cluster, data), now)
+    if not a:
         return []
     title, text = remind.message(_name(owner), a)
     return [{"cluster": owner, **a, "kind": "at_risk", "scan": data.get("id", ""), "title": title, "text": text}]
