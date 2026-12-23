@@ -1,0 +1,278 @@
+=== plain w160
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this folder?
+
+ /mnt/lustre/jdoe-dir/proj
+
+ Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel
+
+=== plain w100 mark moved
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this folder?
+
+ /mnt/lustre/jdoe-dir/proj
+
+ Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions
+
+   No, exit
+ ❯ Yes, I trust this folder
+
+ enter to confirm · esc to cancel
+
+=== plain w40
+────────────────────────────────────────
+ Trust this folder?
+
+ /mnt/lustre/jdoe-dir/proj
+
+ Files here can run code without
+ asking.
+ Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel
+
+=== plain w28
+────────────────────────────
+ Trust this folder?
+
+ │ /mnt/lustre/jdoe-dir/pro
+ │ j
+
+ Files here can run code
+ without asking.
+ Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to
+ cancel
+
+=== plain w28 mark moved
+────────────────────────────
+ Trust this folder?
+
+ │ /mnt/lustre/jdoe-dir/pro
+ │ j
+
+ Files here can run code
+ without asking.
+ Learn more
+
+   No, exit
+ ❯ Yes, I trust this folder
+
+ enter to confirm · esc to
+ cancel
+
+=== long w60
+────────────────────────────────────────────────────────────
+ Trust this folder?
+
+ │ /mnt/lustre/jdoe-dir/a folder/with a rather long
+ │ name/that goes on and on/so that it does not fit/in a
+ │ narrow terminal/survey-2026
+
+ Files here can run code without asking. Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel
+
+=== long w28
+────────────────────────────
+ Trust this folder?
+
+ │ /mnt/lustre/jdoe-dir/a
+ │ folder/with a rather
+ │ long name/that goes on
+ │ and on/so that it does
+ │ not fit/in a narrow
+ │ terminal/survey-2026
+
+ Files here can run code
+ without asking.
+ Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to
+ cancel
+
+=== repo w100
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this repository?
+
+ /mnt/lustre/jdoe-dir/repo
+
+ Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions
+
+ ❯ No, exit
+   Yes, I trust this repository
+
+ enter to confirm · esc to cancel
+
+=== repo w28
+────────────────────────────
+ Trust this repository?
+
+ │ /mnt/lustre/jdoe-dir/rep
+ │ o
+
+ Files here can run code
+ without asking.
+ Learn more
+
+ ❯ No, exit
+   Yes, I trust this
+   repository
+
+ enter to confirm · esc to
+ cancel
+
+=== worktree w100
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this repository?
+
+ /mnt/lustre/jdoe-dir/repo
+ Opened from /mnt/lustre/jdoe-dir/wtree
+
+ Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions
+
+ ❯ No, exit
+   Yes, I trust this repository
+
+ enter to confirm · esc to cancel
+
+=== worktree w40
+────────────────────────────────────────
+ Trust this repository?
+
+ │ /mnt/lustre/jdoe-dir/repo
+ │ Opened from
+ │ /mnt/lustre/jdoe-dir/wtree
+
+ Files here can run code without
+ asking.
+ Learn more
+
+ ❯ No, exit
+   Yes, I trust this repository
+
+ enter to confirm · esc to cancel
+
+=== worktree w28
+────────────────────────────
+ Trust this repository?
+
+ │ /mnt/lustre/jdoe-dir/rep
+ │ o
+ │ Opened from /mnt/lustre/
+ │ jdoe-dir/wtree
+
+ Files here can run code
+ without asking.
+ Learn more
+
+ ❯ No, exit
+   Yes, I trust this
+   repository
+
+ enter to confirm · esc to
+ cancel
+
+=== home w100
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this folder?
+
+ /mnt/lustre/jdoe-dir/home/jdoe
+
+ This is your home folder, so Yes lasts for this session only.
+ Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel
+
+=== home w40
+────────────────────────────────────────
+ Trust this folder?
+
+ /mnt/lustre/jdoe-dir/home/jdoe
+
+ This is your home folder, so Yes lasts
+ for this session only.
+ Files here can run code without
+ asking.
+ Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel
+
+=== home is the repo w160
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this repository and your home folder?
+
+ /mnt/lustre/jdoe-dir/home/jdoe
+ Opened from /mnt/lustre/jdoe-dir/home/jdoe/sub
+
+ Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions
+
+ ❯ No, exit
+   Yes, I trust this repository and my home folder
+
+ enter to confirm · esc to cancel
+
+=== home is the repo w40
+────────────────────────────────────────
+ Trust this repository and your home
+ folder?
+
+ │ /mnt/lustre/jdoe-dir/home/jdoe
+ │ Opened from
+ │ /mnt/lustre/jdoe-dir/home/jdoe/sub
+
+ Files here can run code without
+ asking.
+ Learn more
+
+ ❯ No, exit
+   Yes, I trust this repository and my
+   home folder
+
+ enter to confirm · esc to cancel
+
+=== home is the repo w28
+────────────────────────────
+ Trust this repository and
+ your home folder?
+
+ │ /mnt/lustre/jdoe-dir/hom
+ │ e/jdoe
+ │ Opened from /mnt/lustre/
+ │ jdoe-dir/home/jdoe/sub
+
+ Files here can run code
+ without asking.
+ Learn more
+
+ ❯ No, exit
+   Yes, I trust this
+   repository and my home
+   folder
+
+ enter to confirm · esc to
+ cancel

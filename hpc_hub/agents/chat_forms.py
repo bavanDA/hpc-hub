@@ -119,7 +119,7 @@ def claude(lines: list[str]) -> Form | None:
     elif ASK.match(top) or CLAUDE_MENUS.match(top):
         form = _box(lines, edge, under[0])
     else:
-        form = _trust(lines, edge)
+        form = _trust(lines, edge) or _folder(lines, edge)
     if form is None or form.kind == "theme":
         return form
     form.edge = edge
@@ -214,6 +214,42 @@ def _trust(lines: list[str], edge: int) -> Form | None:
         return None
     form.kind, form.asked = "trust", asked
     return form
+
+
+TRUST = {  # the question, and its Yes. "No, exit" is always the other choice, above it
+    "Trust this folder?": "Yes, I trust this folder",
+    "Trust this repository?": "Yes, I trust this repository",
+    "Trust this repository and your home folder?": "Yes, I trust this repository and my home folder"}
+
+
+def _folder(lines: list[str], edge: int) -> Form | None:
+    """The same in Claude's words since 2.1.354, with an empty row between its parts: "Trust this folder?", the folder,
+    what a Yes means ("Files here can run code without asking."), the choices, hints. In a narrow pane any part goes
+    on in more rows; a word that isn't one of these, and the terminal answers it."""
+    parts: list[list[int]] = [[]]
+    for i in range(edge + 1, len(lines)):
+        if lines[i].strip():
+            parts[-1].append(i)
+        else:
+            parts.append([])
+    if len(parts) < 5 or not all(parts) or any(not lines[i].startswith(" ") for part in parts for i in part):
+        return None
+    title, picks, hints = parts[0], parts[-2], parts[-1]
+
+    def said(rows: list[int]) -> str:
+        return " ".join(lines[i].strip() for i in rows)
+
+    yes = TRUST.get(said(title))
+    marks = [n for n, i in enumerate(picks) if lines[i].startswith(" ❯ ")]
+    means = said([i for part in parts[2:-2] for i in part])
+    if not yes or len(marks) != 1 or marks[0] > 1 or "Files here can run code without asking." not in means \
+            or not _hints([lines[i] for i in hints], "enter to confirm"):
+        return None
+    rows = [lines[i][3:] for i in picks]
+    if any(r.startswith(" ") or n not in marks and lines[picks[n]][:3].strip() for n, r in enumerate(rows)) \
+            or rows[0] != "No, exit" or " ".join(rows[1:]) != yes:
+        return None
+    return Form("folder", edge, title[0], picks[0], picks[-1] + 1, [{"label": "No, exit"}, {"label": yes}], marks[0])
 
 
 THEMES = ["Auto (match terminal)", "Dark mode", "Light mode", "Dark mode (colorblind-friendly)",
