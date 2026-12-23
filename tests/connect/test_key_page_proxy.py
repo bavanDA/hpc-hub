@@ -460,6 +460,17 @@ def test_a_far_side_that_is_only_slow_has_not_ended(to_far, monkeypatch):
     assert not relay.is_alive()
 
 
+def test_a_write_that_took_too_long_cuts_both_at_once(to_far, monkeypatch):
+    """The browser isn't read on, as it is when the far side has ended."""
+    def late(self, dst, chunk):
+        raise TimeoutError
+    monkeypatch.setattr(key_page_proxy._Relay, "_write", late)
+    c, relay = to_far(_Far(TimeoutError()))
+    assert _rest(c) == b""
+    relay.join(10)
+    assert not relay.is_alive()
+
+
 def _open(port: int) -> socket.socket:
     c = socket.create_connection(("127.0.0.1", port), timeout=10)
     c.sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\n\r\n")
