@@ -173,6 +173,10 @@ def _cancelled_line(scan_id: str) -> str:
             f'mv -f "$new" {d}/state; }}')
 
 
+# Slurm lists a job for some minutes after its end. A job in any other state, also one that HPC Hub doesn't know, is
+# still there: Slurm refuses a question for a state that its version doesn't have, so all are asked for
+ENDED = ("BOOT_FAIL", "CANCELLED", "COMPLETED", "DEADLINE", "FAILED", "NODE_FAIL", "OUT_OF_MEMORY", "PREEMPTED",
+         "REVOKED", "TIMEOUT")
 WEEKLY = "backup-check"  # the weekly check's name among the scheduled agents (remind.py)
 UNASKED, NO_NUMBER = "unasked", "no-number"  # what wasn't stopped, and why: Slurm doesn't say; no number was noted
 # weekly NUMBER: end that run of the weekly check, only while Slurm says that this number is your job with its name (a
@@ -182,7 +186,8 @@ UNASKED, NO_NUMBER = "unasked", "no-number"  # what wasn't stopped, and why: Slu
 STOP_WEEKLY = r'''weekly() {
   me=$(id -un)
   case "$1" in ''|*[!0-9]*)
-    q=$(timeout 10 squeue -h -u "$me" -n @SCHED@,@ONCE@ -t R,CG,S -o %i 2>/dev/null) || { hh_is=unasked; return; }
+    q=$(timeout 10 squeue -h -u "$me" -n @SCHED@,@ONCE@ -t all -o "%i %T" 2>/dev/null) &&
+      q=$(printf '%s\n' "$q" | awk 'NF && $2 !~ /^(PENDING|@ENDED@)$/') || { hh_is=unasked; return; }
     [ -n "$q" ] && hh_is=no-number || hh_is=gone
     return ;;
   esac
@@ -200,7 +205,8 @@ STOP_WEEKLY = r'''weekly() {
     esac
   fi
 }
-'''.replace("@SCHED@", schedules.JOB_PREFIX + WEEKLY).replace("@ONCE@", schedules.ONCE_PREFIX + WEEKLY)
+'''.replace("@SCHED@", schedules.JOB_PREFIX + WEEKLY).replace("@ONCE@", schedules.ONCE_PREFIX + WEEKLY) \
+    .replace("@ENDED@", "|".join(ENDED))
 
 
 def cancel_command(scan_id: str) -> str:
@@ -239,8 +245,8 @@ ASKED = r'''asked() {
   [ -z "$mute" ] && [ -n "$j$h" ] || return 0
   if [ -n "$j" ]; then
     if [ -z "$mine" ]; then
-      q=$(timeout 10 squeue -h -u "$(id -un)" -t PD,R,CG,S,CF -o %A 2>/dev/null) || { mute=1; return 0; }
-      mine=" $(echo $q) "
+      q=$(timeout 10 squeue -h -u "$(id -un)" -t all -o "%A %T" 2>/dev/null) || { mute=1; return 0; }
+      mine=" $(printf '%s\n' "$q" | awk '$2 !~ /^(@ENDED@)$/ {printf "%s ", $1}')" || { mine=; mute=1; return 0; }
     fi
     case "$mine" in *" $j "*) w=queued ;; *) w=gone ;; esac
   else
@@ -249,7 +255,7 @@ ASKED = r'''asked() {
   fi
 }
 mute=; mine=
-'''
+'''.replace("@ENDED@", "|".join(ENDED))
 
 
 def list_command(limit: int = 10, ask: bool = False, weekly: bool = False) -> str:
