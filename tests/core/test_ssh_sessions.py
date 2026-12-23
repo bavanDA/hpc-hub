@@ -406,6 +406,35 @@ def test_long_commands_wait_for_our_own_to_end_when_the_server_refuses_them(with
     assert sorted(r.stdout.strip() or r.stderr for r in got) == [str(i) for i in range(8)] and not m._plain_open
 
 
+@pytest.mark.parametrize("fast", [True, False])
+def test_a_command_of_ours_that_has_just_ended_counts_too(full, tmp_path, monkeypatch, fast):
+    """Ours ends between two tries, and something else takes its session before the next one."""
+    monkeypatch.setattr(ssh_async, "REFUSED_WAITS", (0.2, 2.5))
+    m, got = full, []
+    m._fast_off_until = time.monotonic() + 60
+    m.free()
+    ours = threading.Thread(target=lambda: m.run(f"echo > {tmp_path}/on; sleep 1", 90, False))
+    ours.start()
+    for _ in range(200):
+        if (tmp_path / "on").exists():
+            break
+        time.sleep(0.02)
+    ask = threading.Thread(target=lambda: got.append(m.run(f"echo x >> {tmp_path}/ran; echo late", 90, fast)))
+    ask.start()
+    ours.join()
+    for _ in range(200):
+        try:
+            other = ssh_async.call(m._conn.create_process("cat"), 20)
+            break
+        except asyncssh.ChannelOpenError:
+            time.sleep(0.02)
+    assert not got and not m._plain_open
+    time.sleep(2.5)
+    ssh_async.soon(other.stdin.write_eof)
+    ask.join(20)
+    assert got[0].stdout == "late\n" and (tmp_path / "ran").read_text() == "x\n"
+
+
 def test_a_long_command_says_soon_that_others_hold_every_session(full, monkeypatch):
     monkeypatch.setattr(ssh_async, "REFUSED_WAITS", (0.1, 0.2))
     began = time.monotonic()

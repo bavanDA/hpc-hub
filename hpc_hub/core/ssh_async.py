@@ -924,8 +924,9 @@ class AsyncSshMaster(SshMaster):
 
     def _run_plain(self, command: str, timeout: float) -> subprocess.CompletedProcess:
         """In a session of its own, with its whole timeout once it starts. A burst waits here for place_wait's time
-        instead of being refused by the server; one that can't start then says that it never ran."""
-        left, until = iter(REFUSED_WAITS), time.monotonic() + place_wait(timeout)
+        instead of being refused by the server; one that can't start then says that it never ran. So does one that the
+        server refuses for all of REFUSED_WAITS while none of ours has a session, or gets or gives back one."""
+        left, until, seen = iter(REFUSED_WAITS), time.monotonic() + place_wait(timeout), self._plain_moves
         with ExitStack() as wait:
             no_session = wait.enter_context(self._wanting())
             while True:
@@ -940,8 +941,9 @@ class AsyncSshMaster(SshMaster):
                 if not refused:
                     return res
                 pause = ROOM_WAIT if no_session() else next(left, None)
-                if pause is None and self._plain_open:  # one of ours ends, and then the server needs a moment
+                if pause is None and (self._plain_open or self._plain_moves != seen):  # ours come and go: patience anew
                     pause, left = min(REFUSED_WAITS[-1], until - time.monotonic()), iter(REFUSED_WAITS)
+                    seen = self._plain_moves
                 if pause is None or pause <= 0 and time.monotonic() >= until:
                     self._said_plain(res)
                     return res
@@ -952,7 +954,7 @@ class AsyncSshMaster(SshMaster):
         shell for itself. Once it starts it has its whole timeout: cut off sooner, nobody would know whether an sbatch
         submitted its job. So it waits at most place_wait's time (longest_wait's while no shell is open), and else
         never starts and says so. While something else waits for a session it takes none."""
-        left, began, pause = iter(REFUSED_WAITS), time.monotonic(), 0.0
+        left, began, pause, seen = iter(REFUSED_WAITS), time.monotonic(), 0.0, self._plain_moves
         while True:
             until = began + (place_wait if self._shell_open() else longest_wait)(timeout)
             kept = self._next_is_kept()
@@ -981,8 +983,9 @@ class AsyncSshMaster(SshMaster):
                     return res
                 pause = next(left, None)
                 if pause is None:
-                    ours = self._open or self._plain_open  # as in _run_plain
+                    ours = self._open or self._plain_open or self._plain_moves != seen  # as in _run_plain
                     pause, left = min(REFUSED_WAITS[-1], until - time.monotonic()) if ours else 0, iter(REFUSED_WAITS)
+                    seen = self._plain_moves
             else:  # a burst
                 res = _never_ran(command, "all sessions for commands are in use")
                 pause = min(PLAIN_POLL, until - time.monotonic())
@@ -1006,6 +1009,7 @@ class AsyncSshMaster(SshMaster):
             with self._shell_lock:
                 has.append(1)
                 self._plain_open += 1
+                self._plain_moves += 1
         try:
             rc, out, err = call(self._exec(conn, self.wrap(command), timeout, has_it), timeout + 10)
         except TimeoutError:
@@ -1021,6 +1025,7 @@ class AsyncSshMaster(SshMaster):
         finally:
             with self._shell_lock:
                 self._plain_open -= len(has)
+                self._plain_moves += len(has)
         if rc is None:
             said = "\n".join(x for x in (err.decode(errors="replace").strip(), NO_END) if x)
             res = subprocess.CompletedProcess(command, 255, out.decode(errors="replace"), said)

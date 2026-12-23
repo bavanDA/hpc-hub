@@ -211,6 +211,7 @@ class SshMaster:
         self._shell_lock = threading.Lock()
         self._turn = threading.Condition(self._shell_lock)  # a place in a shell may be free
         self._plain_open = 0  # how many commands run in a session of their own (ssh_async)
+        self._plain_moves = 0  # how often one of them got its session or gave it back
         self._queue: list[tuple[float, int]] = []  # who waits for one: since when, and its thread; the first is next
         self._plain = threading.BoundedSemaphore(PLAIN_SESSIONS)
         self._streams = threading.BoundedSemaphore(STREAM_SESSIONS)
