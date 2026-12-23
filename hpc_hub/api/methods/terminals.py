@@ -102,8 +102,8 @@ def stop(cluster: str, session: str, node: str = "", kind: str = "tmux") -> None
 
 @method("terminals.send")
 def send(cluster: str, session: str, text: str, node: str = "") -> None:
-    """A message to the agent of a running tab (the code editor's Ask), as the Chat view sends one. Only to an agent:
-    any other session is a shell, which would run it."""
+    """A message to the agent of a running tab (the code editor's Ask), as the Chat view sends one. Only to an agent's
+    tab."""
     if not text.strip():
         raise ValueError(t("backend.terminals.nothingToSend"))
     x = _target(session, node)

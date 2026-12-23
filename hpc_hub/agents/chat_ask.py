@@ -148,8 +148,7 @@ def guarded(session: str, rows: str, line: str, node: str = "", last: bool = Fal
     runs Claude is in front, Claude first shows that it is there itself (chat_live.signed); choice: the same where it
     asks something (chat_live.moved). at_once: a message (tmux.text_at_once) in line's place: it lies ready in tmux
     before the looks, and tmux types it in one go only if, at that very moment, the pane still has the same program in
-    front and its cursor in the same column. What is typed as the agent crashes can still reach the shell it leaves:
-    nothing can take keys back."""
+    front and its cursor in the same column."""
     if not rows:
         raise ValueError("no rows to look for: nothing may be pressed")
     target = shlex.quote(session + ":")

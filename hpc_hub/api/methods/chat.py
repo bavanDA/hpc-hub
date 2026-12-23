@@ -137,7 +137,7 @@ def _press(ssh, a, line: str) -> bool:
 
 def _answered(ssh, a, session: str, node: str, ask: dict, line: str) -> bool:
     """Run keys that answer ask, while it still shows. Where Claude's process can't be seen, only after its choices
-    took an arrow: a shell would keep the keys, and Enter there can run its last command."""
+    took an arrow."""
     return _press(ssh, a, chat_ask.answers(session, ask, line, node, choice=a.module is chat_view))
 
 

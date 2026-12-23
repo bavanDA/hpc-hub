@@ -188,8 +188,8 @@ MARK_STEPS = 12  # arrows at most to bring the mark back
 
 def moved(session: str, there: str) -> str:
     """The same for a question of Claude's, where a "," draws nothing: a line that ends well only when an arrow moved
-    the mark in front of the choices, and it is back where it was (there: the rows are as they were). Up goes first: a
-    shell takes it for its last command, which may not show, and the Down after it leaves the shell's line empty again.
+    the mark in front of the choices, and it is back where it was (there: the rows are as they were). Up goes first,
+    and the Down after it leaves everything as it was.
     From the first choice Up moves nothing, or goes to the last one, from where Down goes nowhere: so the way back is
     one step at a time, each seen, towards the row the mark was in."""
     target = shlex.quote(session + ":")

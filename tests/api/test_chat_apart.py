@@ -129,8 +129,7 @@ class Tab:
                               timeout=timeout)
 
     def start(self, how="plain", prompt="$ ", apart=True, last=""):
-        """The tab, with the stand-in in it, and the shell with this prompt that it leaves without a word. last: the
-        last command in that shell's history."""
+        """The tab, with the stand-in in it. prompt and last: what its terminal has once the stand-in is gone."""
         rc = self.tmp / "rc"
         rc.write_text(f"PS1={shlex.quote(prompt)}\nhistory -s {shlex.quote(last or 'true')}\n")
         program = self.tmp / "claude"
@@ -182,7 +181,7 @@ NO_SIGN = t("backend.chat.noSign", agent="Claude")
 
 @pytest.mark.parametrize("prompt", ["", "$ ", "   % ", "me@n0042:~$ ", r"\[\e[7m\] n0042 \[\e[0m\] ", "\\r>",
                                     r"\[\e[?25h\]$ "])
-def test_a_message_never_reaches_the_shell_a_claude_elsewhere_left(tab, prompt):
+def test_a_message_goes_only_to_a_claude_that_is_there(tab, prompt):
     tab.start(prompt=prompt)
     tab.kill()
     ran = tab.tmp / "ran"
@@ -356,7 +355,7 @@ def test_your_own_words_answer_a_question(tab, apart):
 
 
 def test_your_own_words_are_not_typed_where_the_agent_has_ended(tab):
-    """The question's rows still show, and the shell left there has an empty prompt."""
+    """The question's rows still show."""
     tab.start("write", prompt="")
     ask = chat.screen("w", NAME)["ask"]
     tab.kill()
@@ -367,8 +366,8 @@ def test_your_own_words_are_not_typed_where_the_agent_has_ended(tab):
 
 @pytest.mark.parametrize("prompt", ["", "  ", "\\n", "\\r", "$ "])
 @pytest.mark.parametrize("order", ["words, Submit, Submit", "Submit", "up, Submit", "words, up, Submit"])
-def test_no_key_for_a_question_runs_the_last_command_of_a_shell(tab, prompt, order):
-    """The terminal shows nothing of what goes to that shell: its echo is off, as the agent left it."""
+def test_an_answer_goes_only_to_a_claude_that_is_there(tab, prompt, order):
+    """Also where the terminal shows nothing of what is typed."""
     ran = tab.tmp / "ran"
     tab.start("pick", prompt=prompt, last=f"touch {ran}")
     if order != "up, Submit":
