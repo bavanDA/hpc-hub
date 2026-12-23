@@ -184,7 +184,7 @@ jobs:
   # passes only when every part did, and the parts together ran every test exactly once
   python-macos:
     needs: python-macos-part
-    if: ${{ !cancelled() }}  # also when a part failed: a skipped job would count as passed
+    if: ${{ always() }}  # also when a part failed or the run was cancelled: a skipped job would count as passed
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

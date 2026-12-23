@@ -27,7 +27,7 @@ def test_the_workflow_runs_every_part_once_and_checks_them():
     assert numbers == list(range(1, len(numbers) + 1)) and "exclude:" not in text and "fail-fast: false" in text
     assert re.search(r"--part \"\$PART/(\d+)\"", text)[1] == str(len(numbers))
     check = job("python-macos")
-    assert "needs: python-macos-part\n" in check and "if: ${{ !cancelled() }}" in check
+    assert "needs: python-macos-part\n" in check and "if: ${{ always() }}" in check
     assert f'tests/parts.py "$RUNNER_TEMP/parts" {len(numbers)}\n' in check
     assert "PARTS: ${{ needs.python-macos-part.result }}" in check and '[ "$PARTS" = success ]' in check
 
