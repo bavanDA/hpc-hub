@@ -435,12 +435,12 @@ class After:
                     self.propose(rel, at, n)
                     continue
                 if depth >= DEEPEST or len(self.notes) >= 50:
-                    self.note("What the agent proposed in %s is left out." % rel)
+                    self.note("What the agent proposed in %s/ is left out." % rel)
                     continue
                 try:
                     down = os.open(n, AT | os.O_NOFOLLOW, dir_fd=at)
                 except OSError as e:
-                    self.note("What the agent proposed in %s is left out: %s." % (rel, e.strerror))
+                    self.note("What the agent proposed in %s/ is left out: %s." % (rel, e.strerror))
                     continue
                 try:
                     walk(down, rel + "/", depth + 1)
