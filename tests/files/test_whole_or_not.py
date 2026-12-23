@@ -242,6 +242,20 @@ def _many(tmp_path, n):
     return src, dst, lambda: sum((dst / str(i)).read_text() == "new" for i in range(n))
 
 
+def _program(tmp_path, monkeypatch, name, text):
+    """A stand-in for one program that the copy runs; {real} in text is the real one."""
+    real = shutil.which(name)
+    at = _made(tmp_path / f"{name}-bin") / name
+    at.write_text("#!/bin/bash\n" + text.replace("{real}", str(real)))
+    at.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{at.parent}:{os.environ['PATH']}")
+
+
+def _each_file_takes_a_moment(tmp_path, monkeypatch):
+    """So the copy is never done before Stop comes, however late: it looks at each file with cmp first."""
+    _program(tmp_path, monkeypatch, "cmp", 'sleep 0.05; exec {real} "$@"\n')
+
+
 def _run(road, src, dst, p, ssh=None, said=lambda p: None):
     ssh = ssh or LocalShell()
     if road == "a paste":
@@ -264,7 +278,8 @@ def test_putting_many_files_in_place_is_no_stall(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("road", EACH_ROAD)
-def test_stop_while_files_go_to_their_places_stops_and_says_how_many(tmp_path, road):
+def test_stop_while_files_go_to_their_places_stops_and_says_how_many(tmp_path, monkeypatch, road):
+    _each_file_takes_a_moment(tmp_path, monkeypatch)
     src, dst, new = _many(tmp_path, 1500)
     p = transfer.Progress()
 
@@ -287,13 +302,14 @@ class LosesStop(LocalShell):
     runs, else an exit code, or the connection breaks), and nothing is told."""
 
     def __init__(self, *answers):
-        self.answers, self.asked, self.lines = list(answers), 0, []
+        self.answers, self.asked, self.lines, self.on_ask = list(answers), 0, [], lambda: None
         self.log = self.lines.append
 
     def on_login(self, command, timeout=60, fast=None):
         if "kill" not in command:
             return self.run(command, timeout)
         self.asked += 1
+        self.on_ask()
         if not self.answers:
             return self.run(command, timeout)
         if (code := self.answers.pop(0)) is None:
@@ -309,7 +325,8 @@ def _stop_after(p, n):
 
 @pytest.mark.parametrize("road", EACH_ROAD)
 def test_stop_is_asked_again_until_the_script_has_heard_it(tmp_path, monkeypatch, road):
-    monkeypatch.setattr(transfer, "STOP_AGAIN", 0.2)
+    _each_file_takes_a_moment(tmp_path, monkeypatch)
+    monkeypatch.setattr(transfer, "STOP_AGAIN", 1)  # longer than the script needs to say that it heard
     src, dst, new = _many(tmp_path, 300)
     p, ssh = transfer.Progress(), LosesStop(0, 0)
     _stop_after(p, 10)
@@ -320,17 +337,24 @@ def test_stop_is_asked_again_until_the_script_has_heard_it(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("road", EACH_ROAD)
-def test_a_copy_that_ended_whole_before_it_heard_stop_says_so(tmp_path, road):
+def test_a_copy_that_ended_whole_before_it_heard_stop_says_so(tmp_path, monkeypatch, road):
     src, dst, new = _many(tmp_path, 60)
-    p = transfer.Progress()
+    asked = tmp_path / "asked"  # the last file, 9, waits until Stop was asked for once
+    _program(tmp_path, monkeypatch, "cmp", f"""case "${{@: -1}}" in */9)
+  for i in {{1..2400}}; do [ ! -e {asked} ] || break; sleep 0.05; done;; esac
+exec {{real}} "$@"
+""")
+    p, ssh = transfer.Progress(), LosesStop(*[0] * 200)
+    ssh.on_ask = asked.touch
     _stop_after(p, 10)
     with pytest.raises((transfer.TransferError, RuntimeError), match="Everything was copied before Stop could act"):
-        _run(road, src, dst, p, LosesStop(*[0] * 200))
+        _run(road, src, dst, p, ssh)
     assert new() == 60
 
 
 @pytest.mark.parametrize("road", EACH_ROAD)
 def test_a_stop_that_cant_be_sent_says_so_and_goes_on_trying(tmp_path, monkeypatch, road):
+    _each_file_takes_a_moment(tmp_path, monkeypatch)
     src, dst, new = _many(tmp_path, 300)
     p, said = transfer.Progress(), []
     monkeypatch.setattr(transfer, "STOP_AGAIN", 0.2)
@@ -343,6 +367,7 @@ def test_a_stop_that_cant_be_sent_says_so_and_goes_on_trying(tmp_path, monkeypat
 
 def test_stop_works_where_the_script_cant_hear_the_first_signal_at_all(tmp_path, monkeypatch):
     """A program started with TERM ignored keeps it so, whatever its trap says."""
+    _each_file_takes_a_moment(tmp_path, monkeypatch)
     monkeypatch.setattr(transfer, "STOP_AGAIN", 0.2)
     monkeypatch.setattr(LocalShell, "argv", lambda self, command, tty=False: [
         "bash", "-c", 'trap "" TERM; exec bash -c "$1"', "_", command])
@@ -401,6 +426,7 @@ def test_files_from_this_computer_go_to_their_places_without_a_stall_and_stop_wh
     src, dst, new = _many(tmp_path, 300)
     _from_here(src, dst)
     assert new() == 300
+    _each_file_takes_a_moment(tmp_path, monkeypatch)
     src, dst, new = _many(tmp_path / "again", 1500)
     p = transfer.Progress()
 
@@ -609,7 +635,9 @@ p = subprocess.Popen(args, start_new_session=True, stdout=subprocess.PIPE)
 def kill(*_):
     os.killpg(p.pid, signal.SIGKILL); os._exit(143)
 signal.signal(signal.SIGTERM, kill); signal.signal(signal.SIGHUP, kill)
-signal.signal(signal.SIGUSR1, lambda *_: p.send_signal(signal.SIGUSR1))
+def tell(*_):
+    p.send_signal(signal.SIGUSR1); open(__file__ + "-asked", "w").close()
+signal.signal(signal.SIGUSR1, tell)
 while data := os.read(p.stdout.fileno(), 65536):
     try:
         os.write(1, data)
@@ -625,13 +653,14 @@ def srun(tmp_path, monkeypatch):
     (bin_ / "srun").write_text(FAKE_SRUN)
     (bin_ / "srun").chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    return bin_ / "srun-asked"  # there once Stop has reached the step
 
 
 def _on_node(src, dst, p, answer="replace"):
     transfer.copy_here(LocalShell(), str(src), str(dst.parent), p, job="7", answer=answer)
 
 
-def _until(f, secs=30):
+def _until(f, secs=120):  # long: in a thread of its own its end means that Stop is never asked for
     end = time.monotonic() + secs
     while not f() and time.monotonic() < end:
         time.sleep(0.01)
@@ -639,7 +668,8 @@ def _until(f, secs=30):
 
 
 @gnu
-def test_stop_on_a_jobs_node_stops_after_a_file_and_leaves_nothing_hidden(tmp_path, srun):
+def test_stop_on_a_jobs_node_stops_after_a_file_and_leaves_nothing_hidden(tmp_path, monkeypatch, srun):
+    _each_file_takes_a_moment(tmp_path, monkeypatch)
     src, dst, new = _many(tmp_path, 1000)
     p = transfer.Progress()
     threading.Thread(target=lambda: (_until(lambda: p.placed >= 20), p.cancelled.set()), daemon=True).start()
@@ -660,7 +690,7 @@ def _in_place(tmp_path, mb=200):
 
 @gnu
 @pytest.mark.parametrize("closed", [False, True], ids=["Stop", "the app closed"])
-def test_a_file_written_in_place_on_a_jobs_node_ends_whole(tmp_path, srun, closed):
+def test_a_file_written_in_place_on_a_jobs_node_ends_whole(tmp_path, monkeypatch, srun, closed):
     src, dst = _in_place(tmp_path)
     size = (dst / "f").stat().st_size
     p, started = transfer.Progress(), []
@@ -684,34 +714,48 @@ def test_a_file_written_in_place_on_a_jobs_node_ends_whole(tmp_path, srun, close
         app.stderr.close()
         app.wait(60)
     else:
+        # the new text waits half way until Stop has reached the step, so the copy is never whole before Stop comes
+        _program(tmp_path, monkeypatch, "cat", f"""if [ "$(head -c 1 -- "${{@: -1}}" 2> /dev/null)" = N ]; then
+  head -c {size // 2} -- "${{@: -1}}"; touch {tmp_path}/half
+  for i in {{1..2400}}; do [ ! -e {srun} ] || break; sleep 0.05; done
+  exec tail -c {size - size // 2} -- "${{@: -1}}"
+fi
+exec {{real}} "$@"
+""")
         t = threading.Thread(target=go)
         t.start()
-        _until(lambda: (dst / "f").open("rb").read(1) == b"N")
+        _until((tmp_path / "half").exists)
         p.cancelled.set()
-        t.join(60)
-        assert got and got[0].startswith(("Cancelled", "Everything was copied before Stop"))
+        t.join(180)
+        assert srun.exists() and got and got[0].startswith("Everything was copied before Stop")
     raw = (dst / "f").read_bytes()
     assert len(raw) == size and raw.count(raw[:1]) == size
-    if got == ["Cancelled"]:
-        assert raw[:1] == b"O" and p.end.split()[5] == "1"  # put back
+    if not closed:
+        assert raw[:1] == b"N"
     _until(lambda: not list(dst.rglob(".*")), 10)
 
 
 @gnu
-def test_a_new_folder_stopped_on_a_jobs_node_holds_no_half_file(tmp_path, srun):
+def test_a_new_folder_stopped_on_a_jobs_node_holds_no_half_file(tmp_path, monkeypatch, srun):
     if shutil.which("rsync") is None:
         pytest.skip("no rsync here")
     src, dst = _made(tmp_path / "src") / "res", _made(tmp_path / "dst") / "res"
     src.mkdir()
     for i in range(6):
-        (src / str(i)).write_bytes(b"\1" * 100 * 1024 * 1024)
+        (src / str(i)).write_bytes(b"\1" * 20 * 1024 * 1024)
+    os.truncate(src / "5", 2 * 1024 ** 3)  # minutes for the last one: it is never done before Stop comes
+    slow = tmp_path / "slow"  # two seconds for each of the others, until Stop has come
+    slow.touch()
+    _program(tmp_path, monkeypatch, "rsync", f'[ ! -e {slow} ] || set -- --bwlimit=10m "$@"\nexec {{real}} "$@"\n')
     p = transfer.Progress()
     threading.Thread(target=lambda: (_until(lambda: (dst / "1").exists()), p.cancelled.set()), daemon=True).start()
     with pytest.raises(transfer.TransferError, match="Cancelled"):
         _on_node(src, dst, p, "")
     names = sorted(x.name for x in dst.iterdir())
     assert names[0].startswith(".hpchub-filling-") and set(names[1:]) < set("012345"), names
-    assert {(dst / n).stat().st_size for n in names[1:]} == {100 * 1024 * 1024}
+    assert {(dst / n).stat().st_size for n in names[1:]} == {20 * 1024 * 1024}
+    slow.unlink()
+    os.truncate(src / "5", 1)
     _on_node(src, dst, transfer.Progress(), "skip")
     assert sorted(x.name for x in dst.iterdir()) == list("012345")
 
@@ -967,7 +1011,7 @@ def test_stop_while_a_chats_files_are_placed_says_what_was_done(monkeypatch):
         p.cancelled.set()
         raise transfer.TransferError("Cancelled. Already done before that: 69 replaced, 0 added")
     projects_copy._start("chats", work)
-    _until(lambda: told and told[-1]["finished"], 5)
+    _until(lambda: told and told[-1]["finished"])
     assert "69 replaced" in told[-1]["error"] and told[-1]["cancelled"]
 
 

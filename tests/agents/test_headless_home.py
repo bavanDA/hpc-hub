@@ -2,6 +2,7 @@
 your home folder or in one that holds your programs: Codex reads there and writes its answers only, in a sandbox that is
 tried first; the others start in a project folder only. bash runs the lines with stand-ins that keep what they got."""
 
+import importlib.util
 import os
 import re
 import subprocess
@@ -206,6 +207,33 @@ def test_your_programs_in_the_temporary_folder_stay_as_they_are(world, tmp_path)
     assert world.run(world.home, **env).returncode == 0
     files = world.profile()[1]["filesystem"]
     assert files[str(temp)] == "write" and files[f"{temp}/env"] == "read"
+
+
+@pytest.mark.parametrize("cwd, open_", [("home", True), ("disk/tmp", False), ("disk", False)])
+def test_a_tmp_that_is_a_link_is_looked_at_where_it_leads(world, tmp_path, monkeypatch, cwd, open_):
+    """/tmp is a link on a Mac, and on a cluster that has it on another disk: your programs there stay as they are,
+    and where it leads into a folder that is held it isn't opened."""
+    tools = tmp_path / "disk" / "tmp" / "env" / "bin"
+    (tmp_path / "temp").mkdir()
+    tools.mkdir(parents=True)
+    spec = importlib.util.spec_from_file_location("headless", ask_all.HEADLESS_FILE)
+    headless = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(headless)
+    real, started = os.path.realpath, []
+    monkeypatch.setattr(os.path, "realpath", lambda p, **kw: str(tools.parents[1]) if p == "/tmp" else real(p, **kw))
+    monkeypatch.setattr(os, "execvp", lambda program, args: started.append(args))
+    for name, value in {**world.env, "TMPDIR": str(tmp_path / "temp"),
+                        "PATH": f"{tools}:{world.env['PATH']}"}.items():
+        monkeypatch.setenv(name, value)
+    if not open_:
+        monkeypatch.setenv("HOME", str(tmp_path / cwd))
+    headless.codex(str(tmp_path / cwd), "codex", ["-"])
+    [args] = started
+    [profile] = tomllib.loads(next(a for a in args if a.startswith("permissions.")))["permissions"].values()
+    files = profile["filesystem"]
+    assert not [p for p in files if ".." in p] and (":slash_tmp" in files) == open_
+    if open_:
+        assert files[str(tools.parent)] == "read"
 
 
 @pytest.mark.parametrize("command", ["codex -s danger-full-access", "codex --add-dir / --yolo", "env X=1 codex"])

@@ -420,11 +420,14 @@ def test_a_file_put_back_has_its_group(places, repo):
 def test_a_group_you_arent_in_any_more_leaves_no_rights_to_another(places, ask):
     _, hub, _ = places
     root, after = ask
+    if os.getuid() == 0:
+        pytest.skip("root may give a file to any group")
+    # nor the folder's: on a Mac a new file has that one, yours or not, and then it is the group the file had before
+    taken = {os.getgid(), *os.getgroups(), (root / "src").stat().st_gid}
+    other = next(g for g in range(60000, 0, -1) if g not in taken)
     kept = json.loads((hub / "before.json").read_text())
-    kept["file"].update(gid=0, mode=0o660)
+    kept["file"].update(gid=other, mode=0o660)
     (hub / "before.json").write_text(json.dumps(kept))
-    if os.getuid() == 0 or 0 in os.getgroups():
-        pytest.skip("needs a group that isn't yours")
     (root / "src" / "a.py").write_text("x = 2\n")
     after()
     assert (root / "src" / "a.py").read_text() == "x = 1\n" and (root / "src" / "a.py").stat().st_mode & 0o777 == 0o600

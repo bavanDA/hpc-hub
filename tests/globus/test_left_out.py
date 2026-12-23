@@ -81,12 +81,12 @@ def tree(root: Path, *names: str) -> Path:
         if name.endswith("/"):
             p.mkdir()
         else:
-            p.write_text(name)
+            p.write_text(name, encoding="utf-8")
     return root
 
 
 def copied(root: Path) -> set[str]:
-    return {str(p.relative_to(root)) for p in root.rglob("*") if not p.is_dir()} if root.exists() else set()
+    return {p.relative_to(root).as_posix() for p in root.rglob("*") if not p.is_dir()} if root.exists() else set()
 
 
 def send(tmp_path: Path, skip: list[str], end: str = "") -> set[str]:
