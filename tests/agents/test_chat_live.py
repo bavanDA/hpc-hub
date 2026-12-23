@@ -1,6 +1,8 @@
 """Which program has a tab's pane: read from ps's rows (its number, its parent, its group, the group in front, its
 state, its command)."""
 
+import base64
+import json
 import os
 import subprocess
 
@@ -99,3 +101,9 @@ def sign(before, after):
 ])
 def test_a_row_that_was_blank_is_no_full_row_of_claudes_box(before, after, said):
     assert sign(before + BLOCK, after + BLOCK) == said
+
+
+def test_read_commands_carry_one_line_of_plain_arguments():
+    line = chat_view.read_command("3f2a9c1e", session="hpchub-claude-1-3f2a9c1e", ago=3.5)
+    a = json.loads(base64.b64decode(line.rsplit("' ", 1)[1].split()[0]))
+    assert (a["session"], a["ago"]) == ("hpchub-claude-1-3f2a9c1e", 3.5)
