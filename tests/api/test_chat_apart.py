@@ -336,6 +336,7 @@ def test_a_question_that_comes_up_at_the_key_is_not_answered(tab):
     tab.start("asks")
     with pytest.raises(RuntimeError):
         chat.send("w", NAME, "words")
+    time.sleep(1)  # one that comes late would be seen too
     assert tab.said() == ["asks", "key '\\x7f'"]
 
 
@@ -343,6 +344,7 @@ def test_vims_normal_mode_gets_no_message(tab):
     tab.start("vim")
     with pytest.raises(RuntimeError, match=NO_SIGN[:30]):
         chat.send("w", NAME, "dd")
+    time.sleep(1)  # one that comes late would be seen too
     assert tab.said() == ["vim ','", "vim '\\x7f'"]  # once: it isn't tried again
 
 
