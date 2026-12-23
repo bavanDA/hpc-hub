@@ -108,6 +108,7 @@ async def _bridge_gone(writer: asyncio.StreamWriter) -> bool:
 
 
 COPY_WAITS = (*REFUSED_WAITS, *(3,) * 200)  # ten minutes: other copies hold their sessions for long
+SAY_WAITS = 1.5  # seconds a copy waits for a session before it says so
 
 
 async def _session(start: Callable[[], Awaitable], waits: tuple[float, ...] = REFUSED_WAITS,
@@ -1159,13 +1160,28 @@ class AsyncSshMaster(SshMaster):
         upload = dst.startswith(":") and not src.startswith(":")
         name = os.path.basename(src.rstrip("/\\"))
         watch, sent, opened, left = stall.Watch(), {}, [], ssh_copy.Left()
+        since, told = time.monotonic(), []
+
+        async def open_sftp():
+            try:
+                sftp = await conn.start_sftp_client()
+            except asyncssh.ChannelOpenError as e:
+                if _refused(e):
+                    watch.saw(object())  # this wait is no stall
+                    if not told and time.monotonic() - since >= SAY_WAITS:
+                        told.append(True)
+                        writer.write(ssh_bridge.frame(b"e", f"{stall.WAITS}\n".encode()))
+                raise
+            if told:
+                writer.write(ssh_bridge.frame(b"e", f"{stall.GOES}\n".encode()))
+            return sftp
 
         def moved(srcpath, _dstpath, done: int, _total: int) -> None:
             sent[srcpath] = done
             watch.saw((len(sent), sum(sent.values())))
 
         async def copy() -> None:
-            sftp = await _session(conn.start_sftp_client, COPY_WAITS)
+            sftp = await _session(open_sftp, COPY_WAITS)
             opened.append(sftp)
             if src.startswith(":") and not dst.startswith(":"):
                 await ssh_copy.copy(sftp, remote(src), dst, False, moved, left, mine)
@@ -1206,7 +1222,8 @@ class AsyncSshMaster(SshMaster):
         except (OSError, ValueError, asyncssh.Error) as e:
             if mine and not mine.files:  # nothing came, so its folders are of no use
                 mine.undo()
-            writer.write(ssh_bridge.frame(b"e", f"{left.line()}{e}\n".encode()))
+            why = t("backend.files.noSession") if _refused(e) else e
+            writer.write(ssh_bridge.frame(b"e", f"{left.line()}{why}\n".encode()))
             return 1
         finally:
             stop.cancel()

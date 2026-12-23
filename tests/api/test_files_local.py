@@ -420,4 +420,29 @@ def test_a_download_waits_for_the_server_to_take_one_more_session(h, tmp_path, m
     monkeypatch.setattr(files_local.transfer, "kind", full)
     t = _wait(h, files_local.download("wulver", str(tmp_path / "x"), str(tmp_path / "here"))["id"])
     assert not t["error"] and len(asked) == 2 and (tmp_path / "here" / "x").read_text() == "x"
-    assert "all the sessions" in shown[0] and shown[1] == ""
+    assert "Close one you don't need" in shown[0] and shown[1] == ""
+
+
+def test_a_download_the_server_never_takes_says_what_helps(h, tmp_path, monkeypatch):
+    def full(ssh, path):
+        raise files_local.transfer.TransferError(f"mux: {files_local.REFUSED}")
+    monkeypatch.setattr(files_local.transfer, "kind", full)
+    monkeypatch.setattr(files_local, "SESSION_WAIT", -1)
+    t = _wait(h, files_local.download("wulver", str(tmp_path / "x"), str(tmp_path / "here"))["id"])
+    assert "too many terminals" in t["error"] and "then try again" in t["error"]
+
+
+@pytest.mark.parametrize("way", ["up", "down"])
+def test_a_copy_shows_that_it_waits_for_a_session(h, tmp_path, monkeypatch, way):
+    (tmp_path / "x").write_text("x")
+    (tmp_path / "to").mkdir()
+    emit, shown = files_local.emit, []
+    monkeypatch.setattr(files_local, "emit", lambda t: (shown.append(t.status), emit(t)))
+    code = f"echo {stall.WAITS} >&2; sleep 1; echo {stall.GOES} >&2; sleep 0.5; cat '{tmp_path}/x' > \"$0\""
+    monkeypatch.setattr(h.s.ssh, "get_argv", lambda a, b: ["bash", "-c", code, b], raising=False)
+    monkeypatch.setattr(h.s.ssh, "copy_argv", lambda a, b: ["bash", "-c", code, b.lstrip(":") + "x"], raising=False)
+    t = _wait(h, (files_local.upload("wulver", [str(tmp_path / "x")], str(tmp_path / "to")) if way == "up" else
+                  files_local.download("wulver", str(tmp_path / "x"), str(tmp_path / "to")))["id"])
+    assert not t["error"] and (tmp_path / "to" / "x").read_text() == "x"
+    at = next(i for i, status in enumerate(shown) if "Close one you don't need" in status)
+    assert "" in shown[at:]

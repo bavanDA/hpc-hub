@@ -16,7 +16,7 @@ import pytest
 
 asyncssh = pytest.importorskip("asyncssh")
 
-from hpc_hub.core import ssh, ssh_async, ssh_bridge, ssh_keeper  # noqa: E402
+from hpc_hub.core import ssh, ssh_async, ssh_bridge, ssh_keeper, stall  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from hpc_hub.files import remote_fs  # noqa: E402
 
@@ -136,6 +136,51 @@ def test_downloads_at_once_all_wait_for_a_free_session(full, tmp_path):
     said = [p.communicate(timeout=60)[1] for p in started]
     assert [p.returncode for p in started] == [0] * 6, said
     assert all((tmp_path / f"got{i}.part").read_bytes() == b"\0text\xff" for i in range(6))
+
+
+@pytest.mark.parametrize("way", ["up", "down"])
+def test_a_copy_says_that_it_waits_for_a_session_and_that_is_no_stall(full, tmp_path, monkeypatch, way):
+    monkeypatch.setattr(stall, "STALL_LIMIT", 4.0)
+    (tmp_path / "f").write_bytes(b"\0text\xff")
+    (tmp_path / "to").mkdir()
+    argv = full.copy_argv(str(tmp_path / "f"), f":{tmp_path}/to/")
+    if way == "down":
+        (tmp_path / "to" / "f").touch()
+        argv = full.get_argv(f":{tmp_path}/f", str(tmp_path / "to" / "f"))
+    waits = []
+    full.free(9)
+    code, err = stall.run(argv, lambda: 0, "the upload of f", every=0.2, log=lambda line: None, watch=way == "up",
+                          ask=way == "down", on_wait=lambda w: waits.append((w, time.monotonic())))
+    assert (code, err) == (0, "") and (tmp_path / "to" / "f").read_bytes() == b"\0text\xff"
+    assert [w for w, _ in waits] == [True, False] and waits[1][1] - waits[0][1] > 4
+
+
+def test_the_copy_program_tells_when_it_waits_and_when_it_goes_on(full, tmp_path):
+    full.free(3)
+    (tmp_path / "f").write_bytes(b"x")
+    (tmp_path / "got").touch()
+    argv = full.get_argv(f":{tmp_path}/f", str(tmp_path / "got"))
+    p = subprocess.Popen(argv, env=ssh_bridge.env_for(argv), stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert p.communicate(timeout=20)[1].decode().split() == [stall.WAITS, stall.GOES] and p.returncode == 0
+
+
+def test_a_copy_that_gets_a_session_soon_says_nothing_of_waiting(full, tmp_path):
+    full.free(0.3)
+    (tmp_path / "f").write_bytes(b"x")
+    (tmp_path / "got").touch()
+    waits = []
+    assert stall.run(full.get_argv(f":{tmp_path}/f", str(tmp_path / "got")), lambda: 0, "f", every=0.2, watch=False,
+                     ask=True, on_wait=waits.append) == (0, "") and not waits
+
+
+def test_a_copy_that_never_gets_a_session_says_what_helps(full, tmp_path, monkeypatch):
+    monkeypatch.setattr(ssh_async, "COPY_WAITS", (0.1, 0.1))
+    (tmp_path / "f").write_bytes(b"x")
+    (tmp_path / "got").touch()
+    code, err = stall.run(full.get_argv(f":{tmp_path}/f", str(tmp_path / "got")), lambda: 0, "f", every=0.2,
+                          watch=False, ask=True)
+    assert code == 1 and err == ("The copy didn't start: too many terminals and chats are open on this cluster. "
+                                 "Close one you don't need, then try again.\n")
 
 
 def test_a_bridged_command_waits_for_a_free_session(full, tmp_path):
