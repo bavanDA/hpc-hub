@@ -59,11 +59,11 @@ async function giveBack(tab: Where, file: string | null, began: number, goes: ()
       : held(tab).pending.filter((p) => p.fate === 'unsure' && began - (p.since ?? began) >= SURE && wouldShow(p, mine, chat))
   }
   if (!never().length) return
-  const asked = Date.now()
   const other = await inTurn(() => call<{ ago: number | null }>('chat.elsewhere',
     { cluster: tab.cluster, session: tab.session, file }), { ago: 0 })
+  const heard = Date.now()  // not when asked: the cluster looked somewhere between, and later is the safe side
   if (!goes()) return
-  const back = never().filter((p) => other.ago === null || asked - other.ago * 1000 < p.at - CLOCKS)
+  const back = never().filter((p) => other.ago === null || heard - other.ago * 1000 < p.at - CLOCKS)
   if (!back.length) return
   change(tab, 'text', (d) => unsentInto(d, back))
   change(tab, 'pending', (ps) => ps.map((p) => back.some((b) => b.id === p.id) ? { ...p, fate: 'notSent' } : p))

@@ -115,6 +115,27 @@ describe('messages that waited when the agent ended', () => {
     }
   })
 
+  it('so it is when the cluster looks for that other chat only a while after it was asked', async () => {
+    files.a = ['hello']
+    const answer = call.getMockImplementation()!
+    call.mockImplementation(async (...args: unknown[]) => {
+      if (args[0] === 'chat.elsewhere') await new Promise((ok) => setTimeout(ok, 20_000))
+      return answer(...args)
+    })
+    for (const [when, fate] of [[2_000, 'unsure'], [-60_000, 'notSent']] as const) {
+      as('claude')
+      await readOn(tab)
+      send('submit the job')
+      other = Date.now() + when
+      await pass(6_000)
+      agentOver(tab, true)
+      await pass(3 * SURE)
+      expect([when, ...fates()[0]]).toEqual([when, 'submit the job', fate])
+      expect(loadDraft(tab)).toBe(fate === 'notSent' ? 'submit the job' : '')
+    }
+    await pass(700_000)  // the last read is over: none is left out for the next test
+  })
+
   it('one that waited long is looked up as long as any', async () => {
     files.a = ['hello']
     await readOn(tab)
