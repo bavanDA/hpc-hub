@@ -35,8 +35,9 @@ def test_headless_flags():
          f'--add-dir "$OUT" --model opus --permission-mode acceptEdits {claude_note} '
          f'{" ".join(ask_all._TEXT)} < "$OUT/.p" ); }}')
     assert ask_all.headless(CODEX, AgentSettings(command="codex", effort="high"), p) == \
-        ("{ " + catalog.CODEX_NOTE_SET + ask_all._HELD + "if hpchub_held free </dev/null; then "
-         'codex --no-daemon exec --skip-git-repo-check --add-dir "$OUT" -s workspace-write '
+        ("{ " + catalog.CODEX_NOTE_SET + ask_all._HELD + "if hpchub_temp=$(hpchub_held free </dev/null); then "
+         '[ -z "$hpchub_temp" ] || export TMPDIR="$OUT"; '
+         'codex --no-daemon exec --skip-git-repo-check --add-dir "$OUT" -s workspace-write $hpchub_temp '
          f'-c model_reasoning_effort=high {" ".join(catalog.CODEX_NOTE)} - < "$OUT/.p"; else hpchub_held codex codex '
          f'-c model_reasoning_effort=high {" ".join(catalog.CODEX_NOTE)} - < "$OUT/.p"; fi; }}')
     # the prompt on stdin, or a line naming a copy in the agent's own folder: never on the command line

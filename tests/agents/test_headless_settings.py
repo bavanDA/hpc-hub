@@ -121,6 +121,14 @@ def test_the_folders_claude_md_files_stay_as_they_are(world):
     assert denied(world.home) == [top, below] and denied(world.project / "out") == [top, below]
 
 
+def test_a_link_to_programs_in_the_project_has_a_rule_of_its_own(world, tmp_path):
+    (tmp_path / "elsewhere" / "bin").mkdir(parents=True)
+    (world.project / "venv").symlink_to(tmp_path / "elsewhere")
+    assert world.run(PATH=f"{world.project}/venv/bin:{world.env['PATH']}").returncode == 0
+    denied = world.last()["permissions"]["deny"]
+    assert any(fits("/" + r[len("Edit("):-1].lstrip("/"), world.project / "venv" / "bin" / "python") for r in denied)
+
+
 @pytest.mark.parametrize("cwd, out, open_", [
     ("runs/r1/fix/g00", "runs/r1/agent-out", True), ("runs/r1/fix/g00/src", "runs/r1/agent-out", True),
     ("runs/r1", "runs/r1/agent-out", False), ("runs/r1/fix", "runs/r1/agent-out", False),

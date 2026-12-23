@@ -162,10 +162,13 @@ def headless(agent: Agent, s: AgentSettings, prompt_file: str, denied: tuple[str
     base = s.command.strip() or agent.id
     stdin = f"< {prompt_file}"
     if agent is CODEX:
-        args = ["--no-daemon", "exec", "--skip-git-repo-check", "--add-dir", '"$OUT"', "-s", "workspace-write"]
+        # $hpchub_temp: options that close /tmp and TMPDIR to it, as your programs are there; $OUT is then its TMPDIR
+        args = ["--no-daemon", "exec", "--skip-git-repo-check", "--add-dir", '"$OUT"', "-s", "workspace-write",
+                "$hpchub_temp"]
         end = ["-c", shlex.quote(f"model_reasoning_effort={s.effort}")] if s.effort else []
         end += [*CODEX_NOTE, "-", stdin]
-        return ("{ " + CODEX_NOTE_SET + _HELD + "if hpchub_held free </dev/null; then " + " ".join([base, *args, *end])
+        return ("{ " + CODEX_NOTE_SET + _HELD + "if hpchub_temp=$(hpchub_held free </dev/null); then "
+                + '[ -z "$hpchub_temp" ] || export TMPDIR="$OUT"; ' + " ".join([base, *args, *end])
                 + "; else " + " ".join(["hpchub_held codex", shlex.quote(base), *end]) + "; fi; }")
     # nobody is there to answer prompts: let it edit files (commands follow the cluster's allow list)
     mode = {CLAUDE: "acceptEdits", AGY: "accept-edits"}
