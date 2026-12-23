@@ -105,7 +105,8 @@ describe('a chat whose session is over', () => {
     expect(view).toContain('const screen = useMemo(() => atRest(state.screen, over), [state.screen, over])')
     expect(terminalView).toContain('over={isDead(facts.mark)}')
     expect(view).toContain("t(over ? 'terminals.chat.tool.interrupted' : 'terminals.chat.tool.running')")
-    expect(view).toContain('if (!pending.length || over) return')  // the clock stops: what waits stays, to be copied
+    expect(view).toContain('if (!pending.length || over) return')
+    expect(view).toContain("${over ? phone ? 'pb-52' : 'pb-24' : 'pb-3'}")  // the last message clear of the card over the end
   })
 })
 
@@ -177,11 +178,13 @@ describe('stopping and editing a message (2026-11-22 report: messages ran togeth
 // I should scroll myself"
 describe('the chat feels live', () => {
   it('your message shows at once, dimmed, until Claude\'s file has it (not a / command)', () => {
-    expect(view).toContain("const p = pends(msg) ? pend(msg, shownItems, pending, Date.now(), `pending-${newId()}`) : null")
-    expect(view).toContain('settle(pending, shownItems, given, over && read ? 0 : now)')
+    expect(view).toContain("const p = pends(msg) ? pend(msg, shownItems, pending, Date.now(), `pending-${newId()}`, state) : null")
+    expect(view).toContain('settle(pending, shownItems, given, state)')
     expect(view).toContain('{left.map((p) => (')
     expect(view).toContain('opacity-60')
-    expect(view).toContain('pendingNote(p, !!screen?.busy, now, who, over)')
+    expect(view).toContain('pendingNote(p, !!screen?.busy, now, who, done)')
+    expect(view).toContain("(p.fate === 'notSent' || p.fate === 'unsure') && <CopyButton text={p.text} beside />")
+    expect(view).toContain(": beside ? 'flex h-6 shrink-0")  // seen without pointing at it
   })
 
   it('follows the end whenever the chat grows, not only on a new item, and sending always goes there', () => {

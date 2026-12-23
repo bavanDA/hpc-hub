@@ -450,6 +450,36 @@ def where(ssh: SshMaster, session: str) -> dict:
     return {"chat_id": data["chat_id"], "folder": data.get("folder") or ""}
 
 
+# Runs on the cluster: seconds since another chat was last written in this one's folder, by its files' times (argv: the
+# chat's file, "" when it has none: then a chat of any folder). Prints null when there is no other, and 0 when the
+# file is gone, for then nothing is known of its folder.
+ELSEWHERE = r"""
+import glob, json, os, sys, time
+root = os.path.realpath(os.path.expanduser("~/.claude/projects"))
+path = os.path.realpath(os.path.expanduser(sys.argv[1])) if sys.argv[1] else ""
+last = None
+if path and not (path.startswith(root + os.sep) and os.path.isfile(path)):
+    last = time.time()
+for p in glob.glob(os.path.join(glob.escape(os.path.dirname(path)) if path else os.path.join(root, "*"), "*.jsonl")):
+    if os.path.realpath(p) != path:
+        try:
+            last = max(last or 0, os.path.getmtime(p))
+        except OSError:  # quiet: gone since it was listed: it may have been written just before
+            last = time.time()
+print(json.dumps(None if last is None else max(0, time.time() - last)))
+"""
+
+
+def elsewhere(ssh: SshMaster, file: str) -> float | None:
+    """Seconds since a chat other than this one was last written in its folder; None: there is no other. Once a Claude
+    ended, nothing says which chats its tab was in: /resume there and back leaves only this."""
+    res = ssh.run(f"python3 -I -c {shlex.quote(ELSEWHERE)} {shlex.quote(file)}", timeout=60)
+    try:
+        return json.loads(res.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        raise RuntimeError(res.stderr.strip().splitlines()[-1] if res.stderr.strip() else t("backend.chat.unread"))
+
+
 def enough(lines: list[dict]) -> bool:
     """Does a first read hold enough of the chat: FIRST_LINES lines and a message of yours, or many lines anyway?
     The end of a chat with screenshots in it is a few lines of a megabyte each, so READ_MAX of it was Claude's

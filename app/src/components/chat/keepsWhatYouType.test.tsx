@@ -30,6 +30,7 @@ vi.mock('../../rpc', () => ({ on: () => () => {}, call: vi.fn((method: string, a
   if (method === 'chat.read' || method === 'chat.screen') {
     return h.down ? Promise.reject(new Error(h.down)) : Promise.resolve(method === 'chat.read' ? {} : { ...h.screen })
   }
+  if (method === 'chat.elsewhere') return Promise.resolve({ ago: null })
   return Promise.resolve(method.endsWith('_models') ? [] : method.includes('profile') ? { profiles: [] } : null)
 }) }))
 vi.mock('../app/platform', () => ({ inTauri: false, isMac: false }))
@@ -96,6 +97,7 @@ async function open(events = TALK, over = false, from?: Awaited<ReturnType<typeo
     pictures: () => host.querySelectorAll('img').length,
     inBox: () => buttons().filter((b) => b.getAttribute('aria-label') === en.terminals.chat.picture.remove).length }
 }
+const LOOKED = 72_000  // by then a chat that ended was read a last time (ending.ts)
 const picture = (name: string) => ({ name, type: 'image/png', arrayBuffer: async () => new Uint8Array([1]).buffer })
 const waiting = (method: string) => h.waits.get(method) as Done[]
 const sent = () => h.calls.filter((c) => c.method === 'chat.send').map((c) => c.args.text)
@@ -171,10 +173,15 @@ describe('a message on its way', () => {
     await c.press('Enter')
     await c.leave()
     c = await open(TALK, true)
+    expect(c.text()).toContain('Checking whether Claude took it')
+    expect(c.typed()).toBe('')
+    await wait(LOOKED)
     expect(c.typed()).toBe('never taken')
     await c.type('')
     await c.leave()
-    expect((await open(TALK, true)).typed()).toBe('')
+    c = await open(TALK, true)
+    await wait(LOOKED)
+    expect(c.typed()).toBe('')
   })
 })
 
@@ -360,12 +367,14 @@ describe('in two windows', () => {
       expect(m.text().split('and the other runs?')).toHaveLength(2)
       await m.leave()
       m = await open(TALK, true, main)
+      await wait(LOOKED)
       expect(m.typed()).toBe('and the other runs?')
       await m.type('')
       await m.leave()
       await o.leave()
-      expect((await open(TALK, true, own)).typed()).toBe('')
-      expect((await open(TALK, true, main)).typed()).toBe('')
+      const again = [await open(TALK, true, own), await open(TALK, true, main)]
+      await wait(LOOKED)
+      expect(again.map((c) => c.typed())).toEqual(['', ''])
     })
     it(`refused there: in the box here, once (${when})`, async () => {
       const { main, own } = await two()
@@ -416,6 +425,31 @@ describe('in two windows', () => {
     h.screen = IDLE
     expect((await open(TALK, false, main)).typed()).toBe('')
   })
+  it('ended with both open: each says the same, and it is in the box once', async () => {
+    const { main, own } = await two()
+    const o = await open(TALK, false, own), m = await open(TALK, false, main)
+    await o.type('never taken')
+    await o.press('Enter')
+    h.screen = { ...IDLE, ended: true }
+    await wait(1600)
+    for (const c of [o, m]) expect(c.text()).toContain('Checking whether Claude took it')
+    await wait(11_000)
+    for (const c of [o, m]) {
+      expect(c.text()).toContain("can't tell whether Claude took this")
+      expect(c.typed()).toBe('')
+    }
+    await wait(LOOKED)
+    for (const c of [o, m]) {
+      expect(c.text()).toContain('Not sent: the chat ended')
+      expect(c.typed()).toBe('never taken')
+    }
+    h.screen = IDLE  // started again in the same session
+    await wait(3200)
+    for (const c of [o, m]) {
+      expect(c.text()).not.toContain('Not sent: the chat ended')
+      expect(c.typed()).toBe('never taken')
+    }
+  })
   it('a short answer said before, further up than the other window read, is not taken for this one', async () => {
     const { main, own } = await two()
     const o = await open(TALK, false, own)
@@ -424,6 +458,7 @@ describe('in two windows', () => {
     await o.leave()
     const longer: ChatEvent[] = [{ kind: 'user', id: 'u0', text: 'yes' }, { kind: 'text', id: 'a0', text: 'Fine' }, ...TALK]
     const m = await open(longer, true, main)
+    await wait(LOOKED)
     expect(m.typed()).toBe('yes')
   })
   it('and the other way round: with less read, one that arrived is not offered again', async () => {
@@ -433,6 +468,7 @@ describe('in two windows', () => {
     await o.press('Enter')
     await o.leave()
     const m = await open([...TALK, { kind: 'user', id: 'u2', text: 'yes' }], true, main)
+    await wait(LOOKED)
     expect(m.typed()).toBe('')
   })
   it('a window that closes waits for what is on its way', async () => {

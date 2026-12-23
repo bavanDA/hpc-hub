@@ -36,12 +36,13 @@ import { change, during, held, landed as pasted, newId, useHeld, type Held } fro
 import { pickedNow } from './model'
 import { arrive, history, rises, type Arrivals } from './arrivals'
 import { DRAFTS_CLEARED, isEcho } from './draft'
+import { agentOver } from './ending'
 import { looked } from './looked'
 import { mayHold, placeIn, spotAt, useHits, type Spot as HitSpot } from './findHits'
 import { earlierPrompt, nextPrompt, PROMPT_PAD, promptSpots, type PromptSpot } from './promptJump'
 import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, OTHER_MODES, modelFamily, modelsNow, needsTerminal, opensUsage, sameItem, starting, takesPlaceOf, toolHolds, type Item, type Mode } from './model'
 import { goesToSignIn, needsLoginPrompt } from './signIn'
-import { backInto, pend, pendingNote, pends, settle, unsentInto, type Pending } from './pending'
+import { backInto, pend, PENDING_MS, pendingNote, pends, settle, without, type Pending } from './pending'
 import { previewable } from './fileKind'
 import { openSpot } from './openSpot'
 import { mayHoldPicture, picturesIn, splitPictures, withPictures } from './pasteImage'
@@ -57,7 +58,7 @@ import { offersRestart } from './restart'
 import { RestartButton } from './RestartButton'
 import { Rows, type RowsHandle } from './Rows'
 import { UsagePopover } from './UsagePopover'
-import { useChat } from './useChat'
+import { lookBegan, useChat } from './useChat'
 import { useDictionary } from './dictionarySetting'
 import { WordCard, type WordPick } from './WordCard'
 import { wordUnder } from './words'
@@ -113,13 +114,15 @@ function Words({ text, className }: { text: string; className: string }) {
   return <div dir="auto" className={`[unicode-bidi:plaintext] ${className}`}>{parts.length ? parts : <Hl text={text} />}</div>
 }
 
-/** A small Copy button, shown when you point at what it copies (on a phone, always there, under the reply). */
-function CopyButton({ text, label = t('common.copy') }: { text: string; label?: string }) {
+/** A small Copy button, shown when you point at what it copies (on a phone, always there, under the reply). beside: always
+ * there, in a row with other things. */
+function CopyButton({ text, label = t('common.copy'), beside = false }: { text: string; label?: string; beside?: boolean }) {
   const toast = useToast()
   const phone = useContext(Phone)
   return (
     <button aria-label={label} title={label} onClick={() => copyText(text).then(() => toast(t('common.copied'))).catch((e: Error) => toast(e.message))}
-      className={phone ? '-ml-2 flex h-9 items-center gap-1.5 self-start rounded-md px-2 text-sm text-dim active:bg-pressed'
+      className={phone ? `${beside ? 'shrink-0' : '-ml-2 self-start'} flex h-9 items-center gap-1.5 rounded-md px-2 text-sm text-dim active:bg-pressed`
+        : beside ? 'flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 hover:bg-hover hover:text-text'
         : `absolute top-1.5 right-1.5 hidden items-center gap-1 rounded-md border border-line-strong bg-window px-2 py-0.5
         text-xs text-dim group-hover:flex hover:text-text`}>
       <Copy size={phone ? 14 : 12} />{t('common.copy')}</button>
@@ -448,22 +451,25 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   // your message at once, dimmed until Claude's file has it (2026-11-24 report: sending looked like nothing happened)
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    if (!pending.length || over) return  // over: the clock stops, so what waits stays, marked not sent
+    if (!pending.length || over) return
     const tick = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(tick)
   }, [pending.length, over])
-  const { left, took: inFile } = settle(pending, shownItems, given, over && read ? 0 : now)
+  const { left, took: inFile } = settle(pending, shownItems, given, state)
   const gone = pending.filter((p) => !left.includes(p)).map((p) => p.id)
   useEffect(() => {
-    if (read && gone.length) setPending((ps) => ps.filter((p) => !gone.includes(p.id)))
+    if (read && gone.length) setPending((ps) => without(ps, shownItems, given, state))
   }, [read, gone.join()])  // eslint-disable-line react-hooks/exhaustive-deps
-  // over: what the agent never took goes back into your box, kept with the tab and taken along when it opens again
+  // the agent has ended: its file is read a last time, then what it never took is back in your box (ending.ts). Its
+  // screen says how things were when that look began
+  const done = over || !!screen?.ended
+  const lookedAt = over ? Infinity : lookBegan(tab.key)
+  useEffect(() => { if (lookedAt) agentOver(tab, done, lookedAt) }, [tab, tab.key, done, lookedAt, pending.length])
+  // long after, nothing at work and its file read: nobody knows what became of it
+  const lost = read && !done && !screen?.busy && left.some((p) => !p.fate && now - p.at > PENDING_MS)
   useEffect(() => {
-    const fresh = over && read ? left.filter((p) => !p.back) : []  // once: you may have taken it out of the box again
-    if (!fresh.length) return
-    setDraft((d) => unsentInto(d, fresh))
-    setPending((ps) => ps.map((p) => fresh.some((x) => x.id === p.id) ? { ...p, back: true } : p))
-  }, [over, read, left.length])  // eslint-disable-line react-hooks/exhaustive-deps
+    if (lost) setPending((ps) => ps.map((p) => !p.fate && now - p.at > PENDING_MS ? { ...p, fate: 'unsure' } : p))
+  }, [lost])  // eslint-disable-line react-hooks/exhaustive-deps
   const swapped = useRef(new Set<string>())  // yours, in Claude's file in a dimmed copy's place: no second rise
   for (const id of inFile) swapped.current.add(id)
 
@@ -724,7 +730,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
       toast(t('terminals.chat.view.phoneMenu', { command: msg.split(/\s/)[0] }))
       return
     }
-    const p = pends(msg) ? pend(msg, shownItems, pending, Date.now(), `pending-${newId()}`) : null
+    const p = pends(msg) ? pend(msg, shownItems, pending, Date.now(), `pending-${newId()}`, state) : null
     if (p) { setPending((ps) => [...ps, p]); setNow(p.at) }
     // not sent (a question or a menu is open): your text comes back to the box, never lost, and its copy goes
     const kept = pics, keptFiles = files
@@ -1054,7 +1060,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
         onTouchStart={clearPromptJump}
         onPointerDown={() => { gliding.current = false }}
         onKeyDown={() => { gliding.current = false; clearPromptJump() }}>
-        <div ref={content} className={`mx-auto flex w-full max-w-[820px] flex-col gap-3.5 ${phone ? 'px-3 pt-3' : 'px-6 pt-5'} pb-3`}>
+        <div ref={content} className={`mx-auto flex w-full max-w-[820px] flex-col gap-3.5 ${phone ? 'px-3 pt-3' : 'px-6 pt-5'} ${over ? phone ? 'pb-52' : 'pb-24' : 'pb-3'}`}>
           {state.unknown && phone && (
             <div className="rounded-xl border border-line bg-card p-4 text-sm">
               {t('terminals.chat.view.unknownPhone')}
@@ -1103,9 +1109,12 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
             <div key={p.id} data-prompt={p.id} className={`chat-in flex ${phone ? 'max-w-[88%]' : 'max-w-[78%]'} flex-col items-end gap-1 rounded-2xl self-end`}>
               <Said text={p.text} className="rounded-2xl rounded-br-md border border-line/70 bg-control px-4 py-2.5 whitespace-pre-wrap opacity-60 [overflow-wrap:anywhere]" />
               <span className="flex items-center gap-1.5 text-xs text-dim">
-                {!over && <span className="size-1.5 animate-pulse rounded-full bg-[var(--color-orange)]" aria-hidden />}
-                <span className={!over ? 'chat-shimmer' : ''}>{pendingNote(p, !!screen?.busy, now, who, over)}</span>
-                {over && <CopyButton text={p.text} />}</span>
+                {(!p.fate || p.fate === 'checking') && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-[var(--color-orange)]" aria-hidden />}
+                <span className={!p.fate || p.fate === 'checking' ? 'chat-shimmer' : ''}>{pendingNote(p, !!screen?.busy, now, who, done)}</span>
+                {(p.fate === 'notSent' || p.fate === 'unsure') && <CopyButton text={p.text} beside />}
+                {p.fate === 'unsure' && (
+                  <button aria-label={t('terminals.view.dismiss')} title={t('terminals.view.dismiss')} onClick={() => drop(p)}
+                    className={`grid shrink-0 place-items-center rounded-md hover:bg-hover hover:text-text ${phone ? 'size-9' : 'size-6'}`}><X size={14} /></button>)}</span>
             </div>
           ))}
           {ask && (

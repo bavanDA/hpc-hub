@@ -61,6 +61,14 @@ def read_before(cluster: str, session: str, file: str, before: int) -> dict:
     return fn(hub().connected(cluster).ssh, session, file, before)
 
 
+@method("chat.elsewhere")
+def elsewhere(cluster: str, session: str, file: str = "") -> dict:
+    """{ago}: seconds since another chat was last written in the folder of this one (file), null when there is none:
+    the tab may have been in that one. An agent whose module can't say answers 0."""
+    fn = getattr(chat_agents.agent(session).module, "elsewhere", None)
+    return {"ago": fn(hub().connected(cluster).ssh, file) if fn else 0}
+
+
 @method("chat.where")
 def where(cluster: str, session: str, title: str = "") -> dict:
     """The chat of an agent tab, also once its session (or its job) ended: {chat_id, folder}, so

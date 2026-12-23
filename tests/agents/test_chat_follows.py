@@ -8,6 +8,7 @@ import os
 import random
 import re
 import subprocess
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -1098,3 +1099,22 @@ def test_read_commands_carry_one_line_of_plain_arguments():
     line = chat_view.read_command("3f2a9c1e", session="hpchub-claude-1-3f2a9c1e", ago=3.5)
     a = json.loads(base64.b64decode(line.rsplit("' ", 1)[1].split()[0]))
     assert (a["session"], a["ago"]) == ("hpchub-claude-1-3f2a9c1e", 3.5)
+
+
+def test_another_chat_written_in_the_folder_shows_that_a_tab_may_have_been_there(claudes):
+    """Once a Claude ended, /resume there and back leaves nothing else that says so."""
+    ssh, tab = Remote(claudes.home), Tab(claudes)
+    assert chat_view.elsewhere(ssh, "") is None
+    tab.say()
+    first, file = tab.chat, shown(claudes, tab)["file"]
+    assert chat_view.elsewhere(ssh, file) is None
+    tab.clear()
+    tab.say()
+    other = claudes.folder / f"{tab.chat}.jsonl"
+    tab.resume(first)
+    tab.end()
+    assert chat_of(shown(claudes, tab, file)) == first
+    for ago in (3, 500):
+        os.utime(other, (time.time() - ago,) * 2)
+        assert ago - 1 <= chat_view.elsewhere(ssh, file) <= ago + 30
+    assert chat_view.elsewhere(ssh, file.replace(first, "0" * 36)) < 30  # gone: it can't say

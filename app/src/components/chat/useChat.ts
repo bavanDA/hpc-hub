@@ -33,8 +33,32 @@ export const chatState = (key: string) => {
   return s
 }
 
+const views = new Map<string, (s: State) => void>()  // tab key -> its open chat view
+
+/** Read a tab's chat on to the end of its file, its view open or not. The file read to its end ('' there is none yet);
+ * null when it wasn't, or it may not be the tab's chat. */
+export async function readOn(tab: Pick<Tab, 'key' | 'cluster' | 'session' | 'node'>): Promise<string | null> {
+  for (let n = 0; n < 50; n++) {
+    const s = chatState(tab.key)
+    const r = await call<ReadAnswer>('chat.read', { cluster: tab.cluster, session: tab.session, file: s.file,
+      offset: s.offset, since: 0, node: tab.node })
+    const now = chatState(tab.key)
+    if (now.file !== s.file || now.offset !== s.offset) continue  // the view read on meanwhile
+    const next = merge(now, r)
+    if (next !== now) { states.set(tab.key, next); views.get(tab.key)?.(next) }
+    if (r.waiting) return !r.unknown && !s.file ? '' : null
+    if (r.apart) return null
+    if (next.file === s.file && next.offset === s.offset) return s.file
+  }
+  return null
+}
+
 export function useChat(tab: Tab, shown: boolean) {
   const [state, setState] = useState<State>(() => chatState(tab.key))
+  useEffect(() => {
+    views.set(tab.key, setState)
+    return () => { if (views.get(tab.key) === setState) views.delete(tab.key) }
+  }, [tab.key])
   const put = useCallback((next: State) => { states.set(tab.key, next); setState(next) }, [tab.key])
   // goes up once each time the chat is shown, as its first read lands: what comes after that arrives while you
   // watch (arrivals.ts). The state can't tell: a read that found nothing new leaves it as it was
