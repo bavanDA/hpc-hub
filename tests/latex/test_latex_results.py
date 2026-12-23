@@ -397,9 +397,10 @@ def test_a_number_given_again_while_it_is_looked_at_is_left_alone(pids, token, m
     other = subprocess.Popen(["sleep", "300"])
     if not proc:
         without_proc(monkeypatch)
+    reads_ps = not proc or not os.path.exists("/proc/self/stat")  # a Mac has no /proc at all
     script = remote._STOP.replace("\nleft= n=0", f"\nmarked() {{ echo {other.pid} read; }}\n"
                                   f"table() {{ printf 'all %s 1 1\\n' $$ {other.pid}; }}\nleft= n=0")
-    if not proc:  # there at() reads the table: this one stays the real one
+    if reads_ps:  # there at() reads the table: this one stays the real one
         script = script.replace("  at() { began=$(table |", "  at() { began=$(ps_table |").replace(
             "  table() {\n    LC_ALL=C ps", "  ps_table() {\n    LC_ALL=C ps")
         assert script.count("ps_table") == 2
@@ -409,6 +410,34 @@ def test_a_number_given_again_while_it_is_looked_at_is_left_alone(pids, token, m
     finally:
         other.kill()
         other.wait(10)
+
+
+@pytest.mark.parametrize("proc", [True, False])
+def test_a_number_given_again_after_it_was_seen_is_left_alone(token, monkeypatch, proc):
+    """With the system's own list of programs: one that has the number of a program of the run, but began at another
+    time, is neither counted nor asked to end. By its own time it is both."""
+    if not proc:
+        without_proc(monkeypatch)
+    other = subprocess.Popen(["sleep", "300"])
+    parts = remote._STOP.partition("\nleft= n=0")[0]
+
+    def after(told):
+        lines = (f"{parts}\nat {other.pid}; left={other.pid}:{told}; seen=$left; look; echo \"[$left]\"\n"
+                 "tell -TERM $seen; tell -KILL $seen")
+        res = subprocess.run(["bash", "-c", lines], env={**os.environ, "SEEN": f"hpc-hub-run-[{token[0]}]{token[1:]}"},
+                             capture_output=True, text=True, timeout=60)
+        assert res.returncode == 0, res.stderr
+        return res.stdout.strip()
+    try:
+        assert after("${began}1") == "[]"
+        time.sleep(0.5)
+        assert other.poll() is None
+        assert after("$began").startswith(f"[ {other.pid}:")
+        assert other.wait(10) in (-15, -9)
+    finally:
+        if other.poll() is None:
+            other.kill()
+            other.wait(10)
 
 
 def orphans_go_to():
