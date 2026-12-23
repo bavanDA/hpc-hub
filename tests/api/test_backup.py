@@ -549,6 +549,8 @@ def weekly_run(env):
     """The weekly check's own job, now; its folder."""
     run = env.home / ".hpc-hub/schedules/backup-check/run.sbatch"
     had = set((env.home / ".hpc-hub/backup").glob("*-*-*"))
+    while any(p.name.startswith(time.strftime("%Y%m%d-%H%M%S")) for p in had):
+        time.sleep(0.05)  # names of the same second sort by chance; real checks are a week apart
     subprocess.run(["bash", str(run)], cwd=run.parent, env={**env.env, "HPCHUB_ONCE": "1"}, capture_output=True,
                    timeout=60)
     [made] = set((env.home / ".hpc-hub/backup").glob("*-*-*")) - had
