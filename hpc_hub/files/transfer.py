@@ -403,7 +403,8 @@ open_up() {
   for m in "$INTO"/.hpchub-filling-????????????; do
     [ -f "$m" ] && [ ! -L "$m" ] && [ -O "$m" ] || continue
     read -r of < "$m"
-    case $of in .hpchub-new-????????????) of=$INTO/$of;; *) continue;; esac
+    # right inside this folder, nowhere else: a ? stands for a / too
+    case $of in */*) continue;; .hpchub-new-????????????) of=$INTO/$of;; *) continue;; esac
     if [ "$of" != "$stage" ] && isdir "$of" && [ -O "$of" ]; then
       for ((i = 0; i < 15; i++)); do fresh "$of" || break; sleep 5; done
       ! fresh "$of" || continue  # that copy is still at work, and opens the folder itself

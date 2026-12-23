@@ -798,6 +798,22 @@ def test_what_a_killed_copy_left_goes_when_the_folder_is_completed(tmp_path):
     assert sorted(x.name for x in dst.iterdir()) == [".hpchub-new-of-another", "x"]
 
 
+@pytest.mark.parametrize("answer", ["replace", "skip"])
+@pytest.mark.parametrize("way", ["/../../notes", "/../keep-it1"])  # as long as a hidden folder's own letters
+@pytest.mark.parametrize("road", EACH_ROAD)
+def test_only_a_hidden_folder_right_inside_goes(two, road, way, answer):
+    src, dst = two
+    _made(dst / ".hpchub-new-")
+    (dst / ".hpchub-filling-abcdefABCDEF").write_text(f".hpchub-new-{way}\n")
+    others = _made(dst.parent / "notes"), _made(dst / "keep-it1")
+    for folder in others:
+        (folder / "f").write_text("mine")
+        for f in (folder / "f", folder):
+            os.utime(f, (1, 1))
+    ROADS[road](src, dst.parent, answer)
+    assert [(folder / "f").read_text() for folder in others] == ["mine", "mine"]
+
+
 @pytest.mark.parametrize("road", EACH_ROAD)
 def test_a_persons_own_file_with_such_a_name_is_copied_and_opens_nothing(two, road):
     src, dst = two
