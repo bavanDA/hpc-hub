@@ -10,14 +10,18 @@ from pathlib import Path
 
 # seconds a file takes on GitHub's macOS (2026-12-22), for those that take long; EACH for every test of the others
 SECONDS = {
-    "tests/multirun/test_watch_rules.py": 455, "tests/connect/test_connection_scenarios.py": 220,
-    "tests/multirun/test_watch.py": 132, "tests/multirun/test_visits.py": 39, "tests/api/test_report_edges.py": 38,
-    "tests/agents/test_trash.py": 35, "tests/core/test_ssh_keys.py": 33, "tests/connect/test_session.py": 30,
-    "tests/multirun/test_claim.py": 27, "tests/agents/test_headless_settings.py": 25,
-    "tests/multirun/test_tidy.py": 24, "tests/agents/test_shipped.py": 23, "tests/connect/test_duo_resend.py": 22,
-    "tests/core/test_ssh_slurm_path.py": 20, "tests/connect/test_duo_pushes.py": 18,
+    "tests/multirun/test_watch_rules.py": 534, "tests/files/test_whole_or_not.py": 252,
+    "tests/connect/test_connection_scenarios.py": 218, "tests/multirun/test_watch.py": 190,
+    "tests/latex/test_latex_results.py": 67, "tests/agents/test_trash.py": 52, "tests/core/test_ssh_keys.py": 50,
+    "tests/latex/test_papers_save.py": 42, "tests/core/test_ssh_async.py": 39, "tests/api/test_report_edges.py": 38,
+    "tests/packaging/test_build_backend.py": 35, "tests/agents/test_headless_settings.py": 34,
+    "tests/connect/test_psl.py": 31, "tests/connect/test_session.py": 30, "tests/connect/test_session_asyncssh.py": 28,
+    "tests/multirun/test_claim.py": 28, "tests/files/test_left_out_names.py": 26, "tests/latex/test_latex_edges.py": 26,
+    "tests/multirun/test_handlers.py": 26, "tests/multirun/test_su_cap_app.py": 26,
+    "tests/connect/test_failures_leave_a_trace.py": 24, "tests/core/test_noted.py": 24,
+    "tests/multirun/test_visits.py": 22,
 }
-EACH = 0.12
+EACH = 0.16
 
 
 def file_of(test: str) -> str:
