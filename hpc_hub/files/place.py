@@ -82,6 +82,9 @@ NEEDS_GNU_SH = r"""mv --version > /dev/null 2>&1 || {
 # no hard link to keep; checked before the content goes in. Otherwise (a colleague's file, a folder you may not write
 # in, an ACL that can't be copied) the file itself is written, once the new content is on the cluster whole, with a
 # copy of the old content at hand until that worked. A new file gets the usual umask mode.
+# `...` and not $(...) for all that this script itself runs while Stop can come (transfer.ASIDE_SH): in bash 5.2.21
+# (Ubuntu 24.04) a signal with a trap that comes while it reads a $(...) breaks it. The trap isn't run, and where the
+# $(...) is in "" the script ends there, and leaves the file it was making.
 # chmod and chgrp take their -- first: macOS and the BSDs take one after the mode for a file's name.
 REPLACE_SH = PORTABLE_SH + r"""
 MASK=$(umask) || MASK=077
@@ -116,18 +119,18 @@ access_of() {
 }
 # give the still empty file $2 the access of $1; fails when it isn't the same afterwards
 same_access() {
-  chgrp -- "$(facts %g %g "$1")" "$2" 2> /dev/null
+  was=`facts %g %g "$1"`; chgrp -- "$was" "$2" 2> /dev/null
   if [ -n "$GNU" ]; then  # a cp built without xattr refuses the first
     cp --attributes-only --preserve=mode,xattr -- "$1" "$2" 2> /dev/null ||
       cp --attributes-only --preserve=mode -- "$1" "$2" 2> /dev/null
-  else chmod -- "$(mode_of "$1")" "$2" 2> /dev/null; fi
-  was=$(access_of "$1") && now_is=$(access_of "$2") && [ "$was" = "$now_is" ]
+  else was=`mode_of "$1"`; chmod -- "$was" "$2" 2> /dev/null; fi
+  was=`access_of "$1"` && now_is=`access_of "$2"` && [ "$was" = "$now_is" ]
 }
 # write the content of $2 into the file $1 itself. A copy of the old content waits in the folder $3 ("": beside the
 # file), or in $4 when it can't be made there. 1: nothing was changed; 2: it is as it was before; 3: it is not whole,
 # HALF is the copy
 write_over() {
-  local dir=. i link
+  local dir=. i link here
   [ -w "$1" ] || { echo "No permission to write to $1" >&2; return 1; }
   case $1 in */*) dir=${1%/*};; esac
   old=
@@ -154,22 +157,24 @@ write_over() {
     fi
   done
   HALF=$old HALF_OF=$1
-  echo "Writing to $1 stopped part way. The file as it was before is $old on $(hostname)" >&2
+  here=`hostname`
+  echo "Writing to $1 stopped part way. The file as it was before is $old on $here" >&2
   return 3
 }
 replace_file() {
   # x after readlink's own newline: $(...) drops trailing newlines, and a name can end in one
-  target=$(readlink -f -- "$1" 2>/dev/null && printf x) && [ "$target" != x ] && target=${target%?x} || target=$1
+  target=`readlink -f -- "$1" 2>/dev/null && printf x` && [ "$target" != x ] && target=${target%?x} || target=$1
   case $target in */*) dir=${target%/*}; base=${target##*/};; *) dir=.; base=$target;; esac
   from=${2:-/dev/stdin}
   if [ ! -e "$target" ]; then
     new_file "${dir:-/}/.$base.hpchub-" || { echo "Could not make a new file in ${dir:-/}" >&2; return 1; }
     tmp=$MADE
-    cat -- "$from" > "$tmp" && chmod -- "$(printf %o $((0666 & ~MASK)))" "$tmp" &&
+    printf -v was %o $((0666 & ~MASK))
+    cat -- "$from" > "$tmp" && chmod -- "$was" "$tmp" &&
       into_place "$tmp" "$target" || { gone "$tmp"; return 1; }
     return 0
   fi
-  if [ -O "$target" ] && [ "$(facts %h %l "$target")" = 1 ] && new_file "${dir:-/}/.$base.hpchub-"; then
+  if [ -O "$target" ] && was=`facts %h %l "$target"` && [ "$was" = 1 ] && new_file "${dir:-/}/.$base.hpchub-"; then
     tmp=$MADE
     exec 8> "$tmp"  # opened now: the file's own mode may not let you write to it
     if same_access "$target" "$tmp"; then
@@ -180,7 +185,7 @@ replace_file() {
   fi
   if [ -n "${2:-}" ]; then
     still "$target" || return 1
-    if aside=$(cut_place "$target" 2> /dev/null); then  # only a save has it (remote_fs.CUT_SH)
+    if aside=`cut_place "$target" 2> /dev/null`; then  # only a save has it (remote_fs.CUT_SH)
       write_over "$target" "$2" "$aside" "${TMPDIR:-/tmp}"; code=$?
       rmdir -- "$aside" 2> /dev/null  # not empty: the old text has to stay
       return $code
@@ -282,7 +287,7 @@ move_link() { if [ -n "$GNU" ]; then mv -fT -- "$1" "$2"; else mv -fh -- "$1" "$
 mv_new() {
   local mode= at=$2
   if isdir "$1" && [ ! -w "$1" ]; then  # moving a folder writes in it
-    mode=$(mode_of "$1") && chmod -- u+w "$1" || return 1
+    mode=`mode_of "$1"` && chmod -- u+w "$1" || return 1
   fi
   move_new "$1" "$2"
   ! there "$1" || at=$1
@@ -319,8 +324,8 @@ near() {
   local to
   NEAR_IN=
   if [ ! -L "$1" ]; then
-    [ -n "${GIVES+x}" ] || GIVES=$(passes_on "$stage")
-    to=$(passes_on "$1")
+    [ -n "${GIVES+x}" ] || GIVES=`passes_on "$stage"`
+    to=`passes_on "$1"`
     [ "$to" != "$GIVES" ] && [ -n "$to$OWN_GROUP" ] || return 0
   fi
   random; NEAR_IN=$1/.hpchub-new-$R

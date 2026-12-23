@@ -285,7 +285,7 @@ def test_a_programs_start_is_not_read_from_the_proc_of_git_for_windows(system, r
         while not said or not said[-1].startswith("HPCHUB_a "):
             said.append(sh.stdout.readline().decode())
             assert said[-1], said
-        assert any("/proc/" in line for line in said) is (reads and Path("/proc/self/stat").exists()), said
+        assert any("/proc/" in line for line in said) is reads, said  # a Mac has none, but it is looked for
         assert said[-1].split()[1] != "0"  # stopped
     finally:
         sh.stdin.close()

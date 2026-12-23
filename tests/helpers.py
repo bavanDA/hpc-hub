@@ -2,6 +2,7 @@
 
 import errno
 import os
+import shlex
 import sys
 import time
 
@@ -30,6 +31,7 @@ def until(true, seconds: float = 20):
 
 def when_all_are_here(folder, n: int, i: int) -> str:
     """A shell line for the i-th of n commands, that ends once all n run at the same time, however slow they start."""
+    folder = shlex.quote(folder.as_posix())  # on Windows the shell would take its backslashes away
     return f"touch {folder}/here{i}; while [ $(ls {folder} | grep -c here) -lt {n} ]; do sleep 0.05; done; echo {i}"
 
 
