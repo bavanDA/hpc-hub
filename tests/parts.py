@@ -8,20 +8,35 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-# seconds a file takes on GitHub's macOS (2026-12-22), for those that take long; EACH for every test of the others
-SECONDS = {
-    "tests/multirun/test_watch_rules.py": 534, "tests/files/test_whole_or_not.py": 252,
-    "tests/connect/test_connection_scenarios.py": 218, "tests/multirun/test_watch.py": 190,
-    "tests/latex/test_latex_results.py": 67, "tests/agents/test_trash.py": 52, "tests/core/test_ssh_keys.py": 50,
+# seconds a file takes, for those that take long; EACH for every test of the others. On GitHub's macOS (2026-12-23,
+# partly worked out from what a whole part took)
+MACOS = {
+    "tests/api/test_chat_apart.py": 750, "tests/multirun/test_watch_rules.py": 534,
+    "tests/files/test_whole_or_not.py": 252, "tests/connect/test_connection_scenarios.py": 218,
+    "tests/multirun/test_watch.py": 190, "tests/core/test_noted.py": 180, "tests/agents/test_chat_follows.py": 120,
+    "tests/latex/test_latex_results.py": 67, "tests/files/test_left_out_names.py": 60, "tests/agents/test_trash.py": 52,
+    "tests/core/test_ssh_keys.py": 50, "tests/api/test_report.py": 45, "tests/core/test_community.py": 45,
     "tests/latex/test_papers_save.py": 42, "tests/core/test_ssh_async.py": 39, "tests/api/test_report_edges.py": 38,
     "tests/packaging/test_build_backend.py": 35, "tests/agents/test_headless_settings.py": 34,
     "tests/connect/test_psl.py": 31, "tests/connect/test_session.py": 30, "tests/connect/test_session_asyncssh.py": 28,
-    "tests/multirun/test_claim.py": 28, "tests/files/test_left_out_names.py": 26, "tests/latex/test_latex_edges.py": 26,
-    "tests/multirun/test_handlers.py": 26, "tests/multirun/test_su_cap_app.py": 26,
-    "tests/connect/test_failures_leave_a_trace.py": 24, "tests/core/test_noted.py": 24,
+    "tests/multirun/test_claim.py": 28, "tests/latex/test_latex_edges.py": 26, "tests/multirun/test_handlers.py": 26,
+    "tests/multirun/test_su_cap_app.py": 26, "tests/connect/test_failures_leave_a_trace.py": 24,
     "tests/multirun/test_visits.py": 22,
 }
-EACH = 0.16
+# and on Linux, where other files are the slow ones (2026-12-23, on four cores)
+LINUX = {
+    "tests/latex/test_latex_results.py": 471, "tests/api/test_chat_apart.py": 450,
+    "tests/connect/test_connection_scenarios.py": 266, "tests/files/test_whole_or_not.py": 256,
+    "tests/code/test_ask_stop.py": 210, "tests/multirun/test_watch_rules.py": 210, "tests/core/test_noted.py": 180,
+    "tests/core/test_ssh_sessions.py": 180, "tests/agents/test_chat_follows.py": 146, "tests/backup/test_flow.py": 107,
+    "tests/multirun/test_watch.py": 77, "tests/api/test_backup.py": 71, "tests/code/test_save_whole.py": 50,
+    "tests/core/test_ssh_keys.py": 49, "tests/files/test_left_out_names.py": 44, "tests/connect/test_session.py": 43,
+    "tests/files/test_upload_stall.py": 39, "tests/agents/test_shipped.py": 35, "tests/core/test_ssh_async.py": 35,
+    "tests/globus/test_personal.py": 31, "tests/latex/test_history.py": 26, "tests/multirun/test_claim.py": 25,
+    "tests/api/test_chat_bound.py": 22, "tests/latex/test_latex_build_rc.py": 22,
+    "tests/agents/test_chat_scrolled_up.py": 21, "tests/core/test_ssh_keeper.py": 20,
+}
+SECONDS, EACH = (MACOS, 0.16) if sys.platform == "darwin" else (LINUX, 0.12)
 
 
 def file_of(test: str) -> str:

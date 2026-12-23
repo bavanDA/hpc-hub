@@ -80,8 +80,12 @@ tty.setraw(0)
 os.write(1, b"\x1b[?2004h")
 say("pid %d" % os.getpid())
 draw()
+marks = told = 0
 while True:
+    if marks > told: told = marks; os.write(1, b"\x1b]2;seen %d\x07" % told)  # Tab.settled: all before it is drawn
     data = os.read(0, 65536).decode()
+    marks, data = marks + data.count("\x1c"), data.replace("\x1c", "")
+    if not data: continue
     if how == "slow": time.sleep(.3)
     time.sleep(late)
     if other and data[:2] == "\x1b[":  # another question takes its place as the arrow comes
@@ -130,6 +134,7 @@ ELSEWHERE = "import pty, sys; pty.spawn(sys.argv[1:])"
 class Tab:
     def __init__(self, tmp, monkeypatch):
         self.tmp, self.log, self.before_keys, self.lines = tmp, tmp / "log", None, []
+        self.marks = 0  # settled's keys so far
         self.log.touch()
         (tmp / "bin").mkdir()
         socket = f"/tmp/hka-{os.getpid()}.sock"
@@ -187,12 +192,34 @@ class Tab:
     def pane(self):
         return self.run(f"tmux capture-pane -p -t {NAME}:").stdout
 
+    def lives(self):
+        try:
+            os.kill(int(self.log.read_text().split()[1]), 0)
+        except (IndexError, ProcessLookupError):
+            return False
+        return True
+
+    def settled(self, gone):
+        """The stand-in has taken all that was typed so far, and tmux has all it drew: a key of our own goes after it,
+        and what the stand-in answers to that comes back as the pane's title. gone: the seconds to wait where it has
+        ended, as nothing answers there."""
+        self.marks += 1
+        if self.lives():
+            self.run(f"tmux send-keys -t {NAME}: 'C-\\'")
+        end = time.monotonic() + 20
+        while self.lives():
+            if self.run(f"tmux display-message -p -t {NAME}: '#{{pane_title}}'").stdout.strip() == f"seen {self.marks}":
+                return
+            assert time.monotonic() < end, self.pane()
+            time.sleep(0.02)
+        time.sleep(gone)
+
     def keys(self, keys):
         self.run(f"tmux send-keys -t {NAME}: {keys}")
-        time.sleep(0.3)
+        self.settled(gone=0.3)
 
     def said(self):
-        time.sleep(1)
+        self.settled(gone=1)
         return [r for r in self.log.read_text().splitlines() if not r.startswith("pid ")]
 
     def kill(self):
@@ -207,6 +234,7 @@ def tab(tmp_path, monkeypatch):
         pytest.skip("needs tmux")
     c = Tab(tmp_path, monkeypatch)
     chat.no_key(NAME)  # every test has a tab of this name
+    monkeypatch.setattr(chat, "SHOWN", 0.1)  # the stand-in drops no key, however short its question shows
     yield c
     c.run("tmux kill-server")
 
@@ -423,8 +451,9 @@ def test_your_own_words_are_not_typed_where_the_agent_has_ended(tab):
 
 @pytest.mark.parametrize("prompt", ["", "  ", "\\n", "\\r", "$ "])
 @pytest.mark.parametrize("order", ["words, Submit, Submit", "Submit", "up, Submit", "words, up, Submit"])
-def test_an_answer_goes_only_to_a_claude_that_is_there(tab, prompt, order):
+def test_an_answer_goes_only_to_a_claude_that_is_there(tab, monkeypatch, prompt, order):
     """Also where the terminal shows nothing of what is typed."""
+    monkeypatch.setattr(chat_live, "MOVE_LOOKS", 25)  # about 1 s: there is no mark that could still move
     ran = tab.tmp / "ran"
     tab.start("pick", prompt=prompt, last=f"touch {ran}")
     if order != "up, Submit":
@@ -445,7 +474,8 @@ def test_an_answer_goes_only_to_a_claude_that_is_there(tab, prompt, order):
     assert not ran.exists() and "Lisbon" not in tab.pane()
 
 
-def test_a_digit_for_an_agent_that_has_ended_is_not_called_pressed(tab):
+def test_a_digit_for_an_agent_that_has_ended_is_not_called_pressed(tab, monkeypatch):
+    monkeypatch.setattr(chat_live, "MOVE_LOOKS", 25)
     tab.start("write", prompt="")
     tab.keys("Up")
     ask = chat.screen("w", NAME)["ask"]
@@ -594,6 +624,7 @@ def test_a_number_is_not_called_pressed_when_the_mark_stays_where_your_words_go(
     tab.start("write", apart=False)
     ask = chat.screen("w", NAME)["ask"]
     monkeypatch.setattr(chat, "_answered", lambda *a: True)  # the arrow is lost
+    monkeypatch.setattr(chat, "KEY_LOOKS", chat.KEY_LOOKS[:9])
     with pytest.raises(RuntimeError, match="did not take the answer"):
         chat.key("w", NAME, "1", ask=ask["id"])
     assert tab.said() == [] and "1." in tab.pane()
@@ -688,7 +719,7 @@ def test_the_key_of_a_command_that_was_cut_off_is_taken_back(tab, draft):
     whole = chat_live.signed(NAME, "true")
     cut = whole[:whole.index("n=0; yes=;")] + ")"  # the "," has gone, its Backspace hasn't
     assert tab.run(cut).returncode == 0
-    time.sleep(0.3)
+    tab.settled(gone=0.3)
     assert chat.screen("w", NAME)["draft"] == draft + ","
     if draft:
         with pytest.raises(RuntimeError, match="text you haven't sent"):
