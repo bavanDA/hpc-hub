@@ -290,8 +290,11 @@ def test_a_quick_command_takes_a_place_while_the_plain_sessions_are_all_in_use(w
     for _ in range(ssh.PLAIN_SESSIONS):
         m._plain.acquire()
     threading.Timer(6, m._return_shell, (taken.pop(),)).start()  # later than its time: that wait isn't counted
-    assert m.run("sleep 1; echo quick", 2).stdout == "quick\n"
-    m._plain.release(ssh.PLAIN_SESSIONS)
+    later = threading.Timer(20, m._plain.release, (ssh.PLAIN_SESSIONS,))
+    later.start()
+    began = time.monotonic()
+    assert m.run("sleep 1; echo quick", 2).stdout == "quick\n" and time.monotonic() - began < 15
+    later.join()
     for shell in taken:
         m._return_shell(shell)
 
