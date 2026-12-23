@@ -41,27 +41,32 @@ if [ "$3" -gt "$2" ]; then tail -c "$2" -- "$1"; else cat -- "$1"; fi | base64 -
 # $1 path, $2 base sha ("" = a new file), $3 force (1/0), $4 how many bytes, $5 their sha; stdin is the new bytes.
 # "CONFLICT sha mtime" when the file isn't what was opened, else "SAVED sha mtime". The bytes come first and the
 # check last, under the lock: a slow upload would else go over what someone saved meanwhile. SAVED names the bytes
-# sent, not the ones there now: the next save may have come in already.
+# sent, not the ones there now: the next save may have come in already. still() looks once more right before the swap,
+# for a program that doesn't lock and a disk that can't. A sum that can't be made now is no CONFLICT: nobody has
+# changed the file for all we know. The time at the end is one word, also when stat fails after it said it.
 SAVE_SH = remote_fs.SAVE_STEPS_SH + rf"""
 state() {{ if [ -e "$1" ]; then sum=$({SHA}); echo "${{sum:-?}} $(stat -L -c %Y -- "$1")"; else echo "- 0"; fi; }}
 want=$2; force=$3; changed=
 receive "$1" "$4" "$5" || exit 1
 lock_file || exit 1
-# also for a program that doesn't lock, and a disk that can't: once more right before the swap
 still() {{ [ "$force" = 1 ] || [ "$(sha_of "$1")" = "$want" ] || {{ changed=1; return 1; }}; }}
-swap() {{ put_in_place || {{ [ -z "$changed" ] || {{ echo "CONFLICT $(state "$at")"; exit 0; }}; exit 1; }}; }}
+swap() {{ put_in_place || {{ [ -z "$changed" ] || conflict "$(state "$at")"; exit 1; }}; }}
+conflict() {{
+case $1 in "? "*|"$want "*) echo "HPC Hub couldn't check the file, so nothing was saved. Try again" >&2; exit 1;; esac
+echo "CONFLICT $1"; exit 0; }}
 if [ "$3" = 1 ]; then swap
 else
   now=$(state "$at"); sha=${{now%% *}}; [ "$sha" = - ] && sha=
-  if [ "$sha" != "$2" ]; then echo "CONFLICT $now"; exit 0; fi
+  if [ "$sha" != "$2" ]; then conflict "$now"; fi
   if [ -n "$2" ]; then swap
   else
     put_if_new; got=$?
-    [ $got = 2 ] && {{ echo "CONFLICT $(state "$at")"; exit 0; }}
+    [ $got = 2 ] && conflict "$(state "$at")"
     [ $got = 0 ] || exit 1
   fi
 fi
-echo "SAVED $5 $(stat -L -c %Y -- "$at" 2>/dev/null || echo 0)"
+mtime=$(stat -L -c %Y -- "$at" 2>/dev/null)
+echo "SAVED $5 ${{mtime:-0}}"
 """
 
 # each path, by its place in the arguments (a name can hold a tab or a newline):

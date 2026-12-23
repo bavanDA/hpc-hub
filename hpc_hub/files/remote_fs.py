@@ -318,6 +318,7 @@ cut_save() {
 # temp file $sent; $at is the file PATH points to), then `lock_file`, then the script's check, then
 # `put_in_place`, or `put_if_new` (2 when there is a file by now). `save_file PATH BYTES SHA` is all
 # of them. SUM goes along once, for Windows' limit on a command (tests/core/test_commands_fit_windows.py).
+# Over NFS ln can make its link and still end with an error: a file at $at that is $sent itself is the one it made.
 SAVE_STEPS_SH = LOCK_SH + CUT_SH + REPLACE_SH + WHOLE_SH.removeprefix(SUM) + r"""
 sent=
 trap '[ -z "$sent" ] || rm -f -- "$sent"' EXIT
@@ -365,7 +366,8 @@ lock_file() {
 put_in_place() { trap '' HUP INT TERM; replace_file "$at" "$sent"; }
 put_if_new() {
   chmod -- "$(printf %o $((0666 & ~$(umask))))" "$sent" || return 1
-  ln -- "$sent" "$at" 2>/dev/null && return 0  # fails when there is one, also one made just now
+  # fails when there is one, also one made just now, which can be ours
+  ln -- "$sent" "$at" 2>/dev/null || [ "$at" -ef "$sent" ] && return 0
   [ ! -e "$at" ] && [ ! -L "$at" ] || return 2
   put_in_place  # a disk without hard links
 }
