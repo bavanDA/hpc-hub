@@ -421,6 +421,7 @@ def test_the_from_scratch_folder_keeps_its_own_mode(cluster):
     cluster.scratch.chmod(0o777)
     dest = cluster.project / "from-scratch"
     dest.mkdir()
+    os.chown(dest, -1, os.getgid())  # a Mac gives it the group of the folder above, and drops the 2 of one not yours
     dest.chmod(0o2750)
     scan_id, p, _ = tried(cluster, "#a.csv", "d/b.csv")
     do(cluster, scan_id, p, "copy")
