@@ -314,12 +314,20 @@ cut_save() {
 }
 """
 
+
+def bare(script: str) -> str:
+    """script without its lines that are only a comment: they are for who reads this file, and Windows counts them. Not
+    for a script in which such a line is text (a here-document, a program in quotes with # lines)."""
+    return "\n".join(line for line in script.split("\n") if not line.lstrip().startswith("#"))
+
+
 # Shell: a save in steps, for a script that looks at the file in between: `receive PATH BYTES SHA` (stdin goes to the
 # temp file $sent; $at is the file PATH points to), then `lock_file`, then the script's check, then
 # `put_in_place`, or `put_if_new` (2 when there is a file by now). `save_file PATH BYTES SHA` is all
 # of them. SUM goes along once, for Windows' limit on a command (tests/core/test_commands_fit_windows.py).
-# Over NFS ln can make its link and still end with an error: a file at $at that is $sent itself is the one it made.
-SAVE_STEPS_SH = LOCK_SH + CUT_SH + REPLACE_SH + WHOLE_SH.removeprefix(SUM) + r"""
+# Over NFS ln can make its link and still end with an error: a file at $at that is $sent itself is the one it made. A
+# symlink there that points to $sent is someone else's.
+SAVE_STEPS = LOCK_SH + CUT_SH + REPLACE_SH + WHOLE_SH.removeprefix(SUM) + r"""
 sent=
 trap '[ -z "$sent" ] || rm -f -- "$sent"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -367,12 +375,13 @@ put_in_place() { trap '' HUP INT TERM; replace_file "$at" "$sent"; }
 put_if_new() {
   chmod -- "$(printf %o $((0666 & ~$(umask))))" "$sent" || return 1
   # fails when there is one, also one made just now, which can be ours
-  ln -- "$sent" "$at" 2>/dev/null || [ "$at" -ef "$sent" ] && return 0
+  ln -- "$sent" "$at" 2>/dev/null || { [ ! -L "$at" ] && [ "$at" -ef "$sent" ]; } && return 0
   [ ! -e "$at" ] && [ ! -L "$at" ] || return 2
   put_in_place  # a disk without hard links
 }
 save_file() { receive "$1" "$2" "$3" && lock_file && put_in_place; }
 """
+SAVE_STEPS_SH = bare(SAVE_STEPS)
 
 
 def _piped(code: int, out: bytes, err: bytes) -> str:

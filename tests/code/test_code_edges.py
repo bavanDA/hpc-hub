@@ -182,6 +182,22 @@ def test_a_new_file_that_came_in_is_said_whatever_ln_answers(tmp_path, monkeypat
             assert f.read_bytes() == b"mine\n" and not isinstance(said, str) and (said is None or said["saved"]), said
 
 
+def test_a_link_to_the_text_on_its_way_is_not_the_saved_file(tmp_path, monkeypatch):
+    """Someone who may write in the folder makes it right before the ln: it would point nowhere once we are done."""
+    tools, f, sh, real = tmp_path / "bin", tmp_path / "d/a.py", LocalShell(), shutil.which("ln")
+    tools.mkdir()
+    f.parent.mkdir()
+    (tools / "ln").write_text(f'#!/bin/bash\n{real} -s -- "$2" "$3"\nexec {real} "$@"\n')
+    (tools / "ln").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    got = edit.save(sh, str(f), "mine\n", "")
+    assert f.is_symlink() and not f.exists() and not got["saved"] and got["conflict"], got
+    f.unlink()
+    with pytest.raises(FsError, match="exists"):
+        edit.new_file(sh, str(f), "mine\n")
+    assert [x.name for x in f.parent.iterdir()] == ["a.py"]
+
+
 @pytest.mark.parametrize("line", ['{real} "$@"; exit 1', "exit 127"], ids=["after its answer", "at its start"])
 @pytest.mark.parametrize("base", [b"one\n", b""], ids=["there already", "new"])
 def test_a_save_that_cannot_tell_the_time_is_still_said(tmp_path, monkeypatch, line, base):
