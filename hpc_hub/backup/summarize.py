@@ -5,6 +5,7 @@ never opens a file. classify.py is pasted in front."""
 import heapq
 import json
 import os
+import posixpath
 import re
 import sys
 import time
@@ -124,8 +125,9 @@ def judge(code, said, scratch):
     """Whether find went through all of scratch, from its exit code and what it said (lines of bytes): ("" when it
     did, "time" when it ran out of time, "stopped" for every other end and one that isn't known; the first places
     below scratch that it couldn't read, [path, why]; how many there are). One such place doesn't stop the search, and
-    find ends with 1 then. It does so too when scratch itself isn't there, or when it could not go on."""
-    top = os.path.normpath(scratch)
+    find ends with 1 then. It does so too when scratch itself isn't there, or when it could not go on. The app
+    asks this too, on Windows as well: the paths are the cluster's."""
+    top = posixpath.normpath(scratch)
     named = re.compile(rb"(" + re.escape(os.fsencode(top.rstrip("/"))) + rb"/[^'\"]+?)['\"]?: (?:.*: )?([^:]+)$", re.S)
     places, seen, count, below, other = [], set(), 0, 0, 0
     for line in said:
@@ -134,9 +136,9 @@ def judge(code, said, scratch):
         if m is None:  # in other words, as lfs find's: that doesn't tell whether the search went on
             other += 1
             m = named.search(line)
-            path = os.path.normpath(shown(m.group(1))) if m else ""
+            path = posixpath.normpath(shown(m.group(1))) if m else ""
         else:
-            path = os.path.normpath(shown(unescaped(m.group(1))))
+            path = posixpath.normpath(shown(unescaped(m.group(1))))
             if not path.startswith(top.rstrip("/") + "/"):
                 other += 1
         if not path.startswith(top.rstrip("/") + "/"):
@@ -147,7 +149,7 @@ def judge(code, said, scratch):
             seen.add(path)  # lfs find looks three times
             count += 1
             if count <= UNREAD_SHOWN:
-                places.append([os.path.relpath(path, top), why])
+                places.append([posixpath.relpath(path, top), why])
     if code == "0" or code == "1" and below and not other:
         return "", places, count
     return "time" if code == "124" else "stopped", places, count
