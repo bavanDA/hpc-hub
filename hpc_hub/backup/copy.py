@@ -150,7 +150,8 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
             "",
         ]
         return "\n".join(lines)
-    stamp = '"$(date +%F-%H%M%S)"'
+    # the job's number: two people can copy into the same folder in the same second
+    stamp = '"$(date +%F-%H%M%S)-${SLURM_JOB_ID:-$$}"'
     lines += [
         'N=${HPCHUB_RESUBMIT:-0}',
         'PID=""',
@@ -164,10 +165,12 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         "trap '[ -n \"$PID\" ] && kill \"$PID\" 2>/dev/null; state cancelled; exit 1' TERM",
         f"STAMP={stamp}",
         # Before rsync: two of its processes make this folder when they need it, and where both do at once, one gives up
-        # and what it had to replace stays as it was, a link without a word. For you alone, as it holds older files.
-        # It stays when nothing was replaced: these jobs take nothing away, and nothing reads or counts it
-        'replaced() { mkdir -p -m 700 "$1/.hpc-hub-replaced" && mkdir -p -m 700 "$1/.hpc-hub-replaced/$STAMP" || '
-        'fail "Can not make $1/.hpc-hub-replaced."; }',
+        # and what it had to replace stays as it was, a link without a word. This copy's is for you alone, as it holds
+        # older files; the one around it is as open as from-scratch, where a group may copy together. It stays when
+        # nothing was replaced: these jobs take nothing away, and nothing reads or counts it. Where it can't be made,
+        # rsync says so itself, once it has something to replace
+        'replaced() { local all="$1/.hpc-hub-replaced"; { [ -d "$all" ] || mkdir -m "$(stat -c %a "$1")" "$all"; '
+        'mkdir -p -m 700 "$all/$STAMP"; } 2>/dev/null; }',
         "state copying",
         ": > copy.err",
     ]

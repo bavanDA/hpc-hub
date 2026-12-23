@@ -461,25 +461,103 @@ def test_a_changed_file_is_replaced_however_rsyncs_processes_meet(cluster, liste
     assert old.read_text() == "a.csv" and (result["copied_files"], result["mismatches"]) == (1, 0)
 
 
-def test_the_folder_of_replaced_files_is_for_you_alone(cluster):
-    """Also an empty one, which stays: the next copy goes on beside it and takes nothing for a replaced file."""
-    dest = cluster.project / "from-scratch"
-    scan_id, p, _ = tried(cluster, "a.csv", "d/b.csv")
+def replacing_copy(cluster, scan_id, p, number, umask="000", name="d/b.csv"):
+    """A copy, as Slurm job number, that puts scratch's name in the place of an older one: the folder of that one."""
+    an_older_one(cluster, name)
+    old = cluster.project / "from-scratch/.hpc-hub-replaced"
+    before = set(old.iterdir()) if old.exists() else set()
+    cluster.env["SLURM_JOB_ID"] = str(number)
+    result = do(cluster, scan_id, p, "copy", lambda j: j.replace("set -u", f"set -u\numask {umask}", 1))
+    assert (result["copied_files"], result["mismatches"]) == (2, 0)
+    (new,) = set(old.iterdir()) - before
+    assert (new / name).read_text() == "older" and (cluster.project / "from-scratch" / name).read_text() == name
+    return new
 
-    def open_to_all(j):
-        return j.replace("set -u", "set -u\numask 000", 1)
-    do(cluster, scan_id, p, "copy", open_to_all)
+
+def test_the_folder_of_replaced_files_is_for_you_alone(cluster):
+    """Also an empty one, which stays: the next copy goes on beside it and takes nothing for a replaced file. The
+    folder around them is as open as from-scratch."""
+    dest = cluster.project / "from-scratch"
+    dest.mkdir()
+    dest.chmod(0o2775)
+    scan_id, p, _ = tried(cluster, "a.csv", "d/b.csv")
+    cluster.env["SLURM_JOB_ID"] = "1"
+    do(cluster, scan_id, p, "copy", lambda j: j.replace("set -u", "set -u\numask 077", 1))
     old = dest / ".hpc-hub-replaced"
     (first,) = old.iterdir()
     assert not list(first.iterdir()) and copied(cluster) == {"a.csv", "d/b.csv"}
-    an_older_one(cluster, "d/b.csv")
-    assert do(cluster, scan_id, p, "dry")["will_replace"] == 1
-    time.sleep(1.1)  # the folder's name has the second
-    result = do(cluster, scan_id, p, "copy", open_to_all)
+    second = replacing_copy(cluster, scan_id, p, 2)
+    assert [oct(d.stat().st_mode)[-3:] for d in (old, first, second)] == ["775", "700", "700"]
+
+
+def test_a_group_copies_into_one_folder(cluster):
+    """Someone else's copy, who has only the group's rights on what the first one made."""
+    scan_id, p, _ = tried(cluster, "a.csv", "d/b.csv")
+    dest = cluster.project / "from-scratch"
+    (dest / "d").mkdir(parents=True)
+    for d in (dest, dest / "d"):
+        d.chmod(0o2775)
+    replacing_copy(cluster, scan_id, p, 1, "002")
+    modes = {d: d.stat().st_mode & 0o7777 for d in [dest, *dest.rglob("*")] if d.is_dir()}
+    try:
+        for d, mode in sorted(modes.items(), reverse=True):  # what is inside first
+            d.chmod(mode & 0o7077 | (mode & 0o070) << 3)
+        cluster.env["SLURM_JOB_ID"] = "2"
+        do(cluster, scan_id, p, "copy")
+        assert len(list((dest / ".hpc-hub-replaced").iterdir())) == 2
+        replacing_copy(cluster, scan_id, p, 3, "002")
+    finally:
+        for d, mode in sorted(modes.items()):
+            d.chmod(mode)
+
+
+def test_two_copies_in_the_same_second_keep_their_old_files_apart(cluster):
+    scan_id, p, _ = tried(cluster, "a.csv", "d/b.csv")
+    real = shutil.which("date")
+    (cluster.bin / "date").write_text(f"""#!/bin/bash
+[ "$*" != +%F-%H%M%S ] || {{ echo 2026-12-22-200000; exit 0; }}
+exec {real} "$@"
+""")
+    (cluster.bin / "date").chmod(0o755)
+    both = [replacing_copy(cluster, scan_id, p, n).name for n in (11, 12)]
+    assert both == ["2026-12-22-200000-11", "2026-12-22-200000-12"]
+
+
+def no_place(cluster, how):
+    """No folder for replaced files can be made in from-scratch."""
+    old = cluster.project / "from-scratch/.hpc-hub-replaced"
+    if how == "a dangling link":
+        old.symlink_to("nowhere/at/all")
+    elif how == "not yours to write":
+        old.mkdir()
+        old.chmod(0o500)
+    else:
+        real = shutil.which("mkdir")
+        (cluster.bin / "mkdir").write_text(f"""#!/bin/bash
+case "$*" in *.hpc-hub-replaced*) echo "mkdir: No space left on device" >&2; exit 1;; esac
+exec {real} "$@"
+""")
+        (cluster.bin / "mkdir").chmod(0o755)
+
+
+@pytest.mark.parametrize("how", ["a dangling link", "not yours to write", "no room"])
+def test_a_copy_that_replaces_nothing_needs_no_folder_for_it(cluster, how):
+    scan_id, p, _ = tried(cluster, "a.csv", "d/b.csv")
+    for name in ("a.csv", "d/b.csv"):  # there already
+        put(cluster.project / "from-scratch" / name, name.encode(), 40)
+        shutil.copystat(cluster.scratch / name, cluster.project / "from-scratch" / name)
+    no_place(cluster, how)
+    result = do(cluster, scan_id, p, "copy")
     assert (result["copied_files"], result["mismatches"]) == (2, 0)
-    (second,) = set(old.iterdir()) - {first}
-    assert (second / "d/b.csv").read_text() == "older" and (dest / "d/b.csv").read_text() == "d/b.csv"
-    assert [oct(d.stat().st_mode)[-3:] for d in (old, first, second)] == ["700"] * 3
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may write anywhere")
+def test_a_file_is_not_replaced_where_the_older_one_cannot_be_kept(cluster):
+    scan_id, p, _ = tried(cluster, "a.csv")
+    old = an_older_one(cluster, "a.csv")
+    no_place(cluster, "not yours to write")
+    assert "The copy stopped. rsync said:" in failed_copy(cluster, scan_id, p, lambda: None)
+    assert old.read_text() == "older"
 
 
 def failed_copy(cluster, scan_id, p, before):
