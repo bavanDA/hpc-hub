@@ -269,6 +269,29 @@ def test_a_given_up_command_is_stopped_only_as_noted(kept, stops):
         sh.stdout.close()
 
 
+@pytest.mark.parametrize("system,reads", [("linux-gnu", True), ("linux-musl", True), ("msys", False),
+                                          ("cygwin", False), ("darwin24", False), ("freebsd14.0", False), ("", False)])
+def test_only_on_linux_is_a_programs_start_read_from_proc(system, reads):
+    """Git for Windows' bash has a /proc of its own. A command answers and can be stopped without it too."""
+    word = f"HPCHUB_READY_{uuid.uuid4().hex}"
+    sh = _kept_shell(word)
+    try:
+        sh.stdin.write((f"OSTYPE={system}\nset -x\nexec 2>&1\nhh_began $$\nset +x\n"
+                        + wrap("sleep 60", "HPCHUB_a") + 'until [ -s "$T/HPCHUB_a.p" ]; do sleep 0.05; done\n'
+                        + stop_line("HPCHUB_a")).encode())
+        sh.stdin.flush()
+        said = []
+        while not said or not said[-1].startswith("HPCHUB_a "):
+            said.append(sh.stdout.readline().decode())
+            assert said[-1], said
+        assert any("/proc/" in line for line in said) is (reads and Path("/proc/self/stat").exists()), said
+        assert said[-1].split()[1] != "0"  # stopped
+    finally:
+        sh.stdin.close()
+        sh.wait(10)
+        sh.stdout.close()
+
+
 def test_what_names_a_command_is_emptied_once_it_was_waited_for():
     word = f"HPCHUB_READY_{uuid.uuid4().hex}"
     sh = _kept_shell(word)

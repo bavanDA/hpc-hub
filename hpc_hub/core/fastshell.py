@@ -17,8 +17,10 @@ SLOTS = 4  # commands one shell runs at once on the login node, which allows lit
 NODE_SLOTS = 16  # the same on a compute node: most of these wait on the disk or Slurm, not the CPU
 START = (TOOLS + '; T=$(mktemp -d /dev/shm/hpchub.XXXXXX 2>/dev/null || mktemp -d); trap \'rm -rf "$T"\' EXIT; '
          'stop() { for c in $(pgrep -P "$1"); do stop "$c"; done; kill "$1" 2>/dev/null; }; '
-         # when a program started, in $hh_b ("" without /proc), with the shell's own words: no program runs for it
-         'hh_began() { hh_b=; [ -r "/proc/$1/stat" ] || return 0; { read -r hh_b <"/proc/$1/stat"; } 2>/dev/null; '
+         # when a program started, in $hh_b ("" where it isn't Linux: another system's /proc is its own), with the
+         # shell's own words: no program runs for it
+         'hh_began() { hh_b=; case ${OSTYPE-} in linux*) ;; *) return 0;; esac; '
+         '[ -r "/proc/$1/stat" ] || return 0; { read -r hh_b <"/proc/$1/stat"; } 2>/dev/null; '
          'hh_b=${hh_b##*) }; set -- $hh_b; hh_b=${20-}; }; '
          'echo "$1"\n')
 
