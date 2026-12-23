@@ -443,6 +443,17 @@ def test_bytes_that_changed_on_the_way_are_not_saved(folder):
     assert listing(folder) == {"main.tex": b"one\n"}
 
 
+def test_a_save_goes_out_without_its_comments_and_does_the_same():
+    """bash prints a function as it reads it, without comments: the same text is the same program."""
+    def read(script):
+        r = subprocess.run(["bash", "-c", f"all() {{\n{script}\n}}\ndeclare -f all"], capture_output=True, text=True)
+        assert r.returncode == 0 and not r.stderr, r.stderr
+        return r.stdout
+    assert read(remote_fs.SAVE_STEPS_SH) == read(remote_fs.SAVE_STEPS)
+    assert len(remote_fs.SAVE_STEPS_SH) < len(remote_fs.SAVE_STEPS) - 1000
+    assert "#" not in {line.lstrip()[:1] for line in edit.SAVE_SH.split("\n")}
+
+
 KILLED = "cat() { if [ \"$2\" = \"$sent\" ] && [ -n \"$old\" ]; then kill -9 $$; fi; command cat \"$@\"; }\n"
 
 
