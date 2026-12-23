@@ -12,7 +12,9 @@ python3 -I headless.py run [pid] [no-trash]
                                     CLAUDE.md files Claude would read.
 python3 -I headless.py sign-in      prints only the part of your settings that signs Claude in (the paper assistant)
 python3 -I headless.py free [name]  exit 0 when the folder holds nothing that is run later, or says what may run,
-                                    without anyone being asked (held); else 1, with the reason for the agent named
+                                    without anyone being asked (held); else 1, with the reason for the agent named.
+                                    Without a name, for Codex: prints the options that close the temporary folders
+                                    to it, when one of your programs is in there
 python3 -I headless.py codex <command> [argument ...]
                                     becomes Codex, on the prompt on stdin, in a folder that does hold such things
 
@@ -59,7 +61,9 @@ CODEX_TABLE = re.compile(r"^[^\S\n]*\[", re.M)
 # run in that sandbox: each of the first $1 paths can be written, and none of the others
 CODEX_LOOK = """n=$1; shift
 while [ "$n" -gt 0 ]; do [ -w "$1" ] || exit 4; shift; n=$((n-1)); done
-for p; do [ ! -w "$p" ] || exit 5; done; echo closed"""
+for p; do [ ! -w "$p" ] || { echo "open: $p"; exit 5; }; done; echo closed"""
+# Codex opens /tmp and TMPDIR beside a project folder by itself
+CODEX_NO_TEMP = " ".join("-c sandbox_workspace_write.exclude_%s=true" % x for x in ("slash_tmp", "tmpdir_env_var"))
 TEXTS = SIGN_IN[1:-1] + ("model",)  # settings that are text
 # a hook's type: what it needs
 HOOK_TEXTS = {"command": "command", "http": "url", "prompt": "prompt", "agent": "prompt"}
@@ -228,9 +232,38 @@ def names_in(folder):
         return []
 
 
+def way(path):
+    """What has to stay as it is for this path to lead where it does: each link on the way, by the place where it lies
+    itself, and last where it all leads. Who can put another link there chooses what runs."""
+    links, at, left = [], "/", path.split("/")
+    while left:
+        part = left.pop(0)
+        if part == "..":
+            at = os.path.dirname(at)
+        elif part not in ("", "."):
+            p = os.path.join(at, part)
+            if os.path.islink(p) and len(links) < 40:  # as many as the system follows
+                links.append(p)
+                to = os.readlink(p)
+                at, left = "/" if to.startswith("/") else at, to.split("/") + left
+            else:
+                at = p
+    return links + [at]
+
+
+def entry_of(p):
+    """The entry of PATH that this path is held for, "" when it is held for something else."""
+    return next((e for e in os.environ.get("PATH", "").split(":") if os.path.isabs(e) and p in way(e)), "")
+
+
+def named(p):
+    entry = entry_of(p)
+    return "%s (%s is in your PATH)" % (p, entry) if entry.rstrip("/") not in ("", p) else p
+
+
 def programs(settings, more=""):
     """Files that run later by a setting of yours: your command folders, what your hooks and sign-in name (and the text
-    more), git's hooks folder, and dotfiles that are kept elsewhere."""
+    more), git's hooks folder, and dotfiles that are kept elsewhere; for each of them all of its way()."""
     found = [p for p in os.environ.get("PATH", "").split(":") if os.path.isabs(p)]
     for folder in ("", ".config", ".claude", ".codex", ".ssh", ".local"):
         at = os.path.join(os.path.expanduser("~"), folder)
@@ -243,7 +276,7 @@ def programs(settings, more=""):
         found += [p] if "/" in p and os.path.isfile(p) else []
     hooks = lines_of(["git", "config", "--global", "--path", "core.hooksPath"])
     found += [hooks[1].strip()] if hooks and hooks[0] == 0 else []
-    return [os.path.realpath(p) for p in found if p]
+    return [q for p in found if p for q in way(os.path.join(os.getcwd(), p))]
 
 
 def spelled(path):
@@ -344,6 +377,38 @@ def held(cwd):
     return whole, sorted(set(run))
 
 
+def temporaries():
+    """Where /tmp and TMPDIR really are. /tmp is a link on a Mac, and on a cluster that has it on another disk."""
+    slash = os.path.realpath("/tmp")
+    return slash, os.path.realpath(os.environ.get("TMPDIR") or slash)
+
+
+def loose(run, folder):
+    """The links in run that lie right in this folder. A folder further down is kept as a whole, with the links in it.
+    But where an agent may write in the folder itself, nothing keeps a link in it: Codex 0.172 refuses a rule for one
+    ("crosses writable symlink"). So such a folder isn't opened, and for a project folder that means no start. To
+    loosen this once a Codex can keep a link, return [] here (the rule for the link is then made as for a folder), and
+    take the link's own folder out of what the trial looks at (looked_at)."""
+    return [p for p in run if os.path.dirname(p) == folder and os.path.islink(p)]
+
+
+def looked_at(run):
+    """What the trial asks for each path of a program: whether the folder where a link lies can be written, as asking it
+    of the link would ask where it leads (your project, /tmp). A device (a history file that is /dev/null) changes
+    nothing by being written."""
+    asked = [os.path.dirname(p) if os.path.islink(p) else p for p in run]
+    return sorted({p for p in asked if os.path.isdir(p) or os.path.isfile(p) or not os.path.exists(p)})
+
+
+def instead(entry, open_=""):
+    """What to do about an entry of PATH. open_: a folder in which nothing can be kept."""
+    real = os.path.realpath(entry)
+    if not os.path.exists(real):
+        return "%s leads nowhere: take it out of your PATH" % entry
+    return "Take %s out of your PATH" % entry if open_ and within(real, open_) else \
+        "In your PATH, write %s instead" % real
+
+
 def pick(why):
     return Stop("%s. For an agent that nobody watches, pick a project folder" % why)
 
@@ -379,20 +444,31 @@ def codex(cwd, command, more):
             if name.endswith(".toml") and "sandbox_mode" in f.read():
                 raise pick("the cluster's /etc/codex settings set sandbox_mode")
 
+    stuck = [] if whole else loose(run, cwd)
+    if stuck:
+        entry = entry_of(stuck[0])
+        raise Stop("%s is a link in the folder where the agent works, and Codex can't keep a link there as it is, so "
+                   "another program could run in its place later. %s" % (
+                       named(stuck[0]), instead(entry) if entry else
+                       "Use the path it leads to in your settings: %s" % os.path.realpath(stuck[0])))
+
     def temporary(p):
         shut = [home] + ([cwd] if whole else [])
-        return os.path.isdir(p) and not any(p == q or within(q, p) or within(p, q) for q in shut)
-    slash = os.path.realpath("/tmp")  # a link on a Mac, and on a cluster that has it on another disk
-    temp = os.path.realpath(os.environ.get("TMPDIR") or slash)
-    files = {":root": "read"}
+        return os.path.isdir(p) and p not in run and not loose(run, p) and not any(
+            p == q or within(q, p) or within(p, q) for q in shut)
+    slash, temp = temporaries()
+    files, opened = {":root": "read"}, [] if whole else [cwd]
     if temporary(slash):
         files[":slash_tmp"] = "write"
+        opened.append(slash)
     if temporary(temp):
         files[temp] = "write"
+        opened.append(temp)
     else:
-        os.environ["TMPDIR"] = "/tmp"
+        os.environ["TMPDIR"] = "/tmp" if slash in opened else out or "/tmp"
     # the topmost folder on the way: one further down could be put elsewhere with the folder it is in
-    ways = [(p, max([at for at in (cwd, slash, temp) if within(p, at)] or [""], key=len)) for p in run]
+    ways = [(p, max([at for at in opened if within(p, at)] or [""], key=len)) for p in run]
+    every = looked_at(run)
     run = sorted({os.path.join(at, os.path.relpath(p, at).split("/")[0]) for p, at in ways if at})
     if not whole:
         files[":workspace_roots"] = {".": "write"}
@@ -409,7 +485,7 @@ def codex(cwd, command, more):
     profile = ["-c", "permissions.%s={filesystem=%s,network={enabled=false}}" % (name, table(files))]
     program = codex_program(command)
     open_ = [out] if out else []
-    shut = [home] + ([cwd] if whole else []) + run
+    shut = [home] + ([cwd] if whole else []) + run + every
     try:
         tried = subprocess.run([program, "sandbox"] + profile + ["-P", name, "--", "sh", "-c", CODEX_LOOK, "sh",
                                 str(len(open_))] + open_ + shut, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -417,9 +493,12 @@ def codex(cwd, command, more):
     except (OSError, subprocess.SubprocessError) as e:
         raise Stop("%s can't be started (%s)" % (program, e))
     if tried.stdout.strip() != "closed":
-        why = (tried.stderr.strip().splitlines() or ["no reason given"])[-1][:300]
-        raise pick("the sandbox of this Codex does not keep %s as it is on this node (%s)" % (cwd, why))
-    where = " and ".join(([out] if out else []) + ["the temporary folder"] + ([] if whole else [cwd]))
+        left = re.search(r"^open: (.+)", tried.stdout, re.M)
+        why = "" if left else " (%s)" % (tried.stderr.strip().splitlines() or ["no reason given"])[-1][:300]
+        raise pick("the sandbox of this Codex does not keep %s as it is on this node%s" % (
+            named(left.group(1)) if left else cwd, why))
+    where = " and ".join(([out] if out else []) + (["the temporary folder"] if {slash, temp} & set(opened) else [])
+                         + ([] if whole else [cwd])) or "no folder"
     sys.stderr.write("HPC Hub: %s holds what later runs read or run, and nobody watches this one. So Codex changes "
                      "files only in %s%s, and of your Codex settings only the model counts: its commands have no "
                      "network, and your MCP servers, rules and hooks are off.%s\n" % (
@@ -667,9 +746,15 @@ def main(argv):
             cwd = os.path.realpath(os.getcwd())
             whole, run = held(cwd)
             here = [cwd] if whole else [p for p in run if within(p, cwd)]
+            entry = entry_of(here[0]) if here and not whole else ""
+            if entry and argv[2:]:
+                raise Stop("nothing keeps %s from changing %s, and later runs would run what is there. %s" % (
+                    argv[2], named(here[0]), instead(entry, cwd)))
             if here and argv[2:]:
                 raise pick("nothing keeps %s from changing what later runs read or run (your dot files, the programs "
-                           "in your PATH) in %s" % (argv[2], here[0]))
+                           "in your PATH) in %s" % (argv[2], named(here[0])))
+            if not here and not argv[2:] and any(p == t or within(p, t) for p in run for t in temporaries()):
+                print(CODEX_NO_TEMP)
             return 1 if here else 0
         elif argv[1:2] == ["codex"]:
             codex(os.path.realpath(os.getcwd()), argv[2], argv[3:])

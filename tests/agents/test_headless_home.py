@@ -6,6 +6,7 @@ import importlib.util
 import os
 import re
 import subprocess
+import sys
 
 import pytest
 
@@ -30,6 +31,35 @@ cat > "$LOG/stdin"
 """
 
 
+LOOKS = r"""#!@python
+# Codex's sandbox, by the rules of the profile it is given: the look runs for real, only what can be written is worked
+# out here. log/forget: a path whose rule this Codex doesn't keep
+import os, subprocess, sys, tomllib
+args, log = sys.argv[1:], os.environ["LOG"]
+if args[0] != "sandbox":
+    open(log + "/codex-run", "w").write("\0".join(args) + "\0"); sys.exit()
+at = args.index("--")
+[profile] = tomllib.loads(args[args.index("-c") + 1])["permissions"].values()
+rules = {}
+for path, may in profile["filesystem"].items():
+    path = {":root": "/", ":slash_tmp": "/tmp", ":workspace_roots": os.getcwd()}.get(path, path)
+    rules[os.path.realpath(path)] = may if isinstance(may, str) else may["."]
+if os.path.exists(log + "/forget"):
+    del rules[open(log + "/forget").read()]
+def writable(path):
+    real = os.path.realpath(path)
+    over = [r for r in rules if real == r or real.startswith(r.rstrip("/") + "/")]
+    return os.path.exists(real) and (real.startswith("/dev/") or rules[max(over, key=len)] == "write")
+_, _, look, name, *paths = args[at + 1:]
+own = '''[() {
+  if test "$1" = -w; then grep -Fxq -e "$2" <<< "$W"; elif test "$1 $2" = "! -w"; then ! grep -Fxq -e "$3" <<< "$W"
+  else test "${@:1:$#-1}"; fi; }
+'''
+env = {**os.environ, "W": "\n".join(p for p in paths if writable(p))}
+sys.exit(subprocess.run(["bash", "-c", own + look, name, *paths], env=env).returncode)
+"""
+
+
 class World:
     def __init__(self, tmp_path):
         self.home, self.bin, self.log = tmp_path / "home", tmp_path / "bin", tmp_path / "log"
@@ -47,6 +77,12 @@ class World:
         s = s or AgentSettings(command={AGY: "agy", CURSOR: "cursor-agent"}.get(agent, "codex"))
         return subprocess.run([shell, "-c", ask_all.headless(agent, s, '"$OUT/prompt.md"')], cwd=cwd, timeout=60,
                               env={**self.env, **env}, capture_output=True, text=True)
+
+    def closed(self):
+        """The options for a run whose programs are in /tmp: the stand-ins are, where pytest's folders are there."""
+        there = str(self.bin.resolve()).startswith(os.path.realpath("/tmp") + "/")
+        return [x for name in ("slash_tmp", "tmpdir_env_var")
+                for x in ("-c", f"sandbox_workspace_write.exclude_{name}=true")] if there else []
 
     def args(self, what="codex-run"):
         file = self.log / what
@@ -69,7 +105,7 @@ def world(tmp_path):
 def test_a_project_folder_is_as_it_was(world):
     assert world.run(world.project).returncode == 0
     assert world.args() == ["--no-daemon", "exec", "--skip-git-repo-check", "--add-dir", str(world.out),
-                            "-s", "workspace-write", "-"]
+                            "-s", "workspace-write", *world.closed(), "-"]
     assert world.args("codex-sandbox") is None and (world.log / "stdin").read_text() == "Why is the loss flat?\n"
     assert world.run(world.project, AGY).returncode == 0 and world.run(world.project, CURSOR).returncode == 0
     assert "accept-edits" in world.args("agy-run") and "--trust" in world.args("cursor-agent-run")
@@ -207,6 +243,144 @@ def test_your_programs_in_the_temporary_folder_stay_as_they_are(world, tmp_path)
     assert world.run(world.home, **env).returncode == 0
     files = world.profile()[1]["filesystem"]
     assert files[str(temp)] == "write" and files[f"{temp}/env"] == "read"
+
+
+@pytest.fixture
+def linked(world, tmp_path):
+    """A folder of programs that a link leads to: linked(at) puts the link there, and gives what PATH then is."""
+    real = tmp_path / "elsewhere" / "venv"
+    (real / "bin").mkdir(parents=True)
+
+    def put(at, entry="bin"):
+        at.parent.mkdir(parents=True, exist_ok=True)
+        at.symlink_to(real)
+        return f"{at / entry}:{world.env['PATH']}"
+    return put
+
+
+def test_a_link_further_down_in_the_project_is_kept_with_its_folder(world, linked):
+    path = linked(world.project / "envs" / "venv")
+    res = world.run(world.project, PATH=path)
+    assert res.returncode == 0, res.stderr
+    files = world.profile()[1]["filesystem"]
+    assert files[f"{world.project}/envs"] == "read" and files[":workspace_roots"] == {".": "write"}
+    tried = world.args("codex-sandbox")
+    assert {f"{world.project}/envs", str(world.home.parent / "elsewhere/venv/bin")} \
+        <= set(tried[tried.index("sh", tried.index("-c", tried.index("--"))):])
+
+
+@pytest.mark.parametrize("agent", [CODEX, AGY, CURSOR])
+def test_a_link_right_in_the_project_stops_the_start_and_is_named(world, linked, agent):
+    res = world.run(world.project, agent, PATH=linked(world.project / "venv"))
+    assert res.returncode == 1 and f"{world.project}/venv/bin is in your PATH" in res.stderr
+    assert not [p for p in world.log.iterdir() if p.name.endswith("-run")]
+    if agent is CODEX:  # and what to do about it
+        assert f"write {world.home.parent}/elsewhere/venv/bin instead" in res.stderr
+
+
+def test_a_linked_venv_that_is_not_in_path_changes_nothing(world, linked):
+    linked(world.project / "venv")
+    for agent in (CODEX, AGY, CURSOR):
+        assert world.run(world.project, agent).returncode == 0
+    assert "workspace-write" in world.args()
+
+
+def test_each_link_on_the_way_counts(world, tmp_path):
+    """PATH has a link outside the project that leads through one in it."""
+    (tmp_path / "far" / "bin").mkdir(parents=True)
+    (world.project / "hop").symlink_to("../../../far")
+    (tmp_path / "start").symlink_to(world.project / "hop" / "bin")
+    res = world.run(world.project, PATH=f"{tmp_path}/start:{world.env['PATH']}")
+    assert res.returncode == 1 and f"{world.project}/hop ({tmp_path}/start is in your PATH)" in res.stderr
+
+
+@pytest.mark.parametrize("where", ["a link in it", "itself"])
+def test_a_temporary_folder_that_leads_to_programs_is_not_opened(world, linked, tmp_path, where):
+    temp = tmp_path / "temp"
+    path = linked(temp / "venv") if where == "a link in it" else f"{temp}:{world.env['PATH']}"
+    temp.mkdir(exist_ok=True)
+    assert world.run(world.home, TMPDIR=str(temp), PATH=path).returncode == 0
+    assert str(temp) not in world.profile()[1]["filesystem"]
+    assert (world.log / "tmpdir").read_text() != str(temp)
+
+
+def test_beside_a_project_the_temporary_folders_are_closed_when_programs_are_there(world, tmp_path):
+    temp = tmp_path / "temp"
+    (temp / "env" / "bin").mkdir(parents=True)
+    env = {"TMPDIR": str(temp), "PATH": f"{temp}/env/bin:{world.env['PATH']}"}
+    assert world.run(world.project, **env).returncode == 0
+    args = world.args()
+    assert "sandbox_workspace_write.exclude_slash_tmp=true" in args and "workspace-write" in args
+    assert "sandbox_workspace_write.exclude_tmpdir_env_var=true" in args
+    assert (world.log / "tmpdir").read_text() == str(world.out)
+
+
+def test_the_trial_names_the_entry_of_path_that_is_not_kept(world, linked, tmp_path):
+    path = linked(world.project / "envs" / "venv")
+    codex = world.bin / "codex"
+    codex.write_text(codex.read_text().replace("echo closed", f"echo 'open: {world.project}/envs/venv'"))
+    res = world.run(world.project, PATH=path)
+    assert res.returncode == 1 and f"{world.project}/envs/venv/bin is in your PATH" in res.stderr
+    assert world.args() is None
+
+
+@pytest.fixture
+def looks(world):
+    (world.bin / "codex").write_text(LOOKS.replace("@python", sys.executable))
+    return world
+
+
+@pytest.mark.parametrize("case", ["the project", "TMPDIR", "a cache in TMPDIR", "a history that is /dev/null",
+                                  "that beside a venv", "a folder in the project"])
+def test_a_link_to_a_folder_that_is_open_is_no_reason_to_stop(looks, linked, tmp_path, case):
+    """What can be written behind a link says nothing of the link: the folder it lies in does."""
+    home, project, temp, path = looks.home, looks.project, tmp_path / "temp", looks.env["PATH"]
+    (temp / "u" / "bin").mkdir(parents=True)
+    (project / ".venv" / "bin").mkdir(parents=True)
+    cwd = home
+    if case == "the project":
+        (home / "myproj").symlink_to(project)
+        cwd, path = project, f"{home}/myproj/.venv/bin:{path}"
+    elif case == "TMPDIR":
+        (tmp_path / "t").symlink_to(temp)
+        path = f"{tmp_path}/t/u/bin:{path}"
+    elif case == "a cache in TMPDIR":
+        (home / ".cache").symlink_to(temp / "u")
+    elif case == "a folder in the project":
+        cwd, path = project, linked(project / "envs" / "venv")
+    else:
+        (home / ".bash_history").symlink_to("/dev/null")
+        if case == "that beside a venv":
+            cwd, path = project, f"{project}/.venv/bin:{path}"
+    res = looks.run(cwd, TMPDIR=str(temp), PATH=path)
+    assert res.returncode == 0 and looks.args(), res.stderr
+    assert looks.profile()[1]["filesystem"][str(temp)] == "write"
+
+
+def test_the_look_finds_a_folder_that_is_not_kept(looks, linked):
+    path = linked(looks.project / "envs" / "venv")
+    (looks.log / "forget").write_text(f"{looks.project}/envs")
+    res = looks.run(looks.project, PATH=path)
+    assert res.returncode == 1 and looks.args() is None
+    assert f"does not keep {looks.project}/envs" in res.stderr and "no reason given" not in res.stderr
+
+
+@pytest.mark.parametrize("agent", [CODEX, AGY])
+def test_an_entry_of_path_that_leads_round_in_a_circle_is_to_go(world, agent):
+    (world.project / "a").symlink_to("b")
+    (world.project / "b").symlink_to("a")
+    res = world.run(world.project, agent, PATH=f"{world.project}/a/bin:{world.env['PATH']}")
+    assert res.returncode == 1 and "instead" not in res.stderr
+    assert f"{world.project}/a/bin leads nowhere: take it out of your PATH" in res.stderr
+
+
+def test_an_agent_without_a_sandbox_is_told_what_to_change(world, linked):
+    res = world.run(world.project, AGY, PATH=linked(world.project / "venv"))
+    assert f"write {world.home.parent}/elsewhere/venv/bin instead" in res.stderr
+    (world.project / "own" / "bin").mkdir(parents=True)
+    res = world.run(world.project, AGY, PATH=f"{world.project}/own/bin:{world.env['PATH']}")
+    assert res.returncode == 1 and f"Take {world.project}/own/bin out of your PATH" in res.stderr
+    assert "pick a project folder" not in res.stderr
 
 
 @pytest.mark.parametrize("cwd, open_", [("home", True), ("disk/tmp", False), ("disk", False)])
