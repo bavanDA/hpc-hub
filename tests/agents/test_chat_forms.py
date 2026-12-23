@@ -14,6 +14,8 @@ FORMS = {
     "claude-command-cut": ["1", "2", "3", "4"], "claude-edit-cut": ["1", "2", "3"],
     "claude-model": ["1", "2"], "claude-pick-several": None, "claude-pick-several-next": None,
     "claude-plan-cut": ["1", "2", "3"], "claude-send-answers": ["1", "2"], "claude-theme": None,
+    "claude-pick-own-words-76": None, "claude-pick-own-words-56": None, "claude-pick-own-words-40": None,
+    "claude-pick-submit-32": None,
     "claude-trust": ["move:+0", "move:+1"], "claude-write": ["1", "2", "3"], "claude-write-cut": ["1", "2", "3"],
     "claude-write-in": None, "codex-effort-menu": None, "codex-model-menu": None}
 

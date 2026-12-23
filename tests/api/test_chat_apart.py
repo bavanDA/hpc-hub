@@ -22,7 +22,7 @@ ROWS = "\n".join(f"row, {n}" for n in range(5))
 
 # Draws Claude's box: the cursor hidden and parked in it, and a reversed block of its own there. Says what it was sent.
 CLAUDE = r'''
-import os, sys, time, tty
+import os, sys, textwrap, time, tty
 log, how = sys.argv[1], sys.argv[2]
 words, at, asks, normal = "", 0, False, how == "vim"
 field = how in ("write", "pick")  # a question whose third choice takes words; pick: several may be picked
@@ -47,8 +47,9 @@ def draw():
         rows = ["\u2500" * across, "  Ask \u00b7 " + title, "", "  " + asked, "  " + at_[0] + " 1. " + tick[0] + paris,
                 "  " + at_[1] + " 2. " + tick[1] + "Rome", "  " + at_[2] + " 3. " + tick[2] + shown,
                 *(["  " + at_[3] + "    Submit"] if how == "pick" else []), "",
-                *(["  \u2191/\u2193 to navigate \u00b7 enter to submit \u00b7 ctrl+g to edit in Vim \u00b7 "
-                   "esc to cancel"] if across > 78 else ["  enter to submit \u00b7 esc to", "  cancel"])]
+                *textwrap.wrap(("" if mark == 2 and across < 78 else "\u2191/\u2193 to navigate \u00b7 ")
+                               + "enter to submit \u00b7 ctrl+g to edit in Vim \u00b7 esc to cancel", across,
+                               initial_indent="  ", subsequent_indent="  ")]
         rows = "\n".join(rows).split("\n")
         line, col = 5 + mark + (len(cut) - 1 if mark > 1 else 0), 8 + len(tick[2] + cut[-1]) if mark == 2 else 3
     elif asks:
@@ -105,7 +106,9 @@ while True:
             mark, data = last if wraps and mark + step < 0 else min(max(mark + step, 0), last), data[2:]
         elif field and k in "12" and not words and mark == 2: words, at = k, 1
         elif field and mark == 3 and k in "12": pass
-        elif field and mark != 2 and k in "12\r": say("chose " + (k if k != "\r" else str(mark + 1)))
+        elif field and mark != 2 and k in "12\r":
+            say("chose " + (k if k != "\r" else str(mark + 1)))
+            if mark == 3: field, words, at = False, "", 0  # Submit: its question goes, and the box is back
         elif k == "\r": say(("answer " if field else "message ") + words); words, at = "", 0
         elif normal: say("vim %r" % k)
         elif k == "\x7f": words, at = words[:max(at - 1, 0)] + words[at:], max(at - 1, 0)
@@ -532,14 +535,20 @@ def test_a_slow_claude_takes_the_number_you_clicked_at_every_width(tab, how, wor
     assert len(sent) == 3 + down  # an arrow a choice, then the number
 
 
-@pytest.mark.parametrize("wide", [32, 80])
-def test_submit_is_reached_from_long_words_of_your_own(tab, wide):
+@pytest.mark.parametrize("wide", [32, 40, 56, 76, 80])
+@pytest.mark.parametrize("words", ["", LONG])
+@pytest.mark.parametrize("up", [0, 2])
+def test_submit_is_reached_past_your_own_words_at_every_width(tab, up, words, wide):
+    """On the row of your own words a narrow pane leaves out the hint of the arrows."""
     tab.start(f"pick wide={wide}", apart=False, wide=wide)
-    tab.keys("-l " + shlex.quote(LONG))
-    tab.until(lambda: "end" in tab.pane())
+    if words:
+        tab.keys("-l " + shlex.quote(words))
+        tab.until(lambda: "end" in tab.pane())
+    for n in range(up):
+        tab.keys("Up")
+        tab.until(lambda n=n: f"\u276f {2 - n}." in tab.pane())
     now = chat.screen("w", NAME)["ask"]
-    with pytest.raises(RuntimeError, match="yet"):  # this stand-in keeps its question after Submit
-        chat.key("w", NAME, now["options"][3]["key"], ask=now["id"])
+    assert chat.key("w", NAME, now["options"][3]["key"], ask=now["id"]) == {"pressed": True}
     assert tab.said() == ["chose 4"]
 
 
