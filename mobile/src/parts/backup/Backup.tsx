@@ -56,7 +56,8 @@ function StepBar({ step }: { step: Step }) {
 }
 
 function Flow({ id, name }: { id: string; name: string }) {
-  const b = useBackup(id, usePageParams().step)
+  const { step: at, scan: atScan } = usePageParams()
+  const b = useBackup(id, at, atScan)
   const go = useGo()
   const [remind, setRemind] = useState<'' | 'open' | 'on'>('')  // on: from Check again next week, switched on
   const s = b.summary

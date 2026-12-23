@@ -12,14 +12,15 @@ vi.resetModules()  // the first load above is slow; each test still gets the cod
 
 type Calls = { method: string; args: Record<string, unknown> }[]
 const h = vi.hoisted(() => ({ calls: [] as { method: string; args: Record<string, unknown> }[],
-  answers: {} as Record<string, (args: Record<string, unknown>) => unknown>, told: [] as string[][] }))
+  answers: {} as Record<string, (args: Record<string, unknown>) => unknown>, told: [] as string[][],
+  params: {} as Record<string, string> }))
 vi.mock('../../rpc', () => ({ on: () => () => {}, call: vi.fn(async (method: string, args: Record<string, unknown>) => {
   h.calls.push({ method, args })
   const answer = h.answers[method]
   if (!answer) throw new Error(`no answer for ${method}`)
   return answer(args)
 }) }))
-vi.mock('../../nav', () => ({ useGo: () => () => {}, usePageParams: () => ({}) }))
+vi.mock('../../nav', () => ({ useGo: () => () => {}, usePageParams: () => h.params }))
 vi.mock('../clusters/store', () => ({ useClusters: () => ({ clusters: [], sessions: {} }) }))
 vi.mock('../app/notify', () => ({ notify: async (...told: string[]) => { h.told.push(told) } }))
 
@@ -43,6 +44,7 @@ beforeEach(() => {
   for (const [k, v] of Object.entries(page.globals)) vi.stubGlobal(k, v)
   roots = []
   h.calls.length = h.told.length = 0
+  h.params = {}
   scans = [{ id: OLD, state: 'done' }]
   h.answers = {
     'backup.policy': () => ({ scratch: '/s', destinations: [], purge: { days: 30 } }),
@@ -186,6 +188,47 @@ describe('See the last copy', () => {
     expect(asked('backup.scan')).toHaveLength(1)
     await p.click('Stop')
     expect(p.button(SEE)).toBeTruthy()
+  })
+})
+
+describe('a weekly check that ran since', () => {
+  const CHECK = 'See the last check'
+  it('is the last check of the first step, which says when it is not whole', async () => {
+    const p = await open()
+    await p.leave()
+    scans = [{ id: NEW, state: 'done' }, ...scans]
+    h.answers['backup.scans'] = () => scans.map((s) => ({ ...s, cluster: 'c', horizon: 14, progress: {},
+      partial: s.id === NEW, detail: s.id === NEW ? 'The check did not see all of scratch' : 'Done' }))
+    const again = await open()
+    expect(again.button(CHECK)!.textContent).toContain('The check did not see all of scratch')
+    await again.click(CHECK)
+    expect(asked('backup.summary').at(-1)).toMatchObject({ id: NEW })
+  })
+  it('that did not finish leaves the one before it to see', async () => {
+    scans = [{ id: NEW, state: 'failed' }, ...scans]
+    await (await open()).click(CHECK)
+    expect(asked('backup.summary').at(-1)).toMatchObject({ id: OLD })
+  })
+  it('is what a notice about it opens, whatever check was looked at before', async () => {
+    const p = await open()
+    await p.click(CHECK)
+    await p.leave()
+    scans = [{ id: NEW, state: 'done' }, ...scans]
+    h.params = { step: 'risk', scan: NEW }
+    const again = await open()
+    expect(asked('backup.summary').at(-1)).toMatchObject({ id: NEW })
+    expect(again.text()).toContain('files in scratch will be deleted')
+  })
+  it('does not take a copy that runs off the page', async () => {
+    h.answers['backup.last_copy'] = () => last('failed', { running: true })
+    h.answers['backup.progress'] = () => progress('copying')
+    const p = await open()
+    await p.click(SEE)
+    await p.leave()
+    scans = [{ id: NEW, state: 'done' }, ...scans]
+    h.params = { step: 'risk', scan: NEW }
+    expect((await open()).button('Stop')).toBeTruthy()
+    expect(asked('backup.summary').filter((a) => a.id === NEW)).toEqual([])
   })
 })
 

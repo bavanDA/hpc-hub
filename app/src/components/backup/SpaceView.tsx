@@ -11,7 +11,7 @@ import { Row } from '../e/Row'
 import { Meter } from '../ui/Meter'
 import { Spinner } from '../ui/Spinner'
 import { Actions } from './Actions'
-import { space as copy } from './copy'
+import { risk, space as copy } from './copy'
 import type { Options } from './flow'
 import { gb, gbOf } from './format'
 import { spaceFacts } from './plan'
@@ -56,6 +56,8 @@ export function SpaceView({ plan, policy, options, tried, progress, busy, onLeav
           : <Row label={t('clusters.backup.space.projectAfter')} value={gbOf(s.after_gb)} />}
         <Row label={t('clusters.backup.space.goesTo')} sub={<span className="font-mono break-all">{plan.dest}</span>} />
       </List>
+      {plan.unseen ? <Note>{risk.unseen(plan.unseen)}</Note> : null}
+      {(plan.scan_unread ?? 0) > 0 && <Note>{risk.unread(plan.scan_unread!)}</Note>}
       {f.warn && <Note>{s.warn}</Note>}
       {f.blocked && <Note bad action={<EButton onClick={onLeaveOut} disabled={busy}>{copy.leaveBiggest}</EButton>}>
         {s.warn}</Note>}

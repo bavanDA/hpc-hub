@@ -3,7 +3,7 @@
 import { t, tn } from '../../i18n'
 import type { CopyResult, Progress } from '../../types/backup'
 import { count } from './format'
-import { missing, notices } from './copy'
+import { done, missing, notices } from './copy'
 
 /** How many files of a copy aren't in project, of how many, and whether another copy can bring some. */
 export function left(r: CopyResult) {
@@ -11,6 +11,17 @@ export function left(r: CopyResult) {
   const wrong = Math.max(m.failed + m.differ, r.mismatches)  // an older job only counted them
   const n = m.busy + m.gone + wrong
   return { n, total: r.copied_files + n, again: m.busy + wrong > 0, wrong }
+}
+
+/** What the check behind a copy didn't see of scratch, in words, and what to do first; '' and '' when it saw all of it.
+ *  Then nothing says that the backup is done: files that were on no list can be only in scratch. */
+export function notSeen(r: CopyResult): { why: string; first: string; check: boolean } {
+  if (r.unseen === 'old') {
+    return { why: t('clusters.backup.done.old'), first: t('clusters.backup.done.othersFirst'), check: false }
+  }
+  if (r.unseen === '') return { why: '', first: '', check: false }
+  return { why: t(r.unseen ? 'clusters.backup.done.part' : 'clusters.backup.done.notNoted'),
+    first: t('clusters.backup.done.checkFirst'), check: true }
 }
 
 /** Whether the job left a result: one that failed leaves none, and an unreadable one comes as empty. */
@@ -26,7 +37,14 @@ export function ended(p: Progress, r: CopyResult | null): { title: string; text:
         { why }).trim() }
   }
   const { n, total, again } = left(r)
-  if (!n) return { title: notices.done, text: notices.doneText(r.copied_files) }
+  if (!n) {
+    const { why, first } = notSeen(r)
+    const unread = r.unread_count ?? 0
+    if (!why && !unread && r.copied_files) return { title: notices.done, text: notices.doneText(r.copied_files) }
+    const said = [why, first, unread ? done.unread(unread) : ''].filter(Boolean).join(' ')
+    return { title: t(r.unseen ? 'clusters.backup.notices.part' : 'clusters.backup.notices.copied'),
+      text: `${done.some(r.copied_files)} ${said}`.trim() }
+  }
   return { title: t('clusters.backup.notices.part'),
     text: tn(again ? 'clusters.backup.notices.partText' : 'clusters.backup.notices.goneText', total,
       { copied: count(r.copied_files) }) }

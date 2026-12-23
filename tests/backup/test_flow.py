@@ -990,3 +990,31 @@ def test_of_two_copies_at_once_the_one_that_started_last_counts(cluster):
     assert (work(cluster, first) / "copy.state").read_text() == "done\n" and shown(cluster) == (second, "running")
     cluster.run(f"cd {work(cluster, second)} && bash copy.sbatch")
     assert shown(cluster) == (second, "done") and last(cluster)["result"]["copied_files"] == 2
+
+
+INVALID = "echo 'slurm_load_jobs error: Invalid job id specified' >&2; exit 1"
+
+
+@pytest.mark.parametrize("squeue, files, state, gone", [
+    ("", {"job_id": "7"}, "scanning", True), (INVALID, {"job_id": "7;main"}, "thinking", True),
+    ("", {"job_id": "7"}, "", True), ("", {"job_id": "7"}, "starting", True), ("", {"job_id": "7"}, "done", False),
+    ("", {"job_id": "7"}, "cancelled", False), ("echo RUNNING", {"job_id": "7"}, "scanning", False),
+    ("echo COMPLETING", {"job_id": "7"}, "scanning", False),
+    ("echo 'Unable to contact slurm controller' >&2; exit 1", {"job_id": "7"}, "scanning", False),
+    ("exit 1", {"job_id": "7"}, "scanning", False), ("", {}, "scanning", False),
+    ("", {"pid": "n0007.cluster 812 a-9"}, "scanning", True), ("echo 41", {"pid": "n0007 812 a-9"}, "scanning", False),
+    ("exit 1", {"pid": "n0007 812 a-9"}, "scanning", False)])
+def test_a_scans_job_is_gone_only_when_slurm_says_so(cluster, squeue, files, state, gone):
+    d = cluster.home / ".hpc-hub/backup" / scan.new_id()
+    d.mkdir(parents=True)
+    for name, text in {"meta.json": "{}", "scan.sbatch": "", "state": state, **files}.items():
+        (d / name).write_text(text + "\n")
+    (cluster.bin / "squeue").write_text(f"#!/bin/bash\necho \"$*\" >> {cluster.root}/asked\n{squeue}\n")
+    [row] = scan.parse_list(cluster.run(scan.list_command(ask=True)).stdout)
+    assert row["gone"] is gone and row["state"] == (state or "starting")
+    asked = (cluster.root / "asked").read_text() if (cluster.root / "asked").exists() else ""
+    assert bool(asked) == (bool(files) and state not in ("done", "cancelled"))
+    assert not asked or ("-j 7 " in asked if "job_id" in files else "-w n0007 " in asked)
+    [row] = scan.parse_list(cluster.run(scan.list_command()).stdout)
+    assert not row["gone"]
+    assert not asked or asked == (cluster.root / "asked").read_text()  # not asked for: Slurm is left alone

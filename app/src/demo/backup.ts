@@ -3,12 +3,20 @@ import type { BackupAlert, BackupPolicy, Choice, LastCopy, Plan, PlanItem, Progr
 import { plan as basePlan, result, summary } from './backup_data'
 
 const GB = 1024 ** 3
-// ?backup=full (project nearly full), tight (the copy doesn't fit), partial (busy files), mismatch, failed, lost: for design work
+// ?backup=full (project nearly full), tight (the copy doesn't fit), partial (busy files), mismatch, failed, lost, unseen (the check
+// stopped early), unread (it couldn't read two folders): for design work
 const knob = typeof location === 'undefined' ? '' : new URLSearchParams(location.search).get('backup') ?? ''
 const QUOTA = { full: 1640, tight: 1600 }[knob] ?? summary.destinations[0].quota_gb
 const RESULT = {
   ...result, busy: knob === 'partial' ? result.busy : [], mismatches: knob === 'mismatch' ? 3 : 0,
   failed: knob === 'partial' ? [{ path: 'misc/locked.bin', why: 'No read permission' }] : [],
+  unseen: knob === 'unseen' ? 'stopped' as const : '' as const, unread_count: knob === 'unread' ? 2 : 0,
+}
+const SCAN = {
+  unseen: knob === 'unseen' ? 'stopped' as const : '' as const, partial: knob === 'unseen',
+  unread_count: knob === 'unread' ? 2 : 0,
+  unread: (knob === 'unread' ? [['misc/shared', 'another disk'], ['runs/old/private', 'Permission denied']] : []) as
+    [string, string][],
 }
 const FAILED = {
   failed: 'The copy stopped. rsync said: No space left on device (28)',
@@ -73,6 +81,7 @@ function makePlan(id: string): Plan {
   const h = Object.keys(choices).length ? hash(JSON.stringify(choices)) : basePlan.hash
   return {
     ...basePlan, scan_id: id, items, left_out: all.filter((i) => !i.keep), files, bytes, hash: h,
+    unseen: SCAN.unseen, scan_unread: SCAN.unread_count,
     exact: tried[id] === h, will_replace: 0, busy: tried[id] === h ? RESULT.busy : [],
     space: { ...basePlan.space, after_gb: Math.round(after * 10) / 10, quota_gb: d.quota_gb, pct_after: pct, fits,
       warn },
@@ -106,7 +115,7 @@ export const answers: Record<string, unknown> = {
     return { id, job_id: '4242' }
   }),
   'backup.scans': () => later(() => scans.map(scanNow)),
-  'backup.summary': ({ id }: { id: string }) => later(() => ({ ...summary, id, destinations })),
+  'backup.summary': ({ id }: { id: string }) => later(() => ({ ...summary, ...SCAN, id, destinations })),
   'backup.plan': ({ id, changes = [] }: { id: string; changes?: Choice[] }) => later(() => {
     for (const c of changes) choices[`${c.path}|${c.class ?? ''}`] = c
     return makePlan(id)

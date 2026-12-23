@@ -12,7 +12,7 @@ import { Spinner } from '../ui/Spinner'
 import { Actions } from './Actions'
 import { done as copy, missing } from './copy'
 import { count, gb, time } from './format'
-import { ended, hasResult, left } from './ended'
+import { ended, hasResult, left, notSeen } from './ended'
 import { helpFor } from './help'
 
 const SHOWN = 20  // names in the list
@@ -48,24 +48,32 @@ export function DoneView({ cluster, end, onOpen, onWeekly, onAgain, onCheck }: {
   }
   const { busy, failed, gone, rows, more } = missing(result)
   const { n, total, again, wrong } = left(result)
+  const unread = result.unread_count ?? 0
+  const { why, first, check } = notSeen(result)
+  const whole = !why && unread === 0 && result.copied_files > 0  // only then is it said to be done
   const differ = wrong - failed  // an older job didn't tell these two apart
   const hidden = more + Math.max(0, rows.length - SHOWN)
   const actions = (
     <Actions>
       {again && <EButton kind="primary" onClick={onAgain}>{copy.again}</EButton>}
-      <EButton kind={again ? undefined : 'primary'} onClick={onOpen}>{copy.open}</EButton>
+      {check && <EButton kind={again ? undefined : 'primary'} onClick={onCheck}>{copy.newCheck}</EButton>}
+      <EButton kind={again || check ? undefined : 'primary'} onClick={onOpen}>{copy.open}</EButton>
     </Actions>
   )
   return (
     <>
       <div className="flex flex-col gap-1.5 px-5">
         <h2 className={`flex items-start gap-2 text-xl font-semibold ${wrong > 0 ? 'text-bad' : ''}`}>
-          {n > 0 ? <CircleAlert size={22} className="mt-0.5 shrink-0" /> : <CircleCheck size={22} className="mt-0.5 shrink-0" />}
-          {n > 0 ? copy.partial(result.copied_files, total) : copy.title(result.copied_files)}</h2>
+          {n > 0 || !whole ? <CircleAlert size={22} className="mt-0.5 shrink-0" /> : <CircleCheck size={22} className="mt-0.5 shrink-0" />}
+          {n > 0 ? copy.partial(result.copied_files, total)
+            : whole ? copy.title(result.copied_files) : copy.some(result.copied_files)}</h2>
+        {why && n === 0 && <p className="text-md font-semibold">{first}</p>}
+        {why && <p className="text-md text-dim">{why}</p>}
+        {unread > 0 && <p className="text-md text-dim">{copy.unread(unread)}</p>}
         {n > 0
           ? <p className="text-md font-semibold">
               {t(again ? 'clusters.backup.done.copyFirst' : 'clusters.backup.done.lookFirst')}</p>
-          : <p className="text-md text-dim">{copy.checked(result)}</p>}
+          : result.copied_files > 0 && <p className="text-md text-dim">{copy.checked(result)}</p>}
         {again && <p className="text-md text-dim">{t('clusters.backup.done.copyNext')}</p>}
         {busy > 0 && <p className="text-md text-dim">{copy.busy(busy)}</p>}
         {failed > 0 && <p className="text-md text-dim">{copy.failed(failed)}</p>}

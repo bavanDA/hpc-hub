@@ -9,7 +9,7 @@ from ...core import noted
 from ...core.text import t
 from ..hub import hub
 from ..server import method
-from .backup import _cached_summary, _fetch, _fetch_json, _job_id, _run
+from .backup import _cached_summary, _fetch, _fetch_json, _job_id, _run, unseen
 from .backup_plan import made_plan
 
 ASK_EVERY = 10  # seconds between two questions to Slurm about one copy
@@ -26,7 +26,7 @@ def _job(kind: str, cluster: str, scan_id: str, p: plan.Plan) -> str:
                  if d.get("kind") == "home" or not d.get("kind") and d.get("label") == "Home"), "")
     return copy.script(kind, scan_id, data.get("scratch", ""), p.dest, home if to_home else "", p.hash,
                        s.cfg.profile, cluster_id=s.cfg.id, hardlinks=bool(data.get("hardlinks")),
-                       total_bytes=p.bytes)
+                       total_bytes=p.bytes, unseen=unseen(data, p.scope), unread=data.get("unread_count", 0))
 
 
 @method("backup.dry_run", slurm=True)
@@ -95,6 +95,9 @@ def cancel(cluster: str, id: str) -> dict:
     got = noted.ask(ssh, scan.cancel_command(id), timeout=60)
     if not got.word:
         raise RuntimeError(t("backend.backup.clusterSaidNo"))
+    if got.word in (scan.UNASKED, scan.NO_NUMBER):
+        raise RuntimeError(t("backend.backup.weeklyNotAsked" if got.word == scan.UNASKED else
+                             "backend.backup.weeklyNoNumber", name=scan.WEEKLY))
     if got.word == noted.OLD:
         ssh.run(scan.give_up_command(id), timeout=60)
         raise RuntimeError(t("backend.backup.scanUnknown", minutes=scan.SCAN_MINUTES))

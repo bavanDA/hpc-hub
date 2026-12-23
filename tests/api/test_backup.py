@@ -4,6 +4,8 @@ the scan, the trial run and the copy as the cluster would."""
 import json
 import os
 import subprocess
+import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -28,13 +30,18 @@ class FakeHub:
 
     session = connected
 
+    @property
+    def sessions(self):
+        return {"wulver": self.s}
+
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     c = Cluster(tmp_path)
     make_tree(c)
     cfg = next(x for x in config.default_clusters() if x.id == "wulver")
-    monkeypatch.setattr(hub_module, "_hub", FakeHub(SimpleNamespace(ssh=c, cfg=cfg, allocation=None)))
+    monkeypatch.setattr(hub_module, "_hub",
+                        FakeHub(SimpleNamespace(ssh=c, cfg=cfg, allocation=None, connected=True)))
     rows = [Storage("mygroup project", 10, 100, 2, {"jdoe": 2.0, "other": 8.0}),
             Storage("mygroup scratch", 1, 100, 1, files=19), Storage("Home", 1, 50, 1)]
     monkeypatch.setattr(backup.quotas, "storage", lambda ssh, account: (rows, ""))
@@ -42,6 +49,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(backup, "remote_fs", SimpleNamespace(places=lambda ssh: places, storage=lambda p: p))
     monkeypatch.setattr(backup_plan, "_plans", {})
     monkeypatch.setattr(backup, "_summaries", {})
+    for kept in ("_weekly", "_asked", "_gone"):
+        monkeypatch.setattr(backup, kept, {})
     return c
 
 
@@ -59,6 +68,9 @@ def test_scan_plan_try_and_copy(env):
     assert listed[0]["id"] == started["id"] and listed[0]["state"] == "done" and listed[0]["detail"] == "Done"
     s = backup.summary("wulver", started["id"])
     assert s["at_risk_files"] == 18 and s["destinations"]
+    alerts = backup_reminders.alerts()
+    assert alerts[0]["cluster"] == "wulver" and alerts[0]["title"].startswith("Scratch on Wulver")
+    assert "—" not in alerts[0]["text"] and "–" not in alerts[0]["text"]
 
     with pytest.raises(RuntimeError, match="Make the plan first"):
         backup_copy.dry_run("wulver", started["id"])
@@ -85,9 +97,7 @@ def test_scan_plan_try_and_copy(env):
     end = backup_copy.last_copy("wulver")
     assert (end["copy_id"], end["result"]) == (started["id"], res)
 
-    alerts = backup_reminders.alerts()
-    assert alerts[0]["cluster"] == "wulver" and alerts[0]["title"].startswith("Scratch on Wulver")
-    assert "—" not in alerts[0]["text"] and "–" not in alerts[0]["text"]
+    assert backup_reminders.alerts() == []  # all of it was copied
 
 
 def test_a_copy_whose_job_was_killed_ends_without_a_word(env, monkeypatch):
@@ -268,3 +278,556 @@ def test_a_summary_with_a_saved_policy_of_another_shape_still_reads(monkeypatch,
     monkeypatch.setattr(backup, "_summaries", {})
     got = backup._summary("wulver", "s1")
     assert got["files"] == 3 and isinstance(got["purge"], dict) and isinstance(got["destinations"], list)
+
+
+# -- a scan that did not see all of scratch ----------------------------------------------------------------------------
+
+FIND = """#!/bin/bash
+case "$*" in *-printf*) %s;; esac
+PATH=${PATH#*:}; exec find "$@"
+"""
+SOME = "PATH=${PATH#*:} find \"$@\" | head -c 700"  # the first files, the last of them cut off
+ENDS = {  # how the search ends: what stands in the place of find, or of timeout
+    "killed": ("find", f"{SOME}; kill -9 $$"),
+    "out of time": ("timeout", "PATH=${PATH#*:}; shift; \"$@\" | head -c 700; exit 124"),
+    "no timeout": ("timeout", "exit 127"),
+    "breaks off": ("find", f"{SOME}; echo 'find: memory exhausted' >&2; exit 1"),
+    "scratch closed": ("find", "echo \"find: '${2%/}': Stale file handle\" >&2; exit 1"),
+}
+
+
+def stand_in(env, how):
+    name, does = ENDS[how]
+    (env.bin / name).write_text(FIND % does if name == "find" else f"#!/bin/bash\n{does}\n")
+    (env.bin / name).chmod(0o755)
+
+
+def copied_now(env, scan_id, scope="at_risk"):
+    """Plan, trial run and copy: (the plan, the result, what the job said, the notes in project)."""
+    (env.bin / "sbatch").write_text('#!/bin/bash\nbash "${@: -1}" > job.out 2>&1\necho 4242\n')
+    backup_plan.make_plan("wulver", scan_id, scope=scope)
+    backup_copy.dry_run("wulver", scan_id)
+    p = backup_plan.make_plan("wulver", scan_id, scope=scope)
+    backup_copy.start("wulver", scan_id, confirm=p["hash"])
+    assert backup_copy.progress("wulver", scan_id)["state"] == "done"
+    said = (env.home / ".hpc-hub/backup" / scan_id / "job.out").read_text()
+    notes = (env.project / "from-scratch/BACKUP-NOTES.md").read_text()
+    return p, backup_copy.result("wulver", scan_id), said, notes
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("how", ENDS)
+def test_a_search_that_did_not_end_well_is_never_a_whole_scan(env, how):
+    stand_in(env, how)
+    scan_id = backup.start_scan("wulver", horizon_days=14)["id"]
+    [row] = backup.scans("wulver")
+    assert (row["state"], row["partial"], row["detail"]) == ("done", True, "The check did not see all of scratch")
+    s = backup.summary("wulver", scan_id)
+    assert s["partial"] and s["unseen"] == ("time" if how == "out of time" else "stopped") and s["files"] < 18
+    if how in ("no timeout", "scratch closed"):
+        assert s["files"] == 0
+    (env.bin / ENDS[how][0]).unlink()
+    p, res, said, notes = copied_now(env, scan_id)
+    assert p["unseen"] == res["unseen"] == s["unseen"] and res["copied_files"] == p["files"]
+    for text in (said, notes):
+        assert "are in project" not in text and "The check did not see all of scratch" in text
+        assert "Check scratch again before you delete anything there." in text
+    end = backup_copy.last_copy("wulver")
+    assert end["result"]["unseen"] == s["unseen"]
+
+
+@pytest.mark.gnu
+def test_a_folder_that_cant_be_read_is_named_and_the_scan_is_whole(env):
+    if os.geteuid() == 0:
+        pytest.skip("root reads every folder")
+    shut = env.scratch / "runs" / "shut 'one'"
+    shut.mkdir()
+    (shut / "in.csv").write_text("x")
+    shut.chmod(0)
+    try:
+        scan_id = backup.start_scan("wulver", horizon_days=14)["id"]
+        s = backup.summary("wulver", scan_id)
+        assert (s["partial"], s["unseen"], s["at_risk_files"], s["unread_count"]) == (False, "", 18, 1)
+        assert s["unread"] == [["runs/shut 'one'", "Permission denied"]]
+        p, res, said, notes = copied_now(env, scan_id)
+    finally:
+        shut.chmod(0o755)
+    assert (p["unseen"], p["scan_unread"], res["unseen"], res["unread_count"]) == ("", 1, "", 1)
+    for text in (said, notes):
+        assert "are in project" not in text and "did not read, so they were not copied: 1." in text
+
+
+@pytest.mark.gnu
+def test_a_whole_scan_says_so_and_a_copy_of_nothing_does_not(env):
+    scan_id = backup.start_scan("wulver", horizon_days=14)["id"]
+    _, res, said, _ = copied_now(env, scan_id)
+    assert f"All {res['copied_files']} files are in project." in said and res["unseen"] == ""
+    empty = env.scratch.with_name("empty")
+    env.scratch.rename(env.scratch.with_name("away"))
+    empty.mkdir()
+    env.scratch.symlink_to(empty)
+    scan_id = backup.start_scan("wulver", horizon_days=14)["id"]
+    s = backup.summary("wulver", scan_id)
+    assert (s["files"], s["partial"]) == (0, False)
+    _, _, said, _ = copied_now(env, scan_id)
+    assert "There were no files to copy." in said and "are in project" not in said
+
+
+@pytest.mark.gnu
+def test_a_scratch_that_is_a_link_is_looked_through(env):
+    env.scratch.rename(env.scratch.with_name("disk"))
+    env.scratch.symlink_to(env.scratch.with_name("disk"))
+    s = backup.summary("wulver", backup.start_scan("wulver", horizon_days=14)["id"])
+    assert (s["at_risk_files"], s["partial"]) == (18, False)
+
+
+@pytest.mark.gnu
+def test_a_scan_whose_sum_was_cut_off_did_not_finish(env, monkeypatch):
+    real = backup.scan.script
+    monkeypatch.setattr(backup.scan, "script", lambda *a, **k: real(*a, **k).replace(
+        'python3 -I "$DIR/summarize.py"', 'timeout -s KILL 0.01 python3 -I "$DIR/summarize.py"'))
+    scan_id = backup.start_scan("wulver", horizon_days=14)["id"]
+    [row] = backup.scans("wulver")
+    assert row["state"] == "failed"
+    with pytest.raises(RuntimeError, match="no results yet"):
+        backup.summary("wulver", scan_id)
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("change, unseen", [
+    ({}, ""), ({"find.rc": "137\n"}, "stopped"), ({"find.rc": "124\n"}, "time"), ({"find.rc": None}, "stopped"),
+    ({"files": 0}, "stopped"), ({"many": True}, "stopped")])
+def test_a_scan_of_an_earlier_version_is_judged_by_what_it_kept(env, monkeypatch, change, unseen):
+    scan_id = backup.start_scan("wulver", horizon_days=14)["id"]
+    d = env.home / ".hpc-hub/backup" / scan_id
+    if "find.rc" in change:
+        (d / "find.rc").unlink()
+        if change["find.rc"]:
+            (d / "find.rc").write_text(change["find.rc"])
+    summary = json.loads((d / "summary.json").read_text())
+    for key in ("unseen", "old_only", "unread", "unread_count"):
+        del summary[key]
+    (d / "summary.json").write_text(json.dumps({**summary, "partial": False, "files": change.get("files", 18)}))
+    if change.get("many"):  # there it may have been lfs find, whose errors were not kept
+        meta = json.loads((d / "meta.json").read_text())
+        meta["policy"]["files_in_scratch"] = 5_000_000
+        (d / "meta.json").write_text(json.dumps(meta))
+    s = backup.summary("wulver", scan_id)
+    assert (s["unseen"], s["partial"], s["unread_count"]) == (unseen, bool(unseen), 0)
+
+
+LFS = """#!/bin/bash
+echo "$*" >> "$HOME/lfs.log"
+/usr/bin/env find "$2" -type f -print0
+%s
+"""
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("does, unseen", [
+    ("", ""), ("case $* in *--mtime*) echo 'lfs find: failed' >&2; exit 5;; esac", "stopped")])
+def test_the_search_on_a_big_lustre_scratch(env, monkeypatch, does, unseen):
+    for name, text in (("lfs", LFS % does), ("findmnt", "#!/bin/bash\n")):
+        (env.bin / name).write_text(text)
+        (env.bin / name).chmod(0o755)
+    monkeypatch.setattr(backup.scan, "LFS_CANDIDATES", 5)
+    scan_id = backup.start_scan("wulver", horizon_days=14)["id"]
+    s = backup.summary("wulver", scan_id)
+    assert len((env.home / "lfs.log").read_text().splitlines()) == 3
+    assert (s["unseen"], s["old_only"], s["files"] > 0) == (unseen, True, True)
+    assert backup_plan.make_plan("wulver", scan_id)["unseen"] == unseen
+    p, res, said, _ = copied_now(env, scan_id, scope="everything")  # its list never had the others
+    assert p["unseen"] == res["unseen"] == (unseen or "old") and "are in project" not in said
+
+
+@pytest.mark.gnu
+def test_a_big_lustre_scratch_with_nothing_old_says_that_the_plan_is_not_everything(env, monkeypatch):
+    for name in ("lfs", "findmnt"):
+        (env.bin / name).write_text("#!/bin/bash\n")
+        (env.bin / name).chmod(0o755)
+    monkeypatch.setattr(backup.scan, "LFS_CANDIDATES", 5)
+    scan_id = backup.start_scan("wulver", horizon_days=14)["id"]
+    s = backup.summary("wulver", scan_id)
+    assert (s["files"], s["unseen"], s["old_only"]) == (0, "", True)
+    assert backup_plan.make_plan("wulver", scan_id, scope="everything")["unseen"] == "old"
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("big", [False, True])
+def test_a_language_that_the_node_lacks_changes_nothing(env, monkeypatch, big):
+    if os.geteuid() == 0:
+        pytest.skip("root reads every folder")
+    monkeypatch.setitem(env.env, "LC_ALL", "xx_XX.UTF-8")
+    if big:  # no bash in lfs: it would complain of the language itself
+        lists = ("import os, sys\nfor d, _, names in os.walk(sys.argv[2]):\n"
+                 "    for n in names:\n        sys.stdout.write(os.path.join(d, n) + chr(0))\n")
+        for name, text in (("lfs", f"#!{sys.executable}\n{lists}"), ("findmnt", "#!/bin/bash\n")):
+            (env.bin / name).write_text(text)
+            (env.bin / name).chmod(0o755)
+        monkeypatch.setattr(backup.scan, "LFS_CANDIDATES", 5)
+    shut = env.scratch / "runs/shut"
+    shut.mkdir()
+    shut.chmod(0)
+    try:
+        s = backup.summary("wulver", backup.start_scan("wulver", horizon_days=14)["id"])
+    finally:
+        shut.chmod(0o755)
+    err = next((env.home / ".hpc-hub/backup").glob("*/find.err")).read_text()
+    assert "locale" not in err and s["files"] > 0
+    assert (s["unseen"], s["unread"]) == ("", [] if big else [["runs/shut", "Permission denied"]])
+
+
+def with_mounts(env, monkeypatch, table):
+    """The scan reads this file for the list of mounts, on macOS too."""
+    real = backup.scan.remote_source
+    monkeypatch.setattr(backup.scan, "remote_source", lambda *names: real(*names).replace(
+        "/proc/self/mountinfo", str(table)).replace('sys.platform.startswith("linux")', "True"))
+
+
+@pytest.mark.gnu
+def test_another_disk_in_scratch_is_named_and_its_files_are_not_said_to_be_copied(env, monkeypatch):
+    (env.scratch / "runs/a disk").symlink_to("/dev")  # stands in for the mount: another device
+    table = env.root / "mountinfo"
+    table.write_text(f"1 0 8:1 / / rw - ext4 x rw\n2 1 8:2 / {env.scratch}/runs/a\\040disk rw - ext4 y rw\n"
+                     f"3 1 8:1 /home {env.scratch}/proj rw - ext4 x rw\n")
+    with_mounts(env, monkeypatch, table)
+    scan_id = backup.start_scan("wulver", horizon_days=14)["id"]
+    s = backup.summary("wulver", scan_id)
+    assert (s["partial"], s["unread"], s["unread_count"]) == (False, [["runs/a disk", "another disk"]], 1)
+    _, res, said, notes = copied_now(env, scan_id)
+    assert res["unread_count"] == 1 and "are in project" not in said + notes and "did not read" in said
+
+
+@pytest.mark.gnu
+def test_a_scan_that_cant_ask_for_other_disks_is_not_whole(env, monkeypatch):
+    with_mounts(env, monkeypatch, env.root / "none")
+    s = backup.summary("wulver", backup.start_scan("wulver", horizon_days=14)["id"])
+    assert (s["partial"], s["unseen"], s["at_risk_files"]) == (True, "stopped", 18)
+
+
+def weekly_run(env):
+    """The weekly check's own job, now; its folder."""
+    run = env.home / ".hpc-hub/schedules/backup-check/run.sbatch"
+    had = set((env.home / ".hpc-hub/backup").glob("*-*-*"))
+    subprocess.run(["bash", str(run)], cwd=run.parent, env={**env.env, "HPCHUB_ONCE": "1"}, capture_output=True,
+                   timeout=60)
+    [made] = set((env.home / ".hpc-hub/backup").glob("*-*-*")) - had
+    return made
+
+
+def weekly_alert():
+    [a] = [a for a in backup_reminders.alerts() if a["kind"] == "weekly"]
+    return a
+
+
+@pytest.mark.gnu
+def test_a_weekly_check_tells_what_it_found_without_a_page_that_shows_it(env):
+    assert backup_reminders.alerts() == []
+    backup_reminders.set_reminders("wulver", True)
+    made = weekly_run(env)
+    at_risk, weekly = backup_reminders.alerts()
+    assert (at_risk["kind"], at_risk["scan"], at_risk["files"]) == ("at_risk", made.name, 18)
+    assert (weekly["scan"], weekly["unseen"], weekly["title"], weekly["text"]) == (made.name, "", "", "")
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("how, unseen, said", [
+    ("killed", "stopped", "did not see all of scratch"), ("out of time", "time", "did not see all of scratch"),
+    ("no sum", "failed", "did not finish")])
+def test_a_weekly_check_that_is_not_whole_says_so_with_nothing_at_risk(env, how, unseen, said):
+    backup_reminders.set_reminders("wulver", True)
+    if how == "no sum":
+        (env.bin / "python3").write_text('#!/bin/bash\ncase "$*" in *summarize.py*) exit 1;; esac\n'
+                                         f'PATH={os.environ["PATH"]}\nexec python3 "$@"\n')
+        (env.bin / "python3").chmod(0o755)
+    else:
+        stand_in(env, how)
+    made = weekly_run(env)
+    summary = made / "summary.json"
+    if summary.exists():
+        summary.write_text(json.dumps({**json.loads(summary.read_text()), "deadlines": [], "at_risk_files": 0}))
+    [a] = backup_reminders.alerts()
+    assert (a["kind"], a["scan"], a["unseen"], a["files"]) == ("weekly", made.name, unseen, 0)
+    assert a["title"].startswith("Weekly check of scratch on Wulver") and said in a["text"]
+
+
+@pytest.mark.gnu
+def test_a_weekly_check_names_what_it_did_not_read(env):
+    backup_reminders.set_reminders("wulver", True)
+    d = weekly_run(env)
+    summary = json.loads((d / "summary.json").read_text())
+    (d / "summary.json").write_text(json.dumps(
+        {**summary, "unread": [["a/shut", "Permission denied"], ["b", "another disk"]], "unread_count": 2}))
+    a = weekly_alert()
+    assert (a["unseen"], a["places"], a["count"]) == ("", ["a/shut", "b"], 2)
+    assert a["text"] == ("The check did not read 2 folders or files, such as a/shut. "
+                         "What is in them is not in its numbers.")
+
+
+@pytest.mark.gnu
+def test_a_broken_connection_says_nothing_of_a_weekly_check(env, monkeypatch):
+    backup_reminders.set_reminders("wulver", True)
+    d = weekly_run(env)
+    summary = json.loads((d / "summary.json").read_text())
+    del summary["unseen"]
+    (d / "summary.json").write_text(json.dumps(summary))
+    run = env.run
+    broken = subprocess.CompletedProcess("", 255, "", "connection to the node broke")
+    monkeypatch.setattr(env, "run", lambda c, **k: broken if "/find.rc;" in c else run(c, **k))
+    assert backup_reminders.alerts() == []
+    monkeypatch.setattr(env, "run", run)
+    assert weekly_alert()["unseen"] == ""
+
+
+@pytest.mark.gnu
+def test_a_check_whose_job_was_killed_is_told_as_stopped(env, monkeypatch):
+    """It stayed at "scanning" for ever, and a weekly one gave no notice."""
+    now = [1000.0]
+    monkeypatch.setattr(backup, "clock", lambda: now[0])
+    monkeypatch.setitem(env.env, "SLURM_JOB_ID", "77")
+    backup_reminders.set_reminders("wulver", True)
+    d = weekly_run(env)
+    assert (d / "job_id").read_text().strip() == "77"
+    (d / "state").write_text("scanning\n")  # killed there
+
+    def state():
+        return backup.scans("wulver")[0]["state"]
+    (env.bin / "squeue").write_text("#!/bin/bash\necho RUNNING\n")
+    assert state() == "scanning" and backup_reminders.alerts() == []
+    (env.bin / "squeue").write_text("#!/bin/bash\n")
+    now[0] += 10
+    assert state() == "scanning"  # not asked again yet
+    now[0] += 30
+    assert state() == "scanning" and backup_reminders.alerts() == []  # it may have ended just now
+    now[0] += 59
+    assert state() == "scanning"
+    now[0] += 2
+    [row] = [r for r in backup.scans("wulver") if r["id"] == d.name]
+    assert (row["state"], row["detail"]) == ("failed", "The check was stopped before it was done")
+    a = weekly_alert()
+    assert (a["scan"], a["unseen"]) == (d.name, "failed") and "did not finish" in a["text"]
+    (d / "state").write_text("done\n")  # it did end, and its file came late
+    assert state() == "done" and weekly_alert()["unseen"] == ""
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("squeue", ["echo no answer >&2; exit 1", "echo PENDING"])
+def test_a_check_is_not_told_as_stopped_while_slurm_does_not_say_so(env, monkeypatch, squeue):
+    now = [1000.0]
+    monkeypatch.setattr(backup, "clock", lambda: now[0])
+    started = backup.start_scan("wulver", horizon_days=14)
+    (env.home / ".hpc-hub/backup" / started["id"] / "state").write_text("starting\n")
+    for answer in ("", squeue, "", squeue):  # gone once, then not known
+        (env.bin / "squeue").write_text(f"#!/bin/bash\n{answer}\n")
+        assert backup.scans("wulver")[0]["state"] == "starting"
+        now[0] += 45
+
+
+def earlier(env, d, days):
+    """That check, as if it had begun so many days ago."""
+    at = time.time() - days * 86400
+    if (d / "summary.json").exists():
+        s = json.loads((d / "summary.json").read_text())
+        (d / "summary.json").write_text(json.dumps({**s, "started": int(at)}))
+    os.utime(d / "scan.sbatch", (at, at))
+
+
+def switched_on(env, days):
+    at = time.time() - days * 86400
+    os.utime(env.home / ".hpc-hub/schedules/backup-check/enabled", (at, at))
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("weekdays, age, on, kinds", [
+    ([1], 0, 400, ["at_risk", "weekly"]), ([1], 6, 400, ["at_risk", "weekly"]), ([1], 8.4, 400, ["at_risk", "weekly"]),
+    ([1], 9, 400, ["late"]), ([1], 400, 500, ["late"]), ([1], 400, 3, []),  # it was switched on again
+    ([1], 400, None, []), ([1], 3, None, ["at_risk", "weekly"]),  # it is off
+    ([1, 3, 5], 4, 400, ["at_risk", "weekly"]), ([1, 3, 5], 5, 400, ["late"]), ([], 3, 400, ["late"])])
+def test_only_a_fresh_check_is_told_and_one_that_runs_no_more(env, weekdays, age, on, kinds):
+    """One of 400 days ago said that its files would be deleted any day now."""
+    backup_reminders.set_reminders("wulver", True, days=weekdays or list(range(1, 8)))
+    d = weekly_run(env)
+    earlier(env, d, age)
+    if on is None:
+        backup_reminders.set_reminders("wulver", False)
+    else:
+        switched_on(env, on)
+    told = backup_reminders.alerts()
+    assert ["late" if a.get("unseen") == "late" else a["kind"] for a in told] == kinds
+    if kinds == ["late"]:
+        assert abs(told[0]["last"] - (time.time() - age * 86400)) < 60 and told[0]["scan"] == d.name
+
+
+@pytest.mark.gnu
+def test_a_weekly_check_that_never_ran_is_told_after_its_day(env):
+    backup_reminders.set_reminders("wulver", True)
+    assert backup_reminders.alerts() == []
+    switched_on(env, 9)
+    [a] = backup_reminders.alerts()
+    assert (a["unseen"], a["last"], a["scan"]) == ("late", 0, "")
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("change, told", [
+    ({}, False), ({"failed_count": 1}, True), ({"busy_count": 1}, True), ({"differ_count": 2}, True),
+    ({"mismatches": 1}, True), ({"gone_count": 1}, False), ({"verified": ""}, True)])
+def test_files_that_a_later_copy_took_are_not_told(env, monkeypatch, change, told):
+    backup_reminders.set_reminders("wulver", True)
+    d = weekly_run(env)
+    kinds = [a["kind"] for a in backup_reminders.alerts()]
+    assert kinds == ["at_risk", "weekly"]
+    backup.summary("wulver", d.name)
+    copied_now(env, d.name)
+    parse = backup_reminders.copy.parse_last
+
+    def last(text):
+        got = parse(text)
+        assert got["copy_id"] == d.name and got["progress"]["state"] == "done"
+        return {**got, "result": {**got["result"], **change}}
+    monkeypatch.setattr(backup_reminders.copy, "parse_last", last)
+    assert [a["kind"] for a in backup_reminders.alerts()] == (["at_risk"] if told else []) + ["weekly"]
+    newer = weekly_run(env)  # a check after it, with the same files
+    assert newer.name > d.name
+    assert [a["kind"] for a in backup_reminders.alerts()] == ["at_risk", "weekly"]
+
+
+@pytest.fixture
+def two(env, monkeypatch):
+    """A second cluster with the same home folder."""
+    one = hub_module._hub.s
+    cfg = next(x for x in config.default_clusters() if x.id != "wulver")
+    other = SimpleNamespace(ssh=one.ssh, cfg=cfg, allocation=None, connected=True)
+    both = {cfg.id: other, "wulver": one}
+
+    class Hub:
+        sessions = both
+
+        def connected(self, cluster):
+            return both[cluster]
+        session = connected
+    monkeypatch.setattr(hub_module, "_hub", Hub())
+    return cfg.id
+
+
+@pytest.mark.gnu
+def test_two_clusters_with_one_home_tell_a_check_once(env, two):
+    backup_reminders.set_reminders("wulver", True)
+    d = weekly_run(env)
+    told = [(a["cluster"], a["kind"]) for a in backup_reminders.alerts()]
+    assert told == [("wulver", "at_risk"), ("wulver", "weekly")]
+    meta = json.loads((d / "meta.json").read_text())
+    assert meta.pop("cluster") == "wulver"
+    (d / "meta.json").write_text(json.dumps(meta))  # of an earlier version: its schedule knows
+    backup._weekly.clear()
+    assert {a["cluster"] for a in backup_reminders.alerts()} == {"wulver"}
+    assert len(backup_reminders.alerts()) == 2 and "Wulver" in backup_reminders.alerts()[0]["title"]
+
+
+@pytest.mark.gnu
+def test_a_cluster_that_does_not_answer_holds_no_other_up(env, two, monkeypatch):
+    backup_reminders.set_reminders("wulver", True)
+    weekly_run(env)
+    free = threading.Event()
+
+    def silent(command, **k):
+        free.wait(30)
+        raise OSError("no answer")
+    hub_module._hub.sessions[two].ssh = SimpleNamespace(run=silent)
+    monkeypatch.setattr(backup_reminders, "WAIT", 5.0)
+    began = time.monotonic()
+    try:
+        assert {a["cluster"] for a in backup_reminders.alerts()} == {"wulver"} and time.monotonic() - began < 20
+    finally:
+        free.set()
+
+
+@pytest.mark.gnu
+def test_a_weekly_check_is_found_behind_many_others(env):
+    backup_reminders.set_reminders("wulver", True)
+    d = weekly_run(env)
+    for n in range(12):
+        x = d.parent / f"20991222-1200{n:02d}-abcd"  # made by hand later, or not readable
+        x.mkdir()
+        (x / "meta.json").write_text("[1]" if n % 2 else '{"scratch": "/s"}')
+        (x / "scan.sbatch").write_text("")
+    assert weekly_alert()["scan"] == d.name
+    (d / "meta.json").write_text('["scheduled", {"scheduled": true}]')
+    assert backup_reminders.alerts()  # what it found is known, and nothing raises
+    assert backup.scans("wulver", 20)
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("text", ["", '{"files": 1', "[]"])
+def test_a_weekly_check_without_what_it_found_is_logged(env, monkeypatch, text):
+    lines = []
+    monkeypatch.setattr(backup, "say", lambda s, line: lines.append(line))
+    backup_reminders.set_reminders("wulver", True)
+    d = weekly_run(env)
+    (d / "summary.json").write_text(text)
+    assert backup_reminders.alerts() == []
+    assert any(d.name in line and "missing or can't be read" in line for line in lines)
+
+
+# a queue of made-up jobs, "number name user state" each: squeue lists those asked for, scancel takes one out
+QUEUE = '''#!{python}
+import os, sys
+a = sys.argv[1:]
+name = os.path.basename(sys.argv[0])
+queue = {queue!r}
+jobs = [x.split() for x in open(queue)]
+def arg(flag):
+    return a[a.index(flag) + 1].split(",") if flag in a else None
+if name == "squeue":
+    if {silent}:
+        sys.exit("slurm_load_jobs error: Unable to contact slurm controller")
+    if arg("-j") and not any(j[0] in arg("-j") for j in jobs):
+        sys.exit("slurm_load_jobs error: Invalid job id specified")
+    for j in jobs:
+        if all(not arg(f) or j[i] in arg(f) for f, i in (("-j", 0), ("-n", 1), ("-u", 2), ("-t", 3))):
+            print(j[1] if arg("-o") == ["%j"] else j[0])
+else:
+    named = [x.split("=")[1] for x in a if x.startswith("--name=")]
+    if {refuses}:
+        sys.exit(1)
+    stay = [j for j in jobs if not (j[0] == a[-1] and [j[1]] == named)]
+    open(queue, "w").write("".join(" ".join(j) + "\\n" for j in stay))
+'''
+ME = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip() if os.name == "posix" else ""
+CHECK, NEXT = f"77 hpc-hub-sched-backup-check {ME} R", f"78 hpc-hub-sched-backup-check {ME} PD"
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("number, jobs, slurm, left, state, said", [
+    ("77", [CHECK, NEXT], "", [NEXT], "cancelled", ""),
+    ("77", [CHECK.replace("sched", "once"), NEXT], "", [NEXT], "cancelled", ""),
+    ("77;main", [CHECK, NEXT], "", [NEXT], "cancelled", ""),
+    ("77", [NEXT], "", [NEXT], "cancelled", ""),  # it ended before
+    ("77", [f"77 train {ME} R", NEXT], "", [f"77 train {ME} R", NEXT], "cancelled", ""),  # the number was given again
+    ("77", [CHECK.replace(ME, "other"), NEXT], "", [CHECK.replace(ME, "other"), NEXT], "cancelled", ""),
+    ("77", [CHECK, NEXT], "silent", [CHECK, NEXT], "scanning", "Slurm did not say"),
+    ("77", [CHECK, NEXT], "refuses", [CHECK, NEXT], "scanning", "Slurm did not say"),
+    ("", [CHECK, NEXT], "", [CHECK, NEXT], "scanning", "name ends in backup-check"),
+    ("7x", [CHECK, NEXT], "", [CHECK, NEXT], "scanning", "name ends in backup-check"),
+    ("", [CHECK, NEXT], "silent", [CHECK, NEXT], "scanning", "Slurm did not say"),
+    ("", [NEXT], "", [NEXT], "cancelled", "")])  # one of an earlier version whose job was killed
+def test_stop_ends_the_running_weekly_check_and_not_the_next(env, number, jobs, slurm, left, state, said):
+    """Stop only wrote that it was stopped, and its job went on."""
+    env.env.pop("SLURM_JOB_ID", None)  # these tests may run in a job themselves
+    backup_reminders.set_reminders("wulver", True)
+    d = weekly_run(env)
+    (d / "state").write_text("scanning\n")
+    if number:
+        (d / "job_id").write_text(number + "\n")
+    queue = env.root / "queue"
+    queue.write_text("".join(j + "\n" for j in jobs))
+    for name in ("squeue", "scancel"):
+        (env.bin / name).write_text(QUEUE.format(python=sys.executable, queue=str(queue), silent=slurm == "silent",
+                                                 refuses=slurm == "refuses"))
+    if said:
+        with pytest.raises(RuntimeError, match=said):
+            backup_copy.cancel("wulver", d.name)
+    else:
+        backup_copy.cancel("wulver", d.name)
+    assert queue.read_text().splitlines() == left
+    assert (d / "state").read_text().strip() == state
+    assert (env.home / ".hpc-hub/schedules/backup-check/enabled").exists()

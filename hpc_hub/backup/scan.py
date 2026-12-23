@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .. import clusters
+from ..agents import schedules
 from ..agents.ask_all import ANSWERS, whole
 from ..compute import limits, slurm_args
 from ..core import applog, hub_dir, noted
@@ -23,6 +24,7 @@ ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4}$")
 STATES = ("starting", "waiting_for_node", "scanning", "thinking", "done", "failed", "cancelled")
 SCAN_MINUTES = 90
 MAX_PLAN = 4 * 1024 * 1024  # bytes of the agent's answer
+NO_LIST = 91  # walk_command's own exit code: lfs find or sort failed
 LFS_CANDIDATES = 3_000_000  # more files than this on Lustre: lfs find picks candidates instead of a full walk
 # the link's target and the path each end in NUL: either can hold \037, never a NUL (summarize.py pairs them)
 FIELDS = r"%A@\037%T@\037%C@\037%B@\037%s\037%b\037%n\037%y\037%l\000%P\000"
@@ -59,20 +61,28 @@ def job_profile(base: ComputeProfile, cluster_id: str, minutes: int = SCAN_MINUT
 
 
 def walk_command(scratch: str, group: bool, purge: Purge, horizon: int, expected: int, seconds: int) -> str:
-    """find over scratch (or lfs find's candidates on big Lustre scratch), records on stdout."""
+    """find over scratch (or lfs find's candidates on big Lustre scratch), records on stdout. Its exit code and what it
+    says tell whether it went through all of it (summarize.judge, which reads the C locale's words). "$S/": scratch
+    may be a link. env: with LC_ALL=C before a command, bash itself complains there of an LC_ALL that the node lacks."""
     user = "" if group else ' -user "$USER"'
-    find = f'timeout {int(seconds)} find -P "$S" -xdev{user} \\( -type f -o -type l \\) -printf {shlex.quote(FIELDS)}'
+    find = (f'env LC_ALL=C timeout {int(seconds)} find -P "$S/" -xdev{user} \\( -type f -o -type l \\) '
+            f'-printf {shlex.quote(FIELDS)}')
     if purge.days <= 0 or expected <= LFS_CANDIDATES:
         return find
     # anything one of its dates says could go within the horizon; one pass per date, merged
     age = max(purge.days - horizon - 1, 0)
     lfs_user = "" if group else ' --user "$USER"'
-    picks = " ".join(f'lfs find "$S" --type f{lfs_user} --{d} +{age} -0 2>/dev/null;' for d in ("atime", "mtime",
-                                                                                              "ctime"))
+    picks = " ".join(f'lfs find "$S/" --type f{lfs_user} --{d} +{age} -0 || r=1;'
+                     for d in ("atime", "mtime", "ctime"))
     printf = shlex.quote(FIELDS.replace("%P", "%p"))
     return (f'if command -v lfs >/dev/null && findmnt -n -t lustre -T "$S" >/dev/null 2>&1; then '
-            f"{{ {picks} }} | sort -zu | timeout {int(seconds)} xargs -0 -r sh -c "
-            f"'find -P \"$@\" -maxdepth 0 -printf \"$0\"' {printf}; else {find}; fi")
+            f': > "$DIR/find.old"; '  # what it lists isn't all of scratch, also when it lists nothing
+            f"{{ r=0; {picks} exit $r; }} | env LC_ALL=C sort -zu | "
+            f"env LC_ALL=C timeout {int(seconds)} xargs -0 -r sh -c "
+            f"'find -P \"$@\" -maxdepth 0 -printf \"$0\"' {printf}; "
+            # xargs says 123 when find couldn't look at one of them. No list, or not all of it: a code find never has
+            'ends="${PIPESTATUS[*]}"; case $ends in "0 0 123") (exit 1);; "0 0 "*) (exit "${ends##* }");; '
+            f'*" 124") (exit 124);; *) (exit {NO_LIST});; esac; else {find}; fi')
 
 
 def script(scan_id: str, scratch: str, purge: Purge, horizon: int, profile: ComputeProfile, *, group: bool = False,
@@ -99,7 +109,8 @@ def body(scratch: str, purge: Purge, horizon: int, *, group: bool = False, expec
         'trap \'state cancelled; exit 1\' TERM',
         "state scanning",
         'squeue -u "$USER" -h -t R -o %Z > "$DIR/busy.txt" 2>/dev/null',
-        f'{{ {walk_command(scratch, group, purge, horizon, expected, seconds)} 2>"$DIR/find.err"; '
+        'whole() {', f'  {walk_command(scratch, group, purge, horizon, expected, seconds)}', "}",
+        '{ echo running > "$DIR/find.rc"; whole 2> "$DIR/find.err"; '
         f'echo $? > "$DIR/find.rc"; }} | {summarize} || {{ state failed; exit 1; }}',
     ]
     if agent_cmd:
@@ -159,15 +170,47 @@ def _cancelled_line(scan_id: str) -> str:
             f'mv -f "$new" {d}/state; }}')
 
 
+WEEKLY = "backup-check"  # the weekly check's name among the scheduled agents (remind.py)
+UNASKED, NO_NUMBER = "unasked", "no-number"  # a weekly check that wasn't stopped, and why
+# weekly NUMBER: end that run of the weekly check, only while Slurm says that this number is your job with its name (a
+# number is given again). The one that waits for next week has the same name and another number: it stays. hh_is:
+# stopped, gone, unasked (Slurm doesn't say) or no-number (one that an earlier version set up noted none, and one runs)
+STOP_WEEKLY = r'''weekly() {
+  me=$(id -un)
+  case "$1" in ''|*[!0-9]*)
+    q=$(timeout 10 squeue -h -u "$me" -n @SCHED@,@ONCE@ -t R,CG,S -o %i 2>/dev/null) || { hh_is=unasked; return; }
+    [ -n "$q" ] && hh_is=no-number || hh_is=gone
+    return ;;
+  esac
+  if q=$(timeout 10 squeue -h -j "$1" -u "$me" -o %j 2>/dev/null); then
+    hh_is=gone
+    case "$q" in @SCHED@|@ONCE@)
+      hh_is=unasked
+      scancel --name="$q" --user="$me" "$1" 2>/dev/null && hh_is=stopped ;;
+    esac
+  else
+    case "$(timeout 10 squeue -h -j "$1" -u "$me" -o %j 2>&1)" in
+      *"nvalid job id"*) hh_is=gone ;;
+      *) hh_is=unasked ;;
+    esac
+  fi
+}
+'''.replace("@SCHED@", schedules.JOB_PREFIX + WEEKLY).replace("@ONCE@", schedules.ONCE_PREFIX + WEEKLY)
+
+
 def cancel_command(scan_id: str) -> str:
     """Stop the scan: its job, or its program where the note says it runs. Prints hh=, and marks the scan cancelled
     unless its program runs on another machine, or the note can't tell (core/noted.py; api/methods/backup_copy.py
-    asks there). Its files are read as plain files only."""
+    asks there), or it is a weekly check that couldn't be stopped. Its files are read as plain files only."""
     d = folder(scan_id)
-    return (f'{noted.SH}\n{SHOW}{job_cancel_line(f"{d}/job_id", JOB_PREFIX + scan_id)}; '
+    return (f'{noted.SH}\n{STOP_WEEKLY}{SHOW}{job_cancel_line(f"{d}/job_id", JOB_PREFIX + scan_id)}; '
             f'case "$(show {d}/state)" in done|failed|cancelled) hh_is=gone ;; '
-            f'*) hh_end "$(show {d}/pid)" scan.sbatch ;; esac; '
-            f'case $hh_is in elsewhere*|old) ;; *) {_cancelled_line(scan_id)} ;; esac; echo "hh=$hh_is"')
+            f"*) if show {d}/meta.json | grep -q '\"scheduled\": true'; then "
+            f'j=$(show {d}/job_id); weekly "${{j%%;*}}"; '
+            f'case "$hh_is $(show {d}/state)" in "gone done"|"gone failed") hh_is=ended ;; esac; '  # meanwhile
+            f'else hh_end "$(show {d}/pid)" scan.sbatch; fi ;; esac; '
+            f'case $hh_is in elsewhere*|old|ended|{UNASKED}|{NO_NUMBER}) ;; '
+            f'*) {_cancelled_line(scan_id)} ;; esac; echo "hh=$hh_is"')
 
 
 def give_up_command(scan_id: str) -> str:
@@ -176,42 +219,77 @@ def give_up_command(scan_id: str) -> str:
 
 
 SEP = "\x1e"
+RUNNING = STATES[:4]
+# asked FOLDER: is that scan's job still in the queue: queued, gone, or unknown (Slurm can't be asked, or an earlier
+# version noted no job)? A scan on a job's own node (pid: its note) went with your last job there.
+ASKED = ('asked() { j=$(show "$1/job_id"); j=${j%%;*}; h=; [ -n "$j" ] || h=$(show "$1/pid"); h=${h%% *}; h=${h%%.*}; '
+         'if [ -n "$j" ]; then q=$(timeout 10 squeue -h -j "$j" -o %T 2>&1) || '
+         'case "$q" in *"nvalid job id"*) q= ;; *) echo unknown; return ;; esac; '
+         'elif [ -n "$h" ]; then q=$(timeout 10 squeue -h -u "$(id -un)" -w "$h" -o %i 2>/dev/null) || '
+         "{ echo unknown; return; }; "
+         'else echo unknown; return; fi; [ -n "$q" ] && echo queued || echo gone; }; ')
 
 
-def list_command(limit: int = 10) -> str:
-    """The newest scans: meta, state, progress, each record ended by SEP."""
+def list_command(limit: int = 10, ask: bool = False, weekly: bool = False) -> str:
+    """The newest scans: meta, state, progress, find's exit code, with ask, of one that runs, what Slurm says of its
+    job (asked before its files are read), and when it began. Each record is ended by SEP. weekly: only those of the
+    weekly check."""
+    if weekly:  # json.dumps wrote its meta.json; among the newest few hundred scans
+        only = 'grep -q \'"scheduled": true\' "$d/meta.json" || continue; n=$((n + 1)); ' \
+               f'[ "$n" -le {int(limit)} ] || break; '
+    else:
+        only = ""
+    asks = f'case "$(show "$d/state")" in ""|{"|".join(RUNNING)}) w=$(asked "$d") ;; esac; ' if ask else ""
     # plain files only
     return (f'cd "$HOME"/{ROOT} 2>/dev/null || exit 0; '
-            f"{SHOW}"
-            f"for d in $(ls -1d */ 2>/dev/null | sort -r | head -n {int(limit)}); do "
-            f'[ -f "$d/meta.json" ] && [ -f "$d/scan.sbatch" ] || continue; '
+            f"n=0; {SHOW}{ASKED if ask else ''}"
+            f"for d in $(ls -1d */ 2>/dev/null | sort -r | head -n {300 if weekly else int(limit)}); do "
+            f'[ -f "$d/meta.json" ] && [ -f "$d/scan.sbatch" ] || continue; w=; '
+            f"{only}{asks}"
             "show \"$d/meta.json\"; printf '\\037'; show \"$d/state\"; printf '\\037'; "
             "show \"$d/progress.json\"; printf '\\037'; show \"$d/find.rc\"; "
-            f"printf '{SEP}'; done")
+            f"printf '\\037%s\\037%s{SEP}' \"$w\" \"$(date -r \"$d/scan.sbatch\" +%s)\"; done")
 
 
 def parse_list(text: str) -> list[dict]:
     out = []
     for rec in text.split(SEP):
         parts = rec.split("\x1f")
-        if len(parts) != 4:
+        if len(parts) != 6:
             continue
         try:
             meta = json.loads(parts[0])
         except ValueError as e:  # this scan is left out of the list: say so
             applog.note(f"backup: a scan's details can't be read, so it isn't listed: {e}")
             continue
+        if not isinstance(meta, dict):
+            applog.note(f"backup: a scan's details are a {type(meta).__name__}, not an object, so it isn't listed")
+            continue
         try:
             progress = json.loads(parts[2]) if parts[2].strip() else {}
         except ValueError:  # quiet: caught mid-write; the next look reads it whole
             progress = {}
+        progress = progress if isinstance(progress, dict) else {}
         state = parts[1].strip() or "starting"
         out.append({**meta, "state": state if state in STATES else "failed", "progress": progress,
-                    "partial": parts[3].strip() == "124", "detail": detail(state, progress)})
+                    "partial": state == "done" and partial(progress, parts[3].strip()),
+                    "detail": detail(state, progress, parts[3].strip()), "gone": parts[4].strip() == "gone",
+                    "began": int(parts[5]) if parts[5].strip().isdigit() else 0})
     return out
 
 
-def detail(state: str, progress: dict) -> str:
+def no_word(row: dict) -> dict:
+    """A scan whose job was killed: it couldn't write its end."""
+    return {**row, "state": "failed", "detail": t("backend.backup.scanStopped")}
+
+
+def partial(progress: dict, code: str) -> bool:
+    """Whether a scan that ended didn't see all of scratch, or that isn't known. code: find.rc, for a scan of an earlier
+    version, which noted nothing else."""
+    return bool(progress["unseen"]) if "unseen" in progress else code not in ("0", "1")
+
+
+def detail(state: str, progress: dict, code: str = "0") -> str:
     if state == "starting":
         return t("backend.backup.waitingForNode")
     if state == "scanning":
@@ -220,15 +298,17 @@ def detail(state: str, progress: dict) -> str:
     if state == "thinking":
         return t("backend.backup.agentReading")
     if state == "done":
-        return t("backend.backup.done")
+        return t("backend.backup.donePart" if partial(progress, code) else "backend.backup.done")
     if state == "cancelled":
         return t("backend.backup.stopped")
     return t("backend.backup.scanDidNotFinish")
 
 
 def fetch_command(scan_id: str, name: str) -> str:
-    """One of the scan's small result files (summary.json, plan.agent.json, context/index.json)."""
+    """One of the scan's small result files (summary.json, plan.agent.json, context/index.json), or how its search
+    ended."""
     if name not in ("summary.json", "plan.agent.json", "progress.json", "context/index.json", "dry.json",
-                    "result.json", "copy.state"):
+                    "result.json", "copy.state", "find.rc", "find.err"):
         raise ValueError(f"No file {name}")
-    return f'f={folder(scan_id)}/{name}; [ -f "$f" ] && [ ! -L "$f" ] && cat "$f" 2>/dev/null'
+    return (f'f={folder(scan_id)}/{name}; [ -f "$f" ] && [ ! -L "$f" ] && '
+            f'{"head -c 1000000" if name == "find.err" else "cat"} "$f" 2>/dev/null')

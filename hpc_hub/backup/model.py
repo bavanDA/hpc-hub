@@ -107,3 +107,7 @@ class Result:
     by_date_count: int = 0  # compared by size and date alone, also when verified is checksum
     scratch_empty: bool = False  # all of it had been copied, and scratch has none of it now
     notes_path: str = ""
+    # what the scan didn't see of scratch: "" nothing, else summarize.judge's word, or "old": it listed only what is
+    # deleted soon. None: a copy of an earlier version, which didn't note it
+    unseen: str | None = None
+    unread_count: int = 0  # folders and files that the scan couldn't read
