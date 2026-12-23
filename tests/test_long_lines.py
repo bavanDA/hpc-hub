@@ -35,6 +35,7 @@ WAS_TOKENS = re.compile(
     r"|AIza[\w-]{35})|\b[0-9a-fA-F]{32,}\b"
     r"|(?<![\w/.<-])(?=[\w+=-]*\d)(?=[\w+=-]*[a-z])(?=[\w+=-]*[A-Z])[\w+=-]{32,}")
 WAS_EMAIL = re.compile(r"(?<![\w.+-])[\w.%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b")
+WAS_CHANGE = re.compile(r"\b(current|old|new|retype|re-enter|reenter|confirm)\b[^:]*password", re.I)
 KEY_PAGE = SimpleNamespace(key_page="x", name="n", who="w", second_factor="", username_label="", is_server=False,
                            vpn=SimpleNamespace(enabled=False))
 
@@ -144,8 +145,13 @@ READINGS = {
                        lambda s: first(r"\[([^\]]*)\]", s).split("|")[0].strip(), [*BLANK, "[", "]", "a", "|", "b"],
                        "[" * LONG),
     "a prompt with a name": (lambda s: prompts.classify(f"{s} password") == prompts.CHANGE,
-                             lambda s: bool(prompts._CHANGE.search(re.sub(r"\S*@\S*", "", f"{s} password".strip()))),
+                             lambda s: bool(WAS_CHANGE.search(re.sub(r"\S*@\S*", "", f"{s} password".strip()))),
                              [*BLANK, "a", "@", "new", " old ", ":"], '"' * LONG),
+    "a prompt for a new password": (lambda s: prompts.classify(s) == prompts.CHANGE,
+                                    lambda s: bool(WAS_CHANGE.search(s.strip().lower())),
+                                    [*BLANK, "new", "New ", " old ", "re-enter", "Retype", "confirm", "conf\u0131rm",
+                                     "password", " Password", "pa\u017f\u017fword", ":", "-", "_", "a", "\u0130"],
+                                    "new " * (LONG // 4)),
     "ssh's no": (key_refused, lambda s: "publickey" in first(r"permission denied \(([^)]*)\)", s, re.I),
                  ["Permission denied (", "(", ")", "publickey", ",", "a", "\n"],
                  "permission denied (aa" * (LONG // 21)),

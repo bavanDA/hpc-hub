@@ -410,16 +410,32 @@ def instead(entry, open_=""):
         "In your PATH, write %s instead" % real
 
 
+def too_many(path):
+    """Are there more links on this way than a computer follows? In a circle there are."""
+    try:
+        os.stat(path)
+    except OSError as e:
+        return e.errno == errno.ELOOP
+    return False
+
+
 def circle():
-    """The entry of PATH before the folder of sh whose links lead round in a circle, "" when there is none. Codex finds
-    no program behind one: its search ends there with an error, where a shell's goes on."""
+    """What is wrong with the first entry of PATH, up to the folder of sh, that has too many links on the way to its
+    sh, "" when there is none. Codex finds no program behind one: its search ends there with an error, where a shell's
+    goes on."""
     for entry in os.environ.get("PATH", "").split(":"):
-        try:
-            os.stat(os.path.join(entry, "sh"))
+        sh = os.path.join(entry, "sh")
+        if entry and too_many(sh):
+            real = os.path.realpath(entry)
+            if not os.path.exists(real):
+                return instead(entry)
+            if not too_many(os.path.join(real, "sh")):
+                return "%s goes over too many links: in your PATH, write %s instead" % (entry, real)
+            if os.path.exists(os.path.realpath(sh)):
+                return "%s goes over too many links: take %s out of your PATH" % (sh, entry)
+            return "%s leads nowhere: remove it, or take %s out of your PATH" % (sh, entry)
+        if os.path.exists(sh):
             return ""
-        except OSError as e:
-            if e.errno == errno.ELOOP:
-                return entry
     return ""
 
 
@@ -509,7 +525,7 @@ def codex(cwd, command, more):
     if tried.stdout.strip() != "closed":
         left = re.search(r"^open: (.+)", tried.stdout, re.M)
         if not left and circle():
-            raise Stop("Codex can't find its programs, as %s" % instead(circle()))
+            raise Stop("Codex can't find its programs, as %s" % circle())
         why = "" if left else " (%s)" % (tried.stderr.strip().splitlines() or ["no reason given"])[-1][:300]
         raise pick("the sandbox of this Codex does not keep %s as it is on this node%s" % (
             named(left.group(1)) if left else cwd, why))
