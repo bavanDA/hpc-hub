@@ -86,7 +86,7 @@ def last_copy(cluster: str) -> dict:
     return copy.parse_last(_run(hub().connected(cluster).ssh, copy.last_command()))
 
 
-@method("backup.cancel", slurm=True)
+@method("backup.cancel", slow=True, slurm=True)
 def cancel(cluster: str, id: str) -> dict:
     """Stop the scan, trial run or copy. Files already copied stay in project. A scan that ran on a node outside a
     job of its own is stopped there; when it can't be, the error says so and what became of it."""

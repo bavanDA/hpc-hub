@@ -11,7 +11,9 @@ python3 -I answers.py mark <folder> <file>                          keeps which 
 python3 -I answers.py give <that file> <file> <name>                HPC Hub's file into that folder; exit 1: not done
 python3 -I answers.py before <HPC Hub's folder> <root> <file> <its path below root>   a code ask: the file as it is
 python3 -I answers.py after <HPC Hub's folder> <agent's folder>     its answer and proposals are taken; files the agent
-                                    changed in place become proposals and are put back. notes: what couldn't be"""
+                                    changed in place become proposals and are put back. notes: what couldn't be
+python3 -I answers.py then <HPC Hub's folder>   the agent was asked to stop and still runs: how the files stand now.
+                                    What changes from here on may be yours: after leaves it, and names it in left"""
 
 import base64
 import hashlib
@@ -359,6 +361,12 @@ class After:
         self.stays, self.more, self.real = [], 0, {"": True}
         file = self.was["file"]  # the texts from before have as much room again
         self.before = MOST - (file["size"] if file and file["size"] <= MOST else 0)
+        self.then, self.later = None, []
+        if look(self.hub, "then.json"):
+            try:
+                self.then = json.loads(read(self.hub, "then.json", 10 * MOST).decode())
+            except (No, ValueError):  # quiet: it isn't known how they stood: then each counts as changed since
+                self.then = {}
 
     def note(self, text):
         self.more += len(self.notes) >= 50
@@ -394,6 +402,28 @@ class After:
 
     def left(self, rel, why):
         self.stays.append("HPC Hub could not put %s back, so it is as the agent left it: %s." % (rel, why))
+
+    def since(self, rel, now, was=None, key=None):
+        """Did it change after the agent was asked to stop and still ran? Then it is left as it is."""
+        return self.then is not None and seen(now) != self.then.get(key or rel, was)
+
+    def stand(self):
+        """How the asked file, the links to it and the others stand, where that isn't as before the run."""
+        out, file, files = {}, self.was["file"], self.was["files"]
+        at = [(self.was["rel"], file)] if file else []
+        for key, x in at + [("/%d" % i, link) for i, link in enumerate(self.was["links"])]:
+            try:
+                out[key] = seen(look(same(x["in"]), x["name"]))
+            except No:  # quiet: its folder is gone
+                out[key] = None
+        if self.was["git"]:
+            root = same(self.was["root"])
+            if git_settings(root) == self.was["settings"]:
+                for rel in list(files) + [rel for rel, _ in self.fresh(root, committed(root))]:
+                    now = seen(self.there(root, rel))
+                    if rel != self.was["rel"] and now != files.get(rel, {}).get("seen"):
+                        out[rel] = now
+        write(self.hub, "then.json", json.dumps(out).encode())
 
     def its_folder(self):
         """Its answer and proposals. Without them the files are still put back."""
@@ -487,19 +517,24 @@ class After:
                         with plain(at, file["name"], one_name=False) as f:
                             st = os.fstat(f.fileno())
                             fits = alike(f, old) and (st.st_ino == file["ino"] or st.st_nlink == 1)
-                        if not fits:
+                    if not fits and self.since(rel, now):
+                        self.later.append(rel)
+                    elif not fits:
+                        if now is not None and stat.S_ISREG(now.st_mode):
                             was = self.keep(rel, at, file["name"])
-                    if not fits:
                         old.seek(0)
                         self.put_back(at, file["name"], old, file["mode"], file, rel, was)
             except (No, OSError) as e:
                 self.left(rel, "%s. Its text from before is on the cluster, in this ask's folder below "
                           "~/.hpc-hub/asks: %s" % (e, file["kept"]))
-        for link in self.was["links"]:
+        for i, link in enumerate(self.was["links"]):
             try:
                 at = same(link["in"])
                 now = look(at, link["name"])
                 if now is not None and stat.S_ISLNK(now.st_mode) and os.readlink(link["name"], dir_fd=at) == link["to"]:
+                    continue
+                if self.since(link["name"], now, key="/%d" % i):
+                    self.later.append(link["name"])
                     continue
                 was = seen(now)
                 if now is not None and stat.S_ISREG(now.st_mode):
@@ -524,6 +559,13 @@ class After:
         if rel not in self.back:
             self.back.append(rel)
 
+    def fresh(self, root, last):
+        """(file, is it in git's list) of those that weren't there before."""
+        listed, hidden = paths(git(root, "ls-files", "-z")), set(self.was["ignored"])
+        known = set(self.was["listed"]) | set(self.was["untracked"]) | hidden | {self.was["rel"]}
+        return [(rel, rel in listed) for rel in untracked(root) + [f for f in listed if f not in last]
+                if rel not in known and not rel.startswith(".hpc-hub/") and not below(rel, hidden)]
+
     def others(self):
         """Other files in a git repository, only ones that were clean before (so the last commit is what they were)."""
         if not self.was["git"]:
@@ -538,11 +580,8 @@ class After:
                       "the agent changed. Look at them yourself before you use git there.")
             return
         last = committed(root)
-        listed, hidden = paths(git(root, "ls-files", "-z")), set(self.was["ignored"])
-        known = set(self.was["listed"]) | set(self.was["untracked"]) | hidden | {self.was["rel"]}
-        for rel in untracked(root) + [f for f in listed if f not in last]:  # first: one may stand in another's way
-            if rel not in known and not rel.startswith(".hpc-hub/") and not below(rel, hidden):
-                self.step(self.new, root, rel, rel in listed)
+        for rel, listed in self.fresh(root, last):  # first: one may stand in another's way
+            self.step(self.new, root, rel, listed)
         for rel, was in self.was["files"].items():
             if rel != self.was["rel"] and seen(self.there(root, rel)) != was["seen"]:
                 self.step(self.undo, root, rel, was, last.get(rel))
@@ -577,6 +616,9 @@ class After:
             return
         at, name = way(root, rel)
         now = look(at, name)
+        if not listed and self.since(rel, now):
+            self.later.append(rel)
+            return
         was = self.keep(rel, at, name) if now is not None and stat.S_ISREG(now.st_mode) else seen(now)
         if now is None or listed:
             return
@@ -601,6 +643,9 @@ class After:
         if "to" in was:
             if now is not None and stat.S_ISLNK(now.st_mode) and os.readlink(rel, dir_fd=root) == was["to"]:
                 return
+            if self.since(rel, now, was["seen"]):
+                self.later.append(rel)
+                return
             at, name = way(root, rel, make=True)
             self.link(at, name, was["to"], rel, self.keep(rel, at, name) if is_file else seen(now))
             return
@@ -613,7 +658,8 @@ class After:
                 old = git(root, "cat-file", "blob", was["sha"])
                 if old is None or not is_blob(io.BytesIO(old), len(old), was["sha"]):
                     raise No("git could not say what it was")
-        at, name = way(root, rel, make=True)
+        later = self.since(rel, now, was["seen"])
+        at, name = way(root, rel, make=not later) if is_file or not later else (None, "")
         same_text = attrs = None
         if is_file:
             with plain(at, name, one_name=False) as f:
@@ -624,12 +670,15 @@ class After:
                 return  # written again, with the same text
         if not same_text and size > self.before:
             raise No("the texts to keep are over %d MB" % (MOST // MB))
-        now = self.keep(rel, at, name) if is_file and not same_text else seen(now)
+        now = self.keep(rel, at, name) if is_file and not same_text and not later else seen(now)
         if old is None:
             raise No("git's filter makes another text of it, and it was too large to keep as it was")
         if not same_text:
             write(self.hub, "snapshot/" + rel, old)
             self.before -= size
+        if later:
+            self.later.append(rel)
+            return
         self.put_back(at, name, io.BytesIO(old), mode, {"gid": was["gid"], "attrs": attrs or {}}, rel, now)
 
     def run(self):
@@ -642,6 +691,8 @@ class After:
             x.replace("\n", " ") + "\n" for x in lines).encode("utf-8", "surrogateescape")
         if self.back:
             write(self.hub, "put_back", texts(self.back))
+        if self.later:
+            write(self.hub, "left", texts(self.later))
         notes = self.stays[:200] + self.notes
         more = self.more + len(self.stays[200:])
         if more:
@@ -685,6 +736,8 @@ def main(argv):
             return give(*argv[2:])
         elif argv[1] == "before":
             before(*argv[2:])
+        elif argv[1] == "then":
+            After(argv[2], "").stand()
         else:
             After(*argv[2:]).run()
     except (No, OSError, ValueError) as e:

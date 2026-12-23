@@ -108,10 +108,21 @@ def gh_login_poll(cluster: str) -> dict:
     return {"state": "failed", "message": research.clean(got.get("last", "")) or t("backend.research.signInUnfinished")}
 
 
-@method("tools.gh_login_cancel")
+_still: dict[str, str] = {}  # cluster -> the note of a sign-in that was asked to stop and still waited
+
+
+@method("tools.gh_login_cancel", slow=True)
 def gh_login_cancel(cluster: str) -> dict:
     s = hub().connected(cluster)
     got = _ask_gh(s, research.gh_login_cancel_script())
+    note = research.parse(got.out).get("note", "")
+    if got.word == noted.NONE and cluster in _still:  # its note was dropped when it was asked before
+        note = _still[cluster]
+        got = _ask_gh(s, research.gh_login_again_script(note))
+    if got.word == noted.RUNNING:
+        _still[cluster] = note
+    elif got.word in (noted.STOPPED, noted.GONE):
+        _still.pop(cluster, None)
     if got.unreachable:
         raise RuntimeError(t("backend.research.signInElsewhere", node=got.host))
     if not got.word:

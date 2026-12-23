@@ -357,11 +357,17 @@ o last "$(tail -n 3 "$D/gh-login.log" 2>/dev/null | grep -v '^$' | tail -n 1)"
 
 
 def gh_login_cancel_script() -> str:
-    """Stop the sign-in that waits, on the machine it was started on (core/noted.py); elsewhere it only says so."""
+    """Stop the sign-in that waits, on the machine it was started on (core/noted.py); elsewhere it only says so.
+    note=: the note it went by, which is gone after this."""
     return f"""{noted.SH}
-D="{GH_DIR}"; hh_end "$(cat "$D/gh-login.pid" 2>/dev/null)"
+D="{GH_DIR}"; n=$(cat "$D/gh-login.pid" 2>/dev/null); echo "note=$n"; hh_end "$n"
 case $hh_is in elsewhere*) ;; *) rm -f "$D/gh-login.pid" ;; esac; echo "hh=$hh_is"
 """
+
+
+def gh_login_again_script(note: str) -> str:
+    """Ask the one that note names once more to end: it didn't, and its note is gone from the folder."""
+    return f'''{noted.SH}\nhh_end {shlex.quote(note)}; echo "hh=$hh_is"'''
 
 
 CODE_RE = re.compile(r"\b([A-Z0-9]{4}-[A-Z0-9]{4})\b")

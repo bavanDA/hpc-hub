@@ -14,7 +14,8 @@ from ...core.text import t
 from .model import ROOT, UNKEPT, check_id
 
 MAX_RESULT = 64 * 1024 * 1024  # bytes fetched back: answers.py keeps 20 MB of new texts, 20 MB of those from before
-KEPT = ("state", "root", "log", "answer.md", "put_back", "notes", "snapshot", "proposed")  # as an older ask's too
+# as an older ask's too
+KEPT = ("state", "root", "log", "answer.md", "put_back", "left", "notes", "snapshot", "proposed")
 
 
 def fetch_command(ask_id: str) -> str:
@@ -41,6 +42,8 @@ class Result:
     chat_id: str
     put_back: list[str]  # files the agent changed in place, put back as they were (shown as proposals)
     state: str
+    left: list[str]  # changed after the agent was asked to stop, while it still ran: they stay as they are
+    notes: list[str]
 
 
 def _text(data: bytes) -> str | None:
@@ -95,8 +98,10 @@ def parse_result(ask_id: str, b64: str) -> Result:
         proposed.append(Proposed(posixpath.join(root, rel) if root else rel,
                                  hashlib.sha256(base).hexdigest() if base is not None else "",
                                  old, new_text, base is None))
-    put_back = [x for x in file_names.text(files.get("put_back", b"")).splitlines() if x]
+    put_back, left = ([x for x in file_names.text(files.get(name, b"")).splitlines() if x]
+                      for name in ("put_back", "left"))
     state = (_text(files.get("state", b"")) or "").strip()
     if state == UNKEPT:
         state, answer = "failed", "\n\n".join(x for x in (answer, t("backend.code.ask.unkept")) if x)
-    return Result(check_id(ask_id), answer, proposed, chat_id, put_back, state)
+    return Result(check_id(ask_id), answer, proposed, chat_id, put_back, state, left,
+                  [x[2:] for x in notes])
