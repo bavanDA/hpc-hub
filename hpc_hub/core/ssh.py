@@ -88,6 +88,7 @@ CHANNEL = "hpc-hub-channel"  # argv(tty=True) of a login no local ssh can ride: 
 
 REFUSED = "Session open refused by peer"
 REFUSED_WAITS = (0.5, 1.5, 3)
+PLACE_WAIT = 15.0  # seconds a command of up to a minute waits for a place to start in (place_wait)
 PLAIN_SESSIONS = 4  # plain ssh commands at once: with the fast shells and terminals, under the server's MaxSessions
 STREAM_SESSIONS = 2  # of those, how many open_stream may hold: each lasts as long as its viewer, and commands need some
 STREAM_WAIT = 2.0  # seconds open_stream waits for a free one, then says REFUSED
@@ -171,6 +172,17 @@ def feed(argv: list[str], data: str, timeout: float) -> subprocess.CompletedProc
     res = subprocess.run(argv, input=data.encode(), capture_output=True, timeout=timeout,
                          env=ssh_bridge.env_for(argv), **no_window())
     return subprocess.CompletedProcess(argv, res.returncode, _text(res.stdout), _text(res.stderr))
+
+
+class NoPlace(FastShellError):
+    """A shell had no free place for a command in place_wait's time: it never ran."""
+
+
+def place_wait(timeout: float) -> float:
+    """Seconds a command may wait to start; its timeout counts from its start. A page or an sbatch waits for one of up
+    to a minute, so that one says soon that it never ran. A longer one (a fetch, a folder's size) is worth a longer
+    wait, and those before it are often long too: as long as its own timeout."""
+    return timeout if timeout > 60 else PLACE_WAIT
 
 
 class SshMaster:
@@ -348,6 +360,8 @@ class SshMaster:
                 break
             try:
                 res = shell.run(ran, timeout)
+            except NoPlace as e:  # not on the login node instead: what is meant for the node could be heavy
+                return subprocess.CompletedProcess(ran, 255, "", str(e))
             except FastShellError as e:
                 if e.sent:
                     return subprocess.CompletedProcess(ran, 255, "", f"connection to the node broke: {e}")

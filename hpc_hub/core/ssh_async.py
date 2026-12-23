@@ -37,7 +37,7 @@ from . import applog, loopback, remote_shell, ssh_bridge, ssh_copy, stall, tunne
 from .config import ClusterConfig
 from .fastshell import SLOTS, START, FastShellError, stop_line, wrap
 from .paths import runtime_dir
-from .ssh import CHANNEL, REFUSED, REFUSED_WAITS, STREAM_ENDS, SshError, SshMaster
+from .ssh import CHANNEL, REFUSED, REFUSED_WAITS, STREAM_ENDS, NoPlace, SshError, SshMaster, place_wait
 from .text import t
 from .toml_file import try_lock, unlock
 
@@ -120,7 +120,6 @@ SAY_WAITS = 1.5  # seconds a copy waits for a session before it says so
 
 
 ROOM_WAIT = 0.5  # seconds the server gets to free the session of a shell that was closed for it
-PLACE_WAIT = 15.0  # seconds a quick command waits for a place to start in; ssh_keeper.ANSWER_WAIT counts on it
 PLAIN_POLL = 0.25  # seconds between two looks of a quick command for one of the plain sessions
 Wanting = Callable[[], AbstractContextManager[Callable[[], bool]]]  # SshMaster._wanting
 
@@ -486,11 +485,19 @@ class _Shell:
         self.close(error)
 
     async def run(self, command: str, timeout: float) -> subprocess.CompletedProcess:
+        """timeout counts from the command's start; NoPlace when it can't start in place_wait's time."""
         try:
-            async with asyncio.timeout(timeout), self.free:
+            async with asyncio.timeout(place_wait(timeout)):
+                await self.free.acquire()
+        except TimeoutError:
+            raise NoPlace("the shell had no free place, so the command never ran")
+        try:
+            async with asyncio.timeout(timeout):
                 res = await self._sent(command)
         except TimeoutError:
             raise subprocess.TimeoutExpired(command, timeout)
+        finally:
+            self.free.release()
         res.args = command
         return res
 
@@ -537,7 +544,7 @@ class _SyncShell:
 
     def run(self, command: str, timeout: float = 60) -> subprocess.CompletedProcess:
         try:
-            return call(self.shell.run(command, timeout), timeout + 10)
+            return call(self.shell.run(command, timeout), place_wait(timeout) + timeout + 10)
         except TimeoutError:
             soon(self.shell.close)
             raise subprocess.TimeoutExpired(command, timeout)
@@ -868,12 +875,20 @@ class AsyncSshMaster(SshMaster):
         return _SyncShell(self, **self._launch(kwargs))
 
     def _run_plain(self, command: str, timeout: float) -> subprocess.CompletedProcess:
-        left = iter(REFUSED_WAITS)
+        """In a session of its own, with its whole timeout once it starts. A burst waits here for place_wait's time
+        instead of being refused by the server; one that can't start then says that it never ran."""
+        left, until = iter(REFUSED_WAITS), time.monotonic() + place_wait(timeout)
         with ExitStack() as wait:
             no_session = wait.enter_context(self._wanting())
             while True:
-                with self._plain:  # a burst waits here instead of being refused by the server (as SshMaster's)
+                if not self._plain.acquire(timeout=max(0.0, until - time.monotonic())):
+                    res = _never_ran(command, "all sessions for commands are in use")
+                    self._said_plain(res)
+                    return res
+                try:
                     res, refused = self._try_plain(command, timeout, wait.close)  # its own run is no wait
+                finally:
+                    self._plain.release()
                 if not refused:
                     return res
                 pause = ROOM_WAIT if no_session() else next(left, None)
@@ -885,8 +900,8 @@ class AsyncSshMaster(SshMaster):
     def _run_quick(self, command: str, timeout: float) -> subprocess.CompletedProcess:
         """In a session of its own or in a place that gets free in an open shell, whichever comes first: it closes no
         shell for itself. Once it starts it has its whole timeout: cut off sooner, nobody would know whether an sbatch
-        submitted its job. So it waits at most PLACE_WAIT, and else never starts and says so."""
-        left, until = iter(REFUSED_WAITS), time.monotonic() + PLACE_WAIT
+        submitted its job. So it waits at most place_wait's time, and else never starts and says so."""
+        left, until = iter(REFUSED_WAITS), time.monotonic() + place_wait(timeout)
         pause = sum(REFUSED_WAITS) if self._short and self._open else 0.0  # the next session is for what waits for one
         while True:
             if shell := self._wait_place(pause):

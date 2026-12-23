@@ -60,9 +60,9 @@ KEYRING_CLUSTER = "ssh-keeper"
 KEYRING_KIND = "token"
 VERSION = 2
 IDLE_EXIT = 15.0  # seconds with zero live connections before the keeper exits cleanly (0 s when draining)
-# Seconds more than its timeout that a command has to be answered: opening a quick shell may take 20, the wait for a
-# place ssh_async.PLACE_WAIT, and a session's end 10. Were it less, the app could give up on one that still runs.
-ANSWER_WAIT = 45.0
+# Seconds more than its timeout and its wait for a place (ssh.place_wait) that a command has to be answered: opening a
+# quick shell may take 20, a session's end 10. Were it less, the app could give up on one that still runs.
+ANSWER_WAIT = 30.0
 START_WAIT = 15.0  # seconds to wait for a freshly spawned keeper to write its state file
 KEEP_DAYS = 7
 DONE = ".complete"
@@ -896,7 +896,7 @@ class PersistentSshMaster(ssh_async.AsyncSshMaster):
             return subprocess.CompletedProcess(command, 255, "", t("backend.ssh.notConnected"))
         try:
             ans = _rpc(state, {"op": "cmd", "cluster": self.cfg.id, "fn": fn, "args": args, "kwargs": kwargs},
-                       timeout=timeout + ANSWER_WAIT)
+                       timeout=timeout + ssh_async.place_wait(timeout) + ANSWER_WAIT)
         except TimeoutError:
             raise subprocess.TimeoutExpired(command, timeout)
         except (OSError, ValueError) as e:
