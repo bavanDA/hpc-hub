@@ -4,6 +4,7 @@
 import { Clock, Eye, Pencil, Play, RefreshCw, Save, Search, Send } from 'lucide-react'
 
 import { isDirty, type OpenFile } from '@shared/components/code/store'
+import { useSubmitting } from '@shared/components/code/submitting'
 import { Button } from '@shared/components/ui/Button'
 import { IconButton } from '@shared/components/ui/IconButton'
 import { t } from '@shared/i18n'
@@ -18,13 +19,14 @@ export function FileBar({ file, slurm, following, asking, badge, canEdit, menu, 
   onPage?: () => void
 }) {
   const dirty = isDirty(file)
+  const submitting = useSubmitting(file)
   return (
     <div className="flex h-10 shrink-0 items-center gap-0.5 border-b border-line px-2">
       <Menu label={t('phone.code.fileBar.more', { path: file.path })} groups={menu}
         trigger={<span className="block truncate font-mono text-xs text-dim">{file.path}</span>}
         className="flex h-full min-w-0 flex-1 items-center text-left pr-1" />
-      {slurm && file.writable && <Button size="sm" kind="ghost" onClick={onSubmit}><Send size={14} />
-        {t('phone.code.fileBar.submitJob')}</Button>}
+      {slurm && file.writable && <Button size="sm" kind="ghost" disabled={submitting} onClick={onSubmit}>
+        <Send size={14} />{submitting ? t('phone.code.fileBar.submitting') : t('phone.code.fileBar.submitJob')}</Button>}
       {log && (
         <Button size="sm" kind={following ? 'secondary' : 'ghost'} onClick={onFollow}>
           {following ? <Clock size={14} /> : <Play size={14} />}

@@ -2611,6 +2611,7 @@
       "withKey": "{label} ({key})",
       "explain": "Explain lines {lines}",
       "submit": "Submit job",
+      "submitting": "Submitting…",
       "following": "Following",
       "follow": "Follow",
       "seePage": "See this page in your browser",
@@ -5366,6 +5367,7 @@
       "fileBar": {
         "more": "{path}, more",
         "submitJob": "Submit job",
+        "submitting": "Submitting…",
         "following": "Following",
         "follow": "Follow",
         "reload": "Reload",
@@ -7381,6 +7383,7 @@
     },
     "backup": {
       "clusterSaidNo": "The cluster said no",
+      "maybeStarted": "The cluster didn't answer in time, so the scan may be running. Look at your scans before you start another.",
       "noTricks": "HPC Hub never touches files to keep them longer. Clusters do not allow that.",
       "noScratch": "No scratch folder found on {cluster}",
       "noAgent": "No agent {agent}",
