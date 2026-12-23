@@ -106,8 +106,8 @@ _KEPT = ('import json,os,re,sys\n'
          'if os.path.isfile(p) and re.match(r"[\\w./-]+$",p):\n'
          ' ok.append(p)\n'
          'print(",".join("Bash(%s:*)"%c for c in ok))')
-# `...` and not $(...), once a Stop has a trap: bash 5.2.21 doesn't hear one that comes while it reads a $(...)
-# (place.REPLACE_SH), and Claude would start after it
+# In a line of its own: a Stop that comes while it is read is heard before Claude starts, not once Claude is done.
+# `...` and not $(...) once a Stop has a trap: bash 5.2.21 doesn't hear one while it reads a $(...) (place.REPLACE_SH)
 HEADLESS_TOOLS = (f'`python3 -I -c {shlex.quote(_KEPT)} {",".join(sorted(permissions.SUGGESTED))} '
                   '"$hpchub_own"/trash`')
 AGENT_FILES = (".claude", ".claude/**", ".mcp.json", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md",

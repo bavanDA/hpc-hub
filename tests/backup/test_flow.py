@@ -676,6 +676,20 @@ def test_the_time_limit_is_heard_while_the_copy_is_checked(cluster):
     assert proc.wait(timeout=20) == 0 and (d / "copy.state").read_text().strip() == "resubmitted"
 
 
+@pytest.mark.parametrize("found", ["", "{}", '{"copied_files": 1, "bytes": 5, "busy_count": 0, "gone_count": 0}'])
+def test_a_result_that_can_not_be_read_is_never_called_done(cluster, found):
+    scan_id, p, _ = tried(cluster, "a.csv")
+    d = work(cluster, scan_id)
+    script = copy.script("copy", scan_id, str(cluster.scratch), p.dest, "", p.hash, ComputeProfile(),
+                         total_bytes=p.bytes)
+    cut = script.replace("\nFIRST=", f"\nprintf %s '{found}' > result.json\nFIRST=")
+    assert cut != script
+    (d / "copy.sbatch").write_text(cut)
+    res = subprocess.run(["bash", "copy.sbatch"], cwd=d, env=cluster.env, capture_output=True, text=True)
+    assert (d / "copy.state").read_text().strip() == "failed" and "are in project" not in res.stdout
+    assert (d / "copy.why").read_text() == "Could not check the copy."
+
+
 def test_an_earlier_version_reads_the_new_lists(cluster):
     """The trial run is this version's, the copy an earlier app's: it calls the filter with three words and gives the
     list to rsync."""

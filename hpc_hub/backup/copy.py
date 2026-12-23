@@ -225,6 +225,9 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         *(f'{name}=`js result.json {key}`' for name, key in (
             ("COPIED", "copied_files"), ("BYTES", "bytes"), ("BUSY", "busy_count"), ("GONE", "gone_count"),
             ("WRONG", "mismatches"), ("DATED", "by_date_count"), ("EMPTY", "scratch_empty"))),
+        # an empty one would count as none left
+        '[ -n "$COPIED" ] && [ -n "$BYTES" ] && [ -n "$BUSY" ] && [ -n "$GONE" ] && [ -n "$WRONG" ] || '
+        f'{unchecked}',
         'TODAY=`date "+%F %H:%M"`',
         'LEFT=$((BUSY + GONE + WRONG))',
         'if [ "$LEFT" = 0 ]; then SAID="All $COPIED files are in project."; else SAID="Copied $COPIED of '
