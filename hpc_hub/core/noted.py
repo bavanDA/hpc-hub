@@ -30,6 +30,7 @@ UNREACHABLE = "unreachable"
 # -1 is all you run.
 # hh_group: "number:start" of all in the group, and "read" when the programs could be listed. The one that was noted
 # may end before those it started. The group is still the same one as long as a program seen in it before is in it.
+# hh_look: hh_now=hh_group, and where nobody is in it a second look: one that starts another and ends can be missed.
 SH = r'''hh_at() {
   case ${1:-} in ''|0*|1|*[!0-9]*) return 0 ;; esac
   if [ -r /proc/self/stat ]; then
@@ -77,6 +78,10 @@ hh_group() {
       if ($1 == me) print "read"; if ($1 == g || $2 == g) print $1 ":" $4 "_" $5 "_" $6 "_" $7 "_" $8 }'
   fi
 }
+hh_look() {
+  hh_now=$(hh_group)
+  case $hh_now in *:*) ;; *read*) sleep 0.1; hh_now=$(hh_group) ;; esac
+}
 hh_ask() {
   hh_seen=$(hh_group); hh_n=0
   while :; do
@@ -88,7 +93,7 @@ hh_ask() {
       fi ;;
     esac
     hh_n=$((hh_n + 1)); if [ "$hh_n" -le 5 ]; then sleep 0.1; else sleep 0.5; fi
-    hh_now=$(hh_group)
+    hh_look
     case $hh_now in *read*)
       hh_left=
       for hh_a in $hh_seen; do
@@ -100,6 +105,31 @@ hh_ask() {
     esac
     [ "$hh_n" -lt 20 ] || { hh_is=running; return 1; }
   done
+}
+'''
+
+# After SH, for a script that starts a program in a group of its own and has work to do once all of the group ended.
+# hh_wait NUMBER FILE, in that script after its wait: comes back when nobody is left in the group. Till then FILE says
+# who is in it. hh_again LIST, in a later command after hh_end NOTE: LIST is what FILE says; where one of them is
+# still in the group, the group is asked to end, though the one that was noted has ended. Else 1, and hh_is stays.
+GROUP_SH = r'''hh_wait() {
+  hh_pid=$1; hh_n=0; hh_kept=
+  while :; do
+    hh_look
+    case $hh_now in
+      *:*) [ "$hh_now" = "$hh_kept" ] || { { echo "$hh_now" > "$2"; } 2>/dev/null && hh_kept=$hh_now; } ;;
+      *read*) return 0 ;;
+    esac
+    hh_n=$((hh_n + 1)); if [ "$hh_n" -le 60 ]; then sleep 0.5; else sleep 2; fi
+  done
+}
+hh_again() {
+  case ${1:-} in *:*) ;; *) return 1 ;; esac
+  hh_pid=$hh_num; hh_now=$(hh_group)
+  for hh_a in $1; do
+    case $hh_a in *:*) case " $hh_now " in *[!0-9]"$hh_a"[!0-9]*) hh_ask; return 0 ;; esac ;; esac
+  done
+  return 1
 }
 '''
 

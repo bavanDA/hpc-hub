@@ -16,6 +16,7 @@ import pytest
 
 from hpc_hub.agents.catalog import CLAUDE
 from hpc_hub.api import hub as hub_module
+from hpc_hub.api import server
 from hpc_hub.api.methods import backup_copy, code_ask, files_copy, research
 from hpc_hub.backup import copy, scan
 from hpc_hub.code import asks
@@ -222,6 +223,18 @@ def test_the_program_and_all_it_started_are_asked_a_few_times_and_said_to_run_on
 def left_in(group) -> bool:
     out = subprocess.run(["ps", "-A", "-o", "pgid=", "-o", "stat="], capture_output=True, text=True).stdout
     return any(x.split()[0] == str(group) and x.split()[1][0] != "Z" for x in out.splitlines())
+
+
+@pytest.mark.parametrize("looks,word", [("x-x---", "running"), ("x--", "stopped"), ("x-?--", "stopped")])
+def test_stopped_is_said_only_after_two_looks_that_find_nobody(two, program, tmp_path, looks, word):
+    """One that starts another and ends can be missed in a look. x: somebody, -: nobody, ?: no answer."""
+    p, note = program("trap '' TERM; sleep 60")
+    made = f"""hh_group() {{
+  echo . >> {tmp_path}/looks; hh_c=$(printf %s {looks} | cut -c "$(grep -c . {tmp_path}/looks)")
+  case $hh_c in -) echo read ;; x) echo read; echo "$hh_pid:$(grep -c . {tmp_path}/looks)" ;; esac
+}}"""
+    res = two.on("n0001", f"{noted.SH}\n{made}\nhh_end '{note}'; echo hh=$hh_is")
+    assert res.stdout == f"hh={word}\n" and runs_on(p)
 
 
 @PROC
@@ -442,6 +455,26 @@ def test_a_sign_in_that_runs_on_says_so(two, program):
     time.sleep(0.3)
     with pytest.raises(RuntimeError, match="still waits"):
         research.gh_login_cancel("wulver")
+
+
+def test_a_second_cancel_of_a_sign_in_that_runs_on_asks_it_again(two, program, tmp_path, monkeypatch):
+    """The first Cancel takes the note away."""
+    monkeypatch.setattr(research, "_still", {})
+    go = tmp_path / "go"
+    p, note = program(f"trap '' TERM; while [ ! -e {go} ]; do sleep 0.1; done; trap - TERM; exec sleep 60")
+    path = a_sign_in(two, note.replace("n0001", "login01"))
+    time.sleep(0.3)
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="still waits. Its code stops working after about 15 minutes"):
+            research.gh_login_cancel("wulver")
+        assert runs_on(p) and not path.exists()
+    go.touch()
+    time.sleep(0.3)
+    assert research.gh_login_cancel("wulver") == {} and ended(p) and research._still == {}
+
+
+def test_a_stop_that_waits_holds_no_quick_call_up():
+    assert {"code.ask_cancel", "latex.agent_cancel", "tools.gh_login_cancel"} <= server.SLOW
 
 
 def test_a_new_sign_in_stops_the_one_that_waits_on_another_machine(two):

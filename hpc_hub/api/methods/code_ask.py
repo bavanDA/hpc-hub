@@ -163,10 +163,10 @@ def ask_result(cluster: str, id: str) -> dict:  # noqa: A002
             "files": [asdict(f) for f in r.files]}
 
 
-@method("code.ask_cancel")
+@method("code.ask_cancel", slow=True)
 def ask_cancel(cluster: str, id: str) -> dict:  # noqa: A002
-    """Stop it. Files the agent touched are put back before it ends. An answer means that it is stopped, or had ended;
-    otherwise the error says what became of it."""
+    """Stop it. Files the agent touched are put back once all of it has ended. An answer means that it is stopped, or
+    had ended; otherwise the error says what became of it."""
     asks.check_id(id)
     with _lock:
         p = _pending.get(id)

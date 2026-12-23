@@ -141,7 +141,7 @@ def start(kind: str, cluster: str, folder: str, override: dict | None, build: Ca
     return {"id": job.id, "node": job.node, "label": job.label, "agent": c.agent}
 
 
-@method("latex.agent_cancel")
+@method("latex.agent_cancel", slow=True)
 def agent_cancel(id: str) -> bool:  # noqa: A002 - the contract's name
     assist.check_id(id)
     with _lock:

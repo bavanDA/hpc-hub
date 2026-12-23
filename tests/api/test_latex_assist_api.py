@@ -203,7 +203,7 @@ def test_a_cancel_that_does_not_end_the_agent_says_so(h, repo, tmp_path, monkeyp
     wait(h, "latex-agent", lambda e: e["id"] == job["id"] and e.get("stage") == "running")
     real = agent.noted.ask
     monkeypatch.setattr(agent.noted, "ask", lambda *a, **kw: real(*a, **kw) and agent.noted.Answer("running"))
-    with pytest.raises(RuntimeError, match="still runs"):
+    with pytest.raises(RuntimeError, match=r"but it still runs\.$"):
         agent.agent_cancel(job["id"])
     assert end(h, job)["cancelled"]
 

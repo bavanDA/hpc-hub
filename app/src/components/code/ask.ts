@@ -81,7 +81,12 @@ export async function startAsk(req: AskRequest): Promise<string> {
 export async function cancelAsk(id: string): Promise<void> {
   const a = getAsk(id)
   if (!a) return
-  await call('code.ask_cancel', { cluster: a.cluster, id })
+  try {
+    await call('code.ask_cancel', { cluster: a.cluster, id })
+  } catch (e) {  // it runs on, or nothing is known: said beside it, and it can be stopped again
+    update(id, { error: (e as Error).message })
+    return
+  }
   update(id, { status: { ...a.status, state: 'cancelled', detail: t('code.ask.state.cancelled') } })
 }
 

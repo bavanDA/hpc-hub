@@ -1,10 +1,11 @@
 """run.sh and the shell lines that start and cancel an ask. It runs in its own tmux session, so it outlives
 the app; files the agent edits anyway are put back.
 
-In the ask's folder ($HPCHUB_RUN) lie HPC Hub's own files: meta.json, run.sh, prompt.md, state, log, pid, cancelled, the
-files as they were (before.json, snapshot/) and, once the agent ended, answer.md, proposed/, put_back and notes. The
-agent writes in its agent/ only ($OUT: answer.md, proposed/); guard_files/answers.py takes them from there. In an
-older HPC Hub's ask both were one folder: its files have the same names, so it reads as before."""
+In the ask's folder ($HPCHUB_RUN) lie HPC Hub's own files: meta.json, run.sh, prompt.md, state, log, pid, cancelled,
+group (who still runs of an agent that was asked to stop), the files as they were (before.json, snapshot/) and, once
+the agent ended, answer.md, proposed/, put_back and notes. The agent writes in its agent/ only ($OUT: answer.md,
+proposed/); guard_files/answers.py takes them from there. In an older HPC Hub's ask both were one folder: its files
+have the same names, so it reads as before."""
 
 import base64
 import json
@@ -65,11 +66,15 @@ def script(a: Ask, agent_cmd: str) -> str:
         'state running',
         ': > "$HPCHUB_RUN/after.log"',
         # its own process group, so cancel stops the agent and everything it started, and this script goes on
-        noted.SH + 'S=; command -v setsid > /dev/null && S=setsid',
+        noted.SH + noted.GROUP_SH + 'S=; if command -v setsid > /dev/null; then S=setsid; else set -m; fi',
         f'$S bash -c {shlex.quote(agent_cmd)} > "$HPCHUB_RUN/log" 2>&1 < /dev/null &',
+        'AGENT=$!; set +m',
         # cancelled while it was being noted: cancel_command found no note to go by
-        'NOTE=$(hh_note $!); echo "$NOTE" > "$HPCHUB_RUN/pid"; [ ! -f "$HPCHUB_RUN/cancelled" ] || hh_end "$NOTE"',
-        'wait $!; rc=$?',
+        'NOTE=$(hh_note $AGENT); echo "$NOTE" > "$HPCHUB_RUN/pid"; [ ! -f "$HPCHUB_RUN/cancelled" ] || hh_end "$NOTE"',
+        'wait $AGENT; rc=$?',
+        # asked to stop, the first program of its group can end long before the agent, which may still write: until all
+        # have ended nothing is put back, and the ask isn't over
+        '[ ! -f "$HPCHUB_RUN/cancelled" ] || hh_wait "$AGENT" "$HPCHUB_RUN/group"',
         # its answer and proposals; files it changed in place anyway: the asked one, and in a git repository those
         # that were clean before (so the last commit is what they were). What can't be kept isn't put back
         'end=failed; if ! hpchub_answers after "$HPCHUB_RUN" "$OUT" 2> "$HPCHUB_RUN/after.log"; then',
@@ -117,16 +122,20 @@ def _unless_ended(out: str, then: str) -> str:
 
 def cancel_command(ask_id: str, there: bool = False) -> str:
     """Run where the ask runs (its node): mark it cancelled and stop the agent, if it is still the one its note
-    names (core/noted.py). run.sh then puts back any file the agent touched and ends as cancelled. An earlier HPC
+    names (core/noted.py). Once all it started has ended, run.sh puts back any file the agent touched and ends as
+    cancelled; that is waited for a moment, and what still runs by run.sh's list is asked too. An earlier HPC
     Hub's note is a number only: number= says it when that agent couldn't be told for certain. there: this runs on
     the ask's own node for sure, so a number that nothing has there is an agent that ended."""
     name = f"{ROOT}/{check_id(ask_id)}"
     gone = '[ -n "$(hh_at "$n")" ] || hh_is=gone; [ $hh_is = gone ] || ' if there else ""
     out = f'"$HOME"/{name}'
-    return (f"{noted.SH}{noted.OLD_SH}\n[ -d {out} ] || {{ echo hh=none; exit 0; }}; {PLAIN}{_mark(out)}; "
+    return (f"{noted.SH}{noted.GROUP_SH}{noted.OLD_SH}\n"
+            f"[ -d {out} ] || {{ echo hh=none; exit 0; }}; {PLAIN}{_mark(out)}; "
             f"n=$(plain {out}/pid); hh_end \"$n\"; "
             f"if [ $hh_is = old ]; then {gone}hh_old \"$n\" {name} {out}/pid || echo \"number=$n\"; fi; "
             f"if [ $hh_is = none ]; then {_unless_ended(out, _cancelled(out))}; fi; "
+            f"hh_k=0; while [ $hh_k -lt 15 ] && [ \"$(plain {out}/state)\" = running ]; do hh_k=$((hh_k + 1)); "
+            f"case $hh_is in gone|stopped) hh_again \"$(plain {out}/group)\" || sleep 0.2 ;; *) break ;; esac; done; "
             'echo "hh=$hh_is"')
 
 
