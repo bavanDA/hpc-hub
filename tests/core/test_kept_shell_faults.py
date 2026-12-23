@@ -269,10 +269,11 @@ def test_a_given_up_command_is_stopped_only_as_noted(kept, stops):
         sh.stdout.close()
 
 
-@pytest.mark.parametrize("system,reads", [("linux-gnu", True), ("linux-musl", True), ("msys", False),
-                                          ("cygwin", False), ("darwin24", False), ("freebsd14.0", False), ("", False)])
-def test_only_on_linux_is_a_programs_start_read_from_proc(system, reads):
-    """Git for Windows' bash has a /proc of its own. A command answers and can be stopped without it too."""
+@pytest.mark.parametrize("system,reads", [("linux-gnu", True), ("linux-musl", True), ("Linux", True), ("", True),
+                                          ("msys", False), ("cygwin", False)])
+def test_a_programs_start_is_not_read_from_the_proc_of_git_for_windows(system, reads):
+    """Its bash ends at that read, and no answer came. A command answers and can be stopped without it too. An odd
+    OSTYPE, handed down by someone's own settings, changes nothing."""
     word = f"HPCHUB_READY_{uuid.uuid4().hex}"
     sh = _kept_shell(word)
     try:
