@@ -17,6 +17,7 @@ from hpc_hub.api.methods import terminals
 from hpc_hub.api.server import Server, method
 from hpc_hub.connect import chrome_window
 from hpc_hub.core import single
+from tests.helpers import until
 
 
 def test_the_connection_checks_go_on_after_a_pass_that_breaks(capsys):
@@ -148,7 +149,7 @@ def test_terminal_output_goes_on_after_a_pass_that_breaks(monkeypatch, capsys):
     monkeypatch.setattr(terminals._Outbox, "merge", staticmethod(merge))
     box = terminals._Outbox(emit)
     box.data(1, b"lost")
-    time.sleep(0.2)
+    assert until(lambda: calls)  # it was on its way alone
     box.data(2, b"shown")
     assert got.wait(5) and sent == [2]
     assert "terminals: output couldn't be sent" in capsys.readouterr().err

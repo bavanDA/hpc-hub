@@ -1182,3 +1182,10 @@ def test_a_node_asked_for_while_the_first_limits_read_runs_waits_for_them(monkey
     s._read_limits()  # a first sign-in on this computer: none kept
     p = s.fit(config.ComputeProfile(cpus=4, mem_gb=16, time="01:00:00"))
     assert p.qos == "standard"
+
+
+def test_the_stand_in_cluster_says_it_has_slurm(env):
+    """As a real one does: with no answer HPC Hub asks again for 4 seconds, in every test here."""
+    s, rec = connect(env[0], "pw")
+    assert s.state == State.CONNECTED and s.ssh.has_slurm is True
+    assert not any("check where Slurm is" in line for line in rec.lines)

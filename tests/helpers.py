@@ -3,6 +3,7 @@
 import errno
 import os
 import sys
+import time
 
 import pytest
 
@@ -16,6 +17,20 @@ GNU_PATH = [d for prefix in ("/opt/homebrew", "/usr/local") for d in (
     f"{prefix}/opt/gnu-sed/libexec/gnubin", f"{prefix}/opt/grep/libexec/gnubin",
     f"{prefix}/opt/gnu-tar/libexec/gnubin", f"{prefix}/opt/util-linux/bin", f"{prefix}/opt/rsync/bin")
     if os.path.isdir(d)] if sys.platform == "darwin" else []
+
+
+def until(true, seconds: float = 20):
+    """Waits for it instead of sleeping a fixed time: a busy computer may need far longer than this one. What it gave
+    last, so assert until(...) says when it never came."""
+    end = time.monotonic() + seconds
+    while not (got := true()) and time.monotonic() < end:
+        time.sleep(0.01)
+    return got
+
+
+def when_all_are_here(folder, n: int, i: int) -> str:
+    """A shell line for the i-th of n commands, that ends once all n run at the same time, however slow they start."""
+    return f"touch {folder}/here{i}; while [ $(ls {folder} | grep -c here) -lt {n} ]; do sleep 0.05; done; echo {i}"
 
 
 class LocalShell:

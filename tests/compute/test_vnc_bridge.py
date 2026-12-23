@@ -12,6 +12,7 @@ import time
 import pytest
 
 from hpc_hub.compute import vnc_bridge
+from tests.helpers import until
 
 
 def echo_server() -> tuple[int, threading.Event]:
@@ -400,7 +401,8 @@ def test_a_crowd_at_the_viewer_bridge_takes_few_threads(monkeypatch):
     try:
         for _ in range(12):
             crowd.append(socket.create_connection(("127.0.0.1", bridge.port), timeout=20))
-        time.sleep(1)
+        assert until(lambda: len(now) >= 4)
+        time.sleep(0.5)  # and no more of them
         assert len(now) == 4
         go.set()
         for s in crowd:  # every one is dealt with in the end

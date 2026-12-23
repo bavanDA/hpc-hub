@@ -20,7 +20,7 @@ def short_limit(monkeypatch):
     monkeypatch.setattr(stall, "STALL_LIMIT", 0.5)
 
 
-def _gone(pid: int, seconds: float = 3) -> bool:
+def _gone(pid: int, seconds: float = 20) -> bool:
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         try:

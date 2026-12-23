@@ -19,6 +19,7 @@ asyncssh = pytest.importorskip("asyncssh")
 from hpc_hub.core import ssh, ssh_async, ssh_bridge, ssh_keeper  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from hpc_hub.files import remote_fs  # noqa: E402
+from tests.helpers import until  # noqa: E402
 
 SSHD = next((p for p in ("/usr/sbin/sshd", "/usr/local/sbin/sshd") if os.path.exists(p)), "")
 pytestmark = pytest.mark.skipif(not (sys.platform == "linux" and SSHD), reason="needs Linux's OpenSSH server (sshd)")
@@ -252,7 +253,7 @@ def test_a_connection_that_closes_while_a_session_is_asked_for_is_no_refusal(ful
         os.kill(pid, signal.SIGSTOP)
     asked = threading.Thread(target=lambda: got.append(full._run_plain("true", 30)))
     asked.start()
-    time.sleep(1)
+    assert until(lambda: len(full._conn._channels) > SESSIONS)  # its session is asked for, with the ones held
     end(mine)
     asked.join(20)
     assert got and got[0].returncode == 255

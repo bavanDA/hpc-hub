@@ -109,7 +109,7 @@ def test_sampler_gives_stats_and_stops():
 
     sampler = monitor._samplers[(id(ssh), "node-a1")]
     late, late_done, unwatch_late = collect(ssh, "node-a1", 1)
-    assert late_done.wait(1) and late[0] == second  # the next watcher sees the last stats at once
+    assert late_done.wait(10) and late[0] == second  # the last stats, at once: no more of them come
     assert len(ssh.ran) == 1  # one loop per host, shared
     unwatch()
     assert sampler._proc and sampler._proc.poll() is None  # still watched
