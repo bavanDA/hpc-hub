@@ -81,8 +81,9 @@ def test_a_chat_with_no_folder_saved_restarts_where_its_pane_is(env):
 def test_a_chat_with_nothing_saved_starts_as_it_first_did(env):
     """No message went to it: nothing to resume, so the pane's first command runs again (the same new chat id)."""
     env.where = chat_view.NotSaved("never saved")
+    chat_methods._keys[TABS["claude"][0]] = "a question", 0.0, "answer"  # a key the old one never took
     got = tools.agent_restart("wulver", TABS["claude"][0], node="n0042")
-    assert got == {"restarted": True, "resumed": False}
+    assert got == {"restarted": True, "resumed": False} and TABS["claude"][0] not in chat_methods._keys
     there = shlex.split(shlex.split(env.ran[0])[-1])
     assert there == ["tmux", "respawn-pane", "-k", "-t", "=hpchub-claude-123-3f2a9c1e:"]
 

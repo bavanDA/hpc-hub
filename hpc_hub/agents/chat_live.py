@@ -183,25 +183,25 @@ def ended(said) -> bool:
     return ENDED in (said.stderr or "")
 
 
-MARK_STEPS = 12  # arrows at most to bring the mark back
+MOVE_LOOKS = 100  # looks for the mark after an arrow, about 4 s
 
 
-def moved(session: str, there: str) -> str:
+def moved(session: str, there: str, first: bool = False) -> str:
     """The same for a question of Claude's, where a "," draws nothing: a line that ends well only when an arrow moved
-    the mark in front of the choices, and it is back where it was (there: the rows are as they were). Up goes first,
-    and the Down after it leaves everything as it was.
-    From the first choice Up moves nothing, or goes to the last one, from where Down goes nowhere: so the way back is
-    one step at a time, each seen, towards the row the mark was in."""
+    the mark in front of the choices, and another took it back (there: the rows are as they were). Each is seen before
+    anything else goes, so none is on its way when the line ends well. first: the first choice is marked. From there Up
+    moves nothing, or goes to the last one, so Down goes first; else Up, and where nothing moves a Down after it: in a
+    shell that leaves everything as it was."""
     target = shlex.quote(session + ":")
     keys = f"tmux send-keys -t {target}"
+    there_, back = ("Down", "Up") if first else ("Up", "Down")
+    undo = "" if first else f"{keys} Down; "
     return (f"( mark() {{ tmux capture-pane -p -t {target} 2>/dev/null | grep -n '^ *\u276f' | "
             f"tail -n 1 | cut -d: -f1; }}; "
-            f"went() {{ n=0; while [ $n -lt {SIGN_LOOKS} ]; do n=$((n+1)); now=$(mark); "
+            f"went() {{ n=0; while [ $n -lt {MOVE_LOOKS} ]; do n=$((n+1)); now=$(mark); "
             f"[ -n \"$now\" ] && [ \"$now\" != \"$at\" ] && return 0; sleep 0.03; done; return 1; }}; "
             f"no() {{ echo '{UNMOVED}' >&2; exit 96; }}; "
-            f"home=$(mark); at=$home; [ -n \"$at\" ] || no; {tmux.leave_scroll(target)}{keys} Up || exit; "
-            f"went || {{ {keys} Down; went || no; }}; "
-            f"i=0; while [ $now -ne $home ] && [ $i -lt {MARK_STEPS} ]; do i=$((i+1)); at=$now; "
-            f"if [ $now -gt $home ]; then {keys} Up; else {keys} Down; fi; went || break; done; "
+            f"home=$(mark); at=$home; [ -n \"$at\" ] || no; {tmux.leave_scroll(target)}{keys} {there_} || exit; "
+            f"went || {{ {undo}no; }}; at=$now; {keys} {back}; went && [ $now -eq $home ] || no; "
             f"n=0; until {there} 2>/dev/null; do n=$((n+1)); [ $n -lt {SIGN_LOOKS} ] || {{ {there}; exit; }}; "
             f"sleep 0.03; done )")

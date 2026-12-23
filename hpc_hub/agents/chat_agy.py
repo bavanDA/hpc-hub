@@ -379,6 +379,7 @@ def parse_screen(text: str) -> dict:
         said = [i for i in said if i < form.asked]
         detail = "\n".join(lines[i].strip() for i in said)
         ask = {"question": question, "detail": detail, "options": form.options(form.kind != "trust"),
+               "marked": form.marked,
                "permission": form.kind != "question", "rows": chat_ask.rows_of(lines[start:form.end]),
                "pane": chat_ask.rows_of(lines[start:])}
         if ask["permission"] and chat_ask.trimmed(detail):

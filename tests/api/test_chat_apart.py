@@ -172,6 +172,7 @@ def tab(tmp_path, monkeypatch):
     if not shutil.which("tmux"):
         pytest.skip("needs tmux")
     c = Tab(tmp_path, monkeypatch)
+    chat.no_key(NAME)  # every test has a tab of this name
     yield c
     c.run("tmux kill-server")
 

@@ -116,6 +116,7 @@ def screen(cluster: str, session: str, node: str = "") -> dict:
     """What waits on you: {busy, mode, ask: {id, question, detail, options: [{key, label}], permission, cut}}. id
     goes back with your answer (chat.key); cut: lines of it that the pane doesn't show (-1: some)."""
     now = chat_agents.agent(session).module.screen(hub().connected(cluster).ssh, session, node)
+    _seen(session, now)
     if now.get("mode") and not _is_held(session, now["mode"]):
         forget(session)  # it moved on, or you switched it in the terminal
     return chat_ask.for_view(now)
@@ -143,10 +144,24 @@ def _press(ssh, a, line: str) -> bool:
         raise RuntimeError(t("backend.chat.noSign", agent=a.name)) from None
 
 
-def _answered(ssh, a, session: str, node: str, ask: dict, line: str) -> bool:
+def _answered(ssh, a, session: str, node: str, ask: dict, line: str, does: tuple[int, int] | str | None = None) -> bool:
     """Run keys that answer ask, while it still shows. Where Claude's process can't be seen, only after its choices
-    took an arrow."""
-    return _press(ssh, a, chat_ask.answers(session, ask, line, node, choice=a.module is chat_view))
+    took an arrow. does: what the keys do, as _keys holds it until that is seen."""
+    line = chat_ask.answers(session, ask, line, node, choice=a.module is chat_view, first=_marked(ask) == 0)
+    before = _keys.get(session)
+    _keys[session] = _question(ask), time.monotonic(), ""  # if this is cut off, nobody knows how far it came
+    try:
+        pressed = _press(ssh, a, line)
+    except ProgramEnded:
+        _keys.pop(session, None)
+        raise
+    if pressed and does is not None:
+        _keys[session] = _question(ask), time.monotonic(), does
+    elif before and not pressed:
+        _keys[session] = before
+    else:
+        _keys.pop(session, None)
+    return pressed
 
 
 def _there(now: dict, a) -> None:
@@ -343,7 +358,9 @@ def _asked(ssh, a, session: str, node: str, key: str, ask: str, looked: bool) ->
     """The question on the agent's screen, when it is the one this answer was given to; None when it isn't (any
     more). Raises for a Yes to something the view couldn't show whole, until you looked at it in the terminal."""
     chat_ask.forget(session)
-    now = a.module.screen(ssh, session, node).get("ask")
+    shows = a.module.screen(ssh, session, node)
+    _seen(session, shows)
+    now = shows.get("ask")
     if now and not ask:  # a page from before answers named their question: its No still counts
         if chat_ask.approves(now, key):
             raise RuntimeError(t("backend.chat.oldPage"))
@@ -359,7 +376,7 @@ def _asked(ssh, a, session: str, node: str, key: str, ask: str, looked: bool) ->
 @method("chat.key", slow=True)
 @_alone
 def key(cluster: str, session: str, key: str, node: str = "", ask: str = "", looked: bool = False) -> dict:
-    """Press an answer's key (a number, move:+N, a letter) in the session, or escape or mode (Shift+Tab). ask: the id
+    """Press an answer's key (a number, pick:N, a letter) in the session, or escape or mode (Shift+Tab). ask: the id
     of the question it answers (chat.screen); {pressed: false, changed: true} when another shows by now, or none:
     a second press on a slow connection answered the next question, and once none showed its number was typed into
     the agent's box (2026-12-01: "111" there). looked: you saw all of a question that chat.screen gave as cut."""
@@ -377,23 +394,27 @@ def key(cluster: str, session: str, key: str, node: str = "", ask: str = "", loo
         now = _asked(ssh, a, session, node, key, ask, looked)
         if now is None:
             return {"pressed": False, "changed": True}
-        if not any(o["key"] == key for o in now.get("options") or []):
+        at = chat_ask.choice(now, key)
+        if at < 0:
             return {"pressed": False, "changed": True}
-        if key.startswith("move:"):
-            taken = _choose(ssh, a, session, node, now, key)
-            if taken is None:
-                return {"pressed": False, "changed": True}
-            if not taken:
+        now = _settled(ssh, a, session, node, now)
+        marked = _marked(now) if now else None
+        if now and now["options"][at]["key"].startswith("move:"):
+            taken = _choose(ssh, a, session, node, now, at)
+            if taken:
+                return {"pressed": True}
+            if taken is False:
                 raise RuntimeError(t("backend.chat.answerNotTaken", agent=a.name))
-            return {"pressed": True}
-        marked = now.get("marked")
-        if key.isdigit() and marked is not None and now["options"][marked].get("type") \
-                and now["options"][marked]["key"] != key:
-            now = _off_your_words(ssh, a, session, node, now, key)
-            if not now:
-                raise RuntimeError(t("backend.chat.answerNotTaken", agent=a.name))
+            now = None
+        elif now and marked is not None and marked != at and now["options"][marked].get("type"):
+            now = _to(ssh, a, session, node, now, at)  # on your own words Claude writes a number there, as text
+        if not now:
+            return {"pressed": False, "changed": True}
+        # a number goes once, as Enter; one that ticks a box may go again. Without a mark it can't be told if it landed
+        once = key.isdigit() and _marked(now) is not None and "checked" not in now["options"][at]
         line = a.module.key_command(session, key)
-        if _answered(ssh, a, session, node, now, line):
+        _ready(session, now)
+        if _answered(ssh, a, session, node, now, line, "answer" if once else None):
             return {"pressed": True}
     return {"pressed": False, "changed": True}
 
@@ -410,99 +431,177 @@ def answer(cluster: str, session: str, key: str, text: str, node: str = "", ask:
     ssh = hub().connected(cluster).ssh
     a = chat_agents.agent(session)
     now = _asked(ssh, a, session, node, key, ask, True)
-    at = next((i for i, o in enumerate((now or {}).get("options") or []) if o["key"] == key and o.get("type")), None)
-    if now is None or at is None:
+    at = chat_ask.choice(now, key) if now else -1
+    if now is None or at < 0 or not now["options"][at].get("type"):
         return {"pressed": False, "changed": True}
-    if not _write(ssh, a, session, node, now, at, said):
+    now = _settled(ssh, a, session, node, now)
+    if not now or not _write(ssh, a, session, node, now, at, said):
         raise RuntimeError(t("backend.chat.answerNotTaken", agent=a.name))
     return {"pressed": True, "sent": "checked" not in now["options"][at]}
 
 
-CHOOSE_TRIES = 5  # times the arrows or Enter are pressed at most, until the question goes
-CHOOSE_LOOKS = 6  # looks at the screen after each, CHOOSE_WAIT seconds apart, before pressing again
-CHOOSE_WAIT = 0.25
+KEY_LOOKS = (0.05, 0.1, 0.15) + (0.25,) * 30  # waits between looks at the screen for what a key did, about 8 s in all
+KEY_HELD = 120  # seconds a key that did nothing yet may still land: until then no other follows it to that question
+SHOWN = 1.0  # seconds a question shows before its first key: an agent that just drew its menu drops keys
+
+_keys: dict[str, tuple[str, float, tuple[int, int] | str]] = {}  # tab -> the question that got a key which did
+# nothing yet, when, and what it does once it lands: (from choice, to choice), "answer", or "" when that can't be told
+_first: dict[str, tuple[str, float]] = {}  # tab -> the question that shows, and since when
 
 
-def _off_your_words(ssh, a, session: str, node: str, ask: dict, key: str) -> dict | None:
-    """The question once the mark is on the choice with this number. On the choice that takes your own words Claude
-    writes a number there, as text. None when the mark isn't seen to move, or another question shows."""
-    at = next(i for i, o in enumerate(ask["options"]) if o["key"] == key)
-    if not _answered(ssh, a, session, node, ask, a.module.key_command(session, f"go:{at - ask['marked']:+d}")):
-        return None
-    for _ in range(CHOOSE_LOOKS):
-        time.sleep(CHOOSE_WAIT)
-        now = a.module.screen(ssh, session, node).get("ask")
-        if not now or chat_ask.ask_id(now) != chat_ask.ask_id(ask):
+def _question(ask: dict) -> str:
+    """Which question this is, also when the call behind it can't be read just now."""
+    return chat_ask.ask_id(ask).partition(".")[0].partition("-")[0]
+
+
+def _seen(session: str, now: dict) -> None:
+    """Note what a tab shows. Agents take keys in order: with another question or the input box there, no key is on
+    its way to the question before it."""
+    ask = now.get("ask") or {}
+    which = _question(ask) if ask.get("options") else ""
+    if not which and not now.get("box"):
+        return
+    if session in _keys and _keys[session][0] != which:
+        _keys.pop(session, None)
+    if _first.get(session, ("",))[0] != which:
+        _first[session] = which, time.monotonic()
+
+
+def no_key(session: str) -> None:
+    """No key is on its way any more: the agent was started again."""
+    _keys.pop(session, None)
+    _first.pop(session, None)
+
+
+def _marked(ask: dict) -> int | None:
+    return next((i for i, o in enumerate(ask["options"]) if o["key"] == "move:+0"), ask.get("marked"))
+
+
+def _ready(session: str, ask: dict) -> None:
+    """Waits until this question has shown for a moment."""
+    which, since = _first.get(session, ("", 0.0))
+    if which == _question(ask):
+        time.sleep(max(0.0, SHOWN - (time.monotonic() - since)))
+
+
+def _not_yet(a) -> RuntimeError:
+    return RuntimeError(t("backend.chat.keyNotYet", agent=a.name))
+
+
+def _until(ssh, a, session: str, node: str, ask: dict, ok) -> dict | None:
+    """The question once ok(it); None when another one shows, or none. Raises when neither is seen for long: a key is
+    still on its way, or was dropped, and which can't be told."""
+    which, gone = chat_ask.ask_id(ask), 0
+    for wait in KEY_LOOKS:
+        time.sleep(wait)
+        now = a.module.screen(ssh, session, node)
+        seen = now.get("ask")
+        if seen and seen.get("options"):
+            _seen(session, now)
+            if chat_ask.ask_id(seen) != which:
+                return None
+            if ok(seen):
+                return seen
+            gone = 0
+        elif now.get("box") or gone:
             return None
-        if now.get("marked") == at:
-            return now
-    return None
+        else:
+            gone += 1  # one look can come as the agent draws
+    raise _not_yet(a)
 
 
-def _choose(ssh, a, session: str, node: str, ask: dict, key: str) -> bool | None:
-    """Answer a menu worked with the arrows: move the mark to the choice, see it there, then Enter, and see the
-    question go. An agent that just drew its menu drops the first keys (2026-12-11 report: a new chat stuck on "Is
-    this a project you trust?"), and with the arrow lost, Enter alone would take the marked "No, exit". None: another
-    question took its place before Enter, so nothing was answered."""
-    at = next(i for i, o in enumerate(ask["options"]) if o["key"] == key)
-    label, labels = ask["options"][at]["label"], [o["label"] for o in ask["options"]]
-    which = chat_ask.ask_id(ask)
-    now = ask
-    for _ in range(CHOOSE_TRIES):
-        options = now["options"]
-        mine = next((o for o in options if labels.count(label) == 1 and o["label"] == label), None) \
-            or (options[at] if len(options) == len(labels) else None)
-        if not mine or not mine["key"].startswith("move:"):
-            return False  # its choices are others now: pressing on could take the wrong one
-        enter = mine["key"] == "move:+0"
-        press = "enter" if enter else "go:" + mine["key"][len("move:"):]
-        went = _answered(ssh, a, session, node, now, a.module.key_command(session, press))
-        for _look in range(CHOOSE_LOOKS):
-            time.sleep(CHOOSE_WAIT)
-            seen = a.module.screen(ssh, session, node).get("ask")
-            if not seen or not seen.get("options") or chat_ask.ask_id(seen) != which:
-                return True if enter and went else None  # gone, or the same question about the next thing
-            if not went or [o["key"] for o in seen["options"]] != [o["key"] for o in options]:
-                now = seen  # the mark moved
-                break
+def _to(ssh, a, session: str, node: str, ask: dict, at: int) -> dict | None:
+    """The question with its mark on choice at: one arrow at a time, each seen before the next, so that none is on its
+    way when Enter goes. The first key waits until the question has shown for a moment. None when
+    another question shows."""
+    _ready(session, ask)
+    now: dict | None = ask
+    for _ in range(len(ask["options"]) + SCREEN_TRIES):
+        mark = _marked(now)
+        if mark is None or mark == at:
+            return now if mark == at else None
+        step = 1 if at > mark else -1
+        line = a.module.key_command(session, f"go:{step:+d}")
+        if _answered(ssh, a, session, node, now, line, (mark, mark + step)):
+            now = _until(ssh, a, session, node, now, lambda q, to=mark + step: _marked(q) == to)
+            if now:
+                _keys.pop(session, None)
+        else:
+            now = _until(ssh, a, session, node, now, lambda q: True)  # it changed right before the arrow
+        if not now:
+            return None
+    raise RuntimeError(t("backend.chat.answerNotTaken", agent=a.name))
+
+
+def _enter(ssh, a, session: str, node: str, ask: dict) -> bool:
+    """Enter, once, and the question seen to go. False when the screen changed right before it: nothing pressed."""
+    if not _answered(ssh, a, session, node, ask, a.module.key_command(session, "enter"), "answer"):
+        return False
+    _until(ssh, a, session, node, ask, lambda q: False)
+    _keys.pop(session, None)
+    return True
+
+
+def _settled(ssh, a, session: str, node: str, ask: dict) -> dict | None:
+    """The question with no key on its way to it. An arrow that hadn't moved the mark is waited for. An Enter or a
+    number that did nothing was dropped if an arrow after it moves the mark: agents take keys in order."""
+    which, since, does = _keys.get(session, ("", 0.0, ""))
+    if which != _question(ask) or time.monotonic() - since > KEY_HELD:
+        _keys.pop(session, None)
+        return ask
+    mark = _marked(ask)
+    if does == "answer" and mark is not None and len(ask["options"]) > 1:
+        return _to(ssh, a, session, node, ask, mark + 1 if mark + 1 < len(ask["options"]) else mark - 1)
+    if not isinstance(does, tuple):
+        raise _not_yet(a)
+    now = ask if mark == does[1] else _until(ssh, a, session, node, ask, lambda q: _marked(q) == does[1])
+    if now:
+        _keys.pop(session, None)
+    return now
+
+
+def _choose(ssh, a, session: str, node: str, ask: dict, at: int) -> bool | None:
+    """Answer a menu worked with the arrows: the mark to the choice, seen there, then Enter, and the question seen to
+    go. None: another question took its place before Enter, so nothing was answered."""
+    now: dict | None = ask
+    for _ in range(SCREEN_TRIES):
+        now = _to(ssh, a, session, node, now, at)
+        if not now:
+            return None
+        if _enter(ssh, a, session, node, now):
+            return True
+        now = _until(ssh, a, session, node, now, lambda q: True)
+        if not now:
+            return None
     return False
 
 
 def _write(ssh, a, session: str, node: str, ask: dict, at: int, words: str) -> bool:
     """Your own words into choice at: the mark to it, what was written there cleared, the words pasted, and Enter
     once they show (not where several may be picked). False when a step doesn't show on the screen."""
-    def press(line: str, now: dict) -> bool:
-        return _answered(ssh, a, session, node, now, line)
-
     def seen(ok) -> dict | None:
-        for _ in range(CHOOSE_LOOKS * 2):
-            time.sleep(CHOOSE_WAIT)
+        for wait in KEY_LOOKS:
+            time.sleep(wait)
             now = a.module.screen(ssh, session, node).get("ask")
             if not now or len(now.get("options") or []) != len(ask["options"]) or now["question"] != ask["question"]:
                 return None
             if ok(now):
+                _keys.pop(session, None)
                 return now
-        return None
+        raise _not_yet(a)
 
-    def key(k: str) -> str:
-        return a.module.key_command(session, k)
-
-    now: dict | None = ask
-    if ask.get("marked", at) != at:
-        if not press(key(f"go:{at - ask['marked']:+d}"), ask):
-            return False
-        now = seen(lambda q: q.get("marked") == at)
+    now = _to(ssh, a, session, node, ask, at)
     if now and not chat_ask.unwritten(now["options"][at]["label"]):
-        if not press(key("empty"), now):
+        if not _answered(ssh, a, session, node, now, a.module.key_command(session, "empty"), ""):
             return False
         now = seen(lambda q: chat_ask.unwritten(q["options"][at]["label"]))
-    if not now or not press(tmux.send_text(session, words, "", False), now):
+    if not now or not _answered(ssh, a, session, node, now, tmux.send_text(session, words, "", False), ""):
         return False
     before = now["options"][at]["label"]
     now = seen(lambda q: q["options"][at]["label"] != before)
     if not now:
         return False
-    return "checked" in now["options"][at] or press(key("enter"), now)
+    return "checked" in now["options"][at] or _enter(ssh, a, session, node, now)
 
 
 _held: dict[str, tuple[str, float]] = {}  # tab -> the mode it showed at a press that moved nothing yet, and when
