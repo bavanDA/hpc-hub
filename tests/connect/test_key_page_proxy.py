@@ -270,7 +270,7 @@ class _Slow:
 @pytest.fixture
 def relayed(monkeypatch):
     """relayed(far, slow, step): a browser's socket whose CONNECT and HELLO are sent; far(conn) is the far side, and
-    the proxy waits before each step ("recv", "sendall", "shutdown") on its "browser" or "far" socket."""
+    the proxy waits before each step ("recv", "send", "shutdown") on its "browser" or "far" socket."""
     listeners, clients = [], []
 
     def start(far, slow="", step=""):
@@ -302,7 +302,7 @@ def relayed(monkeypatch):
         s.close()
 
 
-SLOW = [("", ""), *((side, step) for side in ("browser", "far") for step in ("recv", "sendall", "shutdown"))]
+SLOW = [("", ""), *((side, step) for side in ("browser", "far") for step in ("recv", "send", "shutdown"))]
 
 
 @pytest.mark.parametrize("slow,step", SLOW)
@@ -364,15 +364,15 @@ class _Far:
     or go() is called, then answer with last."""
 
     def __init__(self, send: OSError, reads=(), last=b""):
-        self.send, self.reads, self.last = send, list(reads), last
+        self.error, self.reads, self.last = send, list(reads), last
         self.over = threading.Event()
         self.go = self.over.set
 
     def settimeout(self, seconds):
         pass
 
-    def sendall(self, data):
-        raise self.send
+    def send(self, data):
+        raise self.error
 
     def recv(self, size):
         if self.reads:
@@ -451,8 +451,9 @@ def test_a_browser_that_never_stops_sending_is_read_for_a_while_only(to_far, mon
     assert not relay.is_alive()
 
 
-def test_a_far_side_that_is_only_slow_has_not_ended(to_far):
+def test_a_far_side_that_is_only_slow_has_not_ended(to_far, monkeypatch):
     """Bytes left out in the middle would be worse than an end: both are cut."""
+    monkeypatch.setattr(key_page_proxy, "LAST", 0.3)
     c, relay = to_far(_Far(TimeoutError()))
     assert _rest(c) == b""
     relay.join(10)
@@ -532,6 +533,71 @@ def test_a_download_at_work_is_never_cut_for_a_new_connection(places):
     fars[0].sendall(b" more")
     fars[0].close()
     assert _rest(download) == b" more"
+
+
+class _Unwoken:
+    """A socket where cutting it wakes no thread that waits on it, as on Windows. Its other side hears of the cut once
+    it is closed."""
+
+    def __init__(self, sock):
+        self.sock = sock
+
+    def __getattr__(self, name):
+        return getattr(self.sock, name)
+
+    def shutdown(self, how):
+        if how != socket.SHUT_RDWR:
+            self.sock.shutdown(how)
+
+
+def test_a_cut_connection_gives_its_place_back_where_nothing_wakes_it(places, monkeypatch):
+    real = key_page_proxy._Relay
+    monkeypatch.setattr(key_page_proxy, "_Relay", lambda browser, far: real(_Unwoken(browser), _Unwoken(far)))
+    (first, second), relays, fars, new = places(2)
+    now = time.monotonic()
+    for relay, quiet in zip(relays, (25, 20), strict=True):
+        relay.last = now - quiet
+    for cut in (first, second):
+        assert b" 200 " in new()
+        assert cut.recv(16) == b""
+
+
+def _ends(relay, first: bytes, then=lambda: None) -> bool:
+    """Whether the relay ends soon after then()."""
+    t = threading.Thread(target=relay.run, args=(first,), daemon=True)
+    t.start()
+    then()
+    t.join(8)
+    return not t.is_alive()
+
+
+def test_a_far_side_that_takes_nothing_holds_no_cut_connection():
+    """It waits to write then, not to read."""
+    (ours, browser), (theirs, far) = socket.socketpair(), socket.socketpair()
+    relay = key_page_proxy._Relay(_Unwoken(browser), _Unwoken(far))
+
+    def cut():
+        assert theirs.recv(16) == b"y" * 16  # and no more of it
+        time.sleep(0.2)
+        relay.cut()
+    try:
+        assert _ends(relay, MUCH, cut)
+    finally:
+        for s in (ours, browser, theirs, far):
+            s.close()
+
+
+def test_a_browser_that_went_away_lets_go_of_a_quiet_far_side_at_once():
+    """Not only after IDLE, for which it kept its place."""
+    class Gone(_Far):
+        def recv(self, size):
+            raise ConnectionResetError
+    theirs, far = socket.socketpair()
+    try:
+        assert _ends(key_page_proxy._Relay(Gone(ConnectionResetError()), _Unwoken(far)), b"")
+    finally:
+        theirs.close()
+        far.close()
 
 
 def test_a_download_waiting_for_a_slow_browser_is_at_work(places):
