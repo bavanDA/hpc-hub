@@ -551,7 +551,7 @@ def test_a_copy_that_replaces_nothing_needs_no_folder_for_it(cluster, how):
     assert (result["copied_files"], result["mismatches"]) == (2, 0)
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root may write anywhere")
+@pytest.mark.skipif(getattr(os, "geteuid", lambda: 1)() == 0, reason="root may write anywhere")
 def test_a_file_is_not_replaced_where_the_older_one_cannot_be_kept(cluster):
     scan_id, p, _ = tried(cluster, "a.csv")
     old = an_older_one(cluster, "a.csv")
