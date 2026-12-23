@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from hpc_hub.agents import chat_agy, chat_ask, chat_codex, chat_cursor, chat_view
+from tests.helpers import on_linux_cluster
 
 SCREENS = Path(__file__).parent / "screens"
 SID = "3f2a9c1e-0000-4000-8000-000000000001"
@@ -20,7 +21,7 @@ COMMAND = "\n".join(["cat > run.sh <<'EOF'", "#!/bin/bash", "echo ZZFIRST"] + [f
 
 
 def screen(name: str) -> dict:
-    return chat_view.parse_screen((SCREENS / f"claude-{name}.txt").read_text())
+    return chat_view.parse_screen((SCREENS / f"claude-{name}.txt").read_text(encoding="utf-8"))
 
 
 class Cluster:
@@ -41,7 +42,7 @@ class Cluster:
         folder = self.home / ".claude/projects/-home-jdoe-proj" / (f"{sid}/subagents" if sub else "")
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"{sub or sid}.jsonl"
-        path.write_text("".join(json.dumps(x) + "\n" for x in lines))
+        path.write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
         return path
 
 
@@ -62,7 +63,7 @@ def result(uid="toolu_1"):
 
 
 def look(cluster, name):
-    cluster.pane = (SCREENS / f"claude-{name}.txt").read_text()
+    cluster.pane = (SCREENS / f"claude-{name}.txt").read_text(encoding="utf-8")
     return chat_view.screen(cluster, SESSION)["ask"]
 
 
@@ -77,12 +78,14 @@ def test_a_question_that_is_whole_on_the_pane_is_not_cut():
         assert "cut" not in screen(name)["ask"], name
 
 
+@on_linux_cluster
 def test_the_whole_command_comes_from_claudes_file(cluster):
     cluster.chat(call("Bash", {"command": COMMAND, "description": "Write run.sh"}))
     ask = look(cluster, "command-cut")
     assert not ask["cut"] and COMMAND in ask["detail"] and "Write run.sh" in ask["detail"]
 
 
+@on_linux_cluster
 def test_the_whole_edit_file_and_plan_come_too(cluster):
     old = "\n".join(f"row {i}" for i in range(10, 46))
     new = "\n".join(f"row {i} NEW" for i in range(10, 46))
@@ -110,25 +113,28 @@ You asked to rename `a.py` to `b.py`. I have not explored the project, as you in
 PLAN_FILE = "plan-of-3f2a9c1e-c1de-4d70-9bd1-bea42e673aa9-5d48-434f-997d-fa9eb63a3af0.md"
 
 
+@on_linux_cluster
 def test_a_plan_is_read_from_its_file_as_claude_writes_its_call_only_once_answered(cluster):
     (cluster.home / ".claude/plans").mkdir(parents=True)
     path = cluster.home / ".claude/plans" / PLAN_FILE
-    path.write_text(PLAN)
+    path.write_text(PLAN, encoding="utf-8")
     cluster.chat({"type": "attachment", "attachment": {"type": "plan_mode", "planFilePath": str(path)}})
     ask = look(cluster, "plan-cut")
     assert not ask["cut"] and "# Rename a.py" in ask["detail"] and "3. Verify that" in ask["detail"]
-    path.write_text(PLAN + "4. Delete everything else.\n")  # not the plan on the screen (any more)
+    path.write_text(PLAN + "4. Delete everything else.\n", encoding="utf-8")  # not the plan on the screen (any more)
     chat_ask.forget(SESSION)
     assert look(cluster, "plan-cut")["cut"] == 5
 
 
+@on_linux_cluster
 def test_a_plan_file_outside_claudes_plans_is_not_read(cluster):
     path = cluster.home / PLAN_FILE
-    path.write_text(PLAN)
+    path.write_text(PLAN, encoding="utf-8")
     cluster.chat({"type": "attachment", "attachment": {"type": "plan_mode", "planFilePath": str(path)}})
     assert look(cluster, "plan-cut")["cut"] == 5
 
 
+@on_linux_cluster
 def test_a_helpers_command_is_found_in_its_own_file(cluster):
     cluster.chat({"type": "user", "message": {"content": "go"}})
     cluster.chat(call("Bash", {"command": COMMAND}), sub="agent-a1")
@@ -138,6 +144,7 @@ def test_a_helpers_command_is_found_in_its_own_file(cluster):
 OTHER = COMMAND.replace("ZZFIRST", "another start")
 
 
+@on_linux_cluster
 @pytest.mark.parametrize("lines", [
     [],  # nothing waits
     [call("Bash", {"command": COMMAND}), result()],  # it ran already: another one is asked about
@@ -152,6 +159,7 @@ def test_text_that_may_not_be_what_is_asked_is_never_shown_as_it(cluster, lines)
     assert ask["cut"] == 27 and "ZZFIRST" not in ask["detail"] and "echo step 31" in ask["detail"]
 
 
+@on_linux_cluster
 def test_the_file_is_read_again_only_now_and_then_and_before_an_answer(cluster):
     cluster.chat(call("Bash", {"command": COMMAND}))
     look(cluster, "command-cut")
@@ -172,7 +180,7 @@ def test_the_details_are_the_questions_own_not_the_chat_above_it():
 
 
 def test_a_command_with_a_line_drawn_in_it_shows_whole():
-    rows = (SCREENS / "claude-write.txt").read_text()
+    rows = (SCREENS / "claude-write.txt").read_text(encoding="utf-8")
     plain = chat_view.TERMINAL_CODES.sub("", rows).replace("  1 a", "  1 first\n" + " " + "─" * 80 + "\n  1 a")
     assert "first" in chat_view.parse_screen(plain)["ask"]["detail"]
 
@@ -223,7 +231,7 @@ def test_claudes_transcript_over_the_chat_is_left_to_the_terminal():
 # -- which question it is
 
 def test_an_id_stays_while_the_mark_moves_and_changes_with_anything_asked():
-    raw = (SCREENS / "claude-write.txt").read_text()
+    raw = (SCREENS / "claude-write.txt").read_text(encoding="utf-8")
     one = chat_ask.ask_id(chat_view.parse_screen(raw)["ask"])
     plain = chat_view.TERMINAL_CODES.sub("", raw)
     moved = plain.replace("❯ 1. Yes", "  1. Yes").replace("   3. No", " ❯ 3. No")

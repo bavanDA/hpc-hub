@@ -8,6 +8,7 @@ import subprocess
 import pytest
 
 from hpc_hub.agents import agent_usage, chat_codex, chat_cursor, chat_view, chats
+from tests.helpers import on_linux_cluster
 
 SID = "3f2a9c1e-0000-4000-8000-000000000001"
 HUMAN = {"kind": "human"}
@@ -41,12 +42,14 @@ def write(path, *lines):
     path.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in lines), encoding="utf-8")
 
 
+@on_linux_cluster
 def test_a_line_with_other_line_separators_is_one_line(tmp_path):
     write(tmp_path / f".claude/projects/-p/{SID}.jsonl", said(SEPARATORS), said("next", "u2"))
     got = json.loads(bash(tmp_path, chat_view.read_command(SID[:8])))
     assert [d["message"]["content"] for d in got["lines"]] == [SEPARATORS, "next"]
 
 
+@on_linux_cluster
 def test_the_list_of_chats_and_the_usage_read_them_too(tmp_path):
     write(tmp_path / f".claude/projects/-p/{SID}.jsonl", said(SEPARATORS, cwd="/p"))
     assert chats.parse(bash(tmp_path, chats.command("claude")))[0].first == SEPARATORS
@@ -81,6 +84,7 @@ def test_what_claude_tells_itself_stays_out(line):
     assert shown(line) == []
 
 
+@on_linux_cluster
 def test_the_first_message_of_a_chat_in_the_list(tmp_path):
     write(tmp_path / ".claude/projects/-p/aaa.jsonl", said("<system-reminder>x</system-reminder>", cwd="/p"),
           said('<pasted_content id="b2">\n<div>long</div>\n</pasted_content id="b2">\nwhy?', "u2", origin=HUMAN))
@@ -128,6 +132,7 @@ def test_a_command_claude_answers_itself_shows_with_its_answer():
     assert shown(*lines) == [("command", "/context"), ("note", " Context usage\n33k/400k")]
 
 
+@on_linux_cluster
 @pytest.mark.parametrize("before, after", [
     ("<bash-stdout>", "</bash-stdout><bash-stderr></bash-stderr>"),
     ("<local-command-stdout>", "</local-command-stdout>"), ("<bash-input>", "</bash-input>")])
@@ -170,6 +175,7 @@ def codex(home, **args):
     return json.loads(bash(home, chat_codex.read_command(ROLLOUT, **args)))
 
 
+@on_linux_cluster
 @pytest.mark.parametrize("size", [5_000, 50_000], ids=["read-whole", "left-out"])
 def test_a_chatgpt_chat_goes_on_past_a_very_long_line(tmp_path, monkeypatch, size):
     monkeypatch.setattr(chat_codex, "READ_MAX", 1_000)
@@ -187,16 +193,18 @@ def test_a_chatgpt_chat_goes_on_past_a_very_long_line(tmp_path, monkeypatch, siz
     assert seen == ["before"] + (["xxxxxx"] if size < 16_000 else []) + ["after"]
 
 
+@on_linux_cluster
 def test_a_long_line_still_being_written_is_waited_for(tmp_path, monkeypatch):
     monkeypatch.setattr(chat_codex, "READ_MAX", 1_000)
     path = tmp_path / ROLLOUT[2:]
     write(path, agent("before"))
     start = path.stat().st_size
-    with open(path, "a") as f:
+    with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(agent("x" * 5_000))[:4_000])
     assert (codex(tmp_path, offset=start)["offset"], codex(tmp_path, offset=start)["lines"]) == (start, [])
 
 
+@on_linux_cluster
 def test_a_chatgpt_chat_that_ends_in_a_very_long_line_opens_with_what_came_before(tmp_path, monkeypatch):
     monkeypatch.setattr(chat_codex, "READ_MAX", 1_000)
     write(tmp_path / ROLLOUT[2:], *[agent(f"m{i}" + "y" * 90) for i in range(30)],
