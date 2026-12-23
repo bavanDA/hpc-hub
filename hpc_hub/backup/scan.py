@@ -171,6 +171,10 @@ def _cancelled_line(scan_id: str) -> str:
             f'mv -f "$new" {d}/state; }}')
 
 
+# Slurm lists a job for some minutes after its end. A job in any other state, also one that HPC Hub doesn't know, is
+# still there: Slurm refuses a question for a state that its version doesn't have, so all are asked for
+ENDED = ("BOOT_FAIL", "CANCELLED", "COMPLETED", "DEADLINE", "FAILED", "NODE_FAIL", "OUT_OF_MEMORY", "PREEMPTED",
+         "REVOKED", "TIMEOUT")
 WEEKLY = "backup-check"  # the weekly check's name among the scheduled agents (remind.py)
 UNASKED, NO_NUMBER = "unasked", "no-number"  # what wasn't stopped, and why: Slurm doesn't say; no number was noted
 # weekly NUMBER: end that run of the weekly check, only while Slurm says that this number is your job with its name (a
@@ -180,7 +184,8 @@ UNASKED, NO_NUMBER = "unasked", "no-number"  # what wasn't stopped, and why: Slu
 STOP_WEEKLY = r'''weekly() {
   me=$(id -un)
   case "$1" in ''|*[!0-9]*)
-    q=$(timeout 10 squeue -h -u "$me" -n @SCHED@,@ONCE@ -t R,CG,S -o %i 2>/dev/null) || { hh_is=unasked; return; }
+    q=$(timeout 10 squeue -h -u "$me" -n @SCHED@,@ONCE@ -t all -o "%i %T" 2>/dev/null) &&
+      q=$(printf '%s\n' "$q" | awk 'NF && $2 !~ /^(PENDING|@ENDED@)$/') || { hh_is=unasked; return; }
     [ -n "$q" ] && hh_is=no-number || hh_is=gone
     return ;;
   esac
@@ -198,7 +203,8 @@ STOP_WEEKLY = r'''weekly() {
     esac
   fi
 }
-'''.replace("@SCHED@", schedules.JOB_PREFIX + WEEKLY).replace("@ONCE@", schedules.ONCE_PREFIX + WEEKLY)
+'''.replace("@SCHED@", schedules.JOB_PREFIX + WEEKLY).replace("@ONCE@", schedules.ONCE_PREFIX + WEEKLY) \
+    .replace("@ENDED@", "|".join(ENDED))
 
 
 def cancel_command(scan_id: str) -> str:
@@ -227,10 +233,6 @@ def give_up_command(scan_id: str) -> str:
 
 SEP = "\x1e"
 RUNNING = STATES[:4]
-# Slurm lists a job for some minutes after its end. A job in any other state, also one that HPC Hub doesn't know, is
-# still there: Slurm refuses a question for a state that its version doesn't have, so all are asked for
-ENDED = ("BOOT_FAIL", "CANCELLED", "COMPLETED", "DEADLINE", "FAILED", "NODE_FAIL", "OUT_OF_MEMORY", "PREEMPTED",
-         "REVOKED", "TIMEOUT")
 # asked FOLDER: sets w, whether that scan's job is still in the queue: queued, gone, unknown (Slurm can't be asked,
 # or an earlier version noted no job). Your jobs are asked for once; a scan on a job's own node (pid: its note) went
 # with your last job there. When Slurm doesn't answer once, it isn't asked again.

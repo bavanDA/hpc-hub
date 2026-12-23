@@ -17,7 +17,7 @@ from hpc_hub.api.methods import backup, backup_copy, backup_plan, backup_reminde
 from hpc_hub.compute.usage.storage import Storage
 from hpc_hub.core import config
 from hpc_hub.files.remote_fs import Place
-from tests.backup.conftest import Cluster, make_tree, snapshot
+from tests.backup.conftest import Cluster, make_tree, put, snapshot
 
 
 class FakeHub:
@@ -310,12 +310,12 @@ def stand_in(env, how):
     (env.bin / name).chmod(0o755)
 
 
-def copied_now(env, scan_id, scope="at_risk"):
+def copied_now(env, scan_id, scope="at_risk", horizon=None):
     """Plan, trial run and copy: (the plan, the result, what the job said, the notes in project)."""
     (env.bin / "sbatch").write_text('#!/bin/bash\nbash "${@: -1}" > job.out 2>&1\necho 4242\n')
-    backup_plan.make_plan("wulver", scan_id, scope=scope)
+    backup_plan.make_plan("wulver", scan_id, scope=scope, horizon_days=horizon)
     backup_copy.dry_run("wulver", scan_id)
-    p = backup_plan.make_plan("wulver", scan_id, scope=scope)
+    p = backup_plan.make_plan("wulver", scan_id, scope=scope, horizon_days=horizon)
     backup_copy.start("wulver", scan_id, confirm=p["hash"])
     assert backup_copy.progress("wulver", scan_id)["state"] == "done"
     said = (env.home / ".hpc-hub/backup" / scan_id / "job.out").read_text()
@@ -693,7 +693,7 @@ def test_files_that_a_later_copy_took_are_not_told(env, monkeypatch, change, tol
         assert got["copy_id"] == d.name and got["progress"]["state"] == "done"
         return {**got, "result": {**got["result"], **change}}
     monkeypatch.setattr(backup_reminders.copy, "parse_last", last)
-    monkeypatch.setattr(backup_reminders.copy, "took_all", lambda text: True)  # the next test's
+    monkeypatch.setattr(backup_reminders.copy, "took_all", lambda text, horizon: True)  # the next test's
     assert [a["kind"] for a in backup_reminders.alerts()] == (["at_risk"] if told else []) + ["weekly"]
     newer = weekly_run(env)  # a check after it, with the same files
     assert newer.name > d.name
@@ -739,6 +739,35 @@ def test_the_notice_after_a_copy_counts_only_what_is_not_in_project(env):
         assert files() == [18]
     (d / "filter.json").write_text(json.dumps({**kept, "left_out": []}))
     assert files() == []
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("known", [True, False], ids=["", "an earlier version's copy"])
+@pytest.mark.parametrize("horizon, scope, told", [(7, "at_risk", 2), (14, "at_risk", 0), (7, "everything", 0)])
+def test_a_plan_for_fewer_days_silences_only_what_was_in_it(env, monkeypatch, horizon, scope, told, known):
+    """All of a 7 day plan was copied, and files that go on day 10 were never told."""
+    for i, f in enumerate(sorted(env.scratch.rglob("*.pt"))):  # else some are left out by themselves
+        f.rename(f.with_name(f"table{i}.csv"))
+    put(env.scratch / "runs/sweep/new_today.csv", b"fresh", 2)  # else it waits
+    for name in ("runs/sweep/results/a.csv", "runs/sweep/results/b.csv", "runs/sweep/__pycache__/b.cpython-312.pyc"):
+        put(env.scratch / name, b"1,2\n", 20)
+    backup_reminders.set_reminders("wulver", True)
+    d = weekly_run(env)
+    assert backup.summary("wulver", d.name)["at_risk_files"] == 21
+    copied_now(env, d.name, scope, horizon)
+    if not known:
+        kept = json.loads((d / "filter.json").read_text())
+        kept.pop("left_out")
+        (d / "filter.json").write_text(json.dumps(kept))
+
+    def files(days):
+        monkeypatch.setattr(backup_reminders, "clock", SimpleNamespace(time=lambda: time.time() + days * 86400,
+                                                                       monotonic=time.monotonic))
+        return sum(a["files"] for a in backup_reminders.alerts() if a["kind"] == "at_risk")
+    if known:
+        assert (files(0), files(5)) == (0, told)
+    else:  # then all are told, but for a plan that had them all
+        assert files(5) == (21 if told else 0)
 
 
 @pytest.fixture
@@ -860,7 +889,10 @@ a = sys.argv[1:]
 name = os.path.basename(sys.argv[0])
 queue = {queue!r}
 jobs = [x.split() for x in open(queue)]
+LONG = {{"R": "RUNNING", "PD": "PENDING"}}
 def arg(flag):
+    if flag == "-t" and flag in a and a[a.index(flag) + 1] == "all":
+        return None
     return a[a.index(flag) + 1].split(",") if flag in a else None
 if name == "squeue":
     if {silent}:
@@ -869,7 +901,7 @@ if name == "squeue":
         sys.exit("slurm_load_jobs error: Invalid job id specified")
     for j in jobs:
         if all(not arg(f) or j[i] in arg(f) for f, i in (("-j", 0), ("-n", 1), ("-u", 2), ("-t", 3))):
-            print(j[1] if arg("-o") == ["%j"] else j[0])
+            print(j[1] if arg("-o") == ["%j"] else j[0] + (" " + LONG.get(j[3], j[3]) if "%T" in a[-1] else ""))
 else:
     named = [x.split("=")[1] for x in a if x.startswith("--name=")]
     if {refuses}:
@@ -895,7 +927,11 @@ CHECK, NEXT = f"77 hpc-hub-sched-backup-check {ME} R", f"78 hpc-hub-sched-backup
     ("7x", [CHECK, NEXT], "", [CHECK, NEXT], "scanning", "name ends in backup-check"),
     ("", [CHECK, NEXT], "silent", [CHECK, NEXT], "scanning", "Slurm did not say"),
     ("77", [CHECK, NEXT], "hangs", [CHECK, NEXT], "scanning", "Slurm did not say"),
-    ("", [NEXT], "", [NEXT], "cancelled", "")])  # one of an earlier version whose job was killed
+    ("", [NEXT], "", [NEXT], "cancelled", ""),  # one of an earlier version whose job was killed
+    *(("", [f"{CHECK[:-1]}{of}", NEXT], "", [f"{CHECK[:-1]}{of}", NEXT], *then) for of, then in (
+        ("STOPPED", ("scanning", "name ends in backup-check")), ("STAGE_OUT", ("scanning", "ends in backup-check")),
+        ("REQUEUE_HOLD", ("scanning", "ends in backup-check")), ("NEW_ONE", ("scanning", "ends in backup-check")),
+        ("COMPLETED", ("cancelled", "")), ("TIMEOUT", ("cancelled", ""))))])
 def test_stop_ends_the_running_weekly_check_and_not_the_next(env, number, jobs, slurm, left, state, said):
     """Stop only wrote that it was stopped, and its job went on."""
     env.env.pop("SLURM_JOB_ID", None)  # these tests may run in a job themselves

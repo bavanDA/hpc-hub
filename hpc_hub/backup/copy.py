@@ -376,11 +376,13 @@ def plan_command(scan_id: str) -> str:
             "printf '\\037' && { cat filter.json 2>/dev/null || true; }")
 
 
-def took_all(text: str) -> bool:
-    """From plan_command: was nothing left out of the plan that was copied, but what can be installed again?"""
+def took_all(text: str, horizon: int) -> bool:
+    """From plan_command: was nothing left out of the plan that was copied, but what can be installed again? Not when
+    it was made for fewer days than horizon, the check's: files that go after those weren't in it."""
     kept, made, _ = (text.split("\x1f") + ["", ""])[:3]
     rules = json.loads(kept)
-    return bool(rules["hash"]) and rules["hash"] in made and \
+    far = rules.get("scope") == "everything" or rules.get("horizon", 0) >= horizon
+    return bool(rules["hash"]) and rules["hash"] in made and far and \
         all(r.get("keep") or r.get("class") == "regen" for r in rules["rules"])
 
 
