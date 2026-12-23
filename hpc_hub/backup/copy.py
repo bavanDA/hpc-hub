@@ -15,7 +15,7 @@ from ..core.text import t
 from .listfilter import LOST
 from .model import Progress, Result
 from .plan import FROM_SCRATCH
-from .scan import ID, ROOT, _b64, check_id, folder, job_cancel_line, job_profile, remote_source
+from .scan import ID, ROOT, UNASKED, _b64, check_id, folder, job_cancel_line, job_profile, remote_source
 
 JOB_PREFIX = "hpc-hub-backup-copy-"
 COPY_MINUTES = 12 * 60
@@ -367,12 +367,26 @@ def start_command(scan_id: str, mode: str, job: str, rules: str = "") -> str:
 
 def cancel_command(scan_id: str) -> str:
     d = folder(scan_id)
-    jobs = "; ".join(job_cancel_line(f"{d}/{mode}.job_id", f"{JOB_PREFIX}{mode}-{scan_id}") for mode in ("copy", "dry"))
-    return (f'{jobs}; echo cancelled > {d}/copy.state; u=$(printf "\\037"); '
+    jobs = "; ".join(job_cancel_line(f"{d}/{mode}.job_id", f"{JOB_PREFIX}{mode}-{scan_id}")
+                     + "; [ $? != 124 ] || slow=1" for mode in ("copy", "dry"))
+    return (f'slow=; {jobs}; if [ -n "$slow" ]; then echo "hh={UNASKED}"; else '
+            f'echo cancelled > {d}/copy.state; u=$(printf "\\037"); '
             f'cd "$HOME"/{ROOT} && r=$(cat last-copy 2>/dev/null) && '
             f'case "$r" in "{scan_id}${{u}}started${{u}}"*) '
             f'printf %s "{scan_id}${{u}}stopped${{r#"{scan_id}${{u}}started"}}" > last-copy.$$ && '
-            'mv -f last-copy.$$ last-copy;; esac')
+            'mv -f last-copy.$$ last-copy;; esac; fi')
+
+
+def plan_command(scan_id: str) -> str:
+    """The rules of a copy's plan, and the plan its job was made for."""
+    return f"cd {folder(scan_id)} && cat rules.json && printf '\\037' && grep -m 1 HASH= copy.sbatch"
+
+
+def took_all(text: str) -> bool:
+    """From plan_command: was nothing left out of the plan that was copied?"""
+    kept, _, made = text.partition("\x1f")
+    rules = json.loads(kept)
+    return bool(rules["hash"]) and rules["hash"] in made and all(r.get("keep") for r in rules["rules"])
 
 
 PROGRESS_FILES = ("cat copy.state 2>/dev/null; printf '\\037'; "
