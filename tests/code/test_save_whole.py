@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -274,8 +275,8 @@ def test_a_save_without_flock_still_checks(folder, tmp_path):
     """busybox and some clusters have no flock: the version is still looked at after the upload."""
     tools = tmp_path / "bin"
     tools.mkdir()
-    for name in ("bash", "cat", "chgrp", "chmod", "cut", "head", "ln", "mktemp", "mv", "readlink", "rm", "sha256sum",
-                 "sleep", "stat", "wc", "cp", "ls", "tail", "hostname", "find", "id"):
+    for name in ("bash", "cat", "chgrp", "chmod", "cut", "dd", "head", "ln", "mktemp", "mv", "readlink", "rm",
+                 "sha256sum", "sleep", "stat", "wc", "cp", "ls", "tail", "hostname", "find", "id"):
         (tools / name).symlink_to(shutil.which(name))
 
     class Bare(LocalShell):
@@ -288,8 +289,8 @@ def test_a_save_without_flock_still_checks(folder, tmp_path):
     assert listing(folder) == {"main.tex": b"two\n"}
 
 
-FEW = ("base64", "bash", "cat", "chgrp", "chmod", "cmp", "cp", "cut", "dirname", "find", "head", "hostname", "id", "ln",
-       "ls", "mkdir", "mktemp", "mv", "readlink", "rm", "rmdir", "sed", "sleep", "stat", "tail", "uname", "wc")
+FEW = ("base64", "bash", "cat", "chgrp", "chmod", "cmp", "cp", "cut", "dd", "dirname", "find", "head", "hostname", "id",
+       "ln", "ls", "mkdir", "mktemp", "mv", "readlink", "rm", "rmdir", "sed", "sleep", "stat", "tail", "uname", "wc")
 
 
 @pytest.mark.parametrize("tool", ["sha256sum", "shasum", "python3"])
@@ -454,7 +455,8 @@ def test_a_save_goes_out_without_its_comments_and_does_the_same():
     assert "#" not in {line.lstrip()[:1] for line in edit.SAVE_SH.split("\n")}
 
 
-KILLED = "cat() { if [ \"$2\" = \"$sent\" ] && [ -n \"$old\" ]; then kill -9 $$; fi; command cat \"$@\"; }\n"
+# right after dd has emptied the file
+KILLED = "dd() { if [ \"$1\" = \"if=$sent\" ]; then : > \"${2#of=}\"; kill -9 $$; exit 1; fi; command dd \"$@\"; }\n"
 
 
 def test_the_text_before_a_killed_save_is_kept_and_told_once(folder):
@@ -476,6 +478,33 @@ def test_the_text_before_a_killed_save_is_kept_and_told_once(folder):
     assert edit.open_file(LocalShell(), str(f)).cut == ""
     assert edit.open_file(LocalShell(), str(folder / "other.tex")).cut == ""
     assert Path(cut_).exists()
+
+
+@pytest.mark.parametrize("then", ["all is well", "nothing starts"])
+@pytest.mark.parametrize("how", ["cannot start", "stops part way"])
+def test_a_file_written_itself_is_never_empty_by_surprise_nor_a_mix(folder, tmp_path, monkeypatch, how, then):
+    """A busy server: the program that writes a file with a second name can't start, or stops after three bytes."""
+    f, new, tools = folder / "main.tex", b"mine, and a bit more\n", tmp_path / "bin"
+    before = b"the old text, which is longer than the new one\n"
+    f.write_bytes(before)
+    os.link(f, folder / "other.tex")
+    tools.mkdir()
+    lines = dict.fromkeys(("cat", "dd", "cut", "stat", "mv", "head", "cp"), f"[ ! -e {tmp_path}/off ] || exit 127")
+    first = "exit 127" if how == "cannot start" else f'{shutil.which("dd")} "$@" bs=1 count=3; exit 1'
+    off = f"echo > {tmp_path}/off; " if then == "nothing starts" else ""
+    lines["dd"] += f"\n[ -e {tmp_path}/began ] || {{ echo > {tmp_path}/began; {off}{first}; }}"
+    for name, line in lines.items():
+        (tools / name).write_text(f'#!/bin/bash\n{line}\nexec {shutil.which(name)} "$@"\n')
+        (tools / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    with pytest.raises(FsError) as e:
+        edit.save_bytes(LocalShell(), str(f), new, sha(before))
+    assert (tmp_path / "began").exists() and (tmp_path / "off").exists() == bool(off)
+    if (how, then) == ("stops part way", "nothing starts"):  # the message says so, and where the old text is
+        kept = re.search(r"as it was before is (.+) on ", str(e.value))
+        assert f.read_bytes() == new[:3] and Path(kept[1]).read_bytes() == before
+    else:
+        assert f.read_bytes() == before and "It is as it was before" in str(e.value)
 
 
 def test_a_long_save_keeps_its_copy(folder):
@@ -520,7 +549,7 @@ def test_a_save_killed_with_a_full_home_folder_is_told_too(folder, tmp_path, sti
     os.link(f, folder / "other.tex")
     other = tmp_path / "other place"
     other.mkdir()
-    full = KILLED.replace("cat() {", "cat() { case $old in */cut-saves/*) return 1;; esac;")
+    full = KILLED + "cat() { case $old in */cut-saves/*) return 1;; esac; command cat \"$@\"; }\n"
     r = run(full + edit.SAVE_SH, [str(f), sha(b"one\n"), "0", "5", sha(b"mine\n")], b"mine\n", TMPDIR=str(other))
     assert r.returncode == -signal.SIGKILL and f.read_bytes() == b""
     if still_there:

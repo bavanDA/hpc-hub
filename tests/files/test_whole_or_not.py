@@ -504,11 +504,12 @@ if [ "$n" = "$SHIM_AT" ]; then
   [ -z "$SHIM_STOP" ] || kill -TERM "$(cat "$SHIM_LOG.pid")"
   # cut off part way, as a full disk or a signal does it
   if [ "$me" = cat ]; then cat "$@" | head -c 2; fi
+  if [ "$me" = dd ]; then dd "$@" bs=1 count=2 2> /dev/null; fi
   echo "$me: planned failure" >&2; exit 1
 fi
 exec "$me" "$@"
 """
-TOOLS = ("mktemp stat chmod chgrp mkdir mv cp cat rm cmp touch readlink getfattr find rsync tar tee tail tr base64 "
+TOOLS = ("dd mktemp stat chmod chgrp mkdir mv cp cat rm cmp touch readlink getfattr find rsync tar tee tail tr base64 "
          "hostname").split()
 
 
