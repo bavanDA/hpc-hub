@@ -2,8 +2,10 @@
 delete. Its files live in ~/.hpc-hub/backup/<id>/ on the cluster, so it goes on with the app closed."""
 
 import json
+import subprocess
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 
 from ...agents import catalog
@@ -29,7 +31,10 @@ clock = time.monotonic
 
 
 def _run(ssh, command: str, timeout: int = 120) -> str:
-    res = ssh.run(command, timeout=timeout)
+    return _said(ssh.run(command, timeout=timeout))
+
+
+def _said(res: subprocess.CompletedProcess) -> str:
     if res.returncode != 0:
         said = (res.stderr or res.stdout).strip()
         raise RuntimeError(said.splitlines()[-1] if said else t("backend.backup.clusterSaidNo"))
@@ -115,7 +120,7 @@ def _node_with_time(s) -> str:
     return s.allocation.node if minutes is None or minutes >= scan.SCAN_MINUTES else ""
 
 
-@method("backup.scan", slurm=True)
+@method("backup.scan", slow=True, slurm=True)
 def start_scan(cluster: str, horizon_days: int = 14, group: bool = False, agent: str = "") -> dict:
     """Start a scan job; answers its id and job id. agent: also let that agent sort the folders."""
     s = hub().connected(cluster)
@@ -132,11 +137,23 @@ def start_scan(cluster: str, horizon_days: int = 14, group: bool = False, agent:
             "group": bool(group), "agent": agent, "policy": pol}
     node = _node_with_time(s)
     if node:
-        res = s.ssh.run_on_host(node, scan.start_command(scan_id, meta, job, on_node=True), timeout=60)
+        res = _start(lambda: s.ssh.once_on_host(node, scan.start_command(scan_id, meta, job, on_node=True), 60))
         if res is not None and res.returncode == 0:
             return {"id": scan_id, "job_id": s.allocation.job_id}
-    out = _run(s.ssh, scan.start_command(scan_id, meta, job))
-    return {"id": scan_id, "job_id": _job_id(out)}
+    # nothing of it runs on the node: a job of its own
+    res = _start(lambda: s.ssh.run(scan.start_command(scan_id, meta, job), timeout=120))
+    return {"id": scan_id, "job_id": _job_id(_said(res))}
+
+
+def _start(ask: Callable[[], subprocess.CompletedProcess | None]) -> subprocess.CompletedProcess | None:
+    """What ask, which starts a scan, says; an error when no answer came: it may run, so it isn't started again."""
+    try:
+        res = ask()
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(t("backend.backup.maybeStarted")) from e
+    if res is not None and res.returncode == 255 and " broke: " in res.stderr:
+        raise RuntimeError(t("backend.backup.maybeStarted"))
+    return res
 
 
 @method("backup.scans", slurm=True)
