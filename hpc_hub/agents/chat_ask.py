@@ -77,6 +77,27 @@ def choice(ask: dict, key: str) -> int:
     return next((n for n, o in enumerate(options) if o["key"] == key), -1)
 
 
+def asked(ask: dict) -> str:
+    """What stands in the question's rows, whichever choice is marked, whatever is picked, and however it wraps: your
+    own words wrap in another way once the mark is on them."""
+    rows = ask.get("rows")
+    if rows is None:
+        rows = json.dumps([ask.get("question"), ask.get("detail"), [o.get("label") for o in ask.get("options") or []]])
+    rows = "\n".join(MARK.sub(lambda m: m.group(1) + " ", r) for r in rows.split("\n"))
+    return "".join(CHECK.sub(r"\1[ ]", rows).split())
+
+
+def alike(ask: dict, other: dict) -> bool:
+    """Are these the same question, with the same picks, as ask_id tells it, or but for how your own words wrap?"""
+    if ask_id(ask) == ask_id(other):
+        return True
+
+    def rest(q: dict) -> tuple:
+        return asked(q), [o.get("checked") for o in q["options"]], q.get("call")
+
+    return all(any(o.get("type") for o in q.get("options") or []) for q in (ask, other)) and rest(ask) == rest(other)
+
+
 def same(ask: dict, given: str, key: str) -> bool:
     """Is ask the question the answer was given to? A box may be checked while others are on their way; sending
     what is picked (Submit) only as it was seen."""

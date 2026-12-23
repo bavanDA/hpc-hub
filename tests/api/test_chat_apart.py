@@ -25,6 +25,7 @@ CLAUDE = r'''
 import os, sys, time, tty
 log, how = sys.argv[1], sys.argv[2]
 words, at, asks, normal = "", 0, False, how == "vim"
+thin, how = how == "thin", "pick" if how == "thin" else how  # thin: a narrow pane
 field = how in ("write", "pick")  # a question whose third choice takes words; pick: several may be picked
 mark, wraps = 2, len(sys.argv) > 3  # wraps: up from the first choice is the last one, but down from there is nothing
 def say(what):
@@ -40,6 +41,12 @@ def draw():
                 "  " + at_[1] + " 2. " + tick[1] + "Rome", "  " + at_[2] + " 3. " + tick[2] + shown,
                 *(["  " + at_[3] + "    Submit"] if how == "pick" else []), "",
                 "  \u2191/\u2193 to navigate \u00b7 enter to submit \u00b7 ctrl+g to edit in Vim \u00b7 esc to cancel"]
+        if thin:  # there the hints say less while the mark is on the choice for words, which wrap in their own way
+            rows[-1] = "  enter to confirm \u00b7 ctrl+g to edit in Vim \u00b7 esc to cancel" if mark == 2 \
+                else "  \u2191/\u2193 to navigate \u00b7 enter to select \u00b7 esc to cancel"
+            if words[30:]:
+                cut = 20 if mark == 2 else 30
+                rows[6:7] = [rows[6][:rows[6].index(words[:9])] + words[:cut], " " * 11 + words[cut:]]
         line, col = (7, 8 + len(tick[2] + words)) if mark == 2 else (5 + mark, 3)
     elif asks:
         rows = ["", " Do you want to proceed?", " \u276f " + on % "1" + ". Yes", "   2. No", "", " Esc to cancel"]
@@ -77,7 +84,10 @@ while True:
             last, step = 3 if how == "pick" else 2, 1 if data[1] == "B" else -1
             mark, data = last if wraps and mark + step < 0 else min(max(mark + step, 0), last), data[2:]
         elif field and k in "12" and not words and mark == 2: words, at = k, 1
-        elif field and mark != 2 and k in "12\r": say("chose " + (k if k != "\r" else str(mark + 1)))
+        elif field and how == "pick" and mark == 3 and k in "12": pass  # on Submit a number does nothing
+        elif field and mark != 2 and k in "12\r":
+            say("chose " + (k if k != "\r" else str(mark + 1)))
+            if mark == 3: field, words, at = False, "", 0  # Submit: its box is back
         elif k == "\r": say(("answer " if field else "message ") + words); words, at = "", 0
         elif normal: say("vim %r" % k)
         elif k == "\x7f": words, at = words[:max(at - 1, 0)] + words[at:], max(at - 1, 0)
@@ -378,7 +388,7 @@ def test_an_answer_goes_only_to_a_claude_that_is_there(tab, prompt, order):
     tab.kill()
     for act in order.split(", "):
         press = {"words": lambda: chat.answer("w", NAME, "3", "Lisbon", ask=ask["id"]),
-                 "up": lambda: chat.key("w", NAME, "move:-1", ask=ask["id"]),
+                 "up": lambda: chat.key("w", NAME, "pick:3", ask=ask["id"]),
                  "Submit": lambda: chat.key("w", NAME, submit, ask=ask["id"])}[act]
         try:
             assert press() == {"pressed": False, "changed": True}
@@ -451,6 +461,29 @@ def test_where_several_may_be_picked_your_words_wait_for_submit(tab):
     ask = chat.screen("w", NAME)["ask"]
     assert chat.answer("w", NAME, "3", "Lisbon", ask=ask["id"]) == {"pressed": True, "sent": False}
     assert tab.said() == [] and "Lisbon" in tab.pane()
+
+
+@pytest.mark.parametrize("apart", [False, True])
+@pytest.mark.parametrize("words", ["", "Lisbon", "Lisbon and the towns along the river there"])
+def test_submit_is_reached_past_the_choice_for_your_words_in_a_narrow_pane(tab, words, apart):
+    """Where the hints and the words' rows are others while the mark is on them."""
+    tab.start("thin", apart=apart)
+    if words:
+        tab.keys(f"-l {shlex.quote(words)}")
+    tab.keys("Up Up")
+    ask = chat.screen("w", NAME)["ask"]
+    assert [bool(o.get("type")) for o in ask["options"]] == [False, False, True, False]
+    assert chat.key("w", NAME, ask["options"][3]["key"], ask=ask["id"]) == {"pressed": True}
+    assert tab.said() == ["chose 4"]
+
+
+@pytest.mark.parametrize("apart", [False, True])
+def test_a_number_takes_its_choice_while_the_mark_is_on_submit(tab, apart):
+    tab.start("pick", apart=apart)
+    tab.keys("Down")
+    ask = chat.screen("w", NAME)["ask"]
+    assert chat.key("w", NAME, "1", ask=ask["id"]) == {"pressed": True}
+    assert tab.said() == ["chose 1"]
 
 
 # -- the last moment, two at once, and a command that was cut off
