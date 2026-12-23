@@ -323,10 +323,61 @@ def test_the_app_waits_longer_than_a_command_may_take_with_its_wait(monkeypatch)
     asked = []
     monkeypatch.setattr(ssh_keeper, "_rpc", lambda state, msg, timeout: asked.append(timeout) or {"kind": "none"})
     m = SimpleNamespace(_get_state=lambda: {"port": 1}, cfg=SimpleNamespace(id="x"))
-    for seconds, wait in ((60, ssh.PLACE_WAIT), (300, 300)):
-        assert ssh.place_wait(seconds) == wait
+    for seconds, wait in ((60, ssh.NO_SHELL_WAIT), (300, 300)):
+        assert ssh.place_wait(seconds) <= ssh.longest_wait(seconds) == wait
         ssh_keeper.PersistentSshMaster._remote_cmd(m, "run", "true", seconds, ["true"], {})
-        assert asked.pop() >= opening + wait + seconds + 10
+        assert asked.pop() >= opening + wait + seconds + 10 + 5  # some to spare
+
+
+def test_quick_commands_go_on_in_the_open_shell_while_something_waits_for_a_session(with_shells, monkeypatch):
+    """However long that lasts: none asks for a session, and each has its turn."""
+    m = with_shells
+    waited, wrong, end, plain = [], [], time.monotonic() + 12, m._try_plain
+    monkeypatch.setattr(m, "_try_plain", lambda *a: (wrong.append("asked for a session"), plain(*a))[1])
+
+    def page(i):
+        while time.monotonic() < end:
+            began = time.monotonic()
+            res = m.run(f"sleep 0.5; echo {i}")
+            waited.append(time.monotonic() - began)
+            if res.stdout != f"{i}\n":
+                wrong.append(res.stderr)
+    with m._wanting() as refused:
+        assert refused() and not refused() and len(m._open) == 1
+        pages = [threading.Thread(target=page, args=(i,)) for i in range(3 * ssh_async.SLOTS)]
+        for t in pages:
+            t.start()
+        for t in pages:
+            t.join(40)
+    assert not wrong and len(waited) > 40 and max(waited) < 6
+
+
+def test_a_quick_command_takes_a_session_as_soon_as_nothing_waits_for_one(with_shells, monkeypatch):
+    m, got, asked = with_shells, [], []
+    plain = m._try_plain
+    monkeypatch.setattr(m, "_try_plain", lambda *a: (asked.append(a), plain(*a))[1])
+    with m._wanting() as refused:
+        assert refused() and not refused()
+        taken = [m._take_shell() for _ in range(ssh_async.SLOTS)]
+        ask = threading.Thread(target=lambda: got.append(m.run("echo quick").stdout))
+        ask.start()
+        time.sleep(sum(ssh_async.REFUSED_WAITS) + 2)
+        assert not got and not asked
+    ask.join(5)
+    assert got == ["quick\n"] and len(asked) == 1
+    for shell in taken:
+        m._return_shell(shell)
+
+
+def test_a_burst_while_no_quick_shell_opens_waits_longer(with_shells, tmp_path, monkeypatch):
+    monkeypatch.setattr(ssh, "PLACE_WAIT", 1.0)
+    m = with_shells
+    m.close_shells()
+    m._fast_off_until = time.monotonic() + 60
+    m._plain = threading.Semaphore(2)  # as many as there are free sessions
+    count = 8
+    assert sorted(quick_commands(m, tmp_path, count, 1)) == sorted(str(i) for i in range(count))
+    assert not m._open
 
 
 @pytest.mark.parametrize("late", [False, True])

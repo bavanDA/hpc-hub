@@ -8,6 +8,7 @@ HPC_HUB_SSH=openssh asks for it (tests/connect/fake_bin/ssh stands in for OpenSS
 close_old_masters() ends one an older HPC Hub left running.
 """
 
+import bisect
 import functools
 import os
 import re
@@ -89,6 +90,7 @@ CHANNEL = "hpc-hub-channel"  # argv(tty=True) of a login no local ssh can ride: 
 REFUSED = "Session open refused by peer"
 REFUSED_WAITS = (0.5, 1.5, 3)
 PLACE_WAIT = 15.0  # seconds a command of up to a minute waits for a place to start in (place_wait)
+NO_SHELL_WAIT = 45.0  # the same while no quick shell is open: then PLAIN_SESSIONS commands run at once, not 12 more
 PLAIN_SESSIONS = 4  # plain ssh commands at once: with the fast shells and terminals, under the server's MaxSessions
 STREAM_SESSIONS = 2  # of those, how many open_stream may hold: each lasts as long as its viewer, and commands need some
 STREAM_WAIT = 2.0  # seconds open_stream waits for a free one, then says REFUSED
@@ -185,6 +187,11 @@ def place_wait(timeout: float) -> float:
     return timeout if timeout > 60 else PLACE_WAIT
 
 
+def longest_wait(timeout: float) -> float:
+    """place_wait's time while no quick shell is open: a page that comes late is better than one that is refused."""
+    return max(place_wait(timeout), NO_SHELL_WAIT)
+
+
 class SshMaster:
     def __init__(self, cfg: ClusterConfig, username: str, env: dict, log: Callable[[str], None]):
         self.cfg = cfg
@@ -201,6 +208,7 @@ class SshMaster:
         self._short = 0  # how many wait for a session that the server refused: no shell opens beside an open one then
         self._shell_lock = threading.Lock()
         self._turn = threading.Condition(self._shell_lock)  # a place in a shell may be free
+        self._queue: list[tuple[float, int]] = []  # who waits for one: since when, and its thread; the first is next
         self._plain = threading.BoundedSemaphore(PLAIN_SESSIONS)
         self._streams = threading.BoundedSemaphore(STREAM_SESSIONS)
         self._fast_off_until = 0.0  # after a failed start, use plain ssh for a while
@@ -463,21 +471,37 @@ class SshMaster:
         self._using[shell] += 1
         return shell
 
-    def _wait_place(self, seconds: float) -> FastShell | None:
-        """A place in a shell that is open, waiting for one that long."""
-        end = time.monotonic() + seconds
+    def _shell_open(self) -> bool:
+        return any(s.alive for s in list(self._open))
+
+    def _next_is_kept(self) -> bool:
+        """Whether the next free session is for what waits for one: quick commands go on in the shell that is open."""
+        return bool(self._short) and self._shell_open()
+
+    def _wait_place(self, seconds: float, since: float, while_kept: bool = False) -> FastShell | None:
+        """A place in a shell that is open, waiting for one that long; who has waited longest (since) is next.
+        while_kept: only as long as _next_is_kept."""
+        end, me = time.monotonic() + seconds, (since, threading.get_ident())
         with self._turn:
-            while (shell := self._place()) is None and (left := end - time.monotonic()) > 0:
-                self._turn.wait(left)
-            return shell
+            bisect.insort(self._queue, me)
+            try:
+                while (shell := self._place() if self._queue[0] == me else None) is None:
+                    left = end - time.monotonic()
+                    if left <= 0 or while_kept and not self._next_is_kept():
+                        break
+                    self._turn.wait(left)
+                return shell
+            finally:
+                self._queue.remove(me)
+                self._turn.notify_all()  # another is first now
 
     def _take_shell(self) -> FastShell | None:
         with self._shell_lock:
-            if shell := self._place():
+            if not self._queue and (shell := self._place()):
                 return shell
             if self._shells >= FAST_SHELLS or time.monotonic() < self._fast_off_until:
                 return None
-            if self._short and any(s.alive for s in self._open):  # the next session is for what waits for one
+            if self._next_is_kept():
                 return None
             self._shells += 1
         try:
@@ -504,7 +528,7 @@ class SshMaster:
                 self._forget(shell)
             elif self._using[shell] + self._idle.count(shell) < getattr(shell, "slots", 1):
                 self._idle.append(shell)
-                self._turn.notify()
+                self._turn.notify_all()
 
     def _forget(self, shell: FastShell) -> None:
         """Out of the pool (under _shell_lock)."""
@@ -512,6 +536,7 @@ class SshMaster:
         self._using.pop(shell, None)
         self._idle = [s for s in self._idle if s is not shell]
         self._shells -= 1
+        self._turn.notify_all()
 
     def _give_session(self) -> bool:
         """Close a quick shell on the login node that has no command, so its session is free for what waits for one.
@@ -547,6 +572,7 @@ class SshMaster:
             if counted:
                 with self._shell_lock:
                     self._short -= 1
+                    self._turn.notify_all()
 
     def close_shells(self) -> None:
         with self._shell_lock:

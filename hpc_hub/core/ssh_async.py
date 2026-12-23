@@ -37,7 +37,7 @@ from . import applog, loopback, remote_shell, ssh_bridge, ssh_copy, stall, tunne
 from .config import ClusterConfig
 from .fastshell import SLOTS, START, FastShellError, stop_line, wrap
 from .paths import runtime_dir
-from .ssh import CHANNEL, REFUSED, REFUSED_WAITS, STREAM_ENDS, NoPlace, SshError, SshMaster, place_wait
+from .ssh import CHANNEL, REFUSED, REFUSED_WAITS, STREAM_ENDS, NoPlace, SshError, SshMaster, longest_wait, place_wait
 from .text import t
 from .toml_file import try_lock, unlock
 
@@ -900,11 +900,13 @@ class AsyncSshMaster(SshMaster):
     def _run_quick(self, command: str, timeout: float) -> subprocess.CompletedProcess:
         """In a session of its own or in a place that gets free in an open shell, whichever comes first: it closes no
         shell for itself. Once it starts it has its whole timeout: cut off sooner, nobody would know whether an sbatch
-        submitted its job. So it waits at most place_wait's time, and else never starts and says so."""
-        left, until = iter(REFUSED_WAITS), time.monotonic() + place_wait(timeout)
-        pause = sum(REFUSED_WAITS) if self._short and self._open else 0.0  # the next session is for what waits for one
+        submitted its job. So it waits at most place_wait's time (longest_wait's while no shell is open), and else
+        never starts and says so. While something else waits for a session it takes none."""
+        left, began, pause = iter(REFUSED_WAITS), time.monotonic(), 0.0
         while True:
-            if shell := self._wait_place(pause):
+            until = began + (place_wait if self._shell_open() else longest_wait)(timeout)
+            kept = self._next_is_kept()
+            if shell := self._wait_place(until - time.monotonic() if kept else pause, began, kept):
                 try:
                     if asker_gone.get()():
                         return _nobody_asks(command)
@@ -915,7 +917,12 @@ class AsyncSshMaster(SshMaster):
                     self.log(f"ssh: a quick shell broke before the command was sent ({e}): it waits for another place")
                 finally:
                     self._return_shell(shell)
-            if self._plain.acquire(blocking=False):
+            if kept:
+                if time.monotonic() < until:
+                    continue
+                res = _never_ran(command, "the next session is for what waits for one")
+                pause = 0.0
+            elif self._plain.acquire(blocking=False):
                 try:
                     res, refused = self._try_plain(command, timeout)
                 finally:

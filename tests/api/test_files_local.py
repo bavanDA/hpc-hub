@@ -1,4 +1,5 @@
 import subprocess
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -446,3 +447,24 @@ def test_a_copy_shows_that_it_waits_for_a_session(h, tmp_path, monkeypatch, way)
     assert not t["error"] and (tmp_path / "to" / "x").read_text() == "x"
     at = next(i for i, status in enumerate(shown) if "Close one you don't need" in status)
     assert "" in shown[at:]
+
+
+@pytest.mark.parametrize("question", ["kind", "total_size"])
+def test_a_download_cancelled_during_a_question_says_so_at_once(h, tmp_path, monkeypatch, question):
+    asked, end = threading.Event(), threading.Event()
+    (tmp_path / "x").write_text("x")
+    monkeypatch.setattr(files_local.transfer, question, lambda *a: (asked.set(), end.wait(20)))
+    tid = files_local.download("wulver", str(tmp_path / "x"), str(tmp_path / "here"))["id"]
+    assert asked.wait(5)
+    files_copy.cancel_transfer(tid)
+    t = _wait(h, tid, 2)
+    end.set()
+    assert t["cancelled"] and t["status"] == "Cancelled" and not list((tmp_path / "here").iterdir())
+
+
+def test_a_copy_that_is_being_cancelled_goes_on_saying_so(h):
+    t = files_copy.Transfer("1", "x", "laptop", status="Cancelling…")
+    t.progress.cancelled.set()
+    for waits in (True, False):
+        files_local._waits(t, waits)
+        assert t.status == "Cancelling…"
