@@ -91,6 +91,20 @@ async function open() {
     },
     leave: () => act(() => { root.unmount(); roots.splice(roots.indexOf(root), 1); host.parentNode?.removeChild(host) }) }
 }
+describe('Stop during a check', () => {
+  it('that the check does not hear says so and stays there, until it ends', async () => {
+    const stop = h.answers['backup.cancel']
+    h.answers['backup.cancel'] = () => { throw new Error('The scan still runs.') }
+    const p = await open()
+    await p.click('Check my scratch')
+    await p.click('Stop')
+    expect(p.text()).toContain('The scan still runs.')
+    expect(p.button('Stop')).toBeTruthy()
+    h.answers['backup.cancel'] = stop
+    await p.click('Stop')
+    expect(p.button('Check my scratch')).toBeTruthy()
+  })
+})
 const asked = (method: string) => (h.calls as Calls).filter((c) => c.method === method).map((c) => c.args)
 const SEE = 'See the last copy'
 

@@ -56,6 +56,7 @@ export function useAssist(a: Args) {
   const [draft, setDraft] = useState<{ job: Job; result: Written; n: number } | null>(null)
   const [checked, setChecked] = useState<{ job: Job; result: Checked } | null>(null)
   const early = useRef(new Map<string, AgentEvent>())  // events that came before the call answered
+  const over = useRef(new Set<string>())  // jobs whose end came
   const latest = useRef(a)
   useEffect(() => { latest.current = a })
 
@@ -130,6 +131,7 @@ export function useAssist(a: Args) {
     if (e.folder !== where.folder || e.cluster !== where.cluster) return
     const j = jobsNow.current.find((x) => x.id === e.id)
     if (!j) { early.current.set(e.id, e); return }
+    if (e.done) over.current.add(e.id)
     if (j.stage === 'cancelled') return
     const n = apply(j, e)
     setJobs((js) => js.map((x) => x.id === e.id ? n : x))
@@ -165,7 +167,10 @@ export function useAssist(a: Args) {
   const check = () => start('check', {})
   const cancel = (id: string) => {
     setJobs((js) => js.map((j) => j.id === id ? { ...j, stage: 'cancelled' } : j))
-    call('latex.agent_cancel', { id }).catch((e: Error) => toast(lastLine(e.message), { kind: 'error' }))
+    call('latex.agent_cancel', { id }).catch((e: Error) => {
+      if (!over.current.has(id)) setJobs((js) => js.map((j) => j.id === id ? { ...j, stage: 'running' } : j))  // it runs on
+      toast(lastLine(e.message), { kind: 'error' })
+    })
   }
   const forget = (id: string) => setJobs((js) => js.filter((j) => j.id !== id))
 

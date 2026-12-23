@@ -177,7 +177,13 @@ export function useBackup(cluster: string, at = '', atScan = '') {
       } catch (e) { fail(e) } finally { setBusy(false) }
     },
     async stopScan() {
-      await call('backup.cancel', { cluster, id: ref.current.scan }).catch(fail)
+      const id = ref.current.scan
+      try { await call('backup.cancel', { cluster, id }) } catch (e) {
+        fail(e)
+        const now = await call<Scan[]>('backup.scans', { cluster, limit: 10 })
+          .catch(noted('Backup: could not read the scan'))
+        if (now && scanRunning(now.find((s) => s.id === id))) return  // it runs on, and Stop stays there
+      }
       save({ step: 'start' })
     },
     async openPlan() { save({ step: 'plan', tried: '' }); await loadPlan() },

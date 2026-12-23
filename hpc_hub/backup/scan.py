@@ -211,8 +211,9 @@ STOP_WEEKLY = r'''weekly() {
 
 def cancel_command(scan_id: str) -> str:
     """Stop the scan: its job, or its program where the note says it runs. Prints hh=, and marks the scan cancelled
-    unless its program runs on another machine, or the note can't tell (core/noted.py; api/methods/backup_copy.py
-    asks there), or Slurm didn't stop it, or it ended meanwhile. Its files are read as plain files only."""
+    unless its program runs on (here or on another machine), or the note can't tell (core/noted.py;
+    api/methods/backup_copy.py asks there), or Slurm didn't stop it, or it ended meanwhile. Its files are read as
+    plain files only."""
     d = folder(scan_id)
     return (f'{noted.SH}\n{STOP_WEEKLY}{SHOW}'
             f'wk=; case "$(show {d}/state)" in done|failed) hh_is=ended ;; '
@@ -224,7 +225,7 @@ def cancel_command(scan_id: str) -> str:
             f'case "$hh_is $(show {d}/state)" in *" done"|"gone failed"|"none failed") hh_is=ended ;; '
             "esac ;; esac; "  # it ended meanwhile
             'case "$wk$hh_is" in 1gone|1stopped) note stopped ;; esac; '
-            f'case $hh_is in elsewhere*|old|ended|{UNASKED}|{NO_NUMBER}) ;; '
+            f'case $hh_is in elsewhere*|old|running|ended|{UNASKED}|{NO_NUMBER}) ;; '
             f'*) {_cancelled_line(scan_id)} ;; esac; echo "hh=$hh_is"')
 
 

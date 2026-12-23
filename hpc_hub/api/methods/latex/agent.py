@@ -149,10 +149,14 @@ def agent_cancel(id: str) -> bool:  # noqa: A002 - the contract's name
     if not job:
         return False
     job.cancelled = True
+    word = ""
     try:
         got = noted.ask(hub().connected(job.cluster).ssh, assist.cancel_line(id), timeout=30, node=job.node)
+        word = got.word
         if got.unreachable:
             applog.note(f"latex: the writing agent {id} runs on {got.host}, which can't be reached to stop it")
     except Exception as e:  # noqa: BLE001 - the job ends as cancelled anyway; the agent on the node may run on
         applog.note(f"latex: couldn't tell the writing agent {id} on {job.node} to stop: {message(e)}")
+    if word == noted.RUNNING:
+        raise RuntimeError(t("backend.latex.assist.stillRuns", node=job.node))
     return True
