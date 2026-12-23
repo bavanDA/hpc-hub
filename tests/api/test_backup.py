@@ -693,6 +693,7 @@ def test_files_that_a_later_copy_took_are_not_told(env, monkeypatch, change, tol
         assert got["copy_id"] == d.name and got["progress"]["state"] == "done"
         return {**got, "result": {**got["result"], **change}}
     monkeypatch.setattr(backup_reminders.copy, "parse_last", last)
+    monkeypatch.setattr(backup_reminders.copy, "left_out", lambda text: None)
     monkeypatch.setattr(backup_reminders.copy, "took_all", lambda text, horizon: True)  # the next test's
     assert [a["kind"] for a in backup_reminders.alerts()] == (["at_risk"] if told else []) + ["weekly"]
     newer = weekly_run(env)  # a check after it, with the same files
@@ -708,6 +709,7 @@ def test_files_left_out_of_a_copys_plan_are_still_told(env):
     p, *_ = copied_now(env, d.name)
     work = d / "rules.json"
     rules = json.loads(work.read_text())
+    (d / "filter.json").write_text("{}")  # an earlier version didn't count them: only the rules tell
 
     def told(**change):
         work.write_text(json.dumps({**rules, **change}))

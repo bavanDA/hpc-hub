@@ -75,7 +75,8 @@ def split(out):
             continue
         r = rule_for(rules, folder_of(path), cls, os.path.basename(path))
         if r is None:
-            stays(left, size)
+            if cls != "regen":
+                stays(left, size)
             continue
         if r["keep"]:
             chosen[r.get("to", "project")].append((path, int(size), int(mtime), kind))

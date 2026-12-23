@@ -602,3 +602,18 @@ def test_a_job_that_stops_names_the_first_files_and_says_that_copying_again_is_n
     assert said in why and "If scratch was emptied, copying again cannot bring them back." in why
     b.scratch.rename(tmp_path / "away")  # not mounted: it may come back
     assert said in b.job() and "again cannot" not in b.job()
+
+
+@pytest.mark.parametrize("scope, told", [("at_risk", [(2, 1), (10, 1), (20, 1)]), ("everything", [(2, 1), (10, 1)])])
+def test_what_the_plan_leaves_in_scratch_is_counted_but_not_what_can_be_installed_again(tmp_path, scope, told):
+    b = Backup(tmp_path, {"kept/a.py": "project"})
+    files = [("code", 2, "kept/b.py"), ("code", 20, "kept/c.py"), ("logs", 2, "kept/out.log"), ("code", 10, "new/d.py"),
+             *(("regen", days, f"{d}/{days}.pyc") for d in ("kept", "new") for days in (2, 20))]
+    (b.out / "files.list0").write_bytes(b"".join(
+        "\x1f".join([cls, "5", str(days), str(OLD), "f", path]).encode() + b"\0" for cls, days, path in files))
+    rules = json.loads((b.out / "rules.json").read_text())
+    rules["rules"] += [{"folder": "kept", "class": cls, "keep": False} for cls in ("logs", "regen")]
+    (b.out / "rules.json").write_text(json.dumps({**rules, "scope": scope}))
+    chosen, left = listfilter.split(str(b.out))
+    assert [(d["days"], d["files"]) for d in left] == told and {d["bytes"] for d in left} == {5}
+    assert [f[0] for f in chosen["project"]] == ["kept/b.py", "kept/c.py"][:1 if scope == "at_risk" else 2]

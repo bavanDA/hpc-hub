@@ -115,9 +115,9 @@ def _not_copied(cluster: str, data: dict) -> dict:
         if not r["verified"] or any(r[k] for k in ("mismatches", "busy_count", "failed_count", "differ_count")):
             return data
         plan = said(copy.plan_command(last["copy_id"]))
-        if copy.took_all(plan, int(data.get("horizon_days", HORIZON_DAYS))):
-            return {**data, "deadlines": []}
         left = copy.left_out(plan) if last["copy_id"] == scan_id else None
+        if left is None and copy.took_all(plan, int(data.get("horizon_days", HORIZON_DAYS))):
+            left = []
         return data if left is None else {**data, "deadlines": left}
     except BROKEN as e:  # then what is at risk is told
         applog.note(f"backup: could not read the last copy: {type(e).__name__}: {e}")
