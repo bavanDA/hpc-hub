@@ -422,15 +422,36 @@ def test_a_scratch_that_is_a_link_is_looked_through(env):
 
 
 @pytest.mark.gnu
-def test_a_scan_whose_sum_was_cut_off_did_not_finish(env, monkeypatch):
-    real = backup.scan.script
-    monkeypatch.setattr(backup.scan, "script", lambda *a, **k: real(*a, **k).replace(
-        'python3 -I "$DIR/summarize.py"', 'timeout -s KILL 0.01 python3 -I "$DIR/summarize.py"'))
+@pytest.mark.parametrize("ends", ["at its start", "part way", "before its results", "after its results",
+                                  "its folder is full"])
+def test_a_scan_whose_sum_was_cut_off_did_not_finish(env, monkeypatch, ends):
+    """The sum ends itself at a set place: a time limit of a few milliseconds is a race that it can win, and then the
+    scan is done, and rightly."""
+    kill = "import os as o; o.kill(o.getpid(), 9)"
+    real_write = "    os.replace(tmp, path)\n"
+    results = "    if path.endswith('summary.json'):\n        "
+    old, new = {
+        "at its start": ("", f"{kill}\n"),
+        "part way": ("        n += 1\n", f"        n += 1\n        if n == 9:\n            {kill}\n"),
+        "before its results": (real_write, f"{results}{kill}\n{real_write}"),
+        "after its results": (real_write, f"{real_write}{results}{kill}\n"),
+        "its folder is full": (real_write, f"{results}raise OSError(28, 'No space left')\n{real_write}"),
+    }[ends]
+    source = backup.scan.remote_source
+
+    def cut_off(*names):
+        text = source(*names)
+        assert old in text
+        return text.replace(old, new, 1)
+    monkeypatch.setattr(backup.scan, "remote_source", cut_off)
     scan_id = backup.start_scan("wulver", horizon_days=14)["id"]
+    d = env.home / ".hpc-hub/backup" / scan_id
+    assert (d / "summary.json").exists() == (ends == "after its results")
     [row] = backup.scans("wulver")
     assert row["state"] == "failed"
-    with pytest.raises(RuntimeError, match="no results yet"):
-        backup.summary("wulver", scan_id)
+    if ends != "after its results":
+        with pytest.raises(RuntimeError, match="no results yet"):
+            backup.summary("wulver", scan_id)
 
 
 @pytest.mark.gnu
