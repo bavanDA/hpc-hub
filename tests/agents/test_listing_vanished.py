@@ -46,7 +46,7 @@ def claude_chat(home):
 def test_claude_where_finds_the_chat_with_a_dangling_link_beside_it(tmp_path):
     """chat_view.WHERE."""
     d = claude_chat(tmp_path)
-    line = f"python3 -I -c {shlex.quote(chat_view.WHERE)} {TAG}"
+    line = f"python3 -I -c {shlex.quote(chat_view.WHERE)} {TAG} hpchub-claude-1-1"
     before = answer(tmp_path, line)
     assert before["folder"] == "/home/jdoe/proj"
     dangling(d, f"{TAG}-0001-old.jsonl")
@@ -91,20 +91,24 @@ def test_a_claude_chat_read_by_its_tag_with_a_dangling_link_beside_it(tmp_path):
     got = answer(tmp_path, chat_view.read_command(TAG))
     assert got.get("lines") and "good" in got["file"], got
     dangling(d, "zz-after-clear.jsonl")
-    again = answer(tmp_path, chat_view.read_command(TAG, file=got["file"], offset=0, since=1))
+    again = answer(tmp_path, chat_view.read_command(TAG, file=got["file"], offset=0, ago=60, session="hpchub-claude-1-1"))
     assert "good" in again["file"], again
 
 
-def test_a_codex_chat_read_after_new_with_a_dangling_link_beside_it(tmp_path):
-    """chat_codex.SCRIPT's newer-file check (after /new)."""
+def test_the_other_codex_chats_are_found_with_a_dangling_link_beside_them(tmp_path):
+    """chat_codex.SCRIPT, and chat_codex.OTHERS (after /new)."""
     day = tmp_path / ".codex" / "sessions" / "2026" / "12" / "19"
     day.mkdir(parents=True)
     name = f"rollout-2026-12-19T10-00-00-{UUID}.jsonl"
     (day / name).write_text(json.dumps({"type": "session_meta", "payload": {"cwd": "/home/jdoe"}}) + "\n" + json.dumps(
         {"type": "event_msg", "payload": {"type": "user_message", "message": "fix the build"}}) + "\n")
     os.symlink(day / "rollout-gone.jsonl", day / name.replace("000a", "000b"))  # a link to a session file now gone
-    got = answer(tmp_path, chat_codex.read_command(f"~/.codex/sessions/2026/12/19/{name}", offset=0, since=1))
+    got = answer(tmp_path, chat_codex.read_command(f"~/.codex/sessions/2026/12/19/{name}", offset=0))
     assert name in got["file"], got
+    other = name.replace("000a", "000c")
+    (day / other).write_text((day / name).read_text())
+    others = answer(tmp_path, f"python3 -I -c {shlex.quote(chat_codex.OTHERS)} '~/.codex/sessions/2026/12/19/{name}'")
+    assert [os.path.basename(o["file"]) for o in others] == [other], others
 
 
 def test_a_cursor_chat_read_by_its_tag_with_a_dangling_link_beside_it(tmp_path):
@@ -113,6 +117,8 @@ def test_a_cursor_chat_read_by_its_tag_with_a_dangling_link_beside_it(tmp_path):
     dangling(d / f"{TAG}-old", f"{TAG}-old.jsonl")
     got = answer(tmp_path, chat_cursor.read_command(TAG))
     assert f"{TAG}-good.jsonl" in got["file"], got
+    again = answer(tmp_path, chat_cursor.read_command(TAG, file=got["file"], offset=0, ago=60))
+    assert f"{TAG}-good.jsonl" in again["file"], again
 
 
 def agy_chats(home):
