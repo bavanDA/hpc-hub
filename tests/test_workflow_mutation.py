@@ -670,6 +670,7 @@ def test_a_shards_summary_counts_only_its_mutants_and_says_how_many_of_how_many(
 
 def test_the_python_job_runs_its_mutants_in_shards_within_a_time_limit():
     python = job("python")
+    assert 10 % mutation.SHARDS == 0  # by the last digit: any other number gives uneven shards and wrong counts
     assert f"shard: {list(range(mutation.SHARDS))}" in python and "fail-fast: false" in python
     assert python.count(f'SHARD: "${{{{ matrix.shard }}}}/{mutation.SHARDS}"') == 2  # the globs' step, the summary's
     run = code(python)
