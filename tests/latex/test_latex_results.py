@@ -844,6 +844,30 @@ def test_the_same_version_can_be_built_twice_at_once(paper, latexmk):
     assert len(os.listdir(os.path.dirname(plans[0]["pdf"]))) == 1 and g(paper, "worktree", "list").count("\n") == 1
 
 
+@pytest.mark.parametrize("stays", [False, True])
+def test_a_build_waits_while_another_ones_folder_is_half_entered(paper, latexmk, tmp_path, stays):
+    """git stops at an entry whose commondir is still empty."""
+    latexmk("echo PDF > main.pdf")
+    (paper / "main.tex").write_text("x")
+    commit(paper)
+    other, entry = tmp_path / "other", paper / ".git/worktrees/other"
+    g(paper, "worktree", "add", "-q", "--detach", str(other))
+    (entry / "locked").write_text("initializing")
+    whole = (entry / "commondir").read_text()
+    (entry / "commondir").write_text("")
+    plan = pdfdiff.plan(LocalShell(), str(paper), str(paper / "main.tex"), "HEAD", None, LatexSettings())
+    p = subprocess.Popen(["bash", "-c", plan["script"]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if not stays:
+        time.sleep(1)
+        assert p.poll() is None
+        (entry / "commondir").write_text(whole)
+    said = p.communicate(timeout=60)[0]
+    (entry / "commondir").write_text(whole)
+    assert (p.returncode, "commondir" in said) == ((pdfdiff.NO_FOLDER, True) if stays else (0, False)), said
+    assert os.path.exists(plan["pdf"]) == (not stays) and not list((paper / ".git/hpc-hub").glob("wt-*"))
+    assert g(paper, "worktree", "list").count("\n") == 2 and other.exists()
+
+
 def test_a_kept_pdf_gets_its_name_whole(paper, latexmk, tmp_path, monkeypatch):
     """The copy is made under another name: a PDF that is opened meanwhile stays the one it was."""
     latexmk("echo NEW > main.pdf; echo TEX > main.synctex.gz")

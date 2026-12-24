@@ -257,9 +257,13 @@ def plan(ssh: SshMaster, folder: str, main: str, version: str, against: str | No
 
 def _private(root: str, folder: str, commit: str) -> str:
     """Shell that puts a commit in a new folder that only you can enter. With chmod: a file system with access lists
-    (GPFS) doesn't go by umask."""
+    (GPFS) doesn't go by umask. git reads the entries of all such folders first, and stops at one that another git is
+    just writing (its commondir is still empty): then it is asked again, for 4 seconds."""
     q = shlex.quote(folder)
-    return f"mkdir {q} && chmod 700 {q} && git -C {root} worktree add -f --detach -q {q} {shlex.quote(commit)}"
+    return (f"mkdir {q} && chmod 700 {q} && ( hh_n=0; "
+            f"until hh_e=$(git -C {root} worktree add -f --detach -q {q} {shlex.quote(commit)} 2>&1); do "
+            "hh_n=$((hh_n + 1)); case $hh_e in */worktrees/*/commondir*) [ $hh_n -lt 20 ] ;; *) false ;; esac || "
+            "{ printf '%s\\n' \"$hh_e\" >&2; exit 1; }; sleep 0.2; done )")
 
 
 def explain(code: int, output: str, cluster: str, diff: bool) -> Text:
