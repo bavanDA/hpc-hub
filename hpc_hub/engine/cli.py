@@ -4,6 +4,7 @@ import json
 import re
 import shlex
 import sys
+import textwrap
 from collections import deque
 
 from ..core.paths import log_dir
@@ -20,6 +21,11 @@ COMMANDS = {"connect": 1, "status": (0, 1), "run": 2, "disconnect": 1, "forget":
             "serve": 0}
 VALUED = {"connect": {"--user", "--duo"}, "run": {"--timeout"}, "log": {"-n"}}
 FLAGS = {"connect": {"--remember"}, "status": {"--json"}}
+HELP = (("connect CLUSTER [--user NAME] [--duo push|phone|sms|passcode] [--remember]", "helpConnect"),
+        ("run CLUSTER [--timeout SECONDS] 'COMMAND LINE'", "helpRun"),
+        ("run CLUSTER [--timeout SECONDS] -- COMMAND ARGUMENT...", "helpRunWords"),
+        ("status [CLUSTER] [--json]", "helpStatus"), ("log [CLUSTER] [-n LINES]", "helpLog"),
+        ("disconnect CLUSTER", "helpDisconnect"), ("forget CLUSTER", "helpForget"), ("stop", "helpStop"))
 
 
 class Usage(Exception):
@@ -59,6 +65,14 @@ def parse(argv: list[str]) -> tuple[str, dict[str, str | bool], list[str]]:
     if words and not CLUSTER.fullmatch(words[0]):
         raise Usage(t("backend.engine.noSuch", word=words[0]))
     return name, options, words
+
+
+def usage() -> str:
+    lines = [t("backend.engine.usage")]
+    for words, key in HELP:
+        what = textwrap.fill(t(f"backend.engine.{key}"), 90, initial_indent=" " * 6, subsequent_indent=" " * 6)
+        lines += ["", f"  hpc-hub-engine {words}", what]
+    return "\n".join(lines)
 
 
 def number(options: dict, option: str, usual: int) -> int:
@@ -180,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
         print(t("backend.engine.linuxOnly"), file=sys.stderr)
         return FAILED
     if not argv or argv[0] in ("-h", "--help", "help"):
-        print(t("backend.engine.usage"))
+        print(usage())
         return OK if argv else USAGE
     if argv[0] == "--version":
         print(f"hpc-hub-engine {app_version()}")

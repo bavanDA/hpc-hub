@@ -8510,7 +8510,15 @@
       }
     },
     "engine": {
-      "usage": "HPC Hub's connection to your clusters, for a server without a screen.\n\n  hpc-hub-engine connect CLUSTER [--user NAME] [--duo push|phone|sms|passcode] [--remember]\n      Sign in: the VPN, your password and Duo. The connection stays open when the terminal closes.\n      --remember saves the password in this computer's keyring, if it has one.\n  hpc-hub-engine run CLUSTER [--timeout SECONDS] 'COMMAND LINE'\n  hpc-hub-engine run CLUSTER [--timeout SECONDS] -- COMMAND ARGUMENT...\n      Run a command on the cluster. You get its output and its exit code. 255: it couldn't be sent.\n  hpc-hub-engine status [CLUSTER] [--json]\n      What is connected. With a CLUSTER, the exit code is 0 when it is connected and 3 when it isn't.\n  hpc-hub-engine log [CLUSTER] [-n LINES]\n      The end of the cluster's log, or of the engine's own.\n  hpc-hub-engine disconnect CLUSTER\n  hpc-hub-engine forget CLUSTER\n      Forget the saved user name and password.\n  hpc-hub-engine stop\n      Close all connections and end the engine.",
+      "usage": "HPC Hub's connection to your clusters, for a server without a screen.",
+      "helpConnect": "Sign in: the VPN, your password and Duo. The connection stays open when the terminal closes. --remember saves the password in this computer's keyring, if it has one.",
+      "helpRun": "Run a line in the cluster's shell. You get its output and its exit code. 255: it couldn't be sent.",
+      "helpRunWords": "The same for one command, each word as you typed it.",
+      "helpStatus": "What is connected. With a CLUSTER, the exit code is 0 when it is connected and 3 when it isn't.",
+      "helpLog": "The end of the cluster's log, or of the engine's own.",
+      "helpDisconnect": "End the connection to a cluster.",
+      "helpForget": "Forget the saved user name and password.",
+      "helpStop": "Close all connections and end the engine.",
       "seeHelp": "See hpc-hub-engine --help",
       "noSuch": "hpc-hub-engine doesn't know {word}",
       "needsValue": "{word} needs a value",
@@ -8555,7 +8563,7 @@
       "askToken": "Value of {cookie} (not shown)",
       "webNotSafe": "The VPN's sign-in page has no secure address, so it wasn't opened.",
       "webNotToken": "That isn't the value of {cookie}. Connect again to get a new link.",
-      "webSteps": "{name}'s VPN signs in on a web page, and this server has no browser. Use the one on your own computer:\n\n1. Open this link. Check that the page is your university's, then sign in there:\n\n{url}\n\n2. On the last page, open the browser's developer tools (F12). Under Application or Storage, open Cookies.\n3. Copy the value of {cookie} and paste it here. It works once, for this sign-in. Show it to nobody.\n"
+      "webSteps": "{name}'s VPN signs in on a web page, and this server has no browser. Use the one on your own computer:\n\n1. Open this link. Check that the page is your university's, then sign in there:\n\n{url}\n\n2. On the last page, open the browser's developer tools (F12). Under Application or Storage, open Cookies.\n3. Copy the value of {cookie} and paste it here. It works once, for this sign-in. Show it to nobody."
     }
   }
 }

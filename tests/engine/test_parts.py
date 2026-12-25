@@ -38,6 +38,12 @@ def test_words_that_make_no_sense_are_refused(argv, capsys):
     assert "--help" in capsys.readouterr().err
 
 
+def test_the_help_names_each_command(capsys):
+    assert cli.main(["--help"]) == cli.OK
+    said = capsys.readouterr().out
+    assert all(f"  hpc-hub-engine {name}" in said for name in cli.COMMANDS if name != "serve")
+
+
 # -- the terminal ----------------------------------------------------------------------------------------------
 def test_what_a_server_says_cannot_steer_the_terminal():
     assert terminal.plain("a\x1b]0;title\x07b\x9b31m\r\u202ec\nd") == "a ]0;title b 31m  c\nd"
