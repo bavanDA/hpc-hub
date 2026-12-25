@@ -1,5 +1,6 @@
 """VPN on Linux: openconnect logs in as you, NetworkManager runs the tunnel from a profile private to you."""
 
+import errno
 import getpass
 import ipaddress
 import os
@@ -36,8 +37,11 @@ NM_ENV = {**os.environ, "LC_ALL": "C"}
 # "Failed to spawn browser: <why>" (HPC Hub's Windows build, packaging/vpn/openconnect-windows-external-browser.patch)
 NO_BROWSER = re.compile(r"Failed to spawn (?:external )?browser")
 # openconnect waits for the sign-in's last page on this port of ::1, and says why when it can't (hpke.c). The words
-# after it are the system's: "Address already in use", or "Cannot assign requested address" where IPv6 is off
-NO_PORT = re.compile(r"Failed to listen on local port \d+: *(.*)")
+# after it are the system's: "Address already in use", or "Cannot assign requested address" where IPv6 is off. The
+# line is in the computer's language ("Kunne ikke lytte til lokal port 29786: ..."), the number and colon in each
+PORT = 29786
+NO_PORT = re.compile(rf"\b{PORT}: *(.*)")
+IN_USE = "Address already in use"
 NO_IPV6 = re.compile(r"Cannot assign requested address|Address family not supported|Can't assign requested address")
 MAC = sys.platform == "darwin"
 
@@ -55,6 +59,25 @@ def shipped_ca(openconnect: str, mac: bool | None = None) -> list[str]:
 # --servercert: the pin the sign-in gave (openconnect's FINGERPRINT, a SHA-256 of the server's key in base64), or a
 # whole SHA-256 in hex; nothing shorter, which openconnect would match as a prefix (app/vpn-helper validate.rs too)
 SERVER_PIN = re.compile(r"pin-sha256:[A-Za-z0-9+/]{43}=|sha256:[0-9a-f]{64}")
+
+
+def port_trouble(why: str) -> str:
+    """The system's words for why PORT can't be had, in English. openconnect isn't told to speak it: its sign-in window
+    takes over its environment, and shows the VPN's page in the language that says. In another language, HPC Hub
+    tries the port itself."""
+    if IN_USE in why or NO_IPV6.search(why):
+        return why
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as s:
+            if not WINDOWS:  # as openconnect does; there it would share a port that is in use
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("::1", PORT))
+    except OSError as e:  # quiet: that is the answer
+        if e.errno == errno.EADDRINUSE:
+            return IN_USE
+        if e.errno in (errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT):
+            return "Cannot assign requested address"
+    return why
 
 
 def is_server_pin(pin: str) -> bool:
@@ -571,14 +594,15 @@ class Vpn:
             if no_port is not None and self.without_port:
                 self.without_port(no_port)
                 raise NeedsWebLogin("VPN wants web sign-in")
-            if waiting and any("Address already in use" in line for line in err):
+            no_port = port_trouble(no_port) if no_port else ""
+            if waiting and (IN_USE in no_port or any(IN_USE in line for line in err)):
                 raise VpnError(t("backend.vpn.otherSignIn", number=waiting[0]))
-            if no_port and "Address already in use" in no_port:
+            if IN_USE in no_port:
                 raise VpnError(t("backend.vpn.portTaken"))
-            if no_port and NO_IPV6.search(no_port):
+            if NO_IPV6.search(no_port):
                 raise VpnError(t("backend.vpn.portNoIpv6"))
             if no_port:
-                raise VpnError(t("backend.vpn.loginFailed", reason=f"port 29786: {no_port}"))
+                raise VpnError(t("backend.vpn.loginFailed", reason=f"port {PORT}: {no_port}"))
             if any("No SSO handler" in line or NO_BROWSER.search(line) for line in err):
                 raise NeedsWebLogin("VPN wants web sign-in")
             if no_user:

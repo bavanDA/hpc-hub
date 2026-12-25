@@ -1,5 +1,6 @@
 """A sign-in left by an app that quit holds openconnect's browser port: the next one ends it first, and only it."""
 
+import errno
 import os
 import re
 import signal
@@ -309,6 +310,43 @@ def test_a_port_that_cant_be_had_is_told_with_its_reason(monkeypatch, tmp_path, 
     with pytest.raises(vpn.NeedsWebLogin):
         v.authenticate("jdoe", "x", lambda q: None, lambda: None)
     assert told == [why]
+
+
+@pytest.mark.parametrize("number,said", [(errno.EADDRINUSE, "another program uses it"),
+                                         (errno.EADDRNOTAVAIL, "IPv6 is off here"),
+                                         (errno.EAFNOSUPPORT, "IPv6 is off here"),
+                                         (None, "port 29786: Adressen er i brug")])
+def test_a_port_that_cant_be_had_is_told_in_any_language(monkeypatch, tmp_path, number, said):
+    """openconnect's line as it is in Danish."""
+    tried = []
+
+    class Socket(socket.socket):
+        def bind(self, address):
+            tried.append(address)
+            if number:
+                raise OSError(number, os.strerror(number))
+    monkeypatch.setattr(vpn, "end_stale_sign_ins", lambda: [])
+    v = says(tmp_path, "Kunne ikke lytte til lokal port 29786: Adressen er i brug")
+    monkeypatch.setattr(vpn.socket, "socket", Socket)
+    with pytest.raises(vpn.VpnError, match=said):
+        v.authenticate("jdoe", "x", lambda q: None, lambda: None)
+    assert tried == [("::1", 29786)]
+    if number == errno.EADDRINUSE:  # one of your own holds it
+        monkeypatch.setattr(vpn, "end_stale_sign_ins", lambda: [4242])
+        with pytest.raises(vpn.VpnError, match="program 4242"):
+            v.authenticate("jdoe", "x", lambda q: None, lambda: None)
+
+
+def test_the_sign_in_window_keeps_the_computers_language(monkeypatch, tmp_path):
+    """openconnect starts it, so it gets openconnect's environment."""
+    monkeypatch.setattr(vpn, "end_stale_sign_ins", lambda: [])
+    v = says(tmp_path, "x")
+    program = tmp_path / "openconnect"
+    program.write_text(f'#!/bin/sh\necho "$LANG $LANGUAGE ${{LC_ALL-none}}" > {tmp_path}/language\nexit 1\n')
+    with pytest.raises(vpn.VpnError):
+        v.authenticate("jdoe", "x", lambda q: None, lambda: None,
+                       env={"PATH": os.environ["PATH"], "LANG": "da_DK.UTF-8", "LANGUAGE": "da"})
+    assert (tmp_path / "language").read_text() == "da_DK.UTF-8 da none\n"
 
 
 def test_what_adopts_a_program():

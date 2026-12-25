@@ -14,14 +14,14 @@ from ..connect import vpn_local
 from ..connect.askpass_server import AskpassServer
 from ..connect.session import ClusterSession, GivenUp
 from ..connect.state import State
-from ..connect.vpn import NO_IPV6, Vpn, VpnError
+from ..connect.vpn import NO_IPV6, PORT, Vpn, VpnError
 from ..core.credentials import Login
 from ..core.paths import ASKPASS_BIN
 from ..core.text import t
 
 NO_BROWSER = "/nonexistent/hpc-hub-has-no-browser-here"
 PYTHON = "/usr/bin/python3"  # what ASKPASS_BIN runs with
-BACK = 29786  # openconnect's port on localhost, where the sign-in's last page sends the browser
+BACK = PORT  # openconnect's port on localhost, where the sign-in's last page sends the browser
 TOKEN_MAX = 4000  # a terminal cuts a line at 4095
 
 

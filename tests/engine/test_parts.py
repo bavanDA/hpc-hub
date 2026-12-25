@@ -103,6 +103,7 @@ def test_what_may_be_a_secret_is_read_hidden(monkeypatch, kind):
 def test_the_port_is_forwarded_to_where_openconnect_listens():
     """Only on IPv6's loopback, and quoted for shells that read [ ] as a pattern."""
     said = t("backend.engine.webForward", name="X", url="https://x", site="x", port=engine_hub.BACK)
+    assert "or other people use this server, press Ctrl+C and connect again with --paste" in said
     assert 'ssh -N -o ExitOnForwardFailure=yes -L "29786:[::1]:29786" YOU@' in said
 
 
@@ -189,8 +190,8 @@ def listener(tmp_path):
 
 def said(path, do="hello") -> bytes:
     with socket.socket(socket.AF_UNIX) as s:
+        s.connect(str(path))  # without a time limit it waits for a place in the queue
         s.settimeout(10)
-        s.connect(str(path))
         with suppress(BrokenPipeError):  # refused before it was read: the answer is there all the same
             s.sendall(json.dumps({"do": do}).encode() + b"\n")
         try:
@@ -237,6 +238,25 @@ def test_stop_gets_through_when_no_other_command_does(listener, monkeypatch):
     assert "stop" in listen.ALWAYS and b"too many" in said(listener.path)
     for do in listen.ALWAYS:
         assert b"done" in said(listener.path, do)
+
+
+def test_callers_that_say_nothing_hold_nobody_up(listener, monkeypatch):
+    monkeypatch.setattr(listener, "calls", {do: lambda _c, _r: {} for do in ("hello", *listen.ALWAYS)})
+    silent = [socket.socket(socket.AF_UNIX) for _ in range(listen.MOST + 20)]
+    began = time.monotonic()
+    try:
+        for s in silent:
+            s.connect(str(listener.path))
+            s.settimeout(10)
+        for do in ("hello", *listen.ALWAYS):
+            assert b"done" in said(listener.path, do)
+        assert time.monotonic() - began < listen.FIRST / 2
+        assert silent[0].recv(1) == b""  # the oldest are hung up on
+        silent[-1].sendall(b'{"do": "hello"}\n')  # and the newest are still heard
+        assert b"done" in silent[-1].recv(100)
+    finally:
+        for s in silent:
+            s.close()
 
 
 def test_a_command_that_cannot_be_taken_does_not_end_the_socket(tmp_path):

@@ -9,6 +9,7 @@ import threading
 import time
 import traceback
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 
 from ..connect.askpass_server import peer_uid
@@ -55,7 +56,8 @@ class Listener:
         self.path, self.calls = path, calls
         self._sock: socket.socket | None = None
         self._room = threading.Semaphore(MOST)
-        self._unread = threading.Semaphore(MOST)  # callers whose request hasn't come: each has FIRST seconds
+        self._unread: dict[socket.socket, None] = {}  # callers whose request hasn't come, the oldest first
+        self._lock = threading.Lock()
 
     def open(self) -> None:
         """Only after the lock is taken: a socket that is there then is a dead engine's."""
@@ -86,8 +88,18 @@ class Listener:
                 time.sleep(AGAIN)
                 continue
             said = False
-            self._unread.acquire()
+            self._wait_for(conn)
             threading.Thread(target=self._serve, args=(conn,), name="engine-command", daemon=True).start()
+
+    def _wait_for(self, conn: socket.socket) -> None:
+        """No caller waits because others say nothing: with MOST of them there, the oldest is hung up on."""
+        with self._lock:
+            self._unread[conn] = None
+            if len(self._unread) > MOST:
+                silent = next(iter(self._unread))
+                del self._unread[silent]
+                with suppress(OSError):  # it has just gone by itself
+                    silent.shutdown(socket.SHUT_RDWR)
 
     def _first(self, sock: socket.socket) -> tuple[Conn, dict | None] | None:
         """The request, of the same user only."""
@@ -99,7 +111,8 @@ class Listener:
             conn = Conn(sock)
             return conn, conn.read()
         finally:
-            self._unread.release()
+            with self._lock:
+                self._unread.pop(sock, None)
 
     def _serve(self, sock: socket.socket) -> None:
         with sock:
