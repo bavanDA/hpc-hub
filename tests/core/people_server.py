@@ -25,6 +25,7 @@ n=""; for a; do [ "$n" = next ] && n=$a; [ "$a" = -u ] && n=next; u=$a; done
 mkdir -p "$FAKE/home/$u" && echo "$u:x:$n:${FAKE_GID:-$n}::$FAKE/home/$u:/bin/bash" >> "$FAKE/passwd"
 echo "$u:x:$n:" >> "$FAKE/group"; echo "$u:!:20000::::::" >> "$FAKE/shadow"
 echo "$n $FAKE/home/$u" >> "$FAKE/owners"
+[ -f "$FAKE/no-home" ] && { echo "useradd: cannot create directory" >&2; exit 12; }
 if [ -f "$FAKE/skel-keys" ]; then mkdir -p "$FAKE/home/$u/.ssh"
 cp "$FAKE/skel-keys" "$FAKE/home/$u/.ssh/authorized_keys"
 fi""",

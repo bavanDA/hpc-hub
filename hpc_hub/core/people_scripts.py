@@ -66,14 +66,18 @@ _BODIES = {
         'shell=/bin/sh',
         'if [ -x /bin/bash ]; then shell=/bin/bash; fi',
         'number || fail 1 "$w_failed"',
-        'useradd -m -U -u "$new" -s "$shell" -c "$name" "$u" || fail 1 "$w_failed"',
-        'line=$(getent passwd "$u")',
+        'useradd -m -U -u "$new" -s "$shell" -c "$name" "$u"',
+        'r=$?',
+        'line=$(getent passwd "$u") || fail 1 "$w_failed"',
+        # useradd can fail (no home folder, say) and leave the account. Someone else's of that name has another number
+        'if [ "$r" -ne 0 ]; then case "$line" in "$u:"*":$new:$new:"*) keep 0 0; fail 19 "$w_half";; '
+        '*) fail 3 "$w_exists";; esac; fi',
         # another group took the number in the same moment
         'case "$line" in "$u:"*":$new:$new:"*) ;; *) userdel -r "$u"; fail 1 "$w_failed";; esac',
         _HOME,
-        # the account is there from here on
-        'keep 0 0 || fail 19 "$w_half"',
-        'if [ -z "$home" ] || [ "$home" = / ] || ! chmod 700 "$home"; then fail 19 "$w_half"; fi',
+        # the account is there from here on; its home folder is closed before anything else can fail
+        'r=0; if [ -z "$home" ] || [ "$home" = / ] || ! chmod 700 "$home"; then r=1; fi',
+        'if ! keep 0 0 || [ "$r" -ne 0 ]; then fail 19 "$w_half"; fi',
         'if [ -n "$key" ]; then putkey; r=$?; if [ "$r" -ne 0 ] && [ "$r" -ne 10 ]; then fail 19 "$w_half"; fi; '
         'keep 1 0 || fail 19 "$w_half"; fi',
         'if [ "$sudo" = 1 ]; then usermod -aG "$g" "$u" || fail 19 "$w_half"; '
@@ -114,18 +118,9 @@ _BODIES = {
         'if busy; then fail 14 "$w_open"; fi',
         'say "$w_done"',
     ],
-    # locked/USER holds the end date the account had, for Unlock, and is as old as the lock. Written down first: a lock
-    # the list can't show would have no Unlock
     "lock": [
         *_ACCOUNT,
-        'ends || fail 1 "$w_failed"',
-        'at="$d/locked/$u"; made=""; k=$(was 2)',
-        'if [ "$old" != 1 ] || [ ! -e "$at" ]; then made=1; if [ "$old" = 1 ]; then old=""; fi; '
-        "if ! mkdir -p \"$d/locked\" || ! ( umask 077; printf '%s\\n' \"$old\" > \"$at\" ); then "
-        'fail 1 "$w_failed"; fi; fi',
-        'if ! keep "${k:--}" 1; then if [ -n "$made" ]; then rm -f "$at"; fi; fail 1 "$w_failed"; fi',
-        'if ! usermod --expiredate 1 "$u"; then if [ -n "$made" ]; then rm -f "$at"; keep "${k:--}" 0; fi; '
-        'fail 1 "$w_failed"; fi',
+        'close || fail 1 "$w_failed"',
         'if busy; then fail 14 "$w_open"; fi',
         'say "$w_done"',
     ],
@@ -135,39 +130,46 @@ _BODIES = {
         'ends || fail 1 "$w_failed"',
         'at="$d/locked/$u"',
         'if [ "$old" = 1 ]; then old=""; if [ -e "$at" ]; then old=$(cat "$at") || fail 1 "$w_failed"; fi; '
-        'case "$old" in *[!0-9]*|0|1) old="";; esac; undo || fail 1 "$w_failed"; fi',
+        'case "$old" in *[!0-9]*|0|1) old="";; esac; usermod --expiredate "$old" "$u" || fail 1 "$w_failed"; fi',
         'k=$(was 2)',
         'keep "${k:--}" 0 || fail 1 "$w_failed"',
         'rm -f "$at"',
         'if [ -n "$old" ] && [ "$old" -le $(($(date +%s) / 86400)) ]; then fail 23 "$w_ended"; fi',
         'say "$w_done"',
     ],
-    # The account is closed first (as Lock does), so nobody signs in and no cron job starts between the checks and
-    # userdel; it is opened again when the removal is refused or stopped.
-    # Left open: a kill -9 of this script leaves the account closed, and someone else can still put a file in the
-    # folder between others and userdel
+    # The account is closed first, as Lock does, so nobody signs in and no cron job starts between the checks and
+    # userdel; it is opened again when the removal is refused.
+    # The end of the connection (the app stops waiting, the Terminal tab is closed) changes nothing: HUP and PIPE are
+    # ignored, and userdel writes to this script only. So a home folder that takes long is still removed. Ctrl+C stops
+    # it while it looks, and no signal but KILL once userdel runs: it deletes the folder before the account.
+    # Left open: someone else can still put a file in an open subfolder between others and userdel
     "remove": [
         *_ACCOUNT,
         'if [ "$wipe" = 1 ]; then need find readlink || fail 21 "$w_notool"; fi',
         _HOME,
         'if [ "$wipe" = 1 ] && ! alone; then fail 12 "$w_shared"; fi',
-        'ends || fail 1 "$w_failed"',
         # both numbers are never given to anyone again
         _GID,
         'if ! mkdir -p "$d/gone" || ! touch "$d/gone/$uid" "$d/gone/$gid"; then fail 1 "$w_failed"; fi',
-        "trap 'undo; exit 1' HUP INT TERM",
-        'usermod --expiredate 1 "$u" || fail 1 "$w_failed"',
-        'if busy; then undo || fail 1 "$w_failed"; fail 16 "$w_busy"; fi',
-        'if [ "$wipe" = 1 ]; then others; r=$?; if [ "$r" -ne 1 ]; then undo || fail 1 "$w_failed"; '
+        'mode=""',
+        "trap '' HUP PIPE INT TERM",
+        'close || fail 1 "$w_failed"',
+        "trap 'reopen; exit 1' INT TERM",
+        'if busy; then reopen || fail 1 "$w_failed"; fail 16 "$w_busy"; fi',
+        # closed to everyone else while it is searched
+        'if [ "$wipe" = 1 ]; then mode=$(stat -c %a -- "$home"); r=2; '
+        'if [ -n "$mode" ] && chmod 700 "$home"; then others; r=$?; fi; '
+        'if [ "$r" -ne 1 ]; then reopen || fail 1 "$w_failed"; '
         'if [ "$r" -eq 0 ]; then fail 22 "$w_others"; fi; fail 1 "$w_failed"; fi; fi',
-        'if [ "$wipe" = 1 ]; then userdel -r "$u"; else userdel "$u"; fi',
+        "trap '' INT TERM",
+        'if [ "$wipe" = 1 ]; then x=$(userdel -r "$u" 2>&1); else x=$(userdel "$u" 2>&1); fi',
         'r=$?',
+        'if [ -n "$x" ]; then say "$x" >&2; fi',
         # userdel -r can fail after the account is gone already; 8: a program of theirs runs after all
-        'if [ "$r" -ne 0 ] && getent passwd "$u" >/dev/null; then undo || fail 1 "$w_failed"; '
+        'if [ "$r" -ne 0 ] && getent passwd "$u" >/dev/null; then reopen || fail 1 "$w_failed"; '
         'if [ "$r" -eq 8 ]; then fail 16 "$w_busy"; fi; fail 1 "$w_failed"; fi',
-        'trap - HUP INT TERM',
         'keep - 0',
-        'rm -f "$d/locked/$u"',
+        'rm -f "$at"',
         'if [ "$r" -ne 0 ] && [ -e "$home" ] && [ "$wipe" = 1 ]; then fail 17 "$w_part"; fi',
         'say "$w_done"',
     ],

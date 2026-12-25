@@ -230,3 +230,26 @@ def test_an_add_that_fails_after_the_account_is_made_says_so(server):
     res, _ = server(p.add_script("kpark", "", KEY, True))
     assert res.returncode == p.HALF and "is on this server now" in res.stdout
     assert server.state.read_text() == "kpark\t1\t0\n"
+
+
+@posix
+def test_a_useradd_that_fails_and_leaves_the_account_is_said(server):
+    (server.fake / "no-home").touch()
+    res, _ = server(p.add_script("kpark", "", KEY, False))
+    assert res.returncode == p.HALF and server.state.read_text() == "kpark\t0\t0\n"
+    # not this run's account: one with another number, made in the same moment
+    server.env["FAKE_GID"] = "1005"
+    res, calls = server(p.add_script("lee", "", KEY, False))
+    assert res.returncode == p.EXISTS and not [c for c in calls if c.startswith("userdel")]
+    assert "lee" not in server.state.read_text()
+
+
+def test_every_helper_a_script_calls_is_in_it():
+    from hpc_hub.core.people_shell import HELPERS
+    for script in (p.add_script("kpark", "", KEY, True), p.add_key_script("kpark", KEY), p.lock_script("kpark", True),
+                   p.lock_script("kpark", False), p.sudo_script("kpark", True), p.sudo_script("kpark", False),
+                   p.remove_script("kpark", True)):
+        text = script.split("; umask 022;")[1]
+        for name, _ in HELPERS[1:]:
+            if re.search(rf"(?:^|[;|&{{!'] ?|then |do |else |if |while ){name}(?: |;|$)", text):
+                assert f"{name}() {{" in text, name

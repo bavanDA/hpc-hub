@@ -71,11 +71,24 @@ HELPERS = [
     # True too when /proc shows nothing at all
     ("busy", 'busy() { all=$(stat -c %u /proc/[0-9]* 2>/dev/null); [ -n "$all" ] || return 0; '
              "printf '%s\\n' \"$all\" | grep -qx \"$uid\"; [ $? -ne 1 ]; }"),
-    # the account's end date ($old: days since 1970, "" for none, 1 once locked), closed now, and as it was before
+    # the account's end date ($old): days since 1970, "" for none, 1 once locked
     ("ends", 'ends() { old=$(getent shadow "$u"); if [ -z "$old" ]; then '
              'echo "the end date of $u can not be read" >&2; return 1; fi; '
              "old=$(printf '%s\\n' \"$old\" | cut -d: -f8); }"),
-    ("undo", 'undo() { usermod --expiredate "$old" "$u"; }'),
+    # what close wrote down, taken back
+    ("forget", 'forget() { if [ -n "$made" ]; then keep "$k" 0 && rm -f "$at"; fi; }'),
+    # the account closed (Lock, and Remove while it works). Written down first: locked/USER holds the end date the
+    # account had, for Unlock, and is as old as the lock; people.tsv says locked. So a run that is cut off shows as
+    # Locked in the list, with an Unlock that gives the date back. $made: it wasn't locked before
+    ("close", 'close() { ends || return 1; at="$d/locked/$u"; made=""; k=$(was 2); k=${k:--}; '
+              'if [ "$old" != 1 ] || [ ! -e "$at" ]; then made=1; x=$old; if [ "$x" = 1 ]; then x=""; fi; '
+              "if ! mkdir -p \"$d/locked\" || ! ( umask 077; printf '%s\\n' \"$x\" > \"$at\" ); then return 1; fi; fi; "
+              'if ! keep "$k" 1; then if [ -n "$made" ]; then rm -f "$at"; fi; return 1; fi; '
+              'if ! usermod --expiredate 1 "$u"; then forget; return 1; fi; }'),
+    # as it was before close, and the home folder's $mode too; when the end date can't be put back it still shows as
+    # Locked, which it is
+    ("reopen", 'reopen() { if [ -n "$mode" ]; then chmod "$mode" "$home"; fi; '
+               'usermod --expiredate "$old" "$u" && forget; }'),
     # what sudo itself says $u may do; "" where they may do nothing
     ("may", 'may() { LC_ALL=C sudo -n -l -U "$u" 2>/dev/null | grep "$1"; }'),
     # whether sudo asks $u for a password they don't have: an account made for a key only has none
@@ -138,10 +151,14 @@ HELPERS = [
                'END {if (z != "ok") exit 1; print NR - 1 " " a}\') || return 2; '
                'count=${x%% *}; if [ "$count" = 0 ]; then return 1; fi; '
                "path=$(printf '%s' \"${x#* }\" | LC_ALL=C tr -c '[:print:]' '?' | cut -c1-200); }"),
-    # the key into their ~/.ssh as them (PUT_KEY): runuser, else su
-    ("putkey", 'putkey() { if command -v runuser >/dev/null 2>&1; then '
-               'HPCHUB_HOME="$home" HPCHUB_KEY="$key" HPCHUB_BODY="$body" runuser -u "$u" -- sh -c "$put"; '
-               'else HPCHUB_HOME="$home" HPCHUB_KEY="$key" HPCHUB_BODY="$body" su -s /bin/sh -c "$put" "$u"; fi; }'),
+    # the key into their ~/.ssh as them (PUT_KEY): runuser, else su. For 20 seconds at most where timeout is there:
+    # they can put a pipe in the file's place, and reading that never ends
+    ("putkey", 'putkey() { if command -v timeout >/dev/null 2>&1; then set -- timeout 20; else set --; fi; '
+               'if command -v runuser >/dev/null 2>&1; then '
+               'HPCHUB_HOME="$home" HPCHUB_KEY="$key" HPCHUB_BODY="$body" "$@" runuser -u "$u" -- sh -c "$put"; '
+               'else HPCHUB_HOME="$home" HPCHUB_KEY="$key" HPCHUB_BODY="$body" "$@" su -s /bin/sh -c "$put" "$u"; fi; '
+               'set -- $?; if [ "$1" -eq 124 ]; then echo "no answer from their authorized_keys file" >&2; fi; '
+               'return "$1"; }'),
 ]
 
 

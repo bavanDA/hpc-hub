@@ -37,8 +37,9 @@ export function PeopleDialog({ cluster: c }: { cluster: Cluster }) {
   const w = usePeople()
   const [list, setList] = useState<People | null>(null)
   const [busy, setBusy] = useState('')  // the user name a change runs for; '+' while adding
-  const [error, setError] = useState('')
-  const [keep, setKeep] = useState('')  // the user name to remove without their home folder, when that is offered
+  // keep: the user name to remove without their home folder. Part of the error, so the offer never outlives its words
+  const [{ error, keep }, setProblem] = useState({ error: '', keep: '' })
+  const setError = useCallback((error: string, keep = '') => setProblem({ error, keep }), [])
   const [ask, setAsk] = useState<null | { sudo: Person } | { remove: Person }>(null)
 
   const load = useCallback(() => call<People>('people.list', { cluster: c.id })
@@ -48,20 +49,19 @@ export function PeopleDialog({ cluster: c }: { cluster: Cluster }) {
       const added = getPeople().added
       if (added && l.people.some((p) => p.user === added.user)) setPeople({ left: false })
     })
-    .catch((e: Error) => setError(e.message)), [c.id])
+    .catch((e: Error) => setError(e.message)), [c.id, setError])
   useEffect(() => { load() }, [load])
 
-  const refresh = () => { setPeople({ left: false, said: '', note: false }); setList(null); setError(''); setKeep(''); load() }
+  const refresh = () => { setPeople({ left: false, said: '', note: false }); setList(null); setError(''); load() }
 
   const run = (user: string, method: string, params: Record<string, unknown>) => {
     setBusy(user)
     setError('')
-    setKeep('')
     setPeople({ said: '', note: false, added: null })
     return change(method, { cluster: c.id, ...params }, go)
       .then(async (done) => { if (done) { await load(); setPeople({ left: false, ...done }) } })
       // the list again: a change that failed half way shows what the server has now
-      .catch(async (e: Error) => { await load(); setError(e.message); setKeep(e instanceof KeepHome ? user : '') })
+      .catch(async (e: Error) => { await load(); setError(e.message, e instanceof KeepHome ? user : '') })
       .finally(() => setBusy(''))
   }
 
@@ -101,7 +101,7 @@ export function PeopleDialog({ cluster: c }: { cluster: Cluster }) {
 
   return (
     <EDialog title={title} width={820} onClose={closePeople} actions={actions}
-      onBack={w.adding ? () => setPeople({ adding: false }) : undefined}>
+      onBack={w.adding ? () => { setPeople({ adding: false }); setError('') } : undefined}>
       {w.adding
         ? <AddPerson form={w.form} taken={taken} server={c.name} onChange={setForm} onSubmit={add} />
         : <div className="flex flex-col gap-4 px-5 pb-2">

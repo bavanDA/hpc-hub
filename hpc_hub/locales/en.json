@@ -8501,7 +8501,7 @@
       "noTool": "HPC Hub needs {tool}, which isn't installed on this server. Nothing was changed.",
       "keyLimits": "{user} has this key already, but with limits set on this server (such as command= or restrict). HPC Hub left that line as it is.",
       "noAnswer": "No answer from {name} for {n} seconds. The change may still be going on there. Refresh in a while to see.",
-      "busy": "{user} is signed in or has a program running, so nothing was removed. Lock them now, and remove them when it has ended. To end it yourself, run sudo pkill -u {user} in a Terminal.",
+      "busy": "{user} is signed in or has a program running, so nothing was removed. Lock them now, and remove them when it has ended. To end it yourself, run sudo pkill -u {user} in a Terminal, or sudo pkill -KILL -u {user} if it stays.",
       "terminalFailed": "That didn't work for {user}. The lines above say why.",
       "terminalHalf": "{user} is on this server now, but not everything worked. The lines above say why.",
       "failed": "That didn't work. The server said: {why}",

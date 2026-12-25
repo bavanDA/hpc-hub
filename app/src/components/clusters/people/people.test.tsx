@@ -235,6 +235,9 @@ describe('a change that needs your sudo password', () => {
     await expect(change('people.remove', { cluster: 'srv-lab-server', user: 'lee', home: true }, () => {}))
       .rejects.toThrow(KeepHome)
     expect(dialog).toContain("run(keep, 'people.remove', { user: keep, home: false })")
+    // one state with the error it belongs to: opening Add a person, or any other change, clears both
+    expect(dialog).toContain('const setError = useCallback((error: string, keep = \'\') => setProblem({ error, keep }), [])')
+    expect(dialog).toContain("onClick={() => { setPeople({ adding: true }); setError('') }}")
     expect(P.removeKeep).toBe('Remove {user}, keep the folder')
   })
   it('done with something to know: said as a note', async () => {
