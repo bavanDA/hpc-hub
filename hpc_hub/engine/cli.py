@@ -120,6 +120,7 @@ def run(options: dict, words: list[str]) -> int:
         terminal.show(str(e))
         return NO_LOGIN
     for stream, text in ((sys.stdout, got["stdout"]), (sys.stderr, got["stderr"])):
+        stream.reconfigure(errors="replace")  # a server whose language setting has fewer letters
         stream.write(text)
         stream.flush()
     if got["late"]:

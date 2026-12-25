@@ -192,3 +192,17 @@ def test_only_old_unpacked_files_of_the_engines_own_are_removed(monkeypatch, tmp
         serve.tidy()
     assert not (tmp_path / "hpc-hub-engine/tmp/_MEI_old").exists()
     assert len(list(tmp_path.glob("*/tmp/*"))) == 7
+
+
+def test_a_command_that_breaks_is_not_in_what_is_said_or_logged(monkeypatch):
+    from hpc_hub.engine import calls
+
+    def on_login(command, **_k):
+        raise OSError(f"broke: {command}")
+    made = calls.Calls.__new__(calls.Calls)
+    s = types.SimpleNamespace(cfg=types.SimpleNamespace(id="x", name="X"), connected=True,
+                              ssh=types.SimpleNamespace(on_login=on_login))
+    made.hub = types.SimpleNamespace(sessions={"x": s})
+    with pytest.raises(RuntimeError) as e:
+        made.run(None, {"cluster": "x", "command": "export TOKEN=secret", "timeout": 5})
+    assert "secret" not in str(e.value) and "OSError" in str(e.value)

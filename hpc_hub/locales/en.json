@@ -8538,6 +8538,7 @@
       "connectFirst": "{name} isn't connected. A person signs in with: hpc-hub-engine connect {cluster}",
       "stillDisconnecting": "{name} is still disconnecting.",
       "noCommand": "There is no command to run.",
+      "runBroke": "The command couldn't be run on {name} ({why}).",
       "badTimeout": "--timeout takes 1 to {most} seconds.",
       "late": "The command didn't end in {seconds} seconds, so it was given up. It may still run on the cluster. --timeout gives it longer.",
       "already": "{name} is connected already.",

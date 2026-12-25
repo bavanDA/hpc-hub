@@ -97,6 +97,8 @@ class Calls:
             res = ssh.on_login(command, timeout=timeout, fast=False)
         except subprocess.TimeoutExpired:  # its message would hold the command
             return {"late": True, "exit": 124, "stdout": "", "stderr": ""}
+        except (OSError, subprocess.SubprocessError) as e:  # nor is it said in the log
+            raise RuntimeError(t("backend.engine.runBroke", name=s.cfg.name, why=type(e).__name__)) from None
         return {"late": False, "exit": res.returncode, "stdout": res.stdout or "", "stderr": res.stderr or ""}
 
     def forget(self, _conn: Conn, req: dict) -> dict:
