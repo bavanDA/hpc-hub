@@ -17,12 +17,15 @@ SLOTS = 4  # commands one shell runs at once on the login node, which allows lit
 NODE_SLOTS = 16  # the same on a compute node: most of these wait on the disk or Slurm, not the CPU
 START = (TOOLS + '; T=$(mktemp -d /dev/shm/hpchub.XXXXXX 2>/dev/null || mktemp -d); trap \'rm -rf "$T"\' EXIT; '
          # held still, it and all it started, before any of them ends: with the one it waited for gone, it went on to
-         # its next step. Looks again until nothing is new. One that ignores TERM goes on, as ever
-         'stop() { hh_t=$1; kill -STOP "$1" 2>/dev/null; while hh_n=$(ps -A -o pid= -o ppid= 2>/dev/null | '
+         # its next step. Looks again until nothing is new, 20 times at most: root's programs (sudo) can't be held,
+         # and start others. One that ignores TERM goes on, as ever
+         'stop() { hh_t=$1 hh_i=0; kill -STOP "$1" 2>/dev/null; '
+         'while hh_n=; [ $((hh_i+=1)) -le 20 ] && hh_n=$(ps -A -o pid= -o ppid= 2>/dev/null | '
          'awk -v p="$1" -v t="$hh_t" \'{ kid[$2] = kid[$2] " " $1 } '
-         'END { n = split(t, a, " "); for (i = 1; i <= n; i++) old[a[i]]; m = 1; go[1] = p; '
-         'for (i = 1; i <= m; i++) { k = split(kid[go[i]], b, " "); for (j = 1; j <= k; j++) { go[++m] = b[j]; '
-         'if (!(b[j] in old)) printf " %s", b[j] } } }\' 2>/dev/null); [ -n "$hh_n" ]; do '
+         'END { n = split(t, a, " "); for (i = 1; i <= n; i++) old[a[i]]; m = 1; go[1] = p; seen[p]; '
+         'for (i = 1; i <= m; i++) { k = split(kid[go[i]], b, " "); for (j = 1; j <= k; j++) { '
+         'if (b[j] in seen) continue; seen[b[j]]; go[++m] = b[j]; if (!(b[j] in old)) printf " %s", b[j] } } }\' '
+         '2>/dev/null); [ -n "$hh_n" ]; do '
          'kill -STOP $hh_n 2>/dev/null; hh_t="$hh_t$hh_n"; done; '
          'kill $hh_t 2>/dev/null; kill -CONT $hh_t 2>/dev/null; }; '
          # when a program started, in $hh_b ("" without /proc, and in Git for Windows' bash, which has a /proc of its
