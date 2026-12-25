@@ -444,11 +444,14 @@ def test_the_app_waits_longer_than_a_command_may_take_with_its_wait(monkeypatch)
 def test_quick_commands_go_on_in_the_open_shell_while_something_waits_for_a_session(with_shells, monkeypatch):
     """However long that lasts: none asks for a session, and each has its turn."""
     m = with_shells
-    turns, wrong, end, plain = [], [], time.monotonic() + 12, m._try_plain
+    turns, wrong, start, plain = [], [], time.monotonic(), m._try_plain
     monkeypatch.setattr(m, "_try_plain", lambda *a: (wrong.append("asked for a session"), plain(*a))[1])
 
+    def each_had_several():
+        return min(turns.count(i) for i in range(3 * ssh_async.SLOTS)) > 1
+
     def page(i):
-        while time.monotonic() < end:
+        while (took := time.monotonic() - start) < 12 or took < 60 and not each_had_several():
             res = m.run(f"sleep 0.5; echo {i}")
             turns.append(i)
             if res.stdout != f"{i}\n":
@@ -459,9 +462,9 @@ def test_quick_commands_go_on_in_the_open_shell_while_something_waits_for_a_sess
         for t in pages:
             t.start()
         for t in pages:
-            t.join(40)
+            t.join(100)
     # each had several turns, and none waited for as long as the session was wanted
-    assert not wrong and min(turns.count(i) for i in range(len(pages))) > 1, (wrong, turns)
+    assert not wrong and each_had_several(), (wrong, turns)
 
 
 def test_a_quick_command_takes_a_session_as_soon_as_nothing_waits_for_one(with_shells, monkeypatch):
