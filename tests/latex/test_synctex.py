@@ -24,7 +24,6 @@ x1,52:4776844,10000000
 
 
 def test_edit_and_view():
-    raise AssertionError("on purpose")
     st = SyncTex.from_gz(gzip.compress(TEXT.encode()))
     assert st.inputs[1] == "/s/paper/main.tex"
     spot = st.spots[1]

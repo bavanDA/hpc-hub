@@ -322,7 +322,7 @@ def read_records(folder: Path) -> dict[str, dict]:
 def main(argv: list[str]) -> int:
     old, new, *folder = argv
     files = tracked(ROOT)
-    chosen, why = choose(ROOT, files, [("M", "hpc_hub/backup/context.py")])  # on purpose, for one run
+    chosen, why = choose(ROOT, files, changes(ROOT, old, new))
     text = report(chosen, why, sum(map(is_test, files)), read_records(Path(folder[0])) if folder else {})
     print(text)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
