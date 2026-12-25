@@ -38,7 +38,8 @@ def install(tmp_path, temp, code=0, content=b"the setup"):
     script = tmp_path / "run.ps1"
     stand_ins = STAND_INS % {"name": NAME, "sum": hashlib.sha256(content).hexdigest(), "code": code}
     script.write_text(stand_ins + SCRIPT.read_text(encoding="utf-8"), encoding="utf-8-sig")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("HPCHUB_")}
+    # PowerShell 7 hands its own modules down, and Windows PowerShell then misses commands such as Get-FileHash
+    env = {k: v for k, v in os.environ.items() if not k.startswith("HPCHUB_") and k.upper() != "PSMODULEPATH"}
     env.update(TEMP=str(temp), TMP=str(temp), HPCHUB_LOCALAPPDATA=str(tmp_path / "local"))
     res = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
                          env=env, capture_output=True, text=True, timeout=120)
