@@ -27,8 +27,9 @@ function Compare-HpcHubVersion($a, $b) {
     return 0
 }
 
-# Not Remove-Item: for a user name with a space, TEMP is a short name (C:\Users\MYPC~1\...), and Windows PowerShell's
-# Remove-Item then stops the whole script, whatever -ErrorAction says. A download that stays in TEMP does no harm.
+# Not Remove-Item: a user name with a space or more than 8 letters can give TEMP a short name, C:\Users\MYPC~1\...,
+# and Windows PowerShell's Remove-Item then stops the whole script, whatever -ErrorAction says. A download that stays
+# in TEMP does no harm.
 function Remove-Download($path) {
     try { [IO.File]::Delete($path) } catch { Write-Verbose "$path stays: $($_.Exception.Message)" }
 }
