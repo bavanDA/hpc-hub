@@ -209,14 +209,16 @@ def test_the_last_quick_shell_stays_for_quick_commands(with_shells, tmp_path, mo
 
 def test_a_command_that_has_its_session_keeps_no_shell_from_opening(with_shells, tmp_path):
     m, ran = with_shells, tmp_path / "ran"
-    long = threading.Thread(target=m._run_plain, args=(f"echo ran >> {ran}; sleep 8", 60))
+    command = f"echo ran >> {ran}; while [ ! -e {tmp_path}/go ]; do sleep 0.1; done"
+    long = threading.Thread(target=m._run_plain, args=(command, 120))
     long.start()
-    until(lambda: ran.exists())
+    until(lambda: ran.exists() and ran.read_text() and not m._short)
     assert ran.read_text() == "ran\n" and long.is_alive() and not m._short
     m.free()
     time.sleep(0.5)
     assert len(quick_shells(m, 2)) == 2 and long.is_alive()
-    long.join(20)
+    (tmp_path / "go").touch()
+    long.join(30)
 
 
 def quick_commands(m, tmp_path, count: int, seconds: float, timeout: float = 30) -> list[str]:
