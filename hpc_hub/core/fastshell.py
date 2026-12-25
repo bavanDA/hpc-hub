@@ -16,7 +16,9 @@ from .remote_shell import TOOLS
 SLOTS = 4  # commands one shell runs at once on the login node, which allows little CPU; more wait their turn
 NODE_SLOTS = 16  # the same on a compute node: most of these wait on the disk or Slurm, not the CPU
 START = (TOOLS + '; T=$(mktemp -d /dev/shm/hpchub.XXXXXX 2>/dev/null || mktemp -d); trap \'rm -rf "$T"\' EXIT; '
-         'stop() { for c in $(pgrep -P "$1"); do stop "$c"; done; kill "$1" 2>/dev/null; }; '
+         # held still before its children end: with the one it waited for gone, it went on to its next step
+         'stop() { kill -STOP "$1" 2>/dev/null; for c in $(pgrep -P "$1"); do stop "$c"; done; '
+         'kill "$1" 2>/dev/null; kill -CONT "$1" 2>/dev/null; }; '
          # when a program started, in $hh_b ("" without /proc, and in Git for Windows' bash, which has a /proc of its
          # own and ends at this read), with the shell's own words: no program runs for it
          'hh_began() { hh_b=; case ${OSTYPE-} in msys*|cygwin*) return 0;; esac; '

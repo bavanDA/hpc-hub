@@ -73,6 +73,16 @@ def test_a_timeout_stops_only_that_command(shell, tmp_path):
     assert not mark.exists()
 
 
+def test_a_command_that_is_stopped_never_gets_to_its_next_step(shell, tmp_path):
+    """Its children end one after another: when the one it waits for ended first, it went on until its own turn."""
+    mark = tmp_path / "ran"
+    with pytest.raises(subprocess.TimeoutExpired):
+        shell.run(f"sleep 30 & a=$!; for i in 1 2 3 4 5 6; do sleep 30 & done; wait $a; touch {mark}", 1)
+    assert shell.run("echo still here", 15).stdout == "still here\n"
+    time.sleep(1)
+    assert not mark.exists()
+
+
 def test_the_lock_is_free_after_a_timeout(shell):
     with pytest.raises(subprocess.TimeoutExpired):
         shell.run("sleep 5", 0.2)
