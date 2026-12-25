@@ -13,7 +13,7 @@ import { AddPerson } from './AddPerson'
 import { firstName, formCheck } from './people'
 import { PeopleTable } from './PeopleTable'
 import { RemoveDialog } from './RemoveDialog'
-import { change, closePeople, getPeople, setForm, setPeople, usePeople } from './store'
+import { change, closePeople, getPeople, KeepHome, setForm, setPeople, usePeople } from './store'
 
 /** Giving sudo asks first: they can change anything on the server and read every file. */
 export function SudoDialog({ person, onGive, onClose }: { person: Person; onGive: () => void; onClose: () => void }) {
@@ -38,6 +38,7 @@ export function PeopleDialog({ cluster: c }: { cluster: Cluster }) {
   const [list, setList] = useState<People | null>(null)
   const [busy, setBusy] = useState('')  // the user name a change runs for; '+' while adding
   const [error, setError] = useState('')
+  const [keep, setKeep] = useState('')  // the user name to remove without their home folder, when that is offered
   const [ask, setAsk] = useState<null | { sudo: Person } | { remove: Person }>(null)
 
   const load = useCallback(() => call<People>('people.list', { cluster: c.id })
@@ -50,16 +51,17 @@ export function PeopleDialog({ cluster: c }: { cluster: Cluster }) {
     .catch((e: Error) => setError(e.message)), [c.id])
   useEffect(() => { load() }, [load])
 
-  const refresh = () => { setPeople({ left: false, said: '', note: false }); setList(null); setError(''); load() }
+  const refresh = () => { setPeople({ left: false, said: '', note: false }); setList(null); setError(''); setKeep(''); load() }
 
   const run = (user: string, method: string, params: Record<string, unknown>) => {
     setBusy(user)
     setError('')
+    setKeep('')
     setPeople({ said: '', note: false, added: null })
     return change(method, { cluster: c.id, ...params }, go)
       .then(async (done) => { if (done) { await load(); setPeople({ left: false, ...done }) } })
       // the list again: a change that failed half way shows what the server has now
-      .catch(async (e: Error) => { await load(); setError(e.message) })
+      .catch(async (e: Error) => { await load(); setError(e.message); setKeep(e instanceof KeepHome ? user : '') })
       .finally(() => setBusy(''))
   }
 
@@ -76,7 +78,8 @@ export function PeopleDialog({ cluster: c }: { cluster: Cluster }) {
         setPeople({ adding: false, added: person, form: { name: '', user: '', userTyped: false, key: '', sudo: false } })
         if (done) { await load(); setPeople({ left: false, ...done }) }
       })
-      .catch((e: Error) => setError(e.message))
+      // the list again here too: no answer in time can still have made the account
+      .catch(async (e: Error) => { await load(); setError(e.message) })
       .finally(() => setBusy(''))
   }
 
@@ -120,6 +123,9 @@ export function PeopleDialog({ cluster: c }: { cluster: Cluster }) {
           <span>{w.said}{w.said && added && ' '}{added && tx('clusters.people.tellThem',
             { first: firstName(added), user: <span className="font-mono select-text">{added.user}</span> })}</span></p>}
         {error && <p className="text-bad">{error}</p>}
+        {keep && <EButton className="self-start" disabled={!!busy}
+          onClick={() => run(keep, 'people.remove', { user: keep, home: false })}>
+          {t('clusters.people.removeKeep', { user: keep })}</EButton>}
       </div>
       {ask && 'sudo' in ask && <SudoDialog person={ask.sudo} onClose={() => setAsk(null)}
         onGive={() => run(ask.sudo.user, 'people.set_sudo', { user: ask.sudo.user, on: true })} />}

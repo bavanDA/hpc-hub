@@ -8,6 +8,7 @@ you type your sudo password to sudo itself. HPC Hub never sees, keeps, types or 
 Never your own account, never a system account (the script checks both again as root)."""
 
 import shlex
+import subprocess
 
 from ...core import applog
 from ...core import people as p
@@ -68,7 +69,10 @@ def _change(cluster: str, user: str, action: str, script) -> dict:
     text = script()  # every value checked before anything runs
     if user.strip() == _you(s):
         raise ValueError(t("backend.people.yourself", user=user.strip()))
-    asked = s.ssh.on_login("sudo -n true", timeout=SUDO_TIMEOUT, fast=False)
+    try:
+        asked = s.ssh.on_login("sudo -n true", timeout=SUDO_TIMEOUT, fast=False)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(t("backend.people.unreachable", name=s.cfg.name, why=f"{SUDO_TIMEOUT} s")) from None
     if asked.returncode == 255:
         raise RuntimeError(t("backend.people.unreachable", name=s.cfg.name, why=_why(asked)))
     if asked.returncode == 127:
@@ -77,20 +81,33 @@ def _change(cluster: str, user: str, action: str, script) -> dict:
         argv = s.ssh.argv(f"sudo sh -c {shlex.quote(text)}", tty=True)  # tells the window ("pty-argv")
         applog.note(f"people: {action} {user.strip()} on {cluster} goes to a Terminal tab (sudo asks there)")
         return {"needs_password": True, "argv": argv, "title": t("backend.people.title", name=s.cfg.name)}
-    res = s.ssh.on_login(f"sudo -n sh -c {shlex.quote(text)}", timeout=SCRIPT_TIMEOUT, fast=False)
+    try:
+        res = s.ssh.on_login(f"sudo -n sh -c {shlex.quote(text)}", timeout=SCRIPT_TIMEOUT, fast=False)
+    except subprocess.TimeoutExpired:  # its own words are the whole command; the script can still finish there
+        applog.note(f"people: {action} {user.strip()} on {cluster}: no answer in {SCRIPT_TIMEOUT} s")
+        raise RuntimeError(t("backend.people.noAnswer", name=s.cfg.name, n=SCRIPT_TIMEOUT)) from None
     applog.note(f"people: {action} {user.strip()} on {cluster}: exit code {res.returncode}")
     return _answer(res, user.strip(), action)
 
 
 def _answer(res, user: str, action: str) -> dict:
-    """The script's exit code in words: done, or a ValueError that says why not."""
+    """The script's exit code in words: done, or a ValueError that says why not. Files of others in the home folder:
+    {done: False, text, keep_home: True}, so the window can offer to remove the person and keep the folder."""
     if res.returncode == 0:
         return {"done": True, "text": t(f"backend.people.done.{scripts.DONE[action]}", user=user)}
     if res.returncode == scripts.ALREADY and action == "addKey":
         return {"done": True, "text": t("backend.people.done.keyThere", user=user)}
     note = scripts.NOTES.get((res.returncode, action))
     if note:  # done, and you should know something about it
-        return {"done": True, "text": t(f"backend.people.done.{note}", user=user), "note": True}
+        why = _why(res, skip=t("backend.people.terminalHalf", user=user)) if res.returncode == scripts.HALF else ""
+        return {"done": True, "text": t(f"backend.people.done.{note}", user=user, why=why), "note": True}
+    if res.returncode in scripts.FOUND:
+        said = scripts.found(res.returncode, user, res.stdout or "")
+        if said is not None:
+            text = t(f"backend.people.{scripts.FOUND[res.returncode][0]}", user=user, **said)
+            if res.returncode == scripts.HOME_OTHERS:
+                return {"done": False, "text": text, "keep_home": True}
+            raise ValueError(text)
     if res.returncode in scripts.REFUSALS:
         key = scripts.REFUSALS[res.returncode]
         raise ValueError(t(f"backend.people.{key}", user=user) if key != "noSudoGroup" else t(f"backend.people.{key}"))

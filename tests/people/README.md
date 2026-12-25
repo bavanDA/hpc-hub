@@ -2,8 +2,8 @@
 
 HPC Hub's People window adds, locks and removes accounts on a server, as root through sudo. These tests make those
 changes through the app's own calls (`hpc_hub/api/methods/people.py`) on a real server, and then look at the server
-itself, as root and as the person. Nothing is mocked. `tests/core/test_people_scripts.py` covers the scripts against
-fake commands, and runs everywhere.
+itself, as root and as the person. Nothing is mocked. `tests/core/test_people_scripts.py` and
+`tests/core/test_people_safety.py` cover the scripts against fake commands, and run everywhere.
 
 ## The server
 

@@ -41,6 +41,9 @@ export function usePeople(): PeopleWindow {
   return useSyncExternalStore((fn) => { subs.add(fn); return () => { subs.delete(fn) } }, () => state)
 }
 
+/** Not removed, as their home folder holds files of others: the window offers to remove them and keep the folder. */
+export class KeepHome extends Error {}
+
 const tabs = () => import('../../terminals/tabs')
 
 /** One change on the server (people.add, people.lock, ...). Done over HPC Hub's ssh: answers the server's line to
@@ -54,5 +57,6 @@ export async function change(method: string, params: Record<string, unknown>, go
     go('terminals')
     return null
   }
+  if ('keep_home' in r) throw new KeepHome(r.text)
   return 'text' in r ? { said: r.text, note: !!r.note } : { said: '', note: false }
 }

@@ -159,6 +159,44 @@ def test_a_change_that_is_done_with_something_to_know(h):
         people.add_key("srv-lab", "kpark", KEY)
 
 
+def test_what_the_script_found_is_in_the_words(h):
+    login = _login(h)
+    login.script = (p.HOME_OTHERS, "Welcome!\nkpark wasn't removed: their home folder holds files of someone else "
+                    "(3 in all, such as /home/kpark/a b). Nothing was deleted. You can remove kpark and keep the "
+                    "folder.\n", "")
+    got = people.remove("srv-lab", "kpark", True)
+    assert got["done"] is False and got["keep_home"] is True
+    assert got["text"].values == {"user": "kpark", "n": "3", "path": "/home/kpark/a b"}
+    assert got["text"] == login.script[1].splitlines()[1]
+    login.script = (p.NO_TOOL, "HPC Hub needs awk, which isn't installed on this server. Nothing was changed.\n", "")
+    with pytest.raises(ValueError, match="needs awk, which"):
+        people.lock("srv-lab", "kpark")
+    login.script = (p.NO_TOOL, "", "")
+    with pytest.raises(ValueError, match="exit code 21"):
+        people.lock("srv-lab", "kpark")
+
+
+def test_an_add_half_done_says_the_account_is_there_and_why(h):
+    login = _login(h)
+    login.script = (p.HALF, "kpark is on this server now, but not everything worked. The lines above say why.\n",
+                    "usermod: cannot lock /etc/group\n")
+    got = people.add("srv-lab", "kpark", "", KEY, True)
+    assert got["done"] and got["note"] and "on this server now" in got["text"]
+    assert got["text"].endswith("The server said: usermod: cannot lock /etc/group")
+
+
+def test_no_answer_in_time_is_said_without_the_command(h, monkeypatch):
+    login = _login(h)
+
+    def slow(command, timeout=60, fast=None):
+        if command == "sudo -n true":
+            return subprocess.CompletedProcess(command, 0, "", "")
+        raise subprocess.TimeoutExpired(["ssh", command], timeout)
+    monkeypatch.setattr(login, "on_login", slow)
+    with pytest.raises(RuntimeError, match="No answer from Lab server for 180 seconds. The change may still"):
+        people.remove("srv-lab", "kpark", True)
+
+
 def test_a_failure_without_stderr_never_points_at_lines_above(h):
     login = _login(h)
     login.script = (1, "That didn't work for kpark. The lines above say why.\n", "")  # the script's own last line

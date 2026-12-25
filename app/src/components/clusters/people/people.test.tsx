@@ -15,7 +15,7 @@ import { firstName, formCheck, isKeyLine, keyProblem, lastText, nameProblem, per
 import { PeopleTable } from './PeopleTable'
 import { RemoveDialog, RemoveHome } from './RemoveDialog'
 import { SudoDialog } from './PeopleDialog'
-import { change, getPeople, openPeople, type Form } from './store'
+import { change, getPeople, KeepHome, openPeople, type Form } from './store'
 
 const calls: [string, Record<string, unknown>][] = []
 let answer: unknown = null
@@ -229,6 +229,13 @@ describe('a change that needs your sudo password', () => {
     expect(opened).toEqual([])
     expect(pages).toEqual([])
     expect(calls).toEqual([['people.lock', { cluster: 'srv-lab-server', user: 'kpark' }]])
+  })
+  it('files of others in the home folder: not done, and the window offers to keep the folder', async () => {
+    answer = { done: false, text: "lee wasn't removed", keep_home: true }
+    await expect(change('people.remove', { cluster: 'srv-lab-server', user: 'lee', home: true }, () => {}))
+      .rejects.toThrow(KeepHome)
+    expect(dialog).toContain("run(keep, 'people.remove', { user: keep, home: false })")
+    expect(P.removeKeep).toBe('Remove {user}, keep the folder')
   })
   it('done with something to know: said as a note', async () => {
     answer = { done: true, text: 'kpark is signed in now.', note: true }

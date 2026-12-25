@@ -10,134 +10,40 @@ One line, no newline and no double backslash: it runs through `sh -c '...'` from
 import re
 import shlex
 
-from .people import FIRST_UID, LAST_UID, STATE_DIR, key_line, person_name, user_name
-from .text import t
+from .people import FIRST_UID, LAST_UID, key_line, person_name, user_name
+from .people_shell import COMMON, PUT_KEY, helpers
+from .text import lookup, t
 
-SUDOERS = "/etc/sudoers"  # and the files in /etc/sudoers.d that sudo reads (no "." or "~" in their names)
 # a script's exit codes besides 0 (done) and 1 (a command failed: its own error is on stderr)
 EXISTS, NO_ACCOUNT, SYSTEM, YOURSELF, NO_GROUP, ALREADY = 3, 4, 5, 6, 7, 10
 HOME_THERE, HOME_SHARED, MAIN_GROUP, BUSY, STILL_SUDO = 11, 12, 13, 16, 18
 STILL_OPEN, NO_PASSWORD, HOME_PART = 14, 15, 17  # done, with something you should know (NOTES)
+HALF, ENDED = 19, 23  # these too
+KEY_LIMITS, NO_TOOL, HOME_OTHERS, OLD_SUDO = 20, 21, 22, 24
 REFUSALS = {EXISTS: "exists", NO_ACCOUNT: "noAccount", SYSTEM: "systemAccount", YOURSELF: "yourself",
             NO_GROUP: "noSudoGroup", HOME_THERE: "homeThere", HOME_SHARED: "homeShared", MAIN_GROUP: "mainGroup",
-            BUSY: "busy", STILL_SUDO: "stillSudo"}
+            BUSY: "busy", STILL_SUDO: "stillSudo", KEY_LIMITS: "keyLimits"}
+# refusals whose words hold what the script found: {name in the words: the script's variable}
+FOUND = {NO_TOOL: ("noTool", {"tool": "tool"}), HOME_OTHERS: ("homeOthers", {"n": "count", "path": "path"}),
+         OLD_SUDO: ("oldSudo", {"file": "rule"})}
 # each change's words when it is done (backend.people.done.*)
 DONE = {"add": "added", "addKey": "keyAdded", "sudoOn": "sudoOn", "sudoOff": "sudoOff", "lock": "locked",
         "unlock": "unlocked", "remove": "removed", "removeHome": "removedHome"}
 # the words instead of DONE's, by the exit code and the change
 NOTES = {(STILL_OPEN, "lock"): "lockedOpen", (STILL_OPEN, "sudoOff"): "sudoOffOpen",
          (NO_PASSWORD, "add"): "addedNoPassword", (NO_PASSWORD, "sudoOn"): "sudoOnNoPassword",
-         (HOME_PART, "removeHome"): "removedHomePart"}
+         (HOME_PART, "removeHome"): "removedHomePart", (HALF, "add"): "addedHalf",
+         (STILL_SUDO, "add"): "addedOldSudo", (ENDED, "unlock"): "unlockedEnded"}
 
 
-# As the person (runuser, else su): their ~/.ssh/authorized_keys gets the key unless it is there (exit 10).
-_PUT_KEY = "; ".join([
-    'umask 077',
-    's="$HPCHUB_HOME/.ssh"',
-    'k="$s/authorized_keys"',
-    'mkdir -p "$s" && chmod 700 "$s" || exit 1',
-    'if [ ! -e "$k" ]; then touch "$k"; fi',
-    # a pipe or a device there would never end
-    'if [ ! -f "$k" ]; then echo "$k is not a file" >&2; exit 1; fi',
-    'chmod 600 "$k" || exit 1',
-    # a line commented out is no key
-    "if grep -v '^[[:space:]]*#' \"$k\" | grep -qF -- \"$HPCHUB_BODY\"; then exit 10; fi",
-    'if [ -s "$k" ] && [ -n "$(tail -c 1 "$k")" ]; then echo >> "$k"; fi',
-    "printf '%s\\n' \"$HPCHUB_KEY\" >> \"$k\"",
-])
-
-_COMMON = [
-    'umask 022',
-    'PATH="$PATH:/usr/sbin:/sbin"',  # useradd and usermod, where sudo's PATH lacks them
-]
-
-# What the scripts call, each in a script only when it calls it (by the name on the left), in this order.
-_HELPERS = [
-    ("files", f'd={STATE_DIR}; f="$d/people.tsv"'),
-    ("say", "say() { printf '%s\\n' \"$1\"; }"),
-    ("fail", 'fail() { say "$2"; exit "$1"; }'),
-    # HPC Hub's line for $u: key ($1) and locked ($2); "- 0" (nothing known) leaves no line. Written to a file of
-    # this run's own first, then moved over people.tsv
-    ("write", 'write() { n="$f.new.$$"; if touch "$f" && '
-              "{ awk -F'\\t' -v u=\"$u\" '$1 == u {next} {print}' \"$f\"; "
-              "if [ \"$1\" = - ] && [ \"$2\" = 0 ]; then :; else printf '%s\\t%s\\t%s\\n' \"$u\" \"$1\" \"$2\"; fi; } "
-              '> "$n" && chmod 644 "$n" && mv -f "$n" "$f"; then return 0; fi; rm -f "$n"; return 1; }'),
-    # write, one run at a time: flock, else a lock folder (one a run left behind is taken after 30 seconds)
-    ("keep", 'keep() { mkdir -p "$d" && chmod 755 "$d" || return 1; '
-             'if command -v flock >/dev/null 2>&1; then ( flock 9 && write "$@" ) 9>"$d/people.lock"; return; fi; '
-             'i=0; until mkdir "$d/people.lock.d" 2>/dev/null; do i=$((i + 1)); '
-             'if [ "$i" -ge 30 ]; then rmdir "$d/people.lock.d" 2>/dev/null; i=0; fi; sleep 1; done; '
-             'write "$@"; r=$?; rmdir "$d/people.lock.d"; return "$r"; }'),
-    # what HPC Hub's line for $u says in column $1, "" when there is none
-    ("was", "was() { awk -F'\\t' -v u=\"$u\" -v n=\"$1\" '$1 == u {print $n}' \"$f\" 2>/dev/null | tail -n 1; }"),
-    # whether a sudoers file sudo reads has an active "%$1 ..." line (not one commented out)
-    ("grants", f'grants() {{ for s in {SUDOERS} {SUDOERS}.d/*; do case "${{s##*/}}" in *.*|*~) continue;; esac; '
-               'if grep -qsE "^[[:space:]]*%$1[[:space:]]" "$s"; then return 0; fi; done; return 1; }'),
-    # the group sudo is given with ($g): the first of sudo, wheel, admin that is there and that sudoers grants
-    ("group", 'group() { g=""; for x in sudo wheel admin; do '
-              'if getent group "$x" >/dev/null 2>&1 && grants "$x"; then g=$x; break; fi; done; }'),
-    # whether a program of theirs runs (a sign-in that is open is one too): it keeps the groups it started with
-    ("busy", 'busy() { stat -c %u /proc/[0-9]* 2>/dev/null | grep -qx "$uid"; }'),
-    # what sudo itself says $u may do; "" where they may do nothing
-    ("may", 'may() { LC_ALL=C sudo -n -l -U "$u" 2>/dev/null | grep "$1"; }'),
-    # whether sudo asks $u for a password they don't have: an account made for a key only has none
-    ("nopassword", 'nopassword() { case "$(getent shadow "$u" 2>/dev/null | cut -d: -f2)" in !*|"*"*) ;; *) return 1;; '
-                   'esac; if may NOPASSWD >/dev/null; then return 1; fi; }'),
-    # whether uid $1 is, or was, someone's: files of an account that is gone can still be there with its number, and
-    # the next account with it would own them. $owners: who owns the folders where homes are
-    ("taken", 'taken() { getent passwd "$1" >/dev/null 2>&1 || [ -e "$d/gone/$1" ] || '
-              "printf '%s\\n' \"$owners\" | grep -qx \"$1\"; }"),
-    # a uid nobody has or had ($n): the next one up, as useradd takes, else the first free from the start
-    ("newuid", 'newuid() { owners=$(stat -c %u "$base"/* 2>/dev/null); '
-            "low=$(awk '$1 == \"UID_MIN\" {print $2}' /etc/login.defs 2>/dev/null); "
-            f'if [ "$low" -ge {FIRST_UID} ] 2>/dev/null && [ "$low" -le {LAST_UID} ]; then :; '
-            f'else low={FIRST_UID}; fi; '
-            f"n=$(getent passwd | awk -F: -v m=\"$low\" '$3 >= m && $3 <= {LAST_UID} {{m = $3 + 1}} END {{print m}}'); "
-            'while taken "$n"; do n=$((n + 1)); done; '
-            f'if [ "$n" -gt {LAST_UID} ]; then n=$low; while taken "$n"; do n=$((n + 1)); done; fi; '
-            f'[ "$n" -le {LAST_UID} ]; }}'),
-    # whether $home is theirs alone, so userdel -r may delete it: a folder (not a link) $uid owns, two levels down
-    # at least; no other account's home is it or inside it, whatever path that one is written with; and no other disk
-    # is mounted inside it
-    ("alone", 'alone() { case "$home" in /*/?*) ;; *) return 1;; esac; '
-              'case "$home" in *//*|*/./*|*/../*|*/.|*/..|*/|*[[:space:]]*) return 1;; esac; '
-              'if [ -L "$home" ] || [ ! -d "$home" ]; then return 1; fi; '
-              'if [ "$(stat -c %u -- "$home" 2>/dev/null)" != "$uid" ] || '
-              '[ "$(stat -c %u -- "${home%/*}")" = "$uid" ]; then return 1; fi; '  # theirs, it could be swapped
-              '[ -r /proc/self/mountinfo ] || return 1; '
-              'real=$(readlink -f -- "$home") && [ -n "$real" ] || return 1; '
-              "if H=\"$real/\" awk 'index($5, ENVIRON[\"H\"]) == 1 {o = 1} END {exit !o}' /proc/self/mountinfo; "
-              'then return 1; fi; '
-              'at=$(stat -L -c %d:%i -- "$home"); '
-              "getent passwd | cut -d: -f1,6 | { while IFS=: read -r who h; do "
-              'if [ "$who" = "$u" ]; then continue; fi; '
-              'if [ -e "$h" ] && [ "$(stat -L -c %d:%i -- "$h")" = "$at" ]; then exit 1; fi; '
-              'case "$(readlink -f -- "$h")/" in "$real"/*) exit 1;; esac; done; exit 0; }; }'),
-    # the key into their ~/.ssh as them (_PUT_KEY): runuser, else su
-    ("putkey", 'putkey() { if command -v runuser >/dev/null 2>&1; then '
-               'HPCHUB_HOME="$home" HPCHUB_KEY="$key" HPCHUB_BODY="$body" runuser -u "$u" -- sh -c "$put"; '
-               'else HPCHUB_HOME="$home" HPCHUB_KEY="$key" HPCHUB_BODY="$body" su -s /bin/sh -c "$put" "$u"; fi; }'),
-]
-
-
-def _helpers(body: list[str]) -> list[str]:
-    """The helpers body calls (a command's first word), and the ones those call."""
-    text, used = "; ".join(body), set()
-    for i in range(len(_HELPERS) - 1, -1, -1):
-        name, helper = _HELPERS[i]
-        if name == "files":
-            called = '"$d' in text or '"$f' in text
-        else:
-            called = re.search(rf"(?:^|[;&|{{(!]|\b(?:if|then|do|else|while|until))\s*{name}\b", text)
-        if called:
-            used.add(i)
-            text += " " + helper
-    return [helper for i, (_, helper) in enumerate(_HELPERS) if i in used]
-
-
+# every tool the script's checks need, before anything is changed
+_TOOLS = "need awk cat cut date getent grep head mkdir mv rm sed stat tail touch tr"
+_NEED = [f'{_TOOLS} || fail 21 "$w_notool"']
 # an account that is there: a person's (uid 1000 to 59999), never the one running sudo
 _HOME = "home=$(printf '%s\\n' \"$line\" | cut -d: -f6)"
+_GID = "gid=$(printf '%s\\n' \"$line\" | cut -d: -f4)"
 _ACCOUNT = [
+    *_NEED,
     'line=$(getent passwd "$u") || fail 4 "$w_none"',
     "uid=$(printf '%s\\n' \"$line\" | cut -d: -f3)",
     f'if [ "$uid" -ge {FIRST_UID} ] 2>/dev/null && [ "$uid" -le {LAST_UID} ]; then :; else fail 5 "$w_system"; fi',
@@ -146,6 +52,7 @@ _ACCOUNT = [
 
 _BODIES = {
     "add": [
+        *_NEED,
         'if getent passwd "$u" >/dev/null 2>&1; then fail 3 "$w_exists"; fi',
         # the folder useradd makes (its HOME base, /home by default): never one that is there already
         'base=$(useradd -D 2>/dev/null | sed -n "s/^HOME=//p" | head -n 1)',
@@ -153,18 +60,25 @@ _BODIES = {
         'if [ -e "$base/$u" ] || [ -L "$base/$u" ]; then fail 11 "$w_homethere"; fi',
         'group',
         'if [ "$sudo" = 1 ] && [ -z "$g" ]; then fail 7 "$w_nogroup"; fi',
+        # sudoers can still name someone removed before: the new one would get their rights
+        'oldsudo',
+        'case $? in 0) fail 24 "$w_oldsudo";; 1) ;; *) fail 1 "$w_failed";; esac',
         'shell=/bin/sh',
         'if [ -x /bin/bash ]; then shell=/bin/bash; fi',
-        'newuid || fail 1 "$w_failed"',
-        'useradd -m -u "$n" -s "$shell" -c "$name" "$u" || fail 1 "$w_failed"',
-        "home=$(getent passwd \"$u\" | cut -d: -f6)",
-        'if [ -n "$home" ] && [ "$home" != / ]; then chmod 700 "$home" || fail 1 "$w_failed"; fi',
-        'k=0',
-        'if [ -n "$key" ]; then putkey; r=$?; if [ "$r" -ne 0 ] && [ "$r" -ne 10 ]; then keep 0 0; '
-        'fail 1 "$w_failed"; fi; k=1; fi',
-        'keep "$k" 0',
-        'if [ "$sudo" = 1 ]; then usermod -aG "$g" "$u" || fail 1 "$w_failed"; '
-        'if nopassword; then fail 15 "$w_nopassword"; fi; fi',
+        'number || fail 1 "$w_failed"',
+        'useradd -m -U -u "$new" -s "$shell" -c "$name" "$u" || fail 1 "$w_failed"',
+        'line=$(getent passwd "$u")',
+        # another group took the number in the same moment
+        'case "$line" in "$u:"*":$new:$new:"*) ;; *) userdel -r "$u"; fail 1 "$w_failed";; esac',
+        _HOME,
+        # the account is there from here on
+        'keep 0 0 || fail 19 "$w_half"',
+        'if [ -z "$home" ] || [ "$home" = / ] || ! chmod 700 "$home"; then fail 19 "$w_half"; fi',
+        'if [ -n "$key" ]; then putkey; r=$?; if [ "$r" -ne 0 ] && [ "$r" -ne 10 ]; then fail 19 "$w_half"; fi; '
+        'keep 1 0 || fail 19 "$w_half"; fi',
+        'if [ "$sudo" = 1 ]; then usermod -aG "$g" "$u" || fail 19 "$w_half"; '
+        'if nopassword; then fail 15 "$w_nopassword"; fi; '
+        'elif may "may run the following" >/dev/null; then fail 18 "$w_oldrule"; fi',
         'say "$w_done"',
     ],
     "addKey": [
@@ -172,9 +86,10 @@ _BODIES = {
         _HOME,
         'putkey',
         'r=$?',
+        'if [ "$r" -eq 20 ]; then fail 20 "$w_limits"; fi',
         'if [ "$r" -ne 0 ] && [ "$r" -ne 10 ]; then fail 1 "$w_failed"; fi',
         'l=$(was 3)',
-        'keep 1 "${l:-0}"',
+        'keep 1 "${l:-0}" || fail 1 "$w_failed"',
         'if [ "$r" -eq 10 ]; then fail 10 "$w_there"; fi',
         'say "$w_done"',
     ],
@@ -189,7 +104,7 @@ _BODIES = {
     "sudoOff": [
         *_ACCOUNT,
         # sudo from their main group: only changing that group takes it away, which HPC Hub doesn't do
-        "gid=$(printf '%s\\n' \"$line\" | cut -d: -f4)",
+        _GID,
         'for x in sudo wheel admin; do if [ "$(getent group "$x" | cut -d: -f3)" = "$gid" ]; then fail 13 "$w_main"; '
         'fi; done',
         'for x in sudo wheel admin; do '
@@ -199,39 +114,81 @@ _BODIES = {
         'if busy; then fail 14 "$w_open"; fi',
         'say "$w_done"',
     ],
+    # locked/USER holds the end date the account had, for Unlock, and is as old as the lock. Written down first: a lock
+    # the list can't show would have no Unlock
     "lock": [
         *_ACCOUNT,
-        'usermod --expiredate 1 "$u" || fail 1 "$w_failed"',
-        'k=$(was 2)',
-        'keep "${k:--}" 1',
-        'mkdir -p "$d/locked" && touch "$d/locked/$u"',  # its date is the day they were locked
+        'ends || fail 1 "$w_failed"',
+        'at="$d/locked/$u"; made=""; k=$(was 2)',
+        'if [ "$old" != 1 ] || [ ! -e "$at" ]; then made=1; if [ "$old" = 1 ]; then old=""; fi; '
+        "if ! mkdir -p \"$d/locked\" || ! ( umask 077; printf '%s\\n' \"$old\" > \"$at\" ); then "
+        'fail 1 "$w_failed"; fi; fi',
+        'if ! keep "${k:--}" 1; then if [ -n "$made" ]; then rm -f "$at"; fi; fail 1 "$w_failed"; fi',
+        'if ! usermod --expiredate 1 "$u"; then if [ -n "$made" ]; then rm -f "$at"; keep "${k:--}" 0; fi; '
+        'fail 1 "$w_failed"; fi',
         'if busy; then fail 14 "$w_open"; fi',
         'say "$w_done"',
     ],
+    # an end date set since the lock (not the lock's own) stays as it is
     "unlock": [
         *_ACCOUNT,
-        "usermod --expiredate '' \"$u\" || fail 1 \"$w_failed\"",
+        'ends || fail 1 "$w_failed"',
+        'at="$d/locked/$u"',
+        'if [ "$old" = 1 ]; then old=""; if [ -e "$at" ]; then old=$(cat "$at") || fail 1 "$w_failed"; fi; '
+        'case "$old" in *[!0-9]*|0|1) old="";; esac; undo || fail 1 "$w_failed"; fi',
         'k=$(was 2)',
-        'keep "${k:--}" 0',
-        'rm -f "$d/locked/$u"',
+        'keep "${k:--}" 0 || fail 1 "$w_failed"',
+        'rm -f "$at"',
+        'if [ -n "$old" ] && [ "$old" -le $(($(date +%s) / 86400)) ]; then fail 23 "$w_ended"; fi',
         'say "$w_done"',
     ],
+    # The account is closed first (as Lock does), so nobody signs in and no cron job starts between the checks and
+    # userdel; it is opened again when the removal is refused or stopped.
+    # Left open: a kill -9 of this script leaves the account closed, and someone else can still put a file in the
+    # folder between others and userdel
     "remove": [
         *_ACCOUNT,
+        'if [ "$wipe" = 1 ]; then need find readlink || fail 21 "$w_notool"; fi',
         _HOME,
         'if [ "$wipe" = 1 ] && ! alone; then fail 12 "$w_shared"; fi',
-        'if busy; then fail 16 "$w_busy"; fi',
-        'if ! mkdir -p "$d/gone" || ! touch "$d/gone/$uid"; then fail 1 "$w_failed"; fi',  # never given to anyone again
+        'ends || fail 1 "$w_failed"',
+        # both numbers are never given to anyone again
+        _GID,
+        'if ! mkdir -p "$d/gone" || ! touch "$d/gone/$uid" "$d/gone/$gid"; then fail 1 "$w_failed"; fi',
+        "trap 'undo; exit 1' HUP INT TERM",
+        'usermod --expiredate 1 "$u" || fail 1 "$w_failed"',
+        'if busy; then undo || fail 1 "$w_failed"; fail 16 "$w_busy"; fi',
+        'if [ "$wipe" = 1 ]; then others; r=$?; if [ "$r" -ne 1 ]; then undo || fail 1 "$w_failed"; '
+        'if [ "$r" -eq 0 ]; then fail 22 "$w_others"; fi; fail 1 "$w_failed"; fi; fi',
         'if [ "$wipe" = 1 ]; then userdel -r "$u"; else userdel "$u"; fi',
         'r=$?',
-        # userdel -r can fail after the account is gone already
-        'if [ "$r" -ne 0 ] && getent passwd "$u" >/dev/null; then fail 1 "$w_failed"; fi',
+        # userdel -r can fail after the account is gone already; 8: a program of theirs runs after all
+        'if [ "$r" -ne 0 ] && getent passwd "$u" >/dev/null; then undo || fail 1 "$w_failed"; '
+        'if [ "$r" -eq 8 ]; then fail 16 "$w_busy"; fi; fail 1 "$w_failed"; fi',
+        'trap - HUP INT TERM',
         'keep - 0',
         'rm -f "$d/locked/$u"',
         'if [ "$r" -ne 0 ] && [ -e "$home" ] && [ "$wipe" = 1 ]; then fail 17 "$w_part"; fi',
         'say "$w_done"',
     ],
 }
+_FOUND_WORDS = {"w_notool": NO_TOOL, "w_others": HOME_OTHERS, "w_oldsudo": OLD_SUDO}
+
+
+def _pieces(code: int, user: str) -> list[str]:
+    """The words of a FOUND refusal, cut at what the script fills in: [text, name, text, name, ..., text]."""
+    text = lookup(f"backend.people.{FOUND[code][0]}").replace("{user}", user)
+    return re.split(r"\{(\w+)\}", text)
+
+
+def found(code: int, user: str, output: str) -> dict[str, str] | None:
+    """What the script said it found, by its name in the words; None when that line isn't in output."""
+    pattern = "".join(re.escape(x) if i % 2 == 0 else f"(?P<{x}>.+)" for i, x in enumerate(_pieces(code, user)))
+    for line in reversed(output.splitlines()):
+        said = re.fullmatch(pattern, line.strip())
+        if said:
+            return said.groupdict()
+    return None
 
 
 def _words(action: str, user: str) -> dict[str, str]:
@@ -251,6 +208,8 @@ def _words(action: str, user: str) -> dict[str, str]:
             "w_homethere": t("backend.people.homeThere", user=user),
             "w_shared": t("backend.people.homeShared", user=user),
             "w_main": t("backend.people.mainGroup", user=user),
+            "w_half": t("backend.people.terminalHalf", user=user), "w_oldrule": note(STILL_SUDO),
+            "w_ended": note(ENDED), "w_limits": t("backend.people.keyLimits", user=user),
             "w_busy": t("backend.people.busy", user=user),
             "w_still": t("backend.people.stillSudo", user=user)}
 
@@ -258,11 +217,17 @@ def _words(action: str, user: str) -> dict[str, str]:
 def _script(action: str, values: dict[str, str], body: str) -> str:
     """The fixed text of body, with values (checked by the caller) set at its top, each shlex-quoted."""
     lines = _BODIES[body]
+    for name, code in _FOUND_WORDS.items():  # these words in pieces, around the script's own variables
+        parts = _pieces(code, values["u"])
+        values = {**values, **{f"{name}{i}": x for i, x in enumerate(parts) if i % 2 == 0}}
+        whole = "".join(f"${{{name}{i}}}" if i % 2 == 0 else f"${{{FOUND[code][1][x]}}}" for i, x in enumerate(parts))
+        lines = [line.replace(f'"${name}"', f'"{whole}"') for line in lines]
     said = " ".join(lines)
+    values = {k: v for k, v in values.items() if not k.startswith("w_") or f"${{{k}}}" in said}
     words = {k: v for k, v in _words(action, values["u"]).items() if f'"${k}"' in said}  # only the ones it says
-    values = {**values, **words, **({"put": _PUT_KEY} if "putkey" in said else {})}
+    values = {**values, **words, **({"put": PUT_KEY} if "putkey" in said else {})}
     top = [f"{k}={shlex.quote(str(v))}" for k, v in values.items()]
-    script = "; ".join([*top, *_COMMON, *_helpers(lines), *lines])
+    script = "; ".join([*top, *COMMON, *helpers(lines), *lines])
     if "\n" in script or "\\\\" in script:  # one line for any login shell: never reached, the values are checked
         raise RuntimeError(f"people: the {action} script isn't one plain line")
     return script

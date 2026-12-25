@@ -119,6 +119,20 @@ async function people(s) {
     await see(text('backend.people.done.removedHome').replace('{user}', 'kpark'), 60_000)
     assert.equal(there('getent passwd kpark || ls -d /home/kpark 2>/dev/null || echo gone'), 'gone')
   })
+  await step('a home folder with files of others is kept, and the window offers to remove only the person', async () => {
+    there('useradd -m lee && echo x > /home/lee/notes && chown ndoe /home/lee/notes')
+    await press(text('common.refresh'))
+    await one('lee', `//tr[td[normalize-space()='lee']]//button[not(@disabled)]`)
+    await press(text('common.remove'))  // the last row's
+    await see(P('removeTitle').replace('{user}', 'lee'))
+    await s.click(await one('the home folder box', `//label[contains(., '${P('removeHome')}')]//input`))
+    await press(text('common.remove'))
+    await see('such as /home/lee/notes', 60_000)
+    assert.equal(there('id -un lee && cat /home/lee/notes'), 'lee\nx')
+    await press(P('removeKeep').replace('{user}', 'lee'))
+    await see(text('backend.people.done.removed').replace('{user}', 'lee'), 60_000)
+    assert.equal(there('getent passwd lee || cat /home/lee/notes'), 'x')
+  })
   await step('sudo asks for a password: typed in the Terminal tab, and Refresh shows the person', async () => {
     there("echo 'jdoe:pw' | chpasswd && rm /etc/sudoers.d/jdoe")
     await press(P('add'))
