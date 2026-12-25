@@ -13,7 +13,8 @@ from hpc_hub.api.methods import people
 from hpc_hub.connect.session import ClusterSession
 from hpc_hub.connect.state import State
 from hpc_hub.core import config, ssh
-from hpc_hub.core import people as p
+from hpc_hub.core import people as core
+from hpc_hub.core import people_scripts as p
 
 KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyAKeyForTheTests kpark@laptop"
 LISTED = ("@me jdoe\n@groups jdoe sudo\n@u jdoe:x:1000:1000:Jane Doe:/home/jdoe:/bin/bash\n"
@@ -34,7 +35,7 @@ class Login(ssh.SshMaster):
         if command == "sudo -n true":
             return subprocess.CompletedProcess(command, self.sudo, "", "sudo: a password is required\n"
                                                if self.sudo == 1 else "")
-        if command == p.LIST:
+        if command == core.LIST:
             return subprocess.CompletedProcess(command, 0, "Welcome!\n" + self.listing, "")
         code, out, err = self.script
         return subprocess.CompletedProcess(command, code, out, err)
@@ -69,7 +70,7 @@ def test_list_reads_the_people_without_sudo(h):
     assert got["you"] == "jdoe" and got["admin"] and got["group"] == "sudo"
     assert [(x["user"], x["you"], x["key"]) for x in got["people"]] == [("jdoe", True, None), ("kpark", False, False)]
     assert [x["home"] for x in got["people"]] == ["/home/jdoe", "/home/kpark"]  # shown when Remove deletes it
-    assert _login(h).ran == [p.LIST]
+    assert _login(h).ran == [core.LIST]
 
 
 def test_list_follows_a_change_of_your_groups(h):
@@ -140,6 +141,22 @@ def test_the_new_refusals_in_words(h):
     login.script = (p.MAIN_GROUP, "", "")
     with pytest.raises(ValueError, match="kpark gets sudo from their main group. HPC Hub can't change that"):
         people.set_sudo("srv-lab", "kpark", False)
+
+
+def test_a_change_that_is_done_with_something_to_know(h):
+    login = _login(h)
+    for code, call, words in (
+            (p.STILL_OPEN, lambda: people.lock("srv-lab", "kpark"), "can't sign in any more"),
+            (p.STILL_OPEN, lambda: people.set_sudo("srv-lab", "kpark", False), "keeps it until it ends"),
+            (p.NO_PASSWORD, lambda: people.set_sudo("srv-lab", "kpark", True), "sudo passwd kpark"),
+            (p.NO_PASSWORD, lambda: people.add("srv-lab", "kpark", "", "", True), "sudo passwd kpark"),
+            (p.HOME_PART, lambda: people.remove("srv-lab", "kpark", True), "couldn't be deleted")):
+        login.script = (code, "", "")
+        got = call()
+        assert got["done"] and got["note"] is True and words in got["text"]
+    login.script = (p.STILL_OPEN, "", "")
+    with pytest.raises(ValueError, match="exit code 14"):  # not one of that change's codes
+        people.add_key("srv-lab", "kpark", KEY)
 
 
 def test_a_failure_without_stderr_never_points_at_lines_above(h):

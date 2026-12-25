@@ -1,0 +1,47 @@
+name: People on a server
+
+# People (add, lock and remove accounts on a server you added) on real servers: containers with the system's own sshd,
+# sudo and account tools (tests/people), on Debian, Ubuntu and Fedora. It runs pull request code, so it gets no secret
+# and no write permission, and publishes nothing. The same in the real app's window: e2e-desktop.yml.
+on:
+  pull_request:
+    paths:
+      - "hpc_hub/core/people*.py"
+      - "hpc_hub/api/methods/people.py"
+      - "hpc_hub/core/ssh.py"
+      - "tests/people/**"
+      - "tests/cluster/signin.py"
+      - ".github/workflows/people-server.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: people-server-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  people:
+    name: People on ${{ matrix.system }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [debian, ubuntu, fedora]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packaging/test-locks/test-linux.txt
+      - run: pip install --require-hashes --only-binary ':all:' -r packaging/test-locks/test-linux.txt
+      - name: The tests (each starts a server of its own and stops it)
+        run: python -m pytest tests/people -v -rsx --durations=10 -p no:cacheprovider
+        env:
+          HPCHUB_PEOPLE_SERVER: "1"
+          HPCHUB_PEOPLE_SYSTEMS: ${{ matrix.system }}

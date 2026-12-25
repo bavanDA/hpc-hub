@@ -117,14 +117,15 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
   const more: MenuItem[][] = [
     // People: a connected server where your account can use sudo (session admin)
     ...(showPeople(c, s) ? [[{ label: t('clusters.people.menu'), icon: UserCog, onClick: () => openPeople(c.id) }]] : []),
-    server ? [{ label: t('clusters.server.remove'), icon: Trash2, danger: true, onClick: () => setOpen('remove') }]
-      : [{ label: t('clusters.card.connectPhone'), icon: Smartphone, onClick: () => setOpen('phone') }],
+    ...(server ? [] : [[{ label: t('clusters.card.connectPhone'), icon: Smartphone, onClick: () => setOpen('phone') }]]),
     [...(idle && c.vpn.enabled ? [{ label: t('clusters.card.connectVpnOnly'), icon: Plug, onClick: () => connect(true) }] : []),
       ...(connected && a ? [{ label: a.owned ? t('clusters.card.releaseNode') : t('clusters.card.stopUsingNode'), icon: Power, danger: true,
         onClick: () => (a.owned ? setOpen('release') : run('clusters.release_node')) }] : []),
       ...(s.state === 'Connected' ? [{ label: t('clusters.card.disconnect'), icon: Unplug, danger: true,
         onClick: () => (a?.owned ? setOpen('disconnect') : run('clusters.disconnect')) }] : [])],
-    resetItems(c, () => setOpen('reset')),  // a server you added has Remove server instead
+    // a server you added has Remove server instead, last
+    server ? [{ label: t('clusters.server.remove'), icon: Trash2, danger: true, onClick: () => setOpen('remove') }]
+      : resetItems(c, () => setOpen('reset')),
   ]
   const agents: MenuItem[][] = [AGENTS().map(([key, label, icon]) => ({ label, icon,
     onClick: () => tools.open(c.id, c.name, key) }))]

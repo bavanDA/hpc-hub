@@ -12,7 +12,7 @@ export function AddKey({ person, disabled, onAdd }: { person: Person; disabled: 
   const problem = keyProblem(key)
   const ready = !!key.trim() && !problem && !disabled
   return (
-    <form className="flex items-start gap-3 px-3.5 py-2.5"
+    <form className="flex items-start gap-3 border-t border-line px-3.5 py-2.5"
       onSubmit={(e) => { e.preventDefault(); if (ready) onAdd(key.trim()) }}>
       <div className="min-w-0 flex-1">
         <div className="font-semibold">{person.name || person.user}</div>

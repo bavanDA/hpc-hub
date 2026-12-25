@@ -227,12 +227,15 @@ export type ServerKeys = { default: MyKey | null; keys: { file: string; path: st
  *  said it, '' when it didn't. */
 export type Person = { user: string; name: string; uid: number; sudo: boolean; locked: boolean; key: boolean | null
   last: string; you: boolean
+  last_at?: number | null  // last in seconds since 1970, 0 for never; null when the server didn't say it that way
+  locked_at?: number | null  // when HPC Hub locked them
   home?: string }  // their home folder, shown when Remove deletes it (an older backend leaves it out)
 /** people.list: you, your user name there; admin, whether your account can use sudo; group, the sudo group. */
 export type People = { you: string; admin: boolean; group: string; people: Person[] }
-/** What a change on a server answered: done over HPC Hub's ssh, or a Terminal tab to run where you type your sudo
+/** What a change on a server answered: done over HPC Hub's ssh (note: done, but its text says something to act on), or a Terminal tab to run where you type your sudo
  *  password. */
-export type PeopleResult = { done: true; text: string } | { needs_password: true; argv: string[]; title: string }
+export type PeopleResult = { done: true; text: string; note?: boolean }
+  | { needs_password: true; argv: string[]; title: string }
 
 /** Check on a server (servers.check): a key test, and once signed in what it read there. */
 export type ServerCheck = Omit<KeyTest, 'reason'> & { reason?: KeyTest['reason'] | string

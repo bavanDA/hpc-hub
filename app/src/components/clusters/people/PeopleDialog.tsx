@@ -1,7 +1,7 @@
-import { Check, RefreshCw } from 'lucide-react'
+import { Check, RefreshCw, TriangleAlert } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 
-import { t } from '../../../i18n'
+import { t, tx } from '../../../i18n'
 import { useGo } from '../../../nav'
 import { call } from '../../../rpc'
 import type { Cluster, People, Person } from '../../../types/clusters'
@@ -50,15 +50,16 @@ export function PeopleDialog({ cluster: c }: { cluster: Cluster }) {
     .catch((e: Error) => setError(e.message)), [c.id])
   useEffect(() => { load() }, [load])
 
-  const refresh = () => { setPeople({ left: false, said: '' }); setList(null); setError(''); load() }
+  const refresh = () => { setPeople({ left: false, said: '', note: false }); setList(null); setError(''); load() }
 
   const run = (user: string, method: string, params: Record<string, unknown>) => {
     setBusy(user)
     setError('')
-    setPeople({ said: '', added: null })
+    setPeople({ said: '', note: false, added: null })
     return change(method, { cluster: c.id, ...params }, go)
-      .then(async (said) => { if (said !== null) { await load(); setPeople({ left: false, said }) } })
-      .catch((e: Error) => setError(e.message))
+      .then(async (done) => { if (done) { await load(); setPeople({ left: false, ...done }) } })
+      // the list again: a change that failed half way shows what the server has now
+      .catch(async (e: Error) => { await load(); setError(e.message) })
       .finally(() => setBusy(''))
   }
 
@@ -71,9 +72,9 @@ export function PeopleDialog({ cluster: c }: { cluster: Cluster }) {
     setBusy('+')
     setError('')
     change('people.add', { cluster: c.id, ...person, key: f.key.trim(), sudo: f.sudo }, go)
-      .then(async (said) => {
+      .then(async (done) => {
         setPeople({ adding: false, added: person, form: { name: '', user: '', userTyped: false, key: '', sudo: false } })
-        if (said !== null) { await load(); setPeople({ left: false, said }) }
+        if (done) { await load(); setPeople({ left: false, ...done }) }
       })
       .catch((e: Error) => setError(e.message))
       .finally(() => setBusy(''))
@@ -106,19 +107,18 @@ export function PeopleDialog({ cluster: c }: { cluster: Cluster }) {
             {list && <PeopleTable people={list.people} admin={admin} busy={busy}
               onSudo={(p, on) => (on ? setAsk({ sudo: p }) : run(p.user, 'people.set_sudo', { user: p.user, on }))}
               onLock={(p) => run(p.user, p.locked ? 'people.unlock' : 'people.lock', { user: p.user })}
-              onRemove={(p) => setAsk({ remove: p })} />}
-            {waiting.length > 0 && <div className="rounded-lg border border-line bg-card [&>*+*]:border-t
-              [&>*+*]:border-line">
+              onRemove={(p) => setAsk({ remove: p })}>
               {waiting.map((p) => <AddKey key={p.user} person={p} disabled={!!busy}
                 onAdd={(key) => run(p.user, 'people.add_key', { user: p.user, key })} />)}
-            </div>}
+            </PeopleTable>}
           </div>}
       <div className="flex flex-col gap-1 px-5 pb-2 text-sm" role="status">
         {w.left && <p className="font-semibold text-warn">{t('clusters.people.terminal')}</p>}
         {!w.adding && !w.left && (w.said || added) && <p className="flex items-center gap-1.5">
-          <Check size={16} className="shrink-0 text-ok" />
-          <span>{w.said}{w.said && added && ' '}{added && t('clusters.people.tellThem',
-            { first: firstName(added), user: added.user })}</span></p>}
+          {w.note ? <TriangleAlert size={16} className="shrink-0 text-warn" />
+            : <Check size={16} className="shrink-0 text-ok" />}
+          <span>{w.said}{w.said && added && ' '}{added && tx('clusters.people.tellThem',
+            { first: firstName(added), user: <span className="font-mono select-text">{added.user}</span> })}</span></p>}
         {error && <p className="text-bad">{error}</p>}
       </div>
       {ask && 'sudo' in ask && <SudoDialog person={ask.sudo} onClose={() => setAsk(null)}
