@@ -39,7 +39,7 @@ def report(name: str, wall: float, cpu: float, cores: int, before: int, peak: in
 
 def main(argv: list[str]) -> int:
     name = "Usage"
-    if argv[:1] == ["--name"]:
+    if argv[:1] == ["--name"] and len(argv) > 1:
         name, argv = argv[1], argv[2:]
     if argv[:1] != ["--"] or len(argv) < 2:
         sys.exit("usage: usage.py [--name NAME] -- COMMAND ARGS...")

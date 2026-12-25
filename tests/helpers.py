@@ -4,6 +4,7 @@ import errno
 import itertools
 import os
 import shlex
+import socket
 import sys
 import time
 from pathlib import Path
@@ -29,6 +30,16 @@ def tmux_socket() -> str:
     """A new one for each test, short enough for a Mac: tmux on the last test's could still reach its server, which was
     just told to end ("server exited unexpectedly")."""
     return f"/tmp/hk-{os.getpid()}-{next(_sockets)}.sock"
+
+
+_held: list[socket.socket] = []
+
+
+def closed_port() -> int:
+    """A port of 127.0.0.1 that refuses. Its socket is kept, so no other test's server can get the port."""
+    _held.append(socket.socket())
+    _held[-1].bind(("127.0.0.1", 0))
+    return _held[-1].getsockname()[1]
 
 
 def until(true, seconds: float = 20):

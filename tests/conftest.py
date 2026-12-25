@@ -311,7 +311,7 @@ def _short_base() -> str | None:
     return str(_BASE[-1])
 
 
-_BASE: list[Path] = []  # _short_base's: kept after a run with a failure, to look into
+_BASE: list[Path] = []  # _short_base's: kept after a run with a failure, to look into (macOS clears its /tmp itself)
 
 
 _ALL: list[str] = []  # --part-record: the tests there are, and those that ran (skipped ones too)
@@ -535,9 +535,10 @@ def gives_up_soon(monkeypatch):
 @pytest.fixture(autouse=True, scope="session")
 def _no_name_lookups_for_test_servers():
     """HTTPServer asks DNS for the name of 127.0.0.1 (socket.getfqdn): 35 seconds for each one on GitHub's Macs. The
-    app's own servers don't ask (pdf/readaloud/stream.py)."""
+    app's own servers don't ask (pdf/readaloud/stream.py). Only there: elsewhere one that did would still be seen."""
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(socket, "getfqdn", lambda name="": name or "localhost")
+        if MACOS:
+            mp.setattr(socket, "getfqdn", lambda name="": name or "localhost")
         yield
 
 

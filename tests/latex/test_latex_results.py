@@ -387,10 +387,10 @@ def test_what_the_setup_leaves_running_is_not_the_builds(paper, latexmk, monkeyp
 
 
 @pytest.mark.parametrize("proc", [True, False])
-@pytest.mark.usefixtures("kills_soon")
 @pytest.mark.alone_on_macos
 def test_all_that_a_run_started_in_turn_is_stopped(pids, token, monkeypatch, proc):
-    if not proc:
+    if not proc:  # with /proc, as on a cluster, Stop keeps its real times: the 10 seconds until KILL too
+        stop_waits(monkeypatch, 3, 15)
         without_proc(monkeypatch)
     tree = (f"echo $$ >> {pids}; (trap '' TERM; sleep 300 & echo $! >> {pids}; wait) & "
             f"sleep 300 & echo $! >> {pids}; wait")
