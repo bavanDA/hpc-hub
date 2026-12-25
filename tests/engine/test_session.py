@@ -229,8 +229,12 @@ def test_status_and_run_find_out_together_that_the_login_ended(engine, sshd, fir
         with pytest.raises(RuntimeError, match="isn't connected"):
             engine.run("true")
     assert not engine.s.connected if first == "run" else engine.s.connected
-    now = engine.calls.status(None, {})["clusters"][0]
-    assert not now["connected"] and now["state"] == State.ERROR.value and len(sshd.duo) == 1
+    assert not engine.calls.status(None, {})["clusters"][0]["connected"]
+    end = time.monotonic() + 30
+    while engine.s.waiting or engine.s.state.busy or not engine.s.held:  # it asks the old login
+        assert time.monotonic() < end
+        time.sleep(0.02)
+    assert engine.s.state == State.ERROR and len(sshd.duo) == 1
 
 
 def test_no_sign_in_begins_once_the_engine_ends(engine, sshd):
