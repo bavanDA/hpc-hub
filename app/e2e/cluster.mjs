@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 
 import { ask, ROOT, runApp, step, text, WATCH } from './kit.mjs'
+import { screen } from './screen.mjs'
 import { sleep, until } from './webdriver.mjs'
 
 const PORT = Number(process.env.HPCHUB_FC_PORT ?? 2222)
@@ -22,41 +23,6 @@ const there = (command) => execFileSync('docker', ['compose', '-f', join(ROOT, '
 /** Wulver as the app ships it, but at the fake cluster's address, with no VPN and no node asked for by itself. */
 const FAKE = { host: '127.0.0.1', port: PORT, vpn: { enabled: false }, request_node_on_connect: false,
   profile: { cpus: 1, mem_gb: 1, time: '00:10:00' } }
-
-const quoted = (s) => (s.includes("'") ? `"${s}"` : `'${s}'`)
-
-// the innermost element with these words
-const has = (words) => {
-  const it = `contains(normalize-space(.), ${quoted(words)})`
-  return `//body//*[not(self::script or self::style)][${it}][not(*[${it}])]`
-}
-
-const LAST_DRAWN = `
-  const all = document.evaluate(arguments[0], document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null)
-  for (let i = all.snapshotLength - 1; i >= 0; i--) {
-    const box = all.snapshotItem(i).getBoundingClientRect()
-    if (box.width > 0 && box.height > 0) return all.snapshotItem(i)
-  }
-  return null`
-
-function screen(s) {
-  /** The last one that is drawn (a window opened over the page comes last), once it is there. */
-  const one = (what, xpath, ms = 15_000) => until(what, async () => {
-    const e = await s.run(LAST_DRAWN, xpath)
-    return e && Object.values(e)[0]
-  }, ms)
-  const button = (name) =>
-    `//button[not(@disabled) and (normalize-space()=${quoted(name)} or @aria-label=${quoted(name)})]`
-  const field = (label) =>
-    `//label[.//span[normalize-space()=${quoted(label)}]]//input | //input[@aria-label=${quoted(label)}]`
-  return {
-    press: async (name, ms) => s.click(await one(`the button "${name}"`, button(name), ms)),
-    fill: async (label, value) => s.type(await one(`the field "${label}"`, field(label)), value),
-    see: (words, ms) => one(`"${words}" on the screen`, has(words), ms),
-    one,
-    button,
-  }
-}
 
 async function work(s) {
   const { press, fill, see, one, button } = screen(s)

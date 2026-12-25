@@ -40,7 +40,8 @@ def test_actions_are_the_versions_the_other_workflows_use():
 
 def test_the_texts_the_checks_look_for_exist():
     """A renamed text key must fail here, not as a screen the real-app check waits a minute for."""
-    checks = "".join((ROOT / "app" / "e2e" / f).read_text(encoding="utf-8") for f in ("smoke.mjs", "cluster.mjs"))
+    checks = "".join((ROOT / "app" / "e2e" / f).read_text(encoding="utf-8")
+                     for f in ("smoke.mjs", "pages.mjs", "cluster.mjs"))
     keys = re.findall(r"text\('([\w.]+)'\)", checks)
     en = json.loads((ROOT / "hpc_hub" / "locales" / "en.json").read_text(encoding="utf-8"))
     assert len(keys) >= 15

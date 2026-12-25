@@ -88,7 +88,9 @@ jobs:
           npx --no -- tauri build --debug --no-bundle
       - name: The real app's checks
         timeout-minutes: 10
-        run: bash app/e2e/linux.sh smoke
+        run: |
+          bash app/e2e/linux.sh smoke
+          bash app/e2e/linux.sh pages
       - name: The fake cluster's image from an earlier run
         id: image
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -169,9 +171,16 @@ jobs:
       - name: The real app's checks
         timeout-minutes: 10
         run: |
-          HPC_HUB_PYTHON="$(cygpath -w "$(command -v python)")" node app/e2e/smoke.mjs \
-            --app app/src-tauri/target/debug/hpc-hub.exe --driver "$(cygpath -w ~/tauri-driver/bin/tauri-driver.exe)" \
-            --native-driver "$MSEDGEDRIVER" --out e2e-out
+          HPC_HUB_PYTHON="$(cygpath -w "$(command -v python)")"
+          export HPC_HUB_PYTHON
+          for test in smoke pages; do
+            # settings and logs of its own: each test is a first start
+            home="$(cygpath -w "$RUNNER_TEMP/$test")"
+            XDG_CONFIG_HOME="$home\\config" XDG_CACHE_HOME="$home\\cache" node "app/e2e/$test.mjs" \
+              --app app/src-tauri/target/debug/hpc-hub.exe \
+              --driver "$(cygpath -w ~/tauri-driver/bin/tauri-driver.exe)" \
+              --native-driver "$MSEDGEDRIVER" --out "e2e-out/$test"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

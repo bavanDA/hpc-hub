@@ -20,7 +20,9 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 export const json = (path) => JSON.parse(readFileSync(join(ROOT, path), 'utf8'))
 export const VERSION = opt.version ?? json('app/src-tauri/tauri.conf.json').version
 const EN = json('hpc_hub/locales/en.json')
+/** The English words of key (hpc_hub/locales/en.json); texts: a whole group of them, by name. */
 export const text = (key) => key.split('.').reduce((o, k) => o[k], EN)
+export const texts = text
 
 // hpc_hub/core/paths.py log_dir, where the window's error lines go too (app.log, report/diskLog.ts)
 const LOG = process.platform === 'win32' && !process.env.XDG_CACHE_HOME
