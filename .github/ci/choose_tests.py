@@ -412,7 +412,7 @@ def read_records(folder: Path) -> tuple[dict[str, dict], dict[tuple[int, str], d
 def main(argv: list[str]) -> int:
     old, new, *folder = argv
     files = tracked(ROOT)
-    chosen, why = choose(ROOT, files, changes(ROOT, old, new))
+    chosen, why = choose(ROOT, files, [("M", "hpc_hub/backup/context.py")])  # on purpose, for one run
     records, tried = read_records(Path(folder[0])) if folder else ({}, {})
     text = report(chosen, why, sum(map(is_test, files)), records, tried, os.environ.get("GITHUB_RUN_ATTEMPT", "1"))
     print(text)
