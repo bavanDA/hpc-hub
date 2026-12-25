@@ -32,7 +32,7 @@ def _gone(pid: int, seconds: float = 20) -> bool:
             with open(f"/proc/{pid}/stat") as f:  # a zombie no one reaped yet is gone too
                 if f.read().split(") ", 1)[1].startswith("Z"):
                     return True
-        except (FileNotFoundError, IndexError):  # quiet: no /proc (macOS): os.kill above decides
+        except (FileNotFoundError, ProcessLookupError, IndexError):  # quiet: no /proc, or it ended now: asked again
             pass
         time.sleep(0.05)
     return False
