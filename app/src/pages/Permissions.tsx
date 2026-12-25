@@ -2,6 +2,7 @@ import { CircleAlert, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { useActiveCluster } from '../components/clusters/active'
+import { ClustersWait } from '../components/clusters/ClustersWait'
 import { shortName } from '../components/clusters/loginCopy'
 import { NotConnected } from '../components/clusters/NotConnected'
 import { Confirm } from '../components/e/Confirm'
@@ -30,7 +31,7 @@ import type { ClaudePermissions } from '../types/permissions'
 
 export function Permissions() {
   const toast = useToast()
-  const { cluster: active, session, connected } = useActiveCluster()
+  const { clusters, cluster: active, session, connected, error: clustersError } = useActiveCluster()
   const cluster = active?.id ?? ''
   const [perm, setPerm] = useState<ClaudePermissions | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -87,7 +88,7 @@ export function Permissions() {
     .then(() => lockDone(message)).catch((e: Error) => lockDone(t('app.permissionsPage.couldNotDo', { error: e.message })))
 
   let body
-  if (!active) body = <div className="grid h-64 place-items-center"><Spinner size={24} /></div>
+  if (!active) body = <ClustersWait clusters={clusters} error={clustersError} className="h-64" />
   else if (!connected || error.startsWith('Connect to')) body = <div className="h-[60vh]"><NotConnected
     cluster={active} session={session} what={t('app.permissionsPage.what')} /></div>
   else if (error) body = <EmptyState icon={CircleAlert} title={t('app.permissionsPage.couldNotRead')} text={error} report />
