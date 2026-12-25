@@ -286,19 +286,22 @@ def test_a_quick_command_has_its_whole_time_however_late_it_starts(with_shells, 
     monkeypatch.setattr(ssh, "PLACE_WAIT", 60.0)
     m = with_shells
     taken = [m._take_shell() for _ in range(2 * ssh_async.SLOTS)]
-    threading.Timer(7, m._return_shell, (taken.pop(),)).start()
-    assert quick_commands(m, tmp_path, 1, 3, timeout=8) == ["0"]
+    threading.Timer(9, m._return_shell, (taken.pop(),)).start()
+    assert quick_commands(m, tmp_path, 1, 0, timeout=6) == ["0"]
     for shell in taken:
         m._return_shell(shell)
 
 
-def test_it_has_its_whole_time_also_while_something_waits_for_a_session(with_shells, tmp_path):
+def test_it_has_its_whole_time_also_while_something_waits_for_a_session(with_shells, tmp_path, monkeypatch):
+    monkeypatch.setattr(ssh, "PLACE_WAIT", 60.0)
     m = with_shells
     with m._wanting() as refused:
         assert refused() and not refused() and m._short and len(m._open) == 1
         ssh_async.call(ssh_async._process(m._conn, "cat", encoding=None), 20)  # the session that got free
-        got = quick_commands(m, tmp_path, 2 * ssh_async.SLOTS, 3, timeout=5.5)
-    assert sorted(got) == sorted(str(i) for i in range(2 * ssh_async.SLOTS))
+        taken = [m._take_shell() for _ in range(ssh_async.SLOTS)]
+        threading.Timer(9, lambda: [m._return_shell(shell) for shell in taken]).start()
+        got = quick_commands(m, tmp_path, ssh_async.SLOTS, 0, timeout=6)
+    assert sorted(got) == sorted(str(i) for i in range(ssh_async.SLOTS))
 
 
 def test_a_quick_command_leaves_the_next_session_to_what_waits_for_one(with_shells, monkeypatch):
@@ -493,9 +496,9 @@ def test_a_long_command_waits_for_its_turn_and_then_has_its_whole_time(with_shel
     m = with_shells
     for _ in range(ssh.PLAIN_SESSIONS):
         m._plain.acquire()
-    free = threading.Timer(6 if late else 4, m._plain.release, (ssh.PLAIN_SESSIONS,))
+    free = threading.Timer(6 if late else 9, m._plain.release, (ssh.PLAIN_SESSIONS,))
     free.start()
-    res = m.run(f"echo ran >> {tmp_path}/ran; sleep 3; echo long", 6, fast=False)
+    res = m.run(f"echo ran >> {tmp_path}/ran; echo long", 6, fast=False)
     if late:
         assert res.returncode == 255 and "never ran" in res.stderr
     else:
@@ -511,12 +514,12 @@ def test_a_command_on_the_node_has_its_whole_time_once_a_place_there_is_free(wit
     node = m._take_shell()
     monkeypatch.setattr(m, "work_node", "n1")
     monkeypatch.setattr(m, "_shell_on", lambda name: node)
-    busy = [threading.Thread(target=node.run, args=(f"touch {tmp_path}/busy{i}; sleep {6 if late else 4}", 60))
+    busy = [threading.Thread(target=node.run, args=(f"touch {tmp_path}/busy{i}; sleep {6 if late else 9}", 60))
             for i in range(ssh_async.SLOTS)]
     for t in busy:
         t.start()
     assert until(lambda: len(list(tmp_path.glob("busy*"))) == ssh_async.SLOTS)
-    res = m.run(f"echo ran >> {tmp_path}/ran; sleep 3; echo node", 6)
+    res = m.run(f"echo ran >> {tmp_path}/ran; echo node", 6)
     monkeypatch.setattr(ssh_async, "place_wait", lambda timeout: 60.0)
     once = m.once_on_host("n1", "echo once", 30)
     for t in busy:

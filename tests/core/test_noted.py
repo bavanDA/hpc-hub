@@ -216,12 +216,15 @@ def test_the_first_program_and_so_every_program_is_never_signalled(two, proc):
 
 @pytest.fixture
 def program(two):
-    """A program of the test's own in its own group: (process, its note)."""
-    def start(text, shell="bash", **env):
+    """A program of the test's own in its own group: (process, its note). ready: a file it makes once it is ready,
+    where it runs one short sleep after another."""
+    def start(text, shell="bash", ready=None, **env):
         p = subprocess.Popen([shell, "-c", text], stdin=subprocess.DEVNULL, start_new_session=True,
                              env={**two.env("n0001"), **env})
         two.started.append(p)
-        if "sleep" in text:
+        if ready:
+            assert until(ready.exists)
+        elif "sleep" in text:
             settled(p)
         return p, two.on("n0001", f"{noted.SH}\nhh_note {p.pid}").stdout.strip()
     return start
@@ -263,8 +266,9 @@ def test_stopped_is_said_only_after_two_looks_that_find_nobody(two, program, tmp
 @PROC
 def test_one_that_starts_just_after_it_was_asked_is_asked_again(two, program, tmp_path, proc):
     """An agent in a ( ) with a trap, whose first shell ends at once: the group is still there without it."""
-    go = tmp_path / "go"
-    p, _ = program(f"( trap ': > {go}' TERM; while [ ! -e {go} ]; do sleep 0.05; done; trap - TERM; sleep 60 ); :")
+    go, ready = tmp_path / "go", tmp_path / "ready"
+    p, _ = program(f"( trap ': > {go}' TERM; : > {ready}; while [ ! -e {go} ]; do sleep 0.05; done; trap - TERM; "
+                   "sleep 60 ); :", ready=ready)
     sh = shell_part(proc)
     note = two.on("n0001", f"{sh}\nhh_note {p.pid}").stdout.strip()
     res = two.on("n0001", f"{sh}\nhh_end '{note}'; echo hh=$hh_is")
@@ -275,9 +279,9 @@ def test_one_that_starts_just_after_it_was_asked_is_asked_again(two, program, tm
 def test_one_that_was_born_while_the_group_was_asked_is_waited_for(two, program, tmp_path, proc):
     """A program stopped as soon as it runs: one that it starts between the first look and the signal was taken for
     somebody else's, and the stop was said to have failed while it was still on its way out."""
-    go, born = tmp_path / "go", tmp_path / "born"
+    go, born, ready = (tmp_path / name for name in ("go", "born", "ready"))
     late = f"(trap 'sleep 1; exit' TERM; : > {born}; while :; do sleep 0.1; done)"
-    p, _ = program(f"(while [ ! -e {go} ]; do sleep 0.05; done; {late}; :); :")
+    p, _ = program(f"(: > {ready}; while [ ! -e {go} ]; do sleep 0.05; done; {late}; :); :", ready=ready)
     sh = shell_part(proc)
     note = two.on("n0001", f"{sh}\nhh_note {p.pid}").stdout.strip()
     assert "hh_group() {" in sh
@@ -497,8 +501,8 @@ def test_a_second_cancel_of_a_sign_in_that_runs_on_asks_it_again(two, program, t
     """The first Cancel takes the note away."""
     monkeypatch.setattr(research, "_still", {})
     go = tmp_path / "go"
-    p, note = program(f"trap '' TERM; while [ ! -e {go} ]; do sleep 0.1; done; trap - TERM; : > {go}.heard; "
-                      "exec sleep 60")
+    p, note = program(f"trap '' TERM; : > {go}.ready; while [ ! -e {go} ]; do sleep 0.1; done; trap - TERM; "
+                      f": > {go}.heard; exec sleep 60", ready=tmp_path / "go.ready")
     path = a_sign_in(two, note.replace("n0001", "login01"))
     for _ in range(2):
         with pytest.raises(RuntimeError, match="still waits. Its code stops working after about 15 minutes"):
