@@ -49,7 +49,7 @@ def find_pr(api: Api, run: dict) -> dict | None:
 
 
 def latest(runs: list[dict], path: str) -> dict | None:
-    """The newest run of one workflow, its pull_request run first (Test also runs on the push)."""
+    """The newest run of one workflow, its pull_request run first (one started by hand can be on the same commit)."""
     mine = [r for r in runs if r.get("path", "").split("@")[0] == path]
     mine.sort(key=lambda r: (r.get("event") == "pull_request", r.get("created_at", "")), reverse=True)
     return mine[0] if mine else None

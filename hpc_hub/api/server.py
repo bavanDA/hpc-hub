@@ -7,6 +7,7 @@ calls always find one free. Events (session state, logs, progress) go out as not
 stdout carries only protocol messages; anything printed goes to stderr.
 """
 
+import errno
 import functools
 import io
 import itertools
@@ -113,6 +114,12 @@ def _known(name) -> str:
     return next((m for m in list(METHODS) if m == name), "an unknown method")
 
 
+def _closed(e: Exception) -> bool:
+    """Is the pipe to the window closed? Windows says "Invalid argument" for that, unless it closes just then."""
+    return isinstance(e, BrokenPipeError) or (sys.platform == "win32" and isinstance(e, OSError)
+                                              and e.errno == errno.EINVAL)
+
+
 class Server:
     def __init__(self, out, workers: int = 16, slow_workers: int = 16):
         self.out = out  # to the window only (server_output), never what the log gets
@@ -187,9 +194,10 @@ class Server:
         if rid is not None:  # no id: a notification, no answer wanted
             try:
                 self.send({"jsonrpc": "2.0", "id": rid, **reply})
-            except BrokenPipeError:  # it closed while this ran: nobody waits for the answer, and no fault of HPC Hub's
-                say(f"rpc: the window was gone before the answer to {_known(name)}\n")
             except Exception as e:  # noqa: BLE001 - 2026-12-06: on a pool's thread this went nowhere, the UI waited
+                if _closed(e):  # nobody waits for the answer any more, which is no fault
+                    say(f"rpc: the window no longer reads: no answer to {_known(name)}\n")
+                    return
                 say(f"rpc: the answer to {_known(name)} couldn't be sent:\n{traceback.format_exc()}")
                 try:  # an answer that can't be put in JSON: the UI gets an error instead of waiting for good
                     self.send({"jsonrpc": "2.0", "id": rid,
