@@ -1,0 +1,98 @@
+# The server engine: HPC Hub's connection without a window
+
+One person rents a small Linux server that stays on. They sign in to a cluster once from a terminal there, close
+their laptop, and programs on the server (an AI agent such as Claude Code) go on using the connection. The engine is
+the part of HPC Hub that holds it: the same Python code as the app (`hpc_hub/connect`, `hpc_hub/core`,
+`hpc_hub/api/hub.py`), with a command line in place of the window.
+
+## What it does
+
+    hpc-hub-engine connect wulver          # VPN, password, Duo; asks in the terminal
+    hpc-hub-engine status --json
+    hpc-hub-engine run wulver 'squeue -u $USER | head'
+    hpc-hub-engine run wulver -- ls -l 'my folder'
+    hpc-hub-engine log wulver
+    hpc-hub-engine disconnect wulver
+    hpc-hub-engine stop
+
+The name isn't `hpchub`: HPC Hub puts a command of that name on the clusters, for agents that work there.
+
+| File | Job |
+| --- | --- |
+| `hpc_hub/engine/cli.py` | The commands a person or an agent types |
+| `hpc_hub/engine/terminal.py` | Questions and answers in the terminal |
+| `hpc_hub/engine/client.py` | Talks to the engine, and starts it when it isn't running |
+| `hpc_hub/engine/place.py` | Where the socket is, and whether it outlives a logout |
+| `hpc_hub/engine/serve.py` | The long-running process: the lock, the connection checks, the end |
+| `hpc_hub/engine/listen.py` | The Unix socket and who may use it |
+| `hpc_hub/engine/calls.py` | What the engine does for each command |
+| `hpc_hub/engine/hub.py` | The app's `Hub`, with a terminal where the window was |
+| `packaging/install-engine.sh` | The installer for Ubuntu and Debian |
+
+## How it works
+
+1. `connect` starts the engine when it isn't running: through its systemd user service when that is installed, else
+   as a process of its own. The engine takes the app's lock (`core/single.py`).
+2. The command sends its request over a Unix socket. The sign-in is `ClusterSession.connect`, as in the app. Its
+   questions go back over the same connection to the terminal that asked, and only there.
+3. The terminal can close after that. If it closes during the sign-in, the sign-in stops.
+4. `run` uses the open SSH login. Each command gets a session of its own on the login node.
+5. The app's connection check runs every 30 seconds. A connection that dropped is used again only if the login from
+   before still answers. The engine never starts a sign-in, so it never sends a Duo push nobody asked for.
+6. When the engine ends, it closes the logins and the VPN. After a restart of the engine or of the server nothing is
+   connected, and a person signs in again.
+
+## Decisions
+
+- **HPC Hub's own VPN, or none.** It is openconnect, run as you, with `hpc-hub-vpn-tunnel` (see vpn-helper.md). It
+  needs no root, NetworkManager or polkit, and leaves the server's network alone, so it can't cut off the SSH
+  session a person came in with. The app falls back to NetworkManager when the programs are missing. The engine
+  refuses and names what to install.
+- **The login lives in the engine's own process**, not in the SSH keeper. The keeper lets a login outlive the app's
+  window, and keeps its token in the keyring, which a server seldom has. The engine has no window to outlive.
+- **The app's lock is the engine's lock.** On one computer either the app or the engine runs. The other one says so.
+- **A password is forgotten once the sign-in ends**, right or wrong. The app keeps it in memory until it quits, but
+  here agents of the same user run beside it for days. `connect --remember` saves it in the system's keyring. Without
+  a keyring that is refused, and there is no file in its place. The user name is kept, as the app keeps it.
+- **No node is requested.** A node costs service units, so agents ask Slurm for what they need with `run`.
+- **One argument is a shell line, several are one command.** `run wulver 'a | b'` goes to the cluster's shell as it
+  is. `run wulver -- a 'b c'` is quoted with `shlex`, so each argument arrives as it was typed.
+- **Installed from the release's .deb, without installing it.** The .deb holds the backend and the VPN's tunnel, and
+  also asks for GTK and WebKit. The installer checks its SHA-256 and takes only those two programs, into your home
+  folder.
+
+## A VPN that signs in on a web page
+
+NJIT's and Yale's VPNs sign in on a web page (SAML), which needs a browser, and a server has none. Typing the password
+into that page by program is not an option: it would break with each change of the page and get around the
+university's own checks. What is left is the browser of the computer you sit at:
+
+1. The engine asks the VPN server for the sign-in page, as the app does (`connect/vpn_sso.py`), and prints its link.
+2. You open it on your laptop, check the address, and sign in with Duo.
+3. The last page sets a cookie, a one-time token. You copy its value from the browser's developer tools and paste it
+   in the terminal, where it isn't shown.
+
+This has been tested with a stand-in for the VPN server only. A real one may tie the token to the address that
+opened the page. On a network that reaches the cluster without the VPN, none of this is needed.
+
+## Threat model
+
+- **Other people on the same server.** The socket is in a folder only you can enter (mode 700, checked at each
+  start), and each side checks the other's user id (`SO_PEERCRED`) before it says anything. The engine opens no
+  network port. The VPN's tunnel program listens on 127.0.0.1 and refuses connections of other users, as in the app.
+- **Root on the server** can read anything there, also a password as it is typed. Use a server you trust.
+- **Programs running as you** can use the connection: that is what the engine is for. Any of them can run commands on
+  the cluster as you while it is connected. Run on the server only what you would run on the cluster. They can't get
+  the password from the engine: it isn't kept, and the process can't be traced or dumped by programs of yours.
+- **What the cluster or the VPN server sends** to the terminal as messages or questions is shown without control
+  characters. The output of `run` is given as it is, like that of `ssh`.
+- **Logs** hold what the app's hold, and never an answer you typed. Commands given to `run` are not logged, because
+  they may hold secrets.
+
+## What this version doesn't do
+
+- `run` gives its output when the command ends, as text. It reads no input and has no terminal, and a command that is
+  given up may go on on the cluster.
+- No web page, no port forwarding, no file copy, no compute node held open.
+- No resending of a Duo push: stop with Ctrl+C and connect again.
+- Linux on x86_64 only, as the release is built for that.
