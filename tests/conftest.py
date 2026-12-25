@@ -335,6 +335,13 @@ def pytest_runtest_logreport(report):
         _FAILED.append(report.nodeid)
 
 
+def pytest_collectreport(report):
+    """A test file that can't be imported has no test that fails: the file is written down. With -n the workers send
+    these reports to the run that started them."""
+    if report.failed and report.nodeid not in _FAILED:
+        _FAILED.append(report.nodeid)
+
+
 def pytest_sessionfinish(session, exitstatus):
     if exitstatus == 0:
         _OURS.extend(_BASE)
@@ -344,7 +351,7 @@ def pytest_sessionfinish(session, exitstatus):
         part, _ = session.config.option.part or (1, 1)
         seconds = {f: round(s, 1) for f, s in _SECONDS.items()}
         Path(file).write_text(json.dumps({"part": part, "all": _ALL, "ran": _RAN, "seconds": seconds,
-                                          "failed": _FAILED}), encoding="utf-8")
+                                          "failed": _FAILED, "exit": int(exitstatus)}), encoding="utf-8")
 
 
 @pytest.hookimpl(optionalhook=True)

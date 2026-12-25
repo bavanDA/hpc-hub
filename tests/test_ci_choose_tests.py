@@ -1,8 +1,11 @@
 """Which tests a change needs (.github/ci/choose_tests.py): through every way one file loads another, and all of them
 whenever that can't be known."""
 
+import ast
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -13,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github" / "ci"))
 import choose_tests as ct  # noqa: E402
 
-# five features that know nothing of each other, and tests for each, so that no change reaches most of them
+# features that know nothing of each other, and tests for each, so that no change reaches most of them
 TREE = {
     "hpc_hub/__init__.py": "",
     "hpc_hub/a/__init__.py": "",
@@ -34,9 +37,21 @@ TREE = {
     "hpc_hub/d/by_path.py": "",
     "hpc_hub/e/__init__.py": "",
     "hpc_hub/e/words.json": "{}",
+    "hpc_hub/f/__init__.py": "",
+    "hpc_hub/f/__main__.py": "from . import started\n",
+    "hpc_hub/f/started.py": "",
+    "hpc_hub/g/__init__.py": "",
+    "hpc_hub/g/send.py": "from pathlib import Path\nHERE = Path(__file__).parent\n"
+                         "def source(name):\n    return (HERE / f'{name}.py').read_text()\n",
+    "hpc_hub/g/sent.py": "",
+    "hpc_hub/h/__init__.py": "",
+    "hpc_hub/h/lab.py": "",
+    "hpc_hub/h/server.py": "",
     "hpc_hub/nobody.py": "",
     "tests/__init__.py": "",
-    "tests/conftest.py": "from hpc_hub.a import low\n",
+    "tests/conftest.py": "import pytest\nfrom hpc_hub.a import low\nfrom hpc_hub.h import server as made\n"
+                         "def start():\n    return made\n@pytest.fixture\ndef server():\n    return start()\n"
+                         "@pytest.fixture(autouse=True)\ndef _always():\n    low.X = 2\n",
     "tests/helpers.py": "",
     "tests/a/test_low.py": "from hpc_hub.a.low import X\n",
     "tests/a/test_top.py": "import hpc_hub.a.top\n",
@@ -48,6 +63,16 @@ TREE = {
     "tests/d/test_by_path.py": "from pathlib import Path\nP = Path('d') / 'by_path.py'\n",
     "tests/d/test_shares.py": "from tests.d.test_patched import test\n",
     "tests/e/test_reads.py": "HERE = __file__\n",
+    "tests/f/test_run.py": "import sys\nARGS = [sys.executable, '-m', 'hpc_hub.f']\n",
+    "tests/f/test_shell.py": "LINE = 'exec python3 -m hpc_hub.f --now'\n",
+    "tests/f/test_says.py": "\"\"\"What python -m hpc_hub.f does.\"\"\"\n",
+    "tests/g/test_sent.py": "from hpc_hub.g import send\nsend.source('se' + 'nt')\n",
+    "tests/g/test_other.py": "from hpc_hub.g import send\n",
+    "tests/h/conftest.py": "from hpc_hub.h import lab\n",
+    "tests/h/test_lab.py": "",
+    "tests/h/deep/test_deep.py": "",
+    "tests/e/test_asks.py": "def test(server):\n    pass\n",
+    "tests/e/test_marks.py": "import pytest\npytestmark = pytest.mark.usefixtures('server')\n",
     "tests/e/test_1.py": "", "tests/e/test_2.py": "", "tests/e/test_3.py": "",
     "tests/test_rules.py": "",
 }
@@ -79,6 +104,10 @@ def chosen(tree, *files, how="M"):
     ("hpc_hub/d/patched.py", {"d/test_patched.py", "d/test_shares.py"}),  # a name in a text; a test used by a test
     ("hpc_hub/d/script.py", {"d/test_script.py"}),  # Python in a text
     ("hpc_hub/d/by_path.py", {"d/test_by_path.py"}),
+    ("hpc_hub/f/started.py", {"f/test_run.py", "f/test_shell.py"}),  # python -m runs __main__.py
+    ("hpc_hub/g/sent.py", {"g/test_sent.py"}),  # read by a file name made up as it runs, for who calls source
+    ("hpc_hub/h/lab.py", {"h/test_lab.py", "h/deep/test_deep.py"}),  # by the conftest.py above them
+    ("hpc_hub/h/server.py", {"e/test_asks.py", "e/test_marks.py"}),  # by a fixture they ask for
     ("hpc_hub/nobody.py", set()),
     ("tests/d/test_patched.py", {"d/test_patched.py", "d/test_shares.py"}),
     ("tests/e/test_1.py", {"e/test_1.py"})])
@@ -133,14 +162,62 @@ def test_the_changes_are_gits(tmp_path):
         ("A", "new name"), ("D", "gone"), ("D", "old name"), ("M", "changed")]
 
 
+def all_parts(**others) -> dict[str, dict]:
+    """Every part's record, all passed, but for the named ones (python_part_1)."""
+    return {p: others.get(p.replace("-", "_"), {"seconds": {}, "failed": [], "exit": 0}) for p in ct.PARTS}
+
+
 def test_the_report_names_the_failed_tests_that_were_not_chosen():
-    records = [{"seconds": {"tests/a.py": 1, "tests/b.py": 2}, "failed": ["tests/b.py::test_x[1]"]},
-               {"seconds": {"tests/a.py": 1}, "failed": ["tests/a.py::test_y"]}]
+    records = all_parts(
+        python_part_1={"seconds": {"tests/a.py": 1, "tests/b.py": 2}, "failed": ["tests/b.py::test_x[1]"], "exit": 1},
+        python_macos_part_2={"seconds": {"tests/a.py": 1}, "failed": ["tests/a.py::test_y"], "exit": 1})
     text = ct.report({"tests/a.py"}, "", 2, records)
-    assert "1 of 2 test files" in text and "50% of the test time" in text
+    assert "1 of 2 test files" in text and "50% of the test time" in text and "does not count" not in text
     assert "Failed tests: 2. **Not chosen, so missed: 1.**\n- `tests/b.py::test_x[1]`\n" in text
     assert "missed: 0" in ct.report({"tests/a.py", "tests/b.py"}, "it is shared", 2, records)
-    assert "not compared" in ct.report({"tests/a.py"}, "", 2, [])
+
+
+def test_a_test_file_that_can_not_be_imported_is_a_missed_one():
+    text = ct.report({"tests/a.py"}, "", 2, all_parts(python_part_1={"failed": ["tests/b.py"], "exit": 1}))
+    assert "missed: 1.**\n- `tests/b.py`\n" in text
+
+
+@pytest.mark.parametrize("record, said", [
+    (None, "python-part-1 left no record"),
+    ({"failed": [], "exit": 3}, "exit status 3 and names no failed test"),
+    ({"failed": [], "exit": 1}, "exit status 1 and names no failed test"),
+    ({"failed": ["tests/a.py"], "exit": 2}, "exit status 2 and names not all that failed"),
+    ({"failed": []}, "exit status None")])
+def test_a_run_whose_failures_are_not_all_known_does_not_count(record, said):
+    records = all_parts(python_part_1=record)
+    if record is None:
+        del records["python-part-1"]
+    text = ct.report({"tests/a.py"}, "", 2, records)
+    of = len(ct.PARTS)
+    assert f"**This run does not count: {of - 1} of {of} parts" in text and said in text
+    assert "Failed tests that are known: " in text
+
+
+def test_a_run_without_any_record_does_not_count():
+    text = ct.report({"tests/a.py"}, "", 2, {})
+    assert f"does not count: 0 of {len(ct.PARTS)} parts" in text and "missed" not in text
+
+
+def test_a_damaged_record_is_a_missing_one(tmp_path):
+    for part, text in (("python-part-1", '{"exit": 0}'), ("python-part-2", '{"exit"'), ("python-part-3", "[]")):
+        (tmp_path / part).mkdir()
+        (tmp_path / part / f"part-{part[-1]}.json").write_text(text)
+    assert ct.read_records(tmp_path) == {"python-part-1": {"exit": 0}}
+
+
+def test_a_name_can_not_write_into_the_report(tree):
+    name = "x`\n::warning::hello\n# big\u202e" + "y" * 900
+    _, why = ct.choose(tree, list(TREE), [("M", name)])
+    text = ct.report({name}, "", 2, all_parts(python_part_1={"failed": [name + "::t"], "exit": 1}))
+    assert name not in text
+    for said in (why, text, ct.report({"tests/a.py"}, "", 2, all_parts(python_part_1={"failed": [name], "exit": 1}))):
+        assert not re.search(r"^(::|# )", said, re.M) and "x`" not in said and "\u202e" not in said
+        assert max(map(len, said.splitlines())) < 400
 
 
 def test_the_real_imports_that_no_import_line_shows():
@@ -154,6 +231,11 @@ def test_the_real_imports_that_no_import_line_shows():
     assert papers and papers <= graph.uses["hpc_hub/api/methods/latex/__init__.py"]
     runs = {f for f in graph.files if re.fullmatch(r"hpc_hub/multirun/[a-z]\w*\.py", f)}
     assert runs <= graph.uses["hpc_hub/multirun/handlers.py"] | {"hpc_hub/multirun/handlers.py"}
+    sent = {f"hpc_hub/backup/{n}.py" for n in ("classify", "summarize", "context", "listfilter")}
+    assert sent <= graph.uses["hpc_hub/backup/scan.py"]
+    assert all({"tests/backup/test_flow.py", "tests/api/test_backup.py"} <= graph.reached_by([f]) for f in sent)
+    assert graph.uses["tests/vpnlab/test_lab.py"] >= {"tests/vpnlab/conftest.py"}
+    assert "tests/fake_sshd.py" in graph.uses["tests/core/test_ssh_async.py"]
     # a new one: look whether the graph sees what it loads, and name it here
     assert {f for f in graph.files if f.startswith("hpc_hub/") and re.search(
         r"(?<!`)\b(?:import_module|iter_modules|walk_packages|spec_from_file_location)\(",
@@ -162,13 +244,95 @@ def test_the_real_imports_that_no_import_line_shows():
             "hpc_hub/core/fixload.py", "hpc_hub/multirun/handlers.py"}
 
 
+def parsed():
+    """The app's files and the tests' helpers. Tests that know their own folder always run."""
+    for f in ct.tracked(ROOT):
+        if f.startswith(("hpc_hub/", "tests/")) and f.endswith(".py"):
+            yield f, ast.parse((ROOT / f).read_text(encoding="utf-8"))
+
+
+READS = {
+    ("hpc_hub/agents/permissions.py", "FILES / name"),  # who calls it says the whole name, a text the graph follows
+    ("hpc_hub/backup/scan.py", "HERE / f'{n}.py'"),  # counts as any module of the folder
+    ("hpc_hub/compute/job_size.py", "SIZING / name"),  # the names in SOURCES
+    ("hpc_hub/multirun/run_files.py", "BIN / name"),  # shell scripts: a change there runs all tests
+    ("tests/vpnlab/conftest.py", "ROOT / 'app' / 'vpn-helper' / 'target' / kind"),  # a built program
+}
+
+
+def test_files_read_by_a_name_made_as_the_app_runs():
+    """A path below the file's own folder whose last part is no fixed text: what it can read has to be in the graph."""
+    found = set()
+    for f, tree in parsed():
+        if ct.is_test(f):
+            continue
+        own = {"__file__"}  # and the names made from it
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and own & {n.id for n in ast.walk(node.value) if isinstance(n, ast.Name)}:
+                own |= {t.id for t in node.targets if isinstance(t, ast.Name)}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+                parts = [node.right]
+            elif isinstance(node, ast.Call) and (getattr(node.func, "attr", "") or getattr(node.func, "id", "")
+                                                 ) in ct.PATHS:
+                parts = node.args
+            else:
+                continue
+            at = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} & own
+            if at and any(isinstance(p, ast.Name) and p.id not in own or ct.made_up(p) for p in parts):
+                found.add((f, ast.unparse(node)))
+    # a new one: look whether the graph sees what it reads, and name it here
+    assert found == READS
+    graph = ct.Graph(ROOT, ct.tracked(ROOT))
+    for folder in ("agents/guard_files", "compute/sizing"):
+        shipped = {f for f in graph.files if re.fullmatch(rf"hpc_hub/{folder}/(?!__init__)\w+(\.py)?", f)}
+        users = {u for f, used in graph.uses.items() if f.startswith("hpc_hub/") for u in used}
+        assert shipped and shipped <= users
+
+
+def test_modules_started_with_python_m():
+    """[sys.executable, "-m", ...]: the graph has the module, or its package's __main__.py. A name that is no fixed text
+    is listed here, once it is clear that the graph has it by another way."""
+    graph, unclear, started = ct.Graph(ROOT, ct.tracked(ROOT)), set(), set()
+    for f, tree in parsed():
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.List, ast.Tuple)):
+                continue
+            texts = [n.value if isinstance(n, ast.Constant) else None for n in node.elts]
+            if "-m" not in texts[:-1] or "python" not in ast.unparse(node.elts[0]) + "python" * any(
+                    "executable" in ast.unparse(n) for n in node.elts[:texts.index("-m")]):
+                continue
+            name = texts[texts.index("-m") + 1]
+            if name is None:
+                unclear.add((f, ast.unparse(node.elts[texts.index("-m") + 1])))
+            elif name.startswith("hpc_hub"):
+                started.add(f)
+                file = graph.modules.get(f"{name}.__main__") or graph.modules[name]
+                assert file in graph.uses[f], (f, name)
+    assert "tests/api/test_hub.py" in started
+    assert unclear == {("hpc_hub/core/ssh_keeper.py", "CHILD")}
+    from hpc_hub.core import ssh_keeper
+    assert graph.modules[ssh_keeper.CHILD] in graph.uses["hpc_hub/core/ssh_keeper.py"] | {"hpc_hub/core/ssh_keeper.py"}
+
+
 def test_the_workflow_only_reports():
     test = (ROOT / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
     job = re.search(r"\n  test-choice:\n(.*?)(?=\n  [\w-]+:\n|\Z)", test, re.S)[1]
     assert "github.event_name == 'pull_request'" in job and "HEAD^1 HEAD" in job and "fetch-depth: 2" in job
+    assert job.count("continue-on-error: true") == 2 and "steps.records.outcome == 'failure'" in job
     parts = set(re.findall(r"\n  (python(?:-\w+)?-part):\n", test))
     assert len(parts) == 4 and set(re.search(r"needs: \[(.+)\]", job)[1].split(", ")) == parts
     assert "test-choice" not in test.replace(job, "").replace("\n  test-choice:\n", "")  # nothing waits for it
+
+
+def test_every_part_sends_its_record_also_when_a_test_failed():
+    test = (ROOT / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
+    names = []
+    for job, text in re.findall(r"\n  (python(?:-\w+)?-part):\n(.*?)(?=\n  [\w-]+:\n)", test, re.S):
+        numbers = re.search(r"\n +part: \[([\d, ]+)\]\n", text)[1].split(", ")
+        names += [f"{job}-{n}" for n in numbers]
+        assert re.search(r"actions/upload-artifact@\S+ # \S+\n        if: \$\{\{ !cancelled\(\) \}\}", text), job
+    assert sorted(names) == sorted(ct.PARTS)
 
 
 def test_a_run_writes_down_what_failed(tmp_path):
@@ -179,4 +343,28 @@ def test_a_run_writes_down_what_failed(tmp_path):
                           "--basetemp", str(tmp_path / "in"), env_test], cwd=ROOT, capture_output=True, text=True)
     assert res.returncode == 0, res.stdout + res.stderr
     got = json.loads(out.read_text(encoding="utf-8"))
-    assert got["failed"] == [] and list(got["seconds"]) == [env_test]
+    assert got["failed"] == [] and got["exit"] == 0 and list(got["seconds"]) == [env_test]
+
+
+@pytest.mark.parametrize("workers", [[], ["-n", "2"]], ids=["alone", "two workers"])
+@pytest.mark.parametrize("bad, name, code", [
+    ("def test_it():\n    assert 1 == 2\n", "tests/test_bad.py::test_it", 1),
+    ("import pytest\n@pytest.fixture\ndef f():\n    1 / 0\ndef test_it(f):\n    pass\n", "tests/test_bad.py::test_it",
+     1),
+    ("from hpc_hub import no_such_name\n", "tests/test_bad.py", 2)], ids=["fails", "set-up fails", "no import"])
+def test_a_run_writes_down_a_failure(tmp_path, workers, bad, name, code):
+    """The same conftest.py, in a small project with one bad file. A file that can't be imported stops pytest before
+    the other tests, but not with workers."""
+    (tmp_path / "tests").mkdir()
+    for f in ("__init__.py", "conftest.py", "parts.py", "helpers.py"):
+        shutil.copy(ROOT / "tests" / f, tmp_path / "tests" / f)
+    (tmp_path / "tests" / "test_bad.py").write_text(bad)
+    (tmp_path / "tests" / "test_good.py").write_text("def test_it():\n    pass\n")
+    out = tmp_path / "part-1.json"
+    res = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *workers, "--part-record",
+                          str(out), "--basetemp", str(tmp_path / "in"), "tests"], cwd=tmp_path, capture_output=True,
+                         text=True, env={**os.environ, "PYTHONPATH": str(ROOT)})
+    assert out.is_file(), res.stdout + res.stderr
+    got = json.loads(out.read_text(encoding="utf-8"))
+    assert got["failed"] == [name] and res.returncode == got["exit"] == (1 if workers else code), res.stdout
+    assert ("tests/test_good.py::test_it" in got["ran"]) == (got["exit"] == 1)

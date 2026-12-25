@@ -66,6 +66,7 @@ jobs:
         env:
           PART: ${{ matrix.part }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}  # also when a test failed: the record says which
         with:
           name: python-part-${{ matrix.part }}
           path: ${{ runner.temp }}/part-${{ matrix.part }}.json
@@ -148,6 +149,7 @@ jobs:
         env:
           PART: ${{ matrix.part }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}  # also when a test failed: the record says which
         with:
           name: python-windows-part-${{ matrix.part }}
           path: ${{ runner.temp }}/part-${{ matrix.part }}.json
@@ -267,6 +269,7 @@ jobs:
         env:
           PART: ${{ matrix.part }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}  # also when a test failed: the record says which
         with:
           name: python-macos-part-${{ matrix.part }}
           path: ${{ runner.temp }}/part-${{ matrix.part }}.json
@@ -344,6 +347,7 @@ jobs:
         env:
           PART: ${{ matrix.part }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}  # also when a test failed: the record says which
         with:
           name: python-fedora-part-${{ matrix.part }}
           path: /tmp/part-${{ matrix.part }}.json
@@ -383,10 +387,16 @@ jobs:
           persist-credentials: false
           fetch-depth: 2  # the merge that is tested, and what it goes into: HEAD^1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        id: records
+        continue-on-error: true  # a report that can't be made is no failed test
         with:
           pattern: python*-part-*
           path: ${{ runner.temp }}/parts
-      - run: python3 .github/ci/choose_tests.py HEAD^1 HEAD "$RUNNER_TEMP/parts"
+      - id: report
+        continue-on-error: true
+        run: python3 .github/ci/choose_tests.py HEAD^1 HEAD "$RUNNER_TEMP/parts"
+      - if: ${{ steps.records.outcome == 'failure' || steps.report.outcome == 'failure' }}
+        run: echo "**The report of the tests this change needs could not be made in full. This run does not count.**" >> "$GITHUB_STEP_SUMMARY"
 
   # the window shell and the VPN helper on the systems they ship on: their Windows and macOS code is only compiled
   # there (the helper ships only on Windows and macOS)
