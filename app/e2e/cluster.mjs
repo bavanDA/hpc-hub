@@ -54,11 +54,12 @@ function screen(s) {
     fill: async (label, value) => s.type(await one(`the field "${label}"`, field(label)), value),
     see: (words, ms) => one(`"${words}" on the screen`, has(words), ms),
     one,
+    button,
   }
 }
 
 async function work(s) {
-  const { press, fill, see, one } = screen(s)
+  const { press, fill, see, one, button } = screen(s)
   const page = (name) => press(text(`app.sidebar.pages.${name}`))
 
   await step('the app has the fake cluster\'s address, never the real one', async () => {
@@ -71,7 +72,6 @@ async function work(s) {
   })
   await step('the welcome: Wulver is picked', async () => {
     await until('the page', () => s.run('return document.getElementById("root")?.childElementCount > 0'))
-    await s.run(WATCH)
     await press(text('common.continue'))
     await s.click(await one('the Wulver card', "//button[@aria-pressed][contains(., 'Wulver')]"))
     await press(text('common.continue'))
@@ -81,7 +81,10 @@ async function work(s) {
     await press(text('clusters.login.continue'))
   })
   await step('Connect asks for the password, Duo approves, and the cluster is connected', async () => {
-    await press(text('clusters.card.connect'), 60_000)
+    // the page loads again after the welcome: its errors are watched from here, the ones before are in the log
+    await one('Connect', button(text('clusters.card.connect')), 60_000)
+    await s.run(WATCH)
+    await press(text('clusters.card.connect'))
     await fill(text('clusters.question.answer'), PASSWORD)
     await press(text('clusters.question.send'))
     await see(text('clusters.card.status.connected'), 90_000)
