@@ -144,8 +144,7 @@ jobs:
       - run: pip install --require-hashes --only-binary ':all:' -r packaging/test-locks/test-windows.txt
       - run: >-
           python -m pytest -q -rsx -n auto --dist worksteal --durations=40
-          --part "$PART/3" --part-record "$RUNNER_TEMP/part-$PART.json"
-        shell: bash
+          --part "$env:PART/3" --part-record "$env:RUNNER_TEMP/part-$env:PART.json"
         env:
           PART: ${{ matrix.part }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

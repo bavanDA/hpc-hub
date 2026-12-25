@@ -23,7 +23,7 @@ def job(name: str) -> str:
 
 @pytest.mark.parametrize("name", ["python", "python-windows", "python-macos", "python-fedora"])
 def test_the_workflow_runs_every_part_once_and_checks_them(name):
-    text = job(f"{name}-part")
+    text = job(f"{name}-part").replace("$env:", "$")  # PowerShell's, on Windows
     numbers = [int(n) for n in re.search(r"\n +part: \[([\d, ]+)\]\n", text)[1].split(",")]
     assert numbers == list(range(1, len(numbers) + 1)) and "exclude:" not in text and "fail-fast: false" in text
     assert re.search(r"--part \"\$PART/(\d+)\"", text)[1] == str(len(numbers))
