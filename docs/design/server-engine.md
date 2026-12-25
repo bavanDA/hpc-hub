@@ -38,7 +38,7 @@ The name isn't `hpchub`: HPC Hub puts a command of that name on the clusters, fo
 3. The terminal can close after that. If it closes during the sign-in, the sign-in stops.
 4. `run` uses the open SSH login. Each command gets a session of its own on the login node.
 5. The app's connection check runs every 30 seconds. A connection that dropped is used again only if the login from
-   before still answers. The engine never starts a sign-in, so it never sends a Duo push nobody asked for.
+   before still answers (`api/reconnect.py`). The engine never starts a sign-in, so it never sends a Duo push nobody asked for.
 6. When the engine ends, it closes the logins and the VPN. After a restart of the engine or of the server nothing is
    connected, and a person signs in again.
 
@@ -59,7 +59,7 @@ The name isn't `hpchub`: HPC Hub puts a command of that name on the clusters, fo
   is. `run wulver -- a 'b c'` is quoted with `shlex`, so each argument arrives as it was typed.
 - **Installed from the release's .deb, without installing it.** The .deb holds the backend and the VPN's tunnel, and
   also asks for GTK and WebKit. The installer checks its SHA-256 and takes only those two programs, into your home
-  folder.
+  folder. The program unpacks itself for each command, there and not in `/tmp`, which servers clean.
 
 ## A VPN that signs in on a web page
 
@@ -72,8 +72,11 @@ university's own checks. What is left is the browser of the computer you sit at:
 3. The last page sets a cookie, a one-time token. You copy its value from the browser's developer tools and paste it
    in the terminal, where it isn't shown.
 
-This has been tested with a stand-in for the VPN server only. A real one may tie the token to the address that
-opened the page. On a network that reaches the cluster without the VPN, none of this is needed.
+The engine gives openconnect a browser that doesn't exist, so openconnect fails at once and the sign-in goes on this
+way. openconnect older than 9 doesn't know that option, so Ubuntu 24.04 or Debian 12 is the oldest that works here.
+
+This has been tested with stand-ins for the VPN server only (`tests/vpnlab`). A real one may tie the token to the
+address that opened the page. On a network that reaches the cluster without the VPN, none of this is needed.
 
 ## Threat model
 
