@@ -97,7 +97,7 @@ def test_only_the_claude_that_was_locked_is_ended(monkeypatch, same):
         # not the same: the number had another start when the lock came, as after it was used again
         subprocess.run([sh, c, line if same else line.replace("was=$(", "was=1$(", 1)], timeout=20)
         if same:
-            assert claude.wait(5) != 0
+            assert claude.wait(30) != 0
         else:
             time.sleep(0.3)
             assert claude.poll() is None

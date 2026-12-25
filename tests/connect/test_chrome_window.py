@@ -34,7 +34,7 @@ def fake(tmp_path, monkeypatch, command):
     monkeypatch.setenv("FAKE_CHROME_LOG", str(log))
     monkeypatch.setattr(cw, "POLL", 0.02)
 
-    def run(cancelled=lambda: False, timeout=10, **env):
+    def run(cancelled=lambda: False, timeout=60, **env):
         for k, v in env.items():
             monkeypatch.setenv(f"FAKE_CHROME_{k.upper()}", str(v))
         log.write_text("")
@@ -71,8 +71,8 @@ def test_closing_the_window_or_cancel(fake):
     stop = threading.Event()
     threading.Timer(0.3, stop.set).start()
     began = time.monotonic()
-    (result, _, methods, _) = fake(stop.is_set, quit=0)
-    assert result == ("", "Sign-in cancelled") and time.monotonic() - began < 5
+    (result, _, methods, _) = fake(stop.is_set, timeout=120, quit=0)
+    assert result == ("", "Sign-in cancelled") and time.monotonic() - began < 40
     assert methods[-1] == "Browser.close"
     assert fake(timeout=0.2)[0] == ("", "Sign-in cancelled")
 
@@ -81,7 +81,7 @@ def test_a_chrome_that_will_not_close_is_killed(fake, monkeypatch):
     monkeypatch.setattr(cw, "CLOSE_WAIT", 0.3)
     began = time.monotonic()
     assert fake(after=2, stubborn=1)[0] == ("tok-new", "")
-    assert time.monotonic() - began < 5
+    assert time.monotonic() - began < 40  # the fake never ends by itself
 
 
 def test_protocol_errors_and_missing_chrome(command, tmp_path, monkeypatch):

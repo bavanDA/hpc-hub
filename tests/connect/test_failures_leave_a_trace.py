@@ -67,7 +67,7 @@ def test_disconnect_ends_even_when_ending_the_ssh_login_fails():
     s.state, s.ssh = State.CONNECTED, BrokenSsh()
     done = threading.Event()
     s.disconnect(on_done=done.set)
-    assert done.wait(5)
+    assert done.wait(30)
     assert s.state == State.DISCONNECTED and s.ssh is None
     assert "Ending the SSH login failed: OSError: control socket busy" in said.lines
 
@@ -89,7 +89,7 @@ def test_a_node_request_that_breaks_says_why_on_the_card(monkeypatch):
     s, said = session()
     s.state, s.ssh = State.CONNECTED, SimpleNamespace(work_node="")
     s.request_node()
-    s._thread.join(5)
+    s._thread.join(30)
     assert s.state == State.CONNECTED and "squeue printed something odd" in str(s.detail)
     assert any("Traceback" in line for line in said.lines)
 
@@ -106,7 +106,7 @@ def test_whoever_waits_for_a_node_gets_an_answer_when_checking_it_breaks(monkeyp
     got: list = []
     done = threading.Event()
     s.ensure_node(lambda a: (got.append(a), done.set()))
-    assert done.wait(5)
+    assert done.wait(30)
     assert got == [None]
     assert any("Slurm went away" in line for line in said.lines)
 
@@ -122,7 +122,7 @@ def test_a_new_node_that_breaks_still_answers(monkeypatch):
     got: list = []
     done = threading.Event()
     s.extra_node("hpc-hub-claude", lambda a, why: (got.append((a, why)), done.set()))
-    assert done.wait(5)
+    assert done.wait(30)
     assert got[0][0] is None and "JobId" in str(got[0][1])
 
 
@@ -246,7 +246,7 @@ def test_a_question_whose_answer_breaks_gets_no_and_says_why(capsys):
 
         token = server.register(broken)
         port = int(server.address.rsplit(":", 1)[1])
-        with socket.create_connection(("127.0.0.1", port), timeout=5) as c:
+        with socket.create_connection(("127.0.0.1", port), timeout=30) as c:
             c.sendall(json.dumps({"token": token, "prompt": "Password:"}).encode() + b"\n")
             reply = c.makefile("rb").readline()
     finally:
@@ -279,7 +279,7 @@ def test_vpn_helper_install_that_hangs_on_macos_says_why(monkeypatch, tmp_path, 
     started = time.monotonic()
     with pytest.raises(VpnError):
         vpn_helper.install(["vpn.example.edu"])
-    assert time.monotonic() - started < 5
+    assert time.monotonic() - started < 40
     assert "installing the VPN helper failed (exit code -1): TimeoutExpired" in capsys.readouterr().err
 
 

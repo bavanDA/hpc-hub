@@ -26,7 +26,7 @@ def test_only_what_this_appimage_started_is_closed(tmp_path):
     try:
         res = subprocess.run([shutil.which("sh"), "-euc", block], capture_output=True, text=True, timeout=20,
                              env={**env, "app": str(app), "PATH": f"{tmp_path / 'bin'}:{env['PATH']}"})
-        assert (res.returncode, res.stderr) == (0, "") and ours.wait(5) != 0
+        assert (res.returncode, res.stderr) == (0, "") and ours.wait(30) != 0
         time.sleep(0.3)
         assert copy.poll() is None and dev.poll() is None
     finally:

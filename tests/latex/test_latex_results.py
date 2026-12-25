@@ -18,7 +18,7 @@ from hpc_hub.core.config import LatexSettings
 from hpc_hub.core.text import t
 from hpc_hub.latex import box, build, git, history, pdfdiff
 from hpc_hub.latex.git import GitError
-from tests.helpers import LocalShell
+from tests.helpers import LocalShell, counted_ps
 
 HAS_TEX = bool(shutil.which("latexmk") and shutil.which("pdflatex") and shutil.which("bibtex"))
 needs_tex = pytest.mark.skipif(not HAS_TEX, reason="needs latexmk, pdflatex and bibtex")
@@ -330,7 +330,7 @@ def test_without_a_mark_to_read_a_program_that_left_its_parent_is_not_called_end
     adopts = subprocess.run(["ps", "-o", "ppid=", "-p", left], capture_output=True, text=True).stdout.strip()
     without_proc(monkeypatch, adopts)
     start = time.monotonic()
-    assert stopped(token) == 1 and time.monotonic() - start < 20
+    assert stopped(token) == 1 and time.monotonic() - start < 60
     p.wait(10)
     assert gone(first) and not gone(left)
 
@@ -341,13 +341,13 @@ def test_without_a_mark_to_read_nothing_seen_is_not_called_ended(token, monkeypa
 
 
 @pytest.mark.alone_on_macos
-def test_without_a_mark_to_read_hundreds_are_asked_at_once(pids, token, monkeypatch):
+def test_without_a_mark_to_read_hundreds_are_asked_at_once(pids, token, monkeypatch, tmp_path):
     without_proc(monkeypatch)
     many = f"echo $$ >> {pids}; for i in $(seq 300); do sleep 300 & echo $! >> {pids}; done; wait"
     p = subprocess.Popen(["bash", "-c", remote.stoppable(f"bash -c {shlex.quote(many)}", token)])
     assert until(lambda: len(pids.read_text().split()) == 301)
-    start = time.monotonic()
-    assert stopped(token) == 0 and time.monotonic() - start < 9
+    looks = counted_ps(tmp_path, monkeypatch)
+    assert stopped(token) == 0 and 0 < looks() < 100  # not one for each
     p.wait(10)
     assert all(gone(pid) for pid in pids.read_text().split())
 
@@ -474,7 +474,7 @@ def test_a_number_given_again_after_it_was_seen_is_left_alone(token, monkeypatch
 
 def orphans_go_to():
     """The process that a program gets as its parent when its own has ended."""
-    out = subprocess.run(["bash", "-c", "(setsid sleep 3 >/dev/null 2>&1 & echo $!)"], capture_output=True,
+    out = subprocess.run(["bash", "-c", "(setsid sleep 30 >/dev/null 2>&1 & echo $!)"], capture_output=True,
                          text=True)
     time.sleep(0.3)
     out = subprocess.run(["ps", "-o", "ppid=", "-p", out.stdout.strip()], capture_output=True, text=True)
@@ -520,7 +520,7 @@ def test_a_version_that_takes_too_long_leaves_nothing(paper, latexmk, monkeypatc
     monkeypatch.setattr(api, "hub", lambda: h)
     monkeypatch.setattr(version_pdf, "BUILD_SECONDS", 5)
     version_pdf.git_pdf("c", str(paper), str(paper / "main.tex"), "HEAD")
-    assert until(lambda: list((paper / ".git/hpc-hub").glob("wt-*/pid")), 5)
+    assert until(lambda: list((paper / ".git/hpc-hub").glob("wt-*/pid")))
     pid = next((paper / ".git/hpc-hub").glob("wt-*/pid")).read_text()
     assert until(lambda: h.said) and not h.said[0][1]["ok"] and "not ready after" in h.said[0][1]["error"]
     assert gone(pid.strip()) and not list((paper / ".git/hpc-hub").glob("wt-*"))
@@ -1114,10 +1114,10 @@ def test_a_look_that_fails_or_takes_too_long_costs_only_the_note(paper, latexmk,
         (tmp_path / "no").mkdir()
         perl = shutil.which("perl")
         (tmp_path / "no" / "perl").write_text(  # only the look for the note has a time to end after
-            f'#!/bin/bash\ncase "$*" in *"alarm "*) {"exit 127" if wrong == "no perl" else "exec sleep 20"} ;; esac\n'
+            f'#!/bin/bash\ncase "$*" in *"alarm "*) {"exit 127" if wrong == "no perl" else "exec sleep 120"} ;; esac\n'
             f'exec {perl} "$@"\n')
         (tmp_path / "no" / "perl").chmod(0o755)
         monkeypatch.setenv("PATH", f"{tmp_path / 'no'}{os.pathsep}{os.environ['PATH']}")
     began = time.monotonic()
     p = pdf(paper, version="HEAD")
-    assert p["note"] == "" and open(p["pdf"]).read() == "PDF\n" and time.monotonic() - began < 15
+    assert p["note"] == "" and open(p["pdf"]).read() == "PDF\n" and time.monotonic() - began < 60

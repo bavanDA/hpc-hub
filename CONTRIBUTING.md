@@ -57,6 +57,10 @@ Guidelines:
 
 - Each feature has its own folder in `hpc_hub/` and in `app/src/components/`. Logic that parses output or builds
   shell commands has tests. Shared test fakes are in `tests/helpers.py`.
+- Tests run many at a time on busy machines, so none may depend on speed. Wait for a condition (`until` in
+  `tests/helpers.py`) or an event, never for a fixed time. To show that code does not wait for something slow, use an
+  event, a fake clock or a count of calls. If only a clock can show it, make the slow thing very slow (120 s) and put
+  the limit far from both times (40 s). For heavy computing, measure processor time (`cpu_seconds`).
 - One job per file. A file over about 300 lines should be split.
 - Remote commands go through `SshMaster.run`. Quote paths with `shlex.quote`.
 - Never hardcode usernames, passwords or personal paths, including in tests. Use made-up names like `jdoe`.

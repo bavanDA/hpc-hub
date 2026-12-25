@@ -29,7 +29,7 @@ from hpc_hub.latex.assist import run as latex_run
 from hpc_hub.latex.assist.choice import Choice
 from hpc_hub.multirun import run_files
 from tests.agents.test_permissions import unowned_top
-from tests.helpers import GNU_PATH, on_linux_cluster
+from tests.helpers import GNU_PATH, on_linux_cluster, until
 
 pytestmark = on_linux_cluster
 
@@ -127,14 +127,14 @@ def test_its_private_folder_goes_whole_however_often_stop_asks(world, waits):
                          env={**world.env, "FILES": "60000", "WAITS": waits}, start_new_session=True,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        until = time.monotonic() + 60
-        while not (own.exists() and own.read_text()) and time.monotonic() < until:
+        end = time.monotonic() + 60
+        while not (own.exists() and own.read_text()) and time.monotonic() < end:
             time.sleep(0.002)
         folder = Path(own.read_text().strip())
         if not waits:  # the clearing has begun
-            while len(os.listdir(folder / "many")) == 60000 and time.monotonic() < until:
+            while len(os.listdir(folder / "many")) == 60000 and time.monotonic() < end:
                 time.sleep(0.002)
-        while time.monotonic() < until:
+        while time.monotonic() < end:
             os.killpg(p.pid, signal.SIGTERM)
             p.poll()
             asked += folder.exists()
@@ -143,10 +143,7 @@ def test_its_private_folder_goes_whole_however_often_stop_asks(world, waits):
     except (ProcessLookupError, PermissionError, FileNotFoundError):
         pass
     p.wait(timeout=30)
-    for _ in range(300):
-        if not folder.exists():
-            break
-        time.sleep(0.01)
+    until(lambda: not folder.exists())
     assert not folder.exists() and asked > 3
 
 

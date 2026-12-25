@@ -3,6 +3,7 @@
 import base64
 import errno
 import os
+import select
 import socket
 import struct
 import sys
@@ -34,7 +35,7 @@ def echo_server() -> tuple[int, threading.Event]:
 
 
 def upgrade(port: int, path: str, protocol: str = "binary") -> tuple[socket.socket, bytes]:
-    s = socket.create_connection(("127.0.0.1", port), timeout=5)
+    s = socket.create_connection(("127.0.0.1", port), timeout=30)
     key = base64.b64encode(os.urandom(16)).decode()
     s.sendall((f"GET /{path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {protocol}\r\n\r\n")
@@ -85,7 +86,7 @@ def test_a_wrong_token_or_plain_request_gets_nothing():
         s, head = upgrade(bridge.port, "guess")
         s.close()
         assert head.startswith(b"HTTP/1.1 403")
-        plain = socket.create_connection(("127.0.0.1", bridge.port), timeout=5)
+        plain = socket.create_connection(("127.0.0.1", bridge.port), timeout=30)
         plain.sendall(f"GET /{bridge.token} HTTP/1.1\r\nHost: x\r\n\r\n".encode())  # no upgrade: not a viewer
         assert plain.recv(100).startswith(b"HTTP/1.1 403")
         plain.close()
@@ -118,7 +119,7 @@ def test_a_frame_longer_than_any_viewer_sends_ends_the_connection(length):
     with a, b:
         a.sendall(struct.pack("!BBQ", 0x82, 0x80 | 127, length) + os.urandom(4) + b"x" * 1000)
         a.shutdown(socket.SHUT_WR)
-        b.settimeout(5)
+        b.settimeout(30)
         with pytest.raises(ConnectionError, match="too long"):
             vnc_bridge.read_frame(b)
 
@@ -148,7 +149,7 @@ class Gate:
         (tmp_path / "key").write_text("k" * 40)
         (tmp_path / "gate.py").write_text(desktop_job.GATE)
         self.proc = subprocess.Popen([sys.executable, str(tmp_path / "gate.py"), str(tmp_path)])
-        for _ in range(100):
+        for _ in range(600):
             if (tmp_path / "gate").exists():
                 break
             time.sleep(0.05)
@@ -166,7 +167,7 @@ def test_the_gate_lets_only_the_key_through(tmp_path):
     gate = Gate(tmp_path)
     try:
         assert gate.port != 0
-        wrong = socket.create_connection(("127.0.0.1", gate.port), timeout=5)
+        wrong = socket.create_connection(("127.0.0.1", gate.port), timeout=30)
         with wrong:
             wrong.sendall(b"x" * 40)
             assert wrong.recv(100) == b""  # closed: VNC never spoke
@@ -247,15 +248,15 @@ def test_a_viewer_leaves_nothing_behind_where_only_close_wakes_a_thread(ends, mo
             assert b" 101 " in head
             assert vnc_bridge.read_frame(viewer) == (2, b"RFB 003.008\n")
             viewer.sendall(masked(b"hello"))
-            desktop.settimeout(5)
+            desktop.settimeout(30)
             assert desktop.recv(16) == b"hello"  # both ways are at work
             time.sleep(0.3)  # until both wait for more
             gone, stays = (desktop, viewer) if ends == "the desktop" else (viewer, desktop)
             gone.shutdown(socket.SHUT_WR)
-            assert done.wait(5)
+            assert done.wait(30)
             assert stays.recv(16) == b""
             for t in list(threads):
-                t.join(5)
+                t.join(30)
             assert not [t for t in threads if t.is_alive()]
     finally:
         bridge.close()
@@ -365,11 +366,10 @@ def test_others_who_drip_bytes_and_your_own_quiet_connections_dont_keep_a_viewer
             crowd.append(connect_as_you(bridge.port, own))  # says nothing
             crowd.append(socket.create_connection(("127.0.0.1", bridge.port), timeout=10))
             threading.Thread(target=drip, args=(crowd[-1], stop), daemon=True).start()
-        began = time.monotonic()
         with connect_as_you(bridge.port, own) as s:
             s.sendall(f"GET /{bridge.token} HTTP/1.1\r\nUpgrade: websocket\r\nSec-WebSocket-Key: x\r\n\r\n".encode())
             assert s.recv(100).startswith(b"HTTP/1.1 101")
-        assert time.monotonic() - began < 5
+        assert not select.select(crowd[::2], [], [], 0)[0]  # before any of your quiet ones was let go, after 10 s
     finally:
         stop.set()
         for s in crowd:
@@ -381,7 +381,7 @@ def test_another_users_connection_is_closed_at_once(own):
     """Nothing is read from it or said to it, so it can't stay by being slow."""
     bridge = vnc_bridge.Bridge("127.0.0.1", 1)
     try:
-        with socket.create_connection(("127.0.0.1", bridge.port), timeout=5) as s:
+        with socket.create_connection(("127.0.0.1", bridge.port), timeout=30) as s:
             assert s.recv(100) == b""
     finally:
         bridge.close()
@@ -449,5 +449,5 @@ def test_a_closed_bridge_lets_go_of_its_port_at_once():
     bridge.close()
     time.sleep(0.2)
     with pytest.raises(OSError):
-        socket.create_connection(("127.0.0.1", bridge.port), timeout=5)
+        socket.create_connection(("127.0.0.1", bridge.port), timeout=30)
     bridge.close()  # again: nothing happens

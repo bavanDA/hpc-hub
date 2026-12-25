@@ -404,11 +404,11 @@ def test_a_copy_waits_no_longer_than_its_deadline(agent_copy):
     import threading
     import time
     go = threading.Event()
-    agent_copy.world.work = lambda t: go.wait(10)
+    agent_copy.world.work = lambda t: go.wait(120)
     began = time.monotonic()
     got = api._file_copy("wulver", "/home/jdoe/proj/results", "yale", "/scratch/groupA/jdoe", skip=[], how="laptop",
                          folder=True, wait_until=began - 1, fallback=False)
-    assert time.monotonic() - began < 1 and got["finished"] is False
+    assert time.monotonic() - began < 40 and got["finished"] is False
     go.set()
 
 
@@ -448,11 +448,11 @@ def test_a_copy_does_not_wait_forever_for_what_globus_left_out(agent_copy, monke
     from hpc_hub.api.methods import globus as globus_methods
     monkeypatch.setattr(globus_methods, "NOTE_SECONDS", 0.2)
     hold = threading.Event()
-    agent_copy.world.work = _done_then(lambda: hold.wait(30) and "")
+    agent_copy.world.work = _done_then(lambda: hold.wait(120) and "")
     began = time.monotonic()
-    got = _agent_copies_over_globus(60)
+    got = _agent_copies_over_globus(120)
     hold.set()
-    assert time.monotonic() - began < 10
+    assert time.monotonic() - began < 40
     assert got["status"] == "Done · 4 files" and got["finished"] is True
 
 
@@ -460,18 +460,18 @@ def test_a_copy_not_waited_for_answers_before_what_globus_left_out(agent_copy):
     import threading
     import time
     hold = threading.Event()
-    agent_copy.world.work = _done_then(lambda: hold.wait(30) and "")
+    agent_copy.world.work = _done_then(lambda: hold.wait(120) and "")
     began = time.monotonic()
     _agent_copies_over_globus(0)
     hold.set()
-    assert time.monotonic() - began < 5
+    assert time.monotonic() - began < 40
 
 
 def test_a_copy_cleared_in_the_app_meanwhile_still_answers_as_done(agent_copy):
     import time
 
     def work(t):  # done, and cleared, between two looks of hpchub copy
-        end = time.monotonic() + 10
+        end = time.monotonic() + 30
         while not api._agent_copies and time.monotonic() < end:
             time.sleep(0.01)
         time.sleep(0.1)

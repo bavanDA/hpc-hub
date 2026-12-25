@@ -101,7 +101,7 @@ def test_holds_the_sleep_until_the_terminals_are_paused_then_lets_go(bus):
     done = threading.Event()
     sleep_watch.start(lambda: order.append(("before", let_go(log, fds[0]))),
                       lambda: (order.append(("after", let_go(log, fds[0]))), done.set()))
-    assert done.wait(5)
+    assert done.wait(30)
     assert log[0] == "match" and log[1] == ("inhibit", ("Inhibit", "sleep", "delay"))
     assert order == [("before", False), ("after", True)]  # held while the terminals paused, then let go
     assert len(fds) == 2  # and taken again after waking, for the next sleep
@@ -117,21 +117,23 @@ def test_a_mistake_before_sleeping_never_keeps_the_laptop_awake(bus):
         raise RuntimeError("no window")
 
     sleep_watch.start(broken, lambda: (seen.append(let_go(log, fds[0])), done.set()))
-    assert done.wait(5)  # it went on to waking up
+    assert done.wait(30)  # it went on to waking up
     assert seen == [True]  # and the hold was let go when it slept
 
 
 def test_the_hub_waits_for_the_window_but_not_long(monkeypatch):
     events: list = []
     h = Hub(lambda name, data: events.append(name))
+    monkeypatch.setattr(sleep_watch, "HOLD", 120)
     threading.Timer(0.05, h.ready_to_sleep).start()
     began = time.monotonic()
     h.before_sleep()
-    assert events == ["sleeping"] and time.monotonic() - began < 2  # the window said it was ready
+    assert events == ["sleeping"] and time.monotonic() - began < 40  # the window said it was ready
+    waited = []
+    monkeypatch.setattr(h._ready_to_sleep, "wait", waited.append)
     monkeypatch.setattr(sleep_watch, "HOLD", 0.1)
-    began = time.monotonic()
     h.before_sleep()  # no window answers: the laptop sleeps anyway
-    assert time.monotonic() - began < 1
+    assert waited == [0.1]
 
 
 class Session:
@@ -153,7 +155,7 @@ def test_after_waking_only_clusters_whose_login_answered_attach_their_terminals(
     awake: list[str] = []
     h = Health(lambda: [Session(c[0], True), Session(c[1], False)], on_awake=awake.append)
     h.check_all(woke=True)
-    end = time.monotonic() + 5
+    end = time.monotonic() + 30
     while h._busy and time.monotonic() < end:
         time.sleep(0.01)
     assert awake == [c[0].id]  # the other one signs in again, and its terminals attach then
@@ -168,7 +170,7 @@ def test_a_bus_that_goes_away_says_so_and_the_clocks_take_over(bus, capsys):
     were off, since logind was meant to tell)."""
     lost = threading.Event()
     sleep_watch.start(lambda: None, lambda: None, lost=lost.set)
-    assert lost.wait(5)
+    assert lost.wait(30)
     assert "Sleep watch: logind's bus went away (OSError: the bus went away)" in capsys.readouterr().err
 
 
@@ -181,7 +183,7 @@ def test_a_mistake_before_sleeping_is_in_the_log(bus, capsys):
         raise RuntimeError("no window")
 
     sleep_watch.start(broken, lambda: None, lost=lost.set)
-    assert lost.wait(5)
+    assert lost.wait(30)
     err = capsys.readouterr().err
     assert "Before sleeping:" in err and "RuntimeError: no window" in err
 
@@ -195,7 +197,7 @@ def test_a_watch_that_breaks_where_nothing_expected_it_says_so_and_the_clocks_ta
     monkeypatch.setattr(sleep_watch, "_inhibit", broken)
     lost = threading.Event()
     sleep_watch.start(lambda: None, lambda: None, lost=lost.set)
-    assert lost.wait(5)
+    assert lost.wait(30)
     err = capsys.readouterr().err
     assert "Sleep watch stopped; waking up is noticed by the clocks from now on" in err
     assert "no fd passing on this bus" in err

@@ -49,7 +49,7 @@ def h(monkeypatch):
     return fake
 
 
-def _wait(h, tid, seconds=10):
+def _wait(h, tid, seconds=30):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         done = [d for n, d in h.events if n == "transfer" and d["id"] == tid and d["finished"]]
@@ -127,7 +127,7 @@ def test_globus_copy_polls_until_done(h, monkeypatch):
     assert "Counting files · 0 bytes" in statuses and "Copying · 2.0 kB · 1 of 4 files · 1.0 kB/s" in statuses
 
 
-def _noted(h, tid, seconds=10):
+def _noted(h, tid, seconds=30):
     """The copy as it is shown once something was added after it was done."""
     end = time.monotonic() + seconds
     while time.monotonic() < end:
@@ -259,12 +259,12 @@ def test_cancel_a_copy_through_laptop(h, tmp_path, monkeypatch):
 
     def slow(src, s, dst, d, progress, on_update, *rest):
         started.set()
-        progress.cancelled.wait(5)
+        progress.cancelled.wait(60)
         return real(src, s, dst, d, progress, on_update, *rest)
     monkeypatch.setattr(copies.transfer, "copy", slow)
     (tmp_path / "x.txt").write_text("x")
     tid = copies.copy("wulver", str(tmp_path / "x.txt"), "yale", str(tmp_path / "out"), folder=False)["id"]
-    started.wait(5)
+    assert started.wait(30)
     copies.cancel_transfer(tid)
     last = _wait(h, tid)
     assert last["status"] == "Cancelled" and last["finished"]
@@ -306,15 +306,15 @@ def test_copy_on_one_cluster_copies_and_can_be_stopped(tmp_path, monkeypatch):
     assert (tmp_path / "dst" / "src" / "a.txt").read_text() == "hi" and t.status == "Done"
 
     monkeypatch.setattr(copies, "_cp_command",  # a copy that takes long
-                        lambda *a: f'{noted.SH}\nsleep 30 & echo "PID:$(hh_note $!)"; wait $!')
+                        lambda *a: f'{noted.SH}\nsleep 120 & echo "PID:$(hh_note $!)"; wait $!')
     t2 = copies.Transfer("2", "x", "cluster")
     threading.Timer(0.5, t2.progress.cancelled.set).start()
-    start = time.time()
+    start = time.monotonic()
     try:
         copies._on_cluster(t2, LocalShell(), "a", "b")
         raise AssertionError("should stop")
     except RuntimeError as e:
-        assert str(e) == "Cancelled" and time.time() - start < 10
+        assert str(e) == "Cancelled" and time.monotonic() - start < 40
 
 
 def test_copying_again_picks_up_where_it_stopped(tmp_path):

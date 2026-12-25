@@ -4,6 +4,7 @@ local bash is the cluster). jdoe, 1234567 and the versions are made up."""
 import os
 import re
 import subprocess
+import time
 
 import pytest
 
@@ -332,7 +333,8 @@ def test_gh_sign_in_gives_the_code_then_finishes(cluster):
     assert oct((home / ".hpc-hub").stat().st_mode & 0o777) == "0o700"
     assert research.parse(run(research.gh_login_poll_script()).stdout).get("running") == "yes"
     (home / "gh-approve").touch()
-    for _ in range(50):
+    end = time.monotonic() + 30
+    while time.monotonic() < end:
         got = research.parse(run(research.gh_login_poll_script()).stdout)
         if got.get("running") != "yes":
             break

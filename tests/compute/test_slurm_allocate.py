@@ -172,6 +172,6 @@ def test_stop_waiting_cancels_the_job_even_over_a_shared_connection():
         pytest.raises(slurm.SlurmError, salloc.allocate, ssh, ComputeProfile(), lambda line: None,
                       cancelled=stop.is_set)), daemon=True)
     t.start()
-    t.join(5)
+    t.join(30)
     assert done, "still waiting after Stop waiting"
     assert "Cancelled" in str(done[0].value) and "scancel 81" in ssh.ran

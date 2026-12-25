@@ -28,7 +28,7 @@ def test_an_openssh_stream_holds_one_of_the_plain_sessions_until_it_ends(monkeyp
     runs(m, monkeypatch, CAT)
     monkeypatch.setattr(ssh, "STREAM_WAIT", 0.2, raising=False)
     for _ in range(ssh.PLAIN_SESSIONS - 1):
-        assert m._plain.acquire(timeout=1)
+        assert m._plain.acquire(blocking=False)
     try:
         stream = m.open_stream("cat")
         with pytest.raises(ssh.SshError):
@@ -52,7 +52,7 @@ def test_an_openssh_stream_whose_command_hangs_is_closed_after_its_input_ended(m
     monkeypatch.setattr(ssh, "STREAM_ENDS", 0.3, raising=False)
     runs(m, monkeypatch, "import time; time.sleep(60)")
     stream = m.open_stream("hangs")
-    assert m._plain.acquire(timeout=1)
+    assert m._plain.acquire(blocking=False)
     m._plain.release()
     stream.close()
     assert sessions_back(m, ssh.PLAIN_SESSIONS) and m._streams.acquire(blocking=False)
@@ -72,4 +72,4 @@ def test_an_openssh_stream_reset_with_bytes_unread_ends_its_quiet_command_at_onc
     runs(m, monkeypatch, "import sys; sys.stdout.buffer.write(b'hello'); sys.stdout.flush(); " + CAT)
     for _ in range(ssh.STREAM_SESSIONS + 1):
         close_with_bytes_unread(m.open_stream("cat"))
-        assert sessions_back(m, ssh.PLAIN_SESSIONS, 5)
+        assert sessions_back(m, ssh.PLAIN_SESSIONS)

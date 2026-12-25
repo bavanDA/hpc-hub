@@ -27,12 +27,12 @@ OCSERV = textwrap.dedent(f"""
     if mode == "spawn":  # openconnect 9.12 (hpke.c): it says so, then waits for the browser anyway
         sys.stderr.write("Failed to spawn external browser for https://vpn.example.edu/+CSCOE+/saml\\n")
         sys.stderr.flush()
-        time.sleep(60)
+        time.sleep(300)
         sys.exit(1)
     if mode == "spawn-windows":  # HPC Hub's Windows build (packaging/vpn/openconnect-windows-external-browser.patch)
         sys.stderr.write("Failed to spawn browser: The system cannot find the file specified.\\n")
         sys.stderr.flush()
-        time.sleep(60)
+        time.sleep(300)
         sys.exit(1)
     sys.stderr.write("Please enter your username and password.\\n")
     if mode == "mentions-duo":  # a refused password, a notice that only names Duo, then the password field again
@@ -187,7 +187,7 @@ def test_a_browser_that_cant_start_ends_the_sign_in_at_once(monkeypatch, gateway
     began = time.monotonic()
     with pytest.raises(vpn.NeedsWebLogin):
         sign_in(v)
-    assert time.monotonic() - began < 20
+    assert time.monotonic() - began < 60
 
 
 OCSERV_FINISH = ('<?xml version="1.0" encoding="UTF-8"?>\n<config-auth client="vpn" type="complete" '

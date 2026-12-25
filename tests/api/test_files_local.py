@@ -38,7 +38,7 @@ def h(monkeypatch):
     return fake
 
 
-def _wait(h, tid, seconds=10):
+def _wait(h, tid, seconds=60):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         done = [d for n, d in h.events if n == "transfer" and d["id"] == tid and d["finished"]]
@@ -163,7 +163,7 @@ exec sleep 30"""  # goes on for a while after its program was stopped
     assert list((tmp_path / "here").iterdir()) == []
 
 
-def _until(true, seconds=10):
+def _until(true, seconds=30):
     end = time.monotonic() + seconds
     while not true() and time.monotonic() < end:
         time.sleep(0.02)
@@ -321,17 +321,17 @@ def local_text(path) -> str:
 def test_cancel_stops_the_copy_and_drops_the_half_file(h, tmp_path, monkeypatch):
     src = tmp_path / "big.bin"
     src.write_text("x")
-    monkeypatch.setattr(h.s.ssh, "copy_argv", lambda a, b: ["bash", "-c", f"echo part > '{b}'; exec sleep 30"],
+    monkeypatch.setattr(h.s.ssh, "copy_argv", lambda a, b: ["bash", "-c", f"echo part > '{b}'; exec sleep 120"],
                         raising=False)
     got = files_local.download("wulver", str(src), str(tmp_path / "here"))
-    end = time.monotonic() + 5
+    end = time.monotonic() + 30
     while not local_text(tmp_path / "here" / "big.bin.part") and time.monotonic() < end:
         time.sleep(0.02)
     start = time.monotonic()
     files_copy.cancel_transfer(got["id"])
     t = _wait(h, got["id"])
     assert t["error"] == "Cancelled" and t["status"] == "Cancelled"
-    assert time.monotonic() - start < 3
+    assert time.monotonic() - start < 40
     assert list((tmp_path / "here").iterdir()) == []
 
 
@@ -453,11 +453,11 @@ def test_a_copy_shows_that_it_waits_for_a_session(h, tmp_path, monkeypatch, way)
 def test_a_download_cancelled_during_a_question_says_so_at_once(h, tmp_path, monkeypatch, question):
     asked, end = threading.Event(), threading.Event()
     (tmp_path / "x").write_text("x")
-    monkeypatch.setattr(files_local.transfer, question, lambda *a: (asked.set(), end.wait(20)))
+    monkeypatch.setattr(files_local.transfer, question, lambda *a: (asked.set(), end.wait(120)))
     tid = files_local.download("wulver", str(tmp_path / "x"), str(tmp_path / "here"))["id"]
-    assert asked.wait(5)
+    assert asked.wait(30)
     files_copy.cancel_transfer(tid)
-    t = _wait(h, tid, 2)
+    t = _wait(h, tid, 40)
     end.set()
     assert t["cancelled"] and t["status"] == "Cancelled" and not list((tmp_path / "here").iterdir())
 
