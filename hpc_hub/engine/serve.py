@@ -4,10 +4,12 @@ import atexit
 import ctypes
 import os
 import resource
+import shutil
 import signal
 import sys
 import threading
 import time
+from pathlib import Path
 
 from ..core import applog, hostenv, single
 from ..core.quickfix import app_version
@@ -17,6 +19,7 @@ from . import place
 LOCK_WAIT = 5.0  # seconds for an engine or an app that just ended to let go of the lock
 END = 25.0  # seconds for all connections to close (the service's TimeoutStopSec is longer)
 REFUSED = 3  # exit code: something else holds the connections, or the socket can't be made
+LEFT_BEHIND = 2 * 24 * 3600.0  # seconds: longer than any command runs (calls.LONGEST)
 PR_SET_DUMPABLE = 4
 
 
@@ -26,6 +29,20 @@ def closed_to_others() -> None:
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     if ctypes.CDLL(None, use_errno=True).prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
         applog.note(f"engine: couldn't close its memory to other programs of yours (errno {ctypes.get_errno()})")
+
+
+def tidy() -> None:
+    """The installed program unpacks itself for each command, into a folder of the engine's own
+    (packaging/install-engine.sh). One whose terminal was closed under it left its files there."""
+    mine = Path(getattr(sys, "_MEIPASS", ""))
+    if mine.parent.parent.name != "hpc-hub-engine":
+        return
+    for left in mine.parent.glob("_MEI*"):
+        try:
+            if left != mine and time.time() - left.stat().st_mtime > LEFT_BEHIND:
+                shutil.rmtree(left)
+        except OSError as e:
+            applog.note(f"engine: couldn't remove {left.name}: {e}")
 
 
 def main() -> int:
@@ -40,6 +57,7 @@ def main() -> int:
         return REFUSED
     applog.start(app_version())
     applog.note("engine: started")
+    tidy()
     from ..api import health, hub  # after hostenv: they load what opens TLS
     from ..core import ssh_async
     from .calls import Calls, let_go

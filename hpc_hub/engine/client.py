@@ -9,7 +9,7 @@ from collections.abc import Callable
 
 from ..connect.askpass_server import peer_uid
 from ..core import single
-from ..core.paths import ROOT
+from ..core.paths import ROOT, no_window
 from ..core.text import t
 from . import place
 from .listen import Conn
@@ -79,7 +79,8 @@ def start() -> None:
     single.release()
     proc = None
     if place.service():
-        res = subprocess.run(["systemctl", "--user", "start", place.UNIT], capture_output=True, text=True, timeout=60)
+        res = subprocess.run(["systemctl", "--user", "start", place.UNIT], capture_output=True, text=True, timeout=60,
+                             **no_window())
         if res.returncode:
             raise EngineError(t("backend.engine.serviceFailed", why=res.stderr.strip()[:300]))
     else:
@@ -87,7 +88,7 @@ def start() -> None:
         env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
         proc = subprocess.Popen([*myself(), "serve"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, start_new_session=True, env=env,
-                                cwd="/" if getattr(sys, "frozen", False) else ROOT)
+                                cwd="/" if getattr(sys, "frozen", False) else ROOT, **no_window())
     deadline = time.monotonic() + START
     while time.monotonic() < deadline and (proc is None or proc.poll() is None):
         if running():

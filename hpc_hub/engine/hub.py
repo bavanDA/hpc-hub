@@ -14,7 +14,7 @@ from ..connect.vpn import Vpn, VpnError
 from ..core.text import t
 
 NO_BROWSER = "/nonexistent/hpc-hub-has-no-browser-here"
-TOKEN_MAX = 8192
+TOKEN_MAX = 4000  # a terminal cuts a line at 4095
 
 
 class NoSystemVpn(Vpn):

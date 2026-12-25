@@ -157,10 +157,10 @@ def test_the_app_and_the_engine_never_hold_the_clusters_together(server):
         app.kill()
         app.wait()
     assert server("forget", "wulver").returncode == 0
-    blocked = ("from hpc_hub.api import hub; h = hub.Hub(lambda *a: None); h.start(0.1); "
-               "print(h.blocked, h.why)")
+    blocked = ("from hpc_hub.api import hub; from hpc_hub.api.methods import app; h = hub.start(lambda *a: None); "
+               "print(h.blocked, app.status(), flush=True); import os; os._exit(0)")
     out = subprocess.run([sys.executable, "-c", blocked], env=server.env, capture_output=True, text=True).stdout
-    assert out.startswith("True") and "hpc-hub-engine stop" in out
+    assert out.startswith("True") and "hpc-hub-engine stop" in out and "'here'" not in out
 
 
 def test_a_request_that_makes_no_sense_ends_nothing(server):

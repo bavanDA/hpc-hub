@@ -142,9 +142,10 @@ def forget(_options: dict, words: list[str]) -> int:
 def log(options: dict, words: list[str]) -> int:
     """From the file, so it is there when the engine isn't."""
     path = log_dir() / f"{words[0] if words else 'hpc-hub'}.log"
+    count = number(options, "-n", 100)
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
-            lines = deque(f, maxlen=number(options, "-n", 100))
+            lines = deque(f, maxlen=count)
     except FileNotFoundError:
         terminal.show(t("backend.engine.noLog", path=str(path)))
         return FAILED

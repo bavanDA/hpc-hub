@@ -9,6 +9,7 @@ on:
   pull_request:
     paths:
       - "hpc_hub/connect/**"
+      - "hpc_hub/engine/**"
       - "tests/vpnlab/**"
       - "mobile/vpn/**"
       - "app/vpn-helper/**"

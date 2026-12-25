@@ -96,7 +96,9 @@ class Server:
         assert json.loads(out) == [[HERE, self.port, False, HERE]] * 4, out
 
     def command(self, *words: str) -> list[str]:
-        return [sys.executable, "-m", "hpc_hub.engine", *words]
+        """HPCHUB_TEST_ENGINE: an installed hpc-hub-engine instead of this repository's."""
+        installed = os.environ.get("HPCHUB_TEST_ENGINE")
+        return [installed, *words] if installed else [sys.executable, "-m", "hpc_hub.engine", *words]
 
     def __call__(self, *words: str, **more) -> subprocess.CompletedProcess:
         """A command as an agent runs it: no terminal."""
