@@ -308,39 +308,59 @@ def _short_base() -> str | None:
         user = "unknown"
     if len(f"{temp}/pytest-of-{user}/pytest-999/popen-gw99") <= room:
         return None
-    where = temp if len(f"{temp}/hh12345678/popen-gw99") <= room else "/tmp"
+    where = temp if len(f"{temp}/hh12345678/t/popen-gw99") <= room else "/tmp"
     if os.path.isdir("/proc/self/fd"):  # else nothing says which are in use
         _clear_old(Path(where))
     _BASE.append(Path(tempfile.mkdtemp(prefix="hh", dir=where)))
+    (_BASE[-1] / MARKER).write_bytes(MARK)
     _HELD.append(os.open(_BASE[-1], os.O_RDONLY))  # open as long as this run goes on: in use (_in_use)
-    return str(_BASE[-1])
+    return str(_BASE[-1] / "t")  # pytest empties the one that it is given
 
 
 _BASE: list[Path] = []  # _short_base's: kept after a run with a failure, to look into (macOS clears its /tmp itself)
 _HELD: list[int] = []
 KEPT = 3  # of those: each can hold 25,000 files and more, and 2026-12-25 they had used up all that /tmp can have
-FRESH = 3600  # seconds: one that changed since may be a run's whose tests don't hold it open
+FRESH = 3600  # seconds: one that changed since is left alone, whatever _in_use says
+MARKER = ".hpc-hub-tests"  # only a folder with this file in it was made here, and only such a one is ever removed
+MARK = b"Made by the tests of HPC Hub (tests/conftest.py), which may remove this folder.\n"
+
+
+def _is_ours(folder: Path) -> bool:
+    """Made by _short_base for you: a real folder of yours with its marker, a plain file of yours."""
+    marker, me = folder / MARKER, os.getuid()
+    its, mark = folder.lstat(), marker.lstat()
+    return (stat.S_ISDIR(its.st_mode) and stat.S_ISREG(mark.st_mode) and its.st_uid == mark.st_uid == me
+            and mark.st_size == len(MARK) and marker.read_bytes() == MARK)
 
 
 def _clear_old(where: Path) -> None:
-    """Removes your folders of earlier runs in where, but for the newest KEPT and those that a program uses."""
-    mine = []
+    """Removes the folders of earlier runs in where (_is_ours), but for the newest KEPT and those in use."""
+    ours = []
     for folder in where.glob("hh*"):
         try:
-            its = folder.lstat()
-            if not (re.fullmatch(r"hh[a-z0-9_]{8}", folder.name) and stat.S_ISDIR(its.st_mode)
-                    and its.st_uid == os.getuid()):
-                continue
-            changed = max([its.st_mtime, *(e.stat(follow_symlinks=False).st_mtime for e in os.scandir(folder))])
-        except OSError:  # quiet: another run removes it just now
-            continue
-        mine.append((changed, folder))
-    old = [f for changed, f in sorted(mine, reverse=True)[KEPT:] if changed < time.time() - FRESH]
-    if old:
-        used = _in_use(where)
-        for folder in old:
-            if folder.name not in used:
-                shutil.rmtree(folder, ignore_errors=True)
+            if re.fullmatch(r"hh[a-z0-9_]{8}", folder.name) and _is_ours(folder):
+                inside = [folder, *folder.glob("*"), *folder.glob("t/*")]
+                ours.append((max(f.lstat().st_mtime for f in inside), folder))
+        except OSError:  # quiet: no marker, or another run removes it just now
+            pass
+    old = [f for changed, f in sorted(ours, reverse=True)[KEPT:] if changed < time.time() - FRESH]
+    used = _in_use(where) if old else set()
+    for folder in old:
+        if folder.name not in used:
+            _remove(folder)
+
+
+def _remove(folder: Path) -> None:
+    """The marker goes last, so what can't be removed now is known the next time."""
+    for at, folders, _ in os.walk(folder):  # a test may have left one that can't be written to
+        for path in (Path(at, name) for name in folders):
+            if not path.is_symlink():
+                path.chmod(0o700)
+    for path in folder.iterdir():
+        if path.name != MARKER:
+            path.unlink() if path.is_symlink() or not path.is_dir() else shutil.rmtree(path, ignore_errors=True)
+    if [path.name for path in folder.iterdir()] == [MARKER]:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _in_use(where: Path) -> set[str]:

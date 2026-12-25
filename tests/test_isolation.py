@@ -5,6 +5,7 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -54,36 +55,80 @@ def test_a_socket_fits_in_a_tests_own_folder(tmp_path):
         s.bind(str(folder / "askpass-app.sock"))
 
 
+PROC = pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="only /proc tells which are in use")
+
+
+def aged(folder, hours):
+    """As if nothing in it had changed for that long."""
+    for f in (*folder.glob("*"), *folder.glob("t/*"), folder):
+        os.utime(f, (time.time() - hours * 3600,) * 2, follow_symlinks=False)
+
+
+def a_run(folder, hours=20.0, marker=True):
+    (folder / "t" / "popen-gw0" / "test_x0").mkdir(parents=True)
+    if marker:
+        (folder / conftest.MARKER).write_bytes(conftest.MARK)
+    aged(folder, hours)
+    return folder
+
+
 @pytest.fixture
 def left(tmp_path):
     """Folders of earlier runs, the first the oldest: the last three are the newest."""
-    def made(name, hours):
-        folder = tmp_path / name
-        (folder / "popen-gw0" / "test_x0").mkdir(parents=True)
-        for f in (folder / "popen-gw0", folder):
-            os.utime(f, (time.time() - hours * 3600,) * 2)
-        return folder
-    return [made(f"hh{i}2345abc", 20 - i) for i in range(7)]
+    return [a_run(tmp_path / f"hh{i}2345abc", 20 - i) for i in range(7)]
 
 
-@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="only /proc tells which are in use")
+@PROC
 def test_only_the_newest_folders_of_failed_runs_are_kept(left, tmp_path):
-    others = [tmp_path / name for name in ("hh-chrome-x1y2z3", "hh12", "HH12345678", "other")]
-    for f in others:
-        f.mkdir()
-        os.utime(f, (1, 1))
-    (tmp_path / "hh_link_ab").symlink_to(tmp_path / "other")
+    kept = tmp_path / "kept"
+    kept.mkdir()
+    (left[0] / "t" / "link").symlink_to(kept)
+    (left[1] / "t" / "popen-gw0").chmod(0o500)  # a test left it so
+    aged(left[0], 20)
+    kept.chmod(0o500)
     conftest._clear_old(tmp_path)
     assert [f.exists() for f in left] == [False] * 4 + [True] * 3
-    assert all(f.exists() for f in others) and (tmp_path / "hh_link_ab").is_symlink()
+    assert kept.stat().st_mode & 0o777 == 0o500
 
 
-@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="only /proc tells which are in use")
+@PROC
+@pytest.mark.parametrize("what", [
+    "no marker", "marker is a link", "marker is a folder", "other marker", "folder is a link", "other name",
+    "folder of another user", "marker of another user"])
+def test_a_folder_that_was_not_made_here_stays_for_ever(left, tmp_path, monkeypatch, what):
+    old = tmp_path / ("hh-chrome-x1y2" if what == "other name" else "hhabcdefgh")
+    real = tmp_path / "elsewhere" if what == "folder is a link" else old
+    a_run(real, marker=what not in ("no marker", "marker is a link", "marker is a folder", "other marker"))
+    marker = real / conftest.MARKER
+    if what == "marker is a link":
+        (tmp_path / "mark").write_bytes(conftest.MARK)
+        marker.symlink_to(tmp_path / "mark")
+    elif what == "marker is a folder":
+        marker.mkdir()
+    elif what == "other marker":
+        marker.write_bytes(conftest.MARK.upper())
+    elif what == "folder is a link":
+        old.symlink_to(real)
+    elif what.endswith("another user"):
+        its, theirs = Path.lstat, marker if what.startswith("marker") else old
+
+        def lstat(path):
+            found = its(path)
+            return os.stat_result((*found[:4], found.st_uid + 1, *found[5:])) if path == theirs else found
+        monkeypatch.setattr(Path, "lstat", lstat)
+    aged(old, 30)
+    aged(real, 30)
+    conftest._clear_old(tmp_path)
+    assert [f.exists() for f in left] == [False] * 4 + [True] * 3  # nor does it take the place of one of these
+    assert old.exists() and (real / "t" / "popen-gw0" / "test_x0").is_dir()
+
+
+@PROC
 def test_a_folder_of_a_run_that_goes_on_is_kept(left, tmp_path):
     opened = os.open(left[0], os.O_RDONLY)
-    runs = [subprocess.Popen(["sleep", "120"], cwd=left[1] / "popen-gw0"),
-            subprocess.Popen(["sleep", "120"], env={**os.environ, "HOME": f"{left[2]}/popen-gw0/x"})]
-    os.utime(left[3] / "popen-gw0")  # a test wrote there just now
+    runs = [subprocess.Popen(["sleep", "120"], cwd=left[1] / "t" / "popen-gw0"),
+            subprocess.Popen(["sleep", "120"], env={**os.environ, "HOME": f"{left[2]}/t/popen-gw0/x"})]
+    os.utime(left[3] / "t" / "popen-gw0")  # a test wrote there just now
     try:
         assert until(lambda: {f.name for f in left[:3]} <= conftest._in_use(tmp_path))
         conftest._clear_old(tmp_path)
@@ -95,6 +140,23 @@ def test_a_folder_of_a_run_that_goes_on_is_kept(left, tmp_path):
             p.wait()
     conftest._clear_old(tmp_path)
     assert [f.exists() for f in left] == [False] * 3 + [True] + [False] + [True] * 2
+
+
+@PROC
+def test_a_new_folder_is_marked_and_in_use(tmp_path, monkeypatch):
+    deep = tmp_path / ("d" * 90)  # too deep for a socket, so it goes to /tmp: here to a folder of this test
+    made, where = tempfile.mkdtemp, []
+    monkeypatch.setenv("PYTEST_DEBUG_TEMPROOT", str(deep))
+    monkeypatch.setattr(conftest, "_clear_old", where.append)
+    monkeypatch.setattr(conftest.tempfile, "mkdtemp", lambda prefix, dir: made(prefix=prefix, dir=tmp_path))
+    monkeypatch.setattr(conftest, "_BASE", [])
+    monkeypatch.setattr(conftest, "_HELD", [])
+    given = Path(conftest._short_base())
+    try:
+        assert where == [Path("/tmp")] and given.parent == conftest._BASE[0] and conftest._is_ours(given.parent)
+        assert given.parent.name in conftest._in_use(tmp_path)
+    finally:
+        os.close(conftest._HELD[0])
 
 
 @on_linux_cluster
