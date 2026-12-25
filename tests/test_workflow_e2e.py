@@ -14,7 +14,7 @@ E2E = (WORKFLOWS / "e2e-desktop.yml").read_text(encoding="utf-8")
 def test_it_runs_on_pull_requests_that_touch_the_app_and_by_hand():
     on = E2E[E2E.index("\non:\n"):E2E.index("\npermissions:")]
     assert "\n  pull_request:\n    paths:\n" in on and "\n  workflow_dispatch:\n" in on
-    for path in ("app/**", "hpc_hub/api/**", ".github/workflows/e2e-desktop.yml"):
+    for path in ("app/**", "hpc_hub/**", "tests/cluster/**", ".github/workflows/e2e-desktop.yml"):
         assert f'      - "{path}"\n' in on
     assert "pull_request_target" not in E2E and "workflow_run" not in E2E and "schedule:" not in E2E
 
@@ -40,12 +40,19 @@ def test_actions_are_the_versions_the_other_workflows_use():
 
 def test_the_texts_the_checks_look_for_exist():
     """A renamed text key must fail here, not as a screen the real-app check waits a minute for."""
-    smoke = (ROOT / "app" / "e2e" / "smoke.mjs").read_text(encoding="utf-8")
-    keys = re.findall(r"text\('([\w.]+)'\)", smoke)
+    checks = "".join((ROOT / "app" / "e2e" / f).read_text(encoding="utf-8") for f in ("smoke.mjs", "cluster.mjs"))
+    keys = re.findall(r"text\('([\w.]+)'\)", checks)
     en = json.loads((ROOT / "hpc_hub" / "locales" / "en.json").read_text(encoding="utf-8"))
-    assert len(keys) >= 3
+    assert len(keys) >= 15
     for key in keys:
         node = en
         for part in key.split("."):
             node = node[part]
         assert isinstance(node, str) and node, key
+
+
+def test_the_cluster_check_never_reaches_a_real_cluster():
+    """The app knows Wulver's real address: the check must have put the fake one there before it presses Connect."""
+    check = (ROOT / "app" / "e2e" / "cluster.mjs").read_text(encoding="utf-8")
+    fake = "assert.deepEqual({ host, port, vpn: vpn.enabled }, { host: '127.0.0.1', port: PORT, vpn: false })"
+    assert 0 < check.index(fake) < check.index("press(text('clusters.card.connect')")

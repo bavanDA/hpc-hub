@@ -2,12 +2,15 @@ name: Desktop E2E
 
 # The real app end to end, where unit tests can't reach (app/e2e/): its window in the system's own webview with the
 # real backend behind it, on Linux (WebKitGTK) and Windows (WebView2), and the Windows update from the last release
-# over a running copy (the installer lock came back three times). No cluster, VPN, login or secret is used.
+# over a running copy (the installer lock came back three times). On Linux it also signs in to the fake cluster
+# (tests/cluster) and works there: a folder, a terminal, a job, a compute node. No real cluster, VPN, login or secret
+# is used.
 on:
   pull_request:
     paths:
       - "app/**"
-      - "hpc_hub/api/**"
+      - "hpc_hub/**"
+      - "tests/cluster/**"
       - "packaging/**"
       - ".github/workflows/e2e-desktop.yml"
   workflow_dispatch:
@@ -85,18 +88,27 @@ jobs:
           npx --no -- tauri build --debug --no-bundle
       - name: The real app's checks
         timeout-minutes: 10
+        run: bash app/e2e/linux.sh smoke
+      - name: The fake cluster's image from an earlier run
+        id: image
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/fake-cluster-image
+          key: fake-cluster-image-${{ hashFiles('tests/cluster/image/**') }}
+      - name: The fake cluster
+        timeout-minutes: 15
+        env:
+          SAVED: ${{ steps.image.outputs.cache-hit }}
         run: |
-          driver="$HOME/tauri-driver/bin/tauri-driver"
-          # a home of its own: a first start, and nothing of the runner's
-          python=$(command -v python)
-          export HOME="$RUNNER_TEMP/home" XDG_CONFIG_HOME="$RUNNER_TEMP/home/.config" \
-            XDG_CACHE_HOME="$RUNNER_TEMP/home/.cache" XDG_DATA_HOME="$RUNNER_TEMP/home/.local/share" \
-            XDG_RUNTIME_DIR="$RUNNER_TEMP/run" HPC_HUB_PYTHON="$python"
-          mkdir -p "$HOME" "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
-          # a desktop's session: a screen, a session bus and an unlocked keyring (the backend keeps logins there)
-          xvfb-run -a --server-args="-screen 0 1280x800x24" dbus-run-session -- bash -c '
-            echo -n e2e | gnome-keyring-daemon --unlock --components=secrets >/dev/null
-            exec node app/e2e/smoke.mjs --app app/src-tauri/target/debug/hpc-hub --driver "$0" --out e2e-out' "$driver"
+          if [ "$SAVED" = true ]; then docker load -i ~/fake-cluster-image/image.tar
+          else docker compose -f tests/cluster/compose.yml build; fi
+          python -c 'from tests.cluster import fake; fake.start(2222); fake.ready(fake.Cluster(2222))'
+      - name: The real app on the fake cluster
+        timeout-minutes: 10
+        run: bash app/e2e/linux.sh cluster
+      - if: failure()
+        name: What the cluster's daemons said
+        run: docker compose -f tests/cluster/compose.yml -p hpchub-fake-cluster logs --no-color --tail 200 || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
