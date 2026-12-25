@@ -25,6 +25,10 @@ _ids = itertools.count(1)
 SYSTEMS = os.environ.get("HPCHUB_PEOPLE_SYSTEMS", " ".join(srv.SYSTEMS)).split()
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "server_args(*args): more of docker run's options for this test's server")
+
+
 @pytest.fixture(scope="session", params=SYSTEMS)
 def image(request):
     why = srv.available()
@@ -52,11 +56,12 @@ def public(key: Path) -> str:
 
 
 @pytest.fixture
-def server(image, keys, tmp_path):
+def server(image, keys, tmp_path, request):
     system, tag = image
+    more = request.node.get_closest_marker("server_args")
     # AUDIT_WRITE: sudo writes to the audit log, as on a real server. The port is on this computer only
     name = srv.docker("run", "-d", "--rm", "--init", "--memory", "512m", "--cap-add", "AUDIT_WRITE",
-                      "-p", f"{srv.LOCAL}::22", tag).stdout.strip()
+                      "-p", f"{srv.LOCAL}::22", *(more.args if more else ()), tag).stdout.strip()
     try:
         address, _, port = srv.docker("port", name, "22/tcp").stdout.split()[0].rpartition(":")
         assert address == srv.LOCAL

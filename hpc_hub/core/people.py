@@ -12,7 +12,7 @@ from .my_key import public_line
 from .text import t
 
 STATE_DIR = "/var/lib/hpc-hub"  # root's, 0755; people.tsv 0644: "user<TAB>key 0|1<TAB>locked 0|1" ("-": not known)
-# and locked/USER, an empty file as old as the lock
+# and locked/USER, an empty file as old as the lock; gone/UID, one for each account removed (uid below)
 FIRST_UID, LAST_UID = 1000, 59999
 SUDO_GROUPS = ("sudo", "wheel", "admin")  # sudo is given with the first one there that the sudoers files grant
 NEW_USER = re.compile(r"[a-z_][a-z0-9_-]{0,31}")  # what Add takes

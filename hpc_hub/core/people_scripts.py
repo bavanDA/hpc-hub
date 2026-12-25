@@ -35,7 +35,11 @@ _PUT_KEY = "; ".join([
     'umask 077',
     's="$HPCHUB_HOME/.ssh"',
     'k="$s/authorized_keys"',
-    'mkdir -p "$s" && chmod 700 "$s" && touch "$k" && chmod 600 "$k" || exit 1',
+    'mkdir -p "$s" && chmod 700 "$s" || exit 1',
+    'if [ ! -e "$k" ]; then touch "$k"; fi',
+    # a pipe or a device there would never end
+    'if [ ! -f "$k" ]; then echo "$k is not a file" >&2; exit 1; fi',
+    'chmod 600 "$k" || exit 1',
     # a line commented out is no key
     "if grep -v '^[[:space:]]*#' \"$k\" | grep -qF -- \"$HPCHUB_BODY\"; then exit 10; fi",
     'if [ -s "$k" ] && [ -n "$(tail -c 1 "$k")" ]; then echo >> "$k"; fi',
@@ -79,15 +83,36 @@ _HELPERS = [
     # whether sudo asks $u for a password they don't have: an account made for a key only has none
     ("nopassword", 'nopassword() { case "$(getent shadow "$u" 2>/dev/null | cut -d: -f2)" in !*|"*"*) ;; *) return 1;; '
                    'esac; if may NOPASSWD >/dev/null; then return 1; fi; }'),
+    # whether uid $1 is, or was, someone's: files of an account that is gone can still be there with its number, and
+    # the next account with it would own them. $owners: who owns the folders where homes are
+    ("taken", 'taken() { getent passwd "$1" >/dev/null 2>&1 || [ -e "$d/gone/$1" ] || '
+              "printf '%s\\n' \"$owners\" | grep -qx \"$1\"; }"),
+    # a uid nobody has or had ($n): the next one up, as useradd takes, else the first free from the start
+    ("newuid", 'newuid() { owners=$(stat -c %u "$base"/* 2>/dev/null); '
+            "low=$(awk '$1 == \"UID_MIN\" {print $2}' /etc/login.defs 2>/dev/null); "
+            f'if [ "$low" -ge {FIRST_UID} ] 2>/dev/null && [ "$low" -le {LAST_UID} ]; then :; '
+            f'else low={FIRST_UID}; fi; '
+            f"n=$(getent passwd | awk -F: -v m=\"$low\" '$3 >= m && $3 <= {LAST_UID} {{m = $3 + 1}} END {{print m}}'); "
+            'while taken "$n"; do n=$((n + 1)); done; '
+            f'if [ "$n" -gt {LAST_UID} ]; then n=$low; while taken "$n"; do n=$((n + 1)); done; fi; '
+            f'[ "$n" -le {LAST_UID} ]; }}'),
     # whether $home is theirs alone, so userdel -r may delete it: a folder (not a link) $uid owns, two levels down
-    # at least, and no other account's home is it or inside it
+    # at least; no other account's home is it or inside it, whatever path that one is written with; and no other disk
+    # is mounted inside it
     ("alone", 'alone() { case "$home" in /*/?*) ;; *) return 1;; esac; '
-              'case "$home" in *//*|*/./*|*/../*|*/.|*/..|*/) return 1;; esac; '
+              'case "$home" in *//*|*/./*|*/../*|*/.|*/..|*/|*[[:space:]]*) return 1;; esac; '
               'if [ -L "$home" ] || [ ! -d "$home" ]; then return 1; fi; '
-              'if [ "$(stat -c %u -- "$home" 2>/dev/null)" != "$uid" ]; then return 1; fi; '
-              "if getent passwd | H=\"$home\" awk -F: -v u=\"$u\" "
-              "'$1 != u && ($6 == ENVIRON[\"H\"] || index($6, ENVIRON[\"H\"] \"/\") == 1) {o = 1} END {exit !o}'; "
-              'then return 1; fi; }'),
+              'if [ "$(stat -c %u -- "$home" 2>/dev/null)" != "$uid" ] || '
+              '[ "$(stat -c %u -- "${home%/*}")" = "$uid" ]; then return 1; fi; '  # theirs, it could be swapped
+              '[ -r /proc/self/mountinfo ] || return 1; '
+              'real=$(readlink -f -- "$home") && [ -n "$real" ] || return 1; '
+              "if H=\"$real/\" awk 'index($5, ENVIRON[\"H\"]) == 1 {o = 1} END {exit !o}' /proc/self/mountinfo; "
+              'then return 1; fi; '
+              'at=$(stat -L -c %d:%i -- "$home"); '
+              "getent passwd | cut -d: -f1,6 | { while IFS=: read -r who h; do "
+              'if [ "$who" = "$u" ]; then continue; fi; '
+              'if [ -e "$h" ] && [ "$(stat -L -c %d:%i -- "$h")" = "$at" ]; then exit 1; fi; '
+              'case "$(readlink -f -- "$h")/" in "$real"/*) exit 1;; esac; done; exit 0; }; }'),
     # the key into their ~/.ssh as them (_PUT_KEY): runuser, else su
     ("putkey", 'putkey() { if command -v runuser >/dev/null 2>&1; then '
                'HPCHUB_HOME="$home" HPCHUB_KEY="$key" HPCHUB_BODY="$body" runuser -u "$u" -- sh -c "$put"; '
@@ -103,7 +128,7 @@ def _helpers(body: list[str]) -> list[str]:
         if name == "files":
             called = '"$d' in text or '"$f' in text
         else:
-            called = re.search(rf"(?:^|[;&|{{(!]|\bif|\bthen|\bdo|\belse)\s*{name}\b", text)
+            called = re.search(rf"(?:^|[;&|{{(!]|\b(?:if|then|do|else|while|until))\s*{name}\b", text)
         if called:
             used.add(i)
             text += " " + helper
@@ -116,7 +141,7 @@ _ACCOUNT = [
     'line=$(getent passwd "$u") || fail 4 "$w_none"',
     "uid=$(printf '%s\\n' \"$line\" | cut -d: -f3)",
     f'if [ "$uid" -ge {FIRST_UID} ] 2>/dev/null && [ "$uid" -le {LAST_UID} ]; then :; else fail 5 "$w_system"; fi',
-    'if [ "$u" = "${SUDO_USER:-}" ]; then fail 6 "$w_you"; fi',
+    'if [ "$u" = "${SUDO_USER:-}" ] || [ "$uid" = "${SUDO_UID:-}" ]; then fail 6 "$w_you"; fi',
 ]
 
 _BODIES = {
@@ -130,7 +155,8 @@ _BODIES = {
         'if [ "$sudo" = 1 ] && [ -z "$g" ]; then fail 7 "$w_nogroup"; fi',
         'shell=/bin/sh',
         'if [ -x /bin/bash ]; then shell=/bin/bash; fi',
-        'useradd -m -s "$shell" -c "$name" "$u" || fail 1 "$w_failed"',
+        'newuid || fail 1 "$w_failed"',
+        'useradd -m -u "$n" -s "$shell" -c "$name" "$u" || fail 1 "$w_failed"',
         "home=$(getent passwd \"$u\" | cut -d: -f6)",
         'if [ -n "$home" ] && [ "$home" != / ]; then chmod 700 "$home" || fail 1 "$w_failed"; fi',
         'k=0',
@@ -195,6 +221,7 @@ _BODIES = {
         _HOME,
         'if [ "$wipe" = 1 ] && ! alone; then fail 12 "$w_shared"; fi',
         'if busy; then fail 16 "$w_busy"; fi',
+        'if ! mkdir -p "$d/gone" || ! touch "$d/gone/$uid"; then fail 1 "$w_failed"; fi',  # never given to anyone again
         'if [ "$wipe" = 1 ]; then userdel -r "$u"; else userdel "$u"; fi',
         'r=$?',
         # userdel -r can fail after the account is gone already

@@ -44,7 +44,7 @@ def test_every_value_is_quoted_and_nothing_else_changes():
 
 def test_add_script_makes_the_account_with_a_key_and_no_password():
     script = p.add_script("kpark", "Kim Park", KEY, False)
-    assert 'useradd -m -s "$shell" -c "$name" "$u"' in script
+    assert 'useradd -m -u "$n" -s "$shell" -c "$name" "$u"' in script
     assert 'chmod 700 "$home"' in script
     assert "runuser -u \"$u\"" in script and "authorized_keys" in script
     rest = script.split("; umask 022;")[1]
@@ -67,7 +67,8 @@ def test_lock_unlock_remove_text():
     assert _values(p.remove_script("kpark", True))["wipe"] == "1"
     for script in (p.lock_script("kpark", True), p.remove_script("kpark", True), p.sudo_script("kpark", True),
                    p.add_key_script("kpark", KEY)):
-        assert 'if [ "$u" = "${SUDO_USER:-}" ]; then fail 6' in script  # never the one running sudo
+        # never the one running sudo
+        assert 'if [ "$u" = "${SUDO_USER:-}" ] || [ "$uid" = "${SUDO_UID:-}" ]; then fail 6' in script
         assert '[ "$uid" -ge 1000 ]' in script and '[ "$uid" -le 59999 ]' in script
 
 
@@ -99,7 +100,7 @@ def test_shellcheck_finds_nothing_in_any_script(tmp_path):
 FAKES = {
     "getent": """db=$1; shift
 if [ $# -eq 0 ]; then cat "$FAKE/$db"; exit 0; fi
-rc=2; for k in "$@"; do if grep "^$k:" "$FAKE/$db"; then rc=0; fi; done; exit $rc""",
+rc=2; for k in "$@"; do if grep -E "^($k:|[^:]*:[^:]*:$k:)" "$FAKE/$db"; then rc=0; fi; done; exit $rc""",
     "useradd": """if [ "$1" = -D ]; then echo "GROUP=100"; echo "HOME=${FAKE_BASE:-$FAKE/home}"; exit 0; fi
 echo "useradd $*" >> "$FAKE/calls"
 [ -f "$FAKE/useradd-fails" ] && { echo "useradd: cannot lock /etc/passwd; try again later." >&2; exit 1; }
@@ -110,7 +111,9 @@ if [ -f "$FAKE/skel-keys" ]; then mkdir -p "$FAKE/home/$u/.ssh"
 cp "$FAKE/skel-keys" "$FAKE/home/$u/.ssh/authorized_keys"
 fi""",
     # the owner (uid) of a path as $FAKE/owners lines "uid path" say; 0 (root) for any other
-    "stat": """for a; do f=$a; done
+    # (-L -c %d:%i: the real one)
+    "stat": """if [ "$1" = -L ]; then exec realstat "$@"; fi
+for a; do f=$a; done
 [ -e "$f" ] || [ -L "$f" ] || { echo "stat: cannot stat '$f': No such file or directory" >&2; exit 1; }
 F="$f" awk '$2 == ENVIRON["F"] {o = $1} END {print (o == "" ? 0 : o)}' "$FAKE/owners\"""",
     "usermod": 'echo "usermod $*" >> "$FAKE/calls"',
@@ -129,7 +132,7 @@ echo "sudo $1" >> "$FAKE/calls"
 SUDO_USER=jdoe; export SUDO_USER; exec "$@\"""",
 }
 TOOLS = ("sh", "bash", "awk", "sed", "cut", "tr", "grep", "head", "tail", "cat", "mkdir", "chmod", "mv", "touch", "rm",
-         "rmdir", "sleep", "cp")
+         "rmdir", "sleep", "cp", "readlink")
 FLOCK = shutil.which("flock")
 
 
@@ -142,6 +145,7 @@ def server(tmp_path):
     for name, body in FAKES.items():
         (bin_ / name).write_text("#!/bin/sh\n" + body + "\n")
         (bin_ / name).chmod(0o755)
+    (tools / "realstat").symlink_to(shutil.which("stat"))
     for tool in TOOLS + (("flock",) if FLOCK else ()):
         found = shutil.which(tool)
         assert found, tool
@@ -153,13 +157,15 @@ def server(tmp_path):
     (fake / "home" / "ab12").mkdir()
     (fake / "owners").write_text(f"1001 {fake}/home/ab12\n")
     (fake / "sudoers.d").mkdir()
+    (fake / "mounts").write_text("22 1 0:20 / / rw - ext4 /dev/sda1 rw\n")
     (fake / "sudoers").write_text("Defaults env_reset\n# Members of the admin group may gain root privileges\n"
                                   "%sudo\tALL=(ALL:ALL) ALL\n%wheel ALL=(ALL) ALL\n@includedir /etc/sudoers.d\n")
     state = tmp_path / "state"
 
     def command(script, wrap=False):
         script = (script.replace(people.STATE_DIR, str(state)).replace('PATH="$PATH:/usr/sbin:/sbin"', 'PATH="$PATH"')
-                  .replace(p.SUDOERS, str(fake / "sudoers")).replace("/proc/[0-9]*", f"{fake}/proc/[0-9]*"))
+                  .replace(p.SUDOERS, str(fake / "sudoers")).replace("/proc/[0-9]*", f"{fake}/proc/[0-9]*")
+                  .replace("/proc/self/mountinfo", str(fake / "mounts")))
         return f"sudo -n sh -c {shlex.quote(script)}" if wrap else script
 
     def env():
@@ -186,7 +192,7 @@ def test_add_makes_the_account_puts_the_key_as_them_and_keeps_a_line(server):
     res, calls = server(p.add_script("kpark", "Kim O'Park", KEY, False), wrap=True)
     assert res.returncode == 0, res.stdout + res.stderr
     assert res.stdout.strip().splitlines()[-1] == "kpark added."
-    assert calls == ["sudo -n", "useradd -m -s /bin/bash -c Kim O'Park kpark", "runuser -u kpark -- sh -c"]
+    assert calls == ["sudo -n", "useradd -m -u 1002 -s /bin/bash -c Kim O'Park kpark", "runuser -u kpark -- sh -c"]
     home = server.fake / "home" / "kpark"
     assert oct(home.stat().st_mode & 0o777) == "0o700"
     keys = home / ".ssh" / "authorized_keys"
@@ -199,7 +205,7 @@ def test_add_makes_the_account_puts_the_key_as_them_and_keeps_a_line(server):
 @posix
 def test_add_with_sudo_uses_the_group_that_is_there(server):
     res, calls = server(p.add_script("kpark", "", "", True))
-    assert res.returncode == 0 and calls == ["useradd -m -s /bin/bash -c  kpark", "usermod -aG sudo kpark"]
+    assert res.returncode == 0 and calls == ["useradd -m -u 1002 -s /bin/bash -c  kpark", "usermod -aG sudo kpark"]
     assert server.state.read_text() == "kpark\t0\t0\n"  # waiting for their key
     (server.fake / "group").write_text("wheel:x:10:\nadmin:x:120:\n")
     res, calls = server(p.add_script("sl33", "", "", True))
@@ -388,7 +394,7 @@ def test_add_never_takes_a_home_folder_that_is_there(server):
     assert res.returncode == p.HOME_THERE and calls == []
     (server.fake / "people" / "sl33").rmdir()
     res, calls = server(p.add_script("sl33", "", "", False))
-    assert res.returncode == 0 and calls == ["useradd -m -s /bin/bash -c  sl33"]
+    assert res.returncode == 0 and calls == ["useradd -m -u 1002 -s /bin/bash -c  sl33"]
 
 
 @posix
@@ -542,3 +548,71 @@ def test_an_account_whose_key_failed_waits_for_it(server):
     runuser.write_text("#!/bin/sh\necho 'disk quota exceeded' >&2; exit 1\n")
     res, _ = server(p.add_script("kpark", "Kim Park", KEY, False))
     assert res.returncode == 1 and server.state.read_text() == "kpark\t0\t0\n"
+
+
+@posix
+def test_a_new_account_gets_a_number_nobody_has_or_had(server):
+    def number(user):
+        res, calls = server(p.add_script(user, "", "", False))
+        assert res.returncode == 0, res.stdout + res.stderr
+        return int(re.search(r"-u (\d+)", calls[0])[1])
+    server(p.remove_script("ab12", False))  # the fake userdel leaves the line: 1001 is had and marked
+    (server.fake / "passwd").write_text("jdoe:x:1000:1000::/home/jdoe:/bin/bash\n")
+    assert (server.state.parent / "gone" / "1001").exists()
+    (server.fake / "home" / "old").mkdir()  # the home of one removed without HPC Hub
+    with (server.fake / "owners").open("a") as f:
+        f.write(f"1002 {server.fake}/home/old\n")
+    assert number("kpark") == 1003
+    _passwd(server, "top:x:59999:59999::/home/top:/bin/bash")  # none left above: the first free from the start
+    assert number("lee") == 1003  # the fake useradd gave kpark 1009, so 1003 is still free
+
+
+@posix
+def test_remove_marks_the_number_before_the_account_goes(server):
+    server.state.parent.mkdir()
+    (server.state.parent / "gone").write_text("in the way")
+    res, calls = server(p.remove_script("ab12", True))
+    assert res.returncode == 1 and calls == []
+
+
+@posix
+@pytest.mark.parametrize("case", ["a link on the way", "inside, by a link", "a disk inside"])
+def test_remove_sees_through_another_path_and_a_mounted_disk(server, case):
+    fake, home = server.fake, server.fake / "home" / "ab12"
+    (fake / "people").symlink_to(fake / "home")
+    (home / "app").mkdir()
+    if case == "a link on the way":
+        _passwd(server, f"lee:x:1004:1004::{fake}/people/ab12:/bin/bash")
+    elif case == "inside, by a link":
+        _passwd(server, f"app:x:1005:1005::{fake}/people/ab12/app:/bin/bash")
+    else:
+        with (fake / "mounts").open("a") as f:
+            f.write(f"23 22 0:21 / {home}/app rw - ext4 /dev/sdb1 rw\n")
+    res, calls = server(p.remove_script("ab12", True))
+    assert res.returncode == p.HOME_SHARED and calls == [], res.stdout + res.stderr
+
+
+@posix
+def test_a_key_file_that_is_a_pipe_is_refused_at_once(server):
+    keys = server.fake / "home" / "ab12" / ".ssh" / "authorized_keys"
+    keys.parent.mkdir()
+    os.mkfifo(keys)
+    res, _ = server(p.add_key_script("ab12", KEY))
+    assert res.returncode == 1 and "is not a file" in res.stderr
+
+
+@posix
+def test_another_account_with_the_admins_own_number_is_the_admin_too(server):
+    _passwd(server, "admin2:x:1000:1000::/home/jdoe:/bin/bash")
+    server.env["SUDO_UID"] = "1000"
+    for script in (p.remove_script("admin2", False), p.lock_script("admin2", True), p.sudo_script("admin2", False)):
+        res, calls = server(script)
+        assert res.returncode == 6 and calls == [], res.stdout + res.stderr
+
+
+@posix
+def test_remove_never_deletes_a_home_whose_parent_folder_is_theirs(server):
+    with (server.fake / "owners").open("a") as f:
+        f.write(f"1001 {server.fake}/home\n")
+    res, calls = server(p.remove_script("ab12", True))
+    assert res.returncode == p.HOME_SHARED and calls == [], res.stdout + res.stderr
