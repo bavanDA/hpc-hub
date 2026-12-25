@@ -617,8 +617,10 @@ def test_a_draining_keeper_waits_for_a_sign_in_in_progress(sshd, tmp_path, monke
                                          lambda _: None, ask=answers([]), keeper_state=server.path)
     one.start(timeout=30)
     server.draining = True
+    asked, typed = threading.Event(), slow(answers([]), 2.0)
     two = ssh_keeper.PersistentSshMaster(ClusterConfig(id="b", name="B", host="127.0.0.1", port=sshd.port), "u", {},
-                                         lambda _: None, ask=slow(answers([]), 2.0), keeper_state=server.path)
+                                         lambda _: None, ask=lambda prompt: (asked.set(), typed(prompt))[1],
+                                         keeper_state=server.path)
     errors: list[Exception] = []
 
     def sign_in():
@@ -628,7 +630,7 @@ def test_a_draining_keeper_waits_for_a_sign_in_in_progress(sshd, tmp_path, monke
             errors.append(e)
     signing = threading.Thread(target=sign_in)
     signing.start()
-    time.sleep(0.5)  # B is waiting for its password now
+    assert asked.wait(30)  # B is waiting for its password now
     one.stop()  # the last finished login goes
     signing.join(30)
     try:

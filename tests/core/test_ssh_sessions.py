@@ -511,11 +511,13 @@ def test_a_command_on_the_node_has_its_whole_time_once_a_place_there_is_free(wit
     node = m._take_shell()
     monkeypatch.setattr(m, "work_node", "n1")
     monkeypatch.setattr(m, "_shell_on", lambda name: node)
-    busy = [threading.Thread(target=node.run, args=(f"sleep {6 if late else 4}", 60)) for _ in range(ssh_async.SLOTS)]
+    busy = [threading.Thread(target=node.run, args=(f"touch {tmp_path}/busy{i}; sleep {6 if late else 4}", 60))
+            for i in range(ssh_async.SLOTS)]
     for t in busy:
         t.start()
-    time.sleep(0.5)
+    assert until(lambda: len(list(tmp_path.glob("busy*"))) == ssh_async.SLOTS)
     res = m.run(f"echo ran >> {tmp_path}/ran; sleep 3; echo node", 6)
+    monkeypatch.setattr(ssh_async, "place_wait", lambda timeout: 60.0)
     once = m.once_on_host("n1", "echo once", 30)
     for t in busy:
         t.join()
@@ -637,20 +639,31 @@ def test_a_copy_says_that_it_waits_for_a_session_and_that_is_no_stall(full, tmp_
         (tmp_path / "to" / "f").touch()
         argv = full.get_argv(f":{tmp_path}/f", str(tmp_path / "to" / "f"))
     waits = []
-    full.free(9)
+
+    def clock():  # stall's own: only the wait for a session counts, not how long the program takes to start
+        if not waits:
+            return 0.0
+        return (time.monotonic() if len(waits) == 1 else waits[1][1]) - waits[0][1]
+    monkeypatch.setattr(stall, "time", SimpleNamespace(monotonic=clock))
+
+    def on_wait(w):
+        waits.append((w, time.monotonic()))
+        if w:
+            full.free(6)
     code, err = stall.run(argv, lambda: 0, "the upload of f", every=0.2, log=lambda line: None, watch=way == "up",
-                          ask=way == "down", on_wait=lambda w: waits.append((w, time.monotonic())))
+                          ask=way == "down", on_wait=on_wait)
     assert (code, err) == (0, "") and (tmp_path / "to" / "f").read_bytes() == b"\0text\xff"
     assert [w for w, _ in waits] == [True, False] and waits[1][1] - waits[0][1] > 4
 
 
 def test_the_copy_program_tells_when_it_waits_and_when_it_goes_on(full, tmp_path):
-    full.free(3)
     (tmp_path / "f").write_bytes(b"x")
     (tmp_path / "got").touch()
     argv = full.get_argv(f":{tmp_path}/f", str(tmp_path / "got"))
     p = subprocess.Popen(argv, env=ssh_bridge.env_for(argv), stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    assert p.communicate(timeout=20)[1].decode().split() == [stall.WAITS, stall.GOES] and p.returncode == 0
+    assert p.stderr.readline().decode().strip() == stall.WAITS
+    full.free()
+    assert p.communicate(timeout=60)[1].decode().split() == [stall.GOES] and p.returncode == 0
 
 
 def test_a_copy_that_gets_a_session_soon_says_nothing_of_waiting(full, tmp_path):

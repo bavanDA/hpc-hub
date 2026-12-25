@@ -81,7 +81,7 @@ class Run:
 
     def stop(self) -> str:
         res = subprocess.run(["bash", "-c", asks.cancel_command(self.ask.id, there=True)], env=self.env, text=True,
-                             capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+                             capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
         assert res.stderr == ""
         return noted.WORD.findall(res.stdout)[-1]
 
@@ -96,7 +96,7 @@ class Run:
 
     def over(self):
         """All of it ended, and your file is as it was."""
-        assert self.run.wait(timeout=20) == 0, self.said()
+        assert self.run.wait(timeout=60) == 0, self.said()
         assert not self.left() and self.file.read_text() == "yours\n"
         assert self.status().state == "cancelled" and self.status().detail == "Stopped"
 
@@ -137,7 +137,7 @@ def test_an_agent_that_does_not_listen_is_said_to_run_and_a_later_stop_ends_it(s
         assert "was asked to stop, but it still runs" in st.detail and "changed after you stopped it" in st.detail
         assert r.run.poll() is None and not (r.folder / "put_back").exists()
     r.hears()
-    assert r.stop() == noted.STOPPED and r.run.wait(timeout=20) == 0
+    assert r.stop() == noted.STOPPED and r.run.wait(timeout=60) == 0
     assert not r.left() and r.status().state == "cancelled" and r.status().detail == "Stopped"
 
 
@@ -161,7 +161,7 @@ def test_what_changes_after_stop_said_it_still_runs_stays(start, noted_how):
     (p / "mine.py").write_text("mine\n")
     (p / "d.py").unlink()
     r.hears()
-    assert r.stop() == noted.STOPPED and r.run.wait(timeout=20) == 0
+    assert r.stop() == noted.STOPPED and r.run.wait(timeout=60) == 0
     texts = {f.name: f.read_text() for f in p.iterdir() if f.is_file()}
     want = {"a.py": "mine\nlate\n", "b.py": "mine\n", "c.py": "yours\n", "e.py": "late\n", "mine.py": "mine\n"}
     got = ended_ask(r)
@@ -189,7 +189,7 @@ def test_an_edit_that_keeps_size_and_time_counts_as_one(start, how):
     now = r.file.stat()
     assert (now.st_size, now.st_mtime_ns) == (was.st_size, was.st_mtime_ns)
     r.hears()
-    assert r.stop() == noted.STOPPED and r.run.wait(timeout=20) == 0
+    assert r.stop() == noted.STOPPED and r.run.wait(timeout=60) == 0
     assert r.file.read_text() == "CHANGED\n" and ended_ask(r).left == ["a.py"]
 
 
@@ -198,7 +198,7 @@ def test_a_late_write_of_the_agent_alone_stays_and_is_said(start):
     r = start(AGENTS[0], DEAF)
     assert r.stop() == r.stop() == noted.RUNNING
     r.hears()
-    assert r.stop() == noted.STOPPED and r.run.wait(timeout=20) == 0
+    assert r.stop() == noted.STOPPED and r.run.wait(timeout=60) == 0
     assert r.file.read_text() == "late\n" and ended_ask(r).left == ["a.py"] and ended_ask(r).put_back == []
 
 

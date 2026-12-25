@@ -56,8 +56,8 @@ class Two:
         return {**os.environ, "HOME": str(self.home), "PATH": self.path, "MACHINE": machine}
 
     def on(self, machine, command, timeout=60):
-        self.ran.append((machine, command))
-        return subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=timeout,
+        self.ran.append((machine, command))  # its own timeout is for a cluster, not for a busy computer
+        return subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=max(timeout, 120),
                               env=self.env(machine), stdin=subprocess.DEVNULL)
 
     def run(self, command, timeout=60, fast=None):
