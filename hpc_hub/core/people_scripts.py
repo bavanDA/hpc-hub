@@ -1,5 +1,6 @@
 """The fixed scripts that change people on your server, each run with sudo (api/methods/people.py). The values are
-checked first (core/people.py) and go in shlex-quoted, as variables at the script's top; the rest is the same text every time.
+checked first (core/people.py) and go in shlex-quoted, as variables at the script's top; the rest is the same text
+every time.
 The script checks the account again as root: never one below uid 1000, never the account that runs sudo ($SUDO_USER).
 A key goes into the person's ~/.ssh as that person (runuser, else su), so root never follows a link they made in
 their own home. No password is made, typed or sent anywhere.
