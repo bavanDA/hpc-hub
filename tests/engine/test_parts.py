@@ -218,14 +218,12 @@ def test_a_command_says_nothing_to_another_users_engine(listener, monkeypatch):
 
 
 def test_too_many_commands_at_once_are_told_so_and_it_goes_on(listener, monkeypatch):
-    over = threading.Event()
+    began, over = threading.Event(), threading.Event()
     monkeypatch.setattr(listener, "_room", threading.Semaphore(1))
-    monkeypatch.setitem(listener.calls, "slow", lambda _c, _r: {"ok": over.wait(20)})
+    monkeypatch.setitem(listener.calls, "slow", lambda _c, _r: {"ok": not began.set() and over.wait(20)})
     first = threading.Thread(target=said, args=(listener.path, "slow"))
     first.start()
-    end = time.monotonic() + 10
-    while b"too many" not in said(listener.path):
-        assert time.monotonic() < end
+    assert began.wait(10) and b"too many" in said(listener.path)
     over.set()
     first.join()
     end = time.monotonic() + 10
