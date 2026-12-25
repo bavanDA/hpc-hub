@@ -130,6 +130,8 @@ def _when(seen: str, zone: str) -> int | None:
     parts = seen.split()
     if len(parts) == 5:  # last's: no time zone, so the server's
         parts.insert(4, zone)
+    if not re.fullmatch(r"[+-]\d{4}", parts[4] if len(parts) == 6 else ""):  # newer Pythons read a date without it
+        return None
     try:
         return int(datetime.strptime(" ".join(parts), "%a %b %d %H:%M:%S %z %Y").timestamp())
     except (ValueError, OverflowError):  # quiet: a date without its year or zone is shown as the server wrote it
