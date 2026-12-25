@@ -48,6 +48,7 @@ def test_connect_run_close_the_terminal_run_again_disconnect(cluster, server):
 def test_a_job_is_submitted_through_the_engine(cluster, server):
     who = server.signs_in(fake.PASSWORD)
     who.sees("Connected to Wulver (NJIT).", 120)
-    got = server("run", "wulver", "bash -lc \"sbatch --parsable --wrap='sleep 60'\"")
+    got = server("run", "wulver", "bash -lc \"sbatch --parsable -q standard --mem=1G --time=00:10:00 "
+                 "--wrap='sleep 60'\"")
     assert got.returncode == 0, got.stderr
     assert cluster.wait_state(got.stdout.strip().split(";")[0], "PENDING", "RUNNING")
