@@ -380,8 +380,11 @@ def engine_holds() -> bool:
     if paths.WINDOWS:
         return False
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(1)
         try:  # its file alone may be left from one that was killed
             s.connect(str(paths.runtime_dir() / "engine.sock"))
+            return True
+        except (TimeoutError, BlockingIOError):  # quiet: too busy to answer, so one is there
             return True
         except OSError:  # quiet: no engine there, which is the answer
             return False
