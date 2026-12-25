@@ -43,6 +43,7 @@ def test_the_texts_the_checks_look_for_exist():
     checks = "".join((ROOT / "app" / "e2e" / f).read_text(encoding="utf-8")
                      for f in ("smoke.mjs", "pages.mjs", "cluster.mjs"))
     keys = re.findall(r"text\('([\w.]+)'\)", checks)
+    keys += re.findall(r"\w+: '([a-z]\w*(?:\.\w+)+)'", checks)  # pages.mjs's lists
     en = json.loads((ROOT / "hpc_hub" / "locales" / "en.json").read_text(encoding="utf-8"))
     assert len(keys) >= 15
     for key in keys:
@@ -57,3 +58,17 @@ def test_the_cluster_check_never_reaches_a_real_cluster():
     check = (ROOT / "app" / "e2e" / "cluster.mjs").read_text(encoding="utf-8")
     fake = "assert.deepEqual({ host, port, vpn: vpn.enabled }, { host: '127.0.0.1', port: PORT, vpn: false })"
     assert 0 < check.index(fake) < check.index("press(text('clusters.card.connect')")
+
+
+def test_the_words_the_cluster_check_types_out_are_still_the_apps():
+    """These have no text key: the check has them as they are written in the app."""
+    check = (ROOT / "app" / "e2e" / "cluster.mjs").read_text(encoding="utf-8")
+    for word, source in (("UCID", "hpc_hub/clusters/wulver.py"),
+                         ("Get node", "app/src/components/clusters/ComputeDialog.tsx")):
+        assert f"'{word}'" in check and word in (ROOT / source).read_text(encoding="utf-8")
+
+
+def test_a_check_that_changes_settings_runs_only_in_a_home_of_its_own():
+    for name, change in (("cluster.mjs", "'cluster_settings.save'"), ("pages.mjs", "s.click(")):
+        check = (ROOT / "app" / "e2e" / name).read_text(encoding="utf-8")
+        assert 0 < check.index("await ownHome(s)") < check.index(change)

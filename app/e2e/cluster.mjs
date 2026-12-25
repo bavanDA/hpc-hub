@@ -1,13 +1,13 @@
 // The real app on a real cluster, end to end: past the welcome, signed in with a password and Duo, then the work people
 // do every day: a folder, a terminal, a job and a compute node. The cluster is tests/cluster's (real Slurm and sshd in
 // containers, made-up people, a stand-in for Duo), so no real login is used. What the window shows is compared with
-// what the cluster itself says. The fake cluster must be up. Run from the repository's root:
-//   node app/e2e/cluster.mjs --app <built app> --driver <tauri-driver> [--out <dir>]
+// what the cluster itself says. The fake cluster must be up. It changes the app's
+// settings, so it runs only in a home of its own: bash app/e2e/linux.sh cluster (.github/workflows/e2e-desktop.yml).
 import { strict as assert } from 'node:assert'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 
-import { ask, ROOT, runApp, step, text, WATCH } from './kit.mjs'
+import { ask, ownHome, ROOT, runApp, step, text, WATCH } from './kit.mjs'
 import { screen } from './screen.mjs'
 import { sleep, until } from './webdriver.mjs'
 
@@ -30,6 +30,7 @@ async function work(s) {
 
   await step('the app has the fake cluster\'s address, never the real one', async () => {
     await until('the page', () => s.run('return document.getElementById("root")?.childElementCount > 0'))
+    await ownHome(s)
     // saved while the welcome is open, as Settings does: a settings file from before would be no first start
     const saved = await ask(s, 'cluster_settings.save', { cluster: 'wulver', changes: FAKE })
     assert.ok(saved.result, `the settings were not saved: ${JSON.stringify(saved)}`)
@@ -87,7 +88,7 @@ async function work(s) {
     await page('clusters')
     await press(text('clusters.card.getOne'))
     await press('Get node')
-    await see('On node c', 120_000)
+    await see(`${text('clusters.card.onNode').split('{')[0]}c`, 120_000)
     assert.match(there(`squeue -h -u ${USER} -t RUNNING -o %N`), /^c[12]$/m)
     await press(text('clusters.card.moreLabel').replace('{name}', 'Wulver'))
     await press(text('clusters.card.releaseNode'))

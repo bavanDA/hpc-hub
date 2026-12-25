@@ -103,7 +103,13 @@ jobs:
           SAVED: ${{ steps.image.outputs.cache-hit }}
         run: |
           if [ "$SAVED" = true ]; then docker load -i ~/fake-cluster-image/image.tar
-          else docker compose -f tests/cluster/compose.yml build; fi
+          else
+            # Docker Hub refuses now and then: three tries, a minute apart
+            for try in 1 2 3; do
+              docker compose -f tests/cluster/compose.yml build && break
+              [ "$try" -lt 3 ] && sleep 60
+            done
+          fi
           python -c 'from tests.cluster import fake; fake.start(2222); fake.ready(fake.Cluster(2222))'
       - name: The real app on the fake cluster
         timeout-minutes: 10
@@ -174,9 +180,12 @@ jobs:
           HPC_HUB_PYTHON="$(cygpath -w "$(command -v python)")"
           export HPC_HUB_PYTHON
           for test in smoke pages; do
-            # settings and logs of its own: each test is a first start
-            home="$(cygpath -w "$RUNNER_TEMP/$test")"
-            XDG_CONFIG_HOME="$home\\config" XDG_CACHE_HOME="$home\\cache" node "app/e2e/$test.mjs" \
+            # pages changes settings, so it gets a home of its own; smoke keeps the folders that people have on Windows
+            if [ "$test" = pages ]; then
+              E2E_HOME="$(cygpath -w "$RUNNER_TEMP/$test")"
+              export E2E_HOME XDG_CONFIG_HOME="$E2E_HOME\\config" XDG_CACHE_HOME="$E2E_HOME\\cache"
+            fi
+            node "app/e2e/$test.mjs" \
               --app app/src-tauri/target/debug/hpc-hub.exe \
               --driver "$(cygpath -w ~/tauri-driver/bin/tauri-driver.exe)" \
               --native-driver "$MSEDGEDRIVER" --out "e2e-out/$test"

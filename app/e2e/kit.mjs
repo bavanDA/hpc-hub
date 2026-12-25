@@ -101,6 +101,20 @@ function diagnose() {
   }
 }
 
+/** Before a test that changes settings: the app must have a home of the test's own (E2E_HOME, its settings and logs
+ * inside) and be at its first start, so nobody's own settings or logins are touched. */
+export async function ownHome(s) {
+  const home = process.env.E2E_HOME
+  for (const name of ['XDG_CONFIG_HOME', 'XDG_CACHE_HOME']) {
+    assert.ok(home && process.env[name]?.startsWith(home), `${name} must be inside E2E_HOME: run app/e2e/linux.sh`)
+  }
+  const { result } = await until('the setup', async () => {
+    const m = await ask(s, 'setup.status')
+    return m.result && m
+  })
+  assert.equal(result.first_run, true, 'the app has been set up here before: this test needs a first start')
+}
+
 /** Starts the app, runs check(session) in it, and closes it: a picture, the steps and the logs stay in --out. */
 async function main(check) {
   const driver = await step('tauri-driver starts', () => startDriver(opt.driver, opt['native-driver']))

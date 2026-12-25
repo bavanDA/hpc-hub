@@ -2,6 +2,7 @@ import { AlarmClock, CircleAlert, Plus, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 
 import { useActiveCluster } from '../components/clusters/active'
+import { ClustersWait } from '../components/clusters/ClustersWait'
 import { NoSlurm } from '../components/clusters/NoSlurm'
 import { NotConnected } from '../components/clusters/NotConnected'
 import { noSlurm } from '../components/clusters/server'
@@ -27,7 +28,7 @@ type Open = { kind: 'edit'; st: ScheduleStatus | null } | { kind: 'log' | 'delet
 
 export function Schedules() {
   const toast = useToast()
-  const { cluster: active, session, connected } = useActiveCluster()
+  const { clusters, cluster: active, session, connected } = useActiveCluster()
   const cluster = active?.id ?? ''
   const goPage = useGo()
   const bare = noSlurm(active, session)  // a server you added without Slurm: no schedules there
@@ -52,7 +53,8 @@ export function Schedules() {
   const saved = (l: ScheduleStatus[], n: string) => { setOpen(null); setList(l); toast(t('app.schedulesPage.saved', { name: n })) }
 
   let body
-  if (active && bare) body = <div className="h-[60vh]"><NoSlurm cluster={active} /></div>
+  if (!active && !error) body = <ClustersWait clusters={clusters} className="h-64" />
+  else if (active && bare) body = <div className="h-[60vh]"><NoSlurm cluster={active} /></div>
   else if (active && (!connected || error.startsWith('Connect to'))) body = <div className="h-[60vh]"><NotConnected
     cluster={active} session={session} what={t('app.schedulesPage.what')} /></div>
   else if (error) body = <EmptyState icon={CircleAlert} title={t('app.schedulesPage.couldNotLoad')} text={error} report />
