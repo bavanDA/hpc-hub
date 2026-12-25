@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { call } from '../../rpc'
 import type { Logins } from '../../types/clusters'
@@ -10,13 +10,16 @@ export function useLogin(cluster: string) {
   const [saved, setSaved] = useState<Logins | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState('')
-  const [user, setUser] = useState('')
+  const [user, setUserNow] = useState('')
+  const typed = useRef(false)  // you typed a name before the saved one came: yours stays (it lost its first letters)
+  const setUser = (name: string) => { typed.current = true; setUserNow(name) }
   const [password, setPassword] = useState('')
   const [usePassword, setUsePassword] = useState(false)  // a key cluster that takes a password too
   useEffect(() => {
+    typed.current = false
     call<Logins>('clusters.login', { cluster }).then((l) => {
       setSaved(l)
-      setUser(l.ssh.username)
+      if (!typed.current) setUserNow(l.ssh.username)
     }).catch((e: Error) => setFailed(e.message)).finally(() => setLoaded(true))
   }, [cluster])
   const changed = !!password || (!!saved && user !== saved.ssh.username)
