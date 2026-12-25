@@ -2,7 +2,6 @@
 person would do (sign in with a key, use sudo). image/setup.sh says who is on it."""
 
 import os
-import pty
 import re
 import select
 import shlex
@@ -103,6 +102,7 @@ class Server:
 
 def in_terminal(argv: list[str], answers: dict[str, str], seconds: float = 60) -> tuple[int, str]:
     """argv in a terminal, as HPC Hub's Terminal tab runs it; each answer is typed when its question shows."""
+    import pty  # not on Windows, where these files are still read (and their tests skipped)
     pid, fd = pty.fork()
     if pid == 0:
         os.execvp(argv[0], argv)
