@@ -236,6 +236,20 @@ def call(awaitable: Awaitable, timeout: float | None = None):
         raise
 
 
+async def _long_line(reader: asyncio.StreamReader) -> bytes:
+    """The rest of a line of up to LINE_LIMIT bytes, on a reader that keeps only a little ready: its limit holds for all
+    that comes after the line too, and a push of any size must not gather there."""
+    line = bytearray()
+    while len(line) <= LINE_LIMIT:
+        try:
+            return bytes(line + await reader.readuntil(b"\n"))
+        except asyncio.LimitOverrunError as e:
+            line += await reader.readexactly(e.consumed)
+        except asyncio.IncompleteReadError as e:
+            return bytes(line + e.partial)
+    raise ValueError("the request is too long")
+
+
 async def read_request(reader: asyncio.StreamReader, token: str | Callable[[bytes], bool]) -> dict | None:
     """One request line, {"token": ..., then the rest}, for the bridge and the SSH keeper. Its token is read and
     checked first, from at most AUTH_LIMIT bytes, and only then the rest of the line (up to LINE_LIMIT: a long
@@ -252,7 +266,7 @@ async def read_request(reader: asyncio.StreamReader, token: str | Callable[[byte
     ok = (token(m.group(1)) if callable(token) else hmac.compare_digest(m.group(1), token.encode())) if m else False
     if not ok:
         return None
-    req = json.loads(head + await reader.readline())
+    req = json.loads(head + await _long_line(reader))
     return req if isinstance(req, dict) else None
 
 
@@ -710,7 +724,8 @@ class AsyncSshMaster(SshMaster):
             conn, _ = await connect(config=[])
         self._one_time = ssh_bridge.OneTime(TOKEN)  # each bridge process's own token, made with TOKEN
         try:
-            self._bridge = await asyncio.start_server(self._serve_bridge, "127.0.0.1", 0, limit=LINE_LIMIT)
+            self._bridge = await asyncio.start_server(self._serve_bridge, "127.0.0.1", 0,
+                                                      limit=ssh_turns.READ_AHEAD)
         except OSError:
             conn.close()
             raise
@@ -1253,7 +1268,6 @@ class AsyncSshMaster(SshMaster):
                 writer.write(ssh_bridge.frame(b"e", f"{said}\n".encode()) + ssh_bridge.frame(b"x", b"255"))
                 await writer.drain()
                 return True
-            ssh_turns.small_reads(reader)
             if header is None:
                 self.log("ssh: a local program without HPC Hub's token asked to use the connection: refused")
                 return False

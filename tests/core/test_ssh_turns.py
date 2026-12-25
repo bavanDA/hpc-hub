@@ -5,6 +5,7 @@ The link here (Link) counts bytes and stands still when it has let its share pas
 computer is: a check must get through while a few MB pass, not after everything the server would take."""
 
 import hashlib
+import json
 import os
 import socket
 import subprocess
@@ -96,15 +97,17 @@ def slow(sshd):
 class Push:
     """Data into a command through the bridge, as git push does it."""
 
-    def __init__(self, m, command: str, data: bytes):
+    def __init__(self, m, command: str, data: bytes, when: threading.Event | None = None):
         argv = m.argv(command)
         self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                      env=ssh_bridge.env_for(argv))
-        self.taken, self.data = 0, data
+        self.taken, self.data, self.when = 0, data, when
         self.feeder = threading.Thread(target=self._feed, daemon=True)
         self.feeder.start()
 
     def _feed(self) -> None:
+        if self.when:
+            self.when.wait()
         try:
             for i in range(0, len(self.data), 65536):
                 self.proc.stdin.write(self.data[i:i + 65536])
@@ -126,8 +129,13 @@ def answered_within(link: Link, ask, most: int) -> bool:
     got = []
     t = threading.Thread(target=lambda: got.append(ask()), daemon=True)
     t.start()
-    link.let(most)
-    until(lambda: got or link.left <= 0, 60)
+    time.sleep(1)  # it is asked by now; and a little at a time, or it all passes before a slow computer asked
+    for _ in range(most // 65536):
+        if got:
+            break
+        link.let(65536)
+        until(lambda: got or link.left <= 0, 60)
+        time.sleep(0.01)
     ok = bool(until(lambda: got, 15))  # now: it is answered in the end, once everything passed
     link.let(None)
     t.join(120)
@@ -197,12 +205,37 @@ def test_a_check_gets_through_a_big_upload(slow, tmp_path, sshd):
 
 def test_two_pushes_take_turns(slow):
     m, link = slow
+    go = threading.Event()
+    second = Push(m, "echo up; wc -c", b"x" * 65536, go)
+    assert second.proc.stdout.readline() == b"up\n"  # it runs, and waits for its input
     before = link.passed
     link.let(2 * MB)
     first = Push(m, "wc -c", os.urandom(MB) * (BIG // MB))
     assert piled_up(m, link, before, lambda: first.taken)
-    assert answered_within(link, lambda: Push(m, "wc -c", b"x" * MB).end(), FEW + 2 * MB), "the second one waited"
+    go.set()
+    assert until(lambda: second.taken, 60)
+    assert answered_within(link, second.end, FEW), "the second one waited"
     assert str(BIG) in first.end().decode()
+
+
+@pytest.mark.parametrize("size", [100, 200_000, 3_000_000])
+def test_a_long_request_and_what_follows_it_arrive_whole(master, size):  # noqa: F811
+    """The request line may be far longer than what is kept ready of the input after it."""
+    sock = socket.create_connection(("127.0.0.1", master._port))
+    line = json.dumps({"token": ssh_bridge.one_time(ssh_async.TOKEN), "op": "exec",
+                       "args": ["cat; : " + "x" * (size if size < 100_000 else 100)], "more": "y" * size})
+    data = os.urandom(MB)
+    with sock:
+        threading.Thread(target=lambda: sock.sendall(line.encode() + b"\n" + ssh_bridge.frame(b"i", data)
+                                                     + ssh_bridge.frame(b"c")), daemon=True).start()
+        reader, got = sock.makefile("rb"), b""
+        while True:
+            kind, n = ssh_bridge.HEAD.unpack(reader.read(ssh_bridge.HEAD.size))
+            part = reader.read(n)
+            if kind == b"x":
+                break
+            got += part if kind == b"o" else b""
+    assert part == b"0" and got == data
 
 
 def test_a_link_that_stands_still_is_still_noticed(slow):

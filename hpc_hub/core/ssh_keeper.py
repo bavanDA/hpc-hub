@@ -1091,7 +1091,6 @@ class KeeperServer:
             req = await asyncio.wait_for(ssh_async.read_request(reader, self.token), 10.0)
             if req is None:  # no token, a wrong one, or nothing: nothing more is read from it
                 return
-            ssh_turns.small_reads(reader)
             op = req.get("op")
             self._touch()
             ssh_async.asker_gone.set(reader.at_eof)  # for the threads that work for this request
@@ -1448,7 +1447,7 @@ class KeeperServer:
         reaper = None
         since = _started(os.getpid())
         try:
-            server = await asyncio.start_server(self._handle, "127.0.0.1", 0, limit=ssh_async.LINE_LIMIT)
+            server = await asyncio.start_server(self._handle, "127.0.0.1", 0, limit=ssh_turns.READ_AHEAD)
             port = server.sockets[0].getsockname()[1]
             _remember_token(self.path, os.getpid(), self.token)
             _save_keyring_token(self.path, os.getpid(), since, self.token)

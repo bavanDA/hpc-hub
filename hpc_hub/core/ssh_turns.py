@@ -7,7 +7,6 @@ channel, whose own back pressure then slows the program that sends it.
 This uses parts of asyncssh that aren't public, only on HPC Hub's own connections (share). Where one is missing the
 connection works as without it, and HPC Hub's log says so."""
 
-import asyncio
 import socket
 import sys
 import time
@@ -20,7 +19,7 @@ QUANTUM = 32 * 1024  # bytes a channel may send in one turn: asyncssh's largest 
 # its way doesn't count, so a long fast link is still filled
 HIGH, LOW = 64 * 1024, 16 * 1024
 UNSENT = 128 * 1024
-READ_AHEAD = 128 * 1024  # a local program's input held here is at most twice this (small_reads)
+READ_AHEAD = 128 * 1024  # a local program's input held in this process is at most twice this
 # TCP_NOTSENT_LOWAT, which Python 3.12 has no name for. Windows has none, and keeps a small buffer of its own
 NOTSENT_LOWAT = {"linux": 25, "android": 25, "darwin": 0x201}.get(sys.platform)
 
@@ -133,10 +132,3 @@ def share(conn) -> Turns | None:
         except OSError:  # quiet: not TCP, or a system without it: the limits above still hold
             pass
     return turns
-
-
-def small_reads(reader: asyncio.StreamReader) -> None:
-    """After the request line, which may be long, a local program's input is read only a little ahead of what the
-    cluster takes: a push of any size must not gather here."""
-    if hasattr(reader, "_limit"):
-        reader._limit = READ_AHEAD
