@@ -5,8 +5,8 @@ can't be known: the change touches anything but a module of hpc_hub or a test fi
 locks, test helpers, data files, a deleted file), or it reaches more than MOST of the tests.
 
 For now this only reports. All tests still run, and RECORDS, the folder with what the parts wrote down
-(tests/parts.py), tells which tests failed: one that failed and was not chosen would have been missed. A run in which
-a part left no record, or stopped early, does not count: a failure there is not known."""
+(tests/parts.py), tells which tests failed: one that failed and was not chosen would have been missed. The report says
+itself whether the run counts for the trial: only one with a real choice, a failed test, and every part's record."""
 
 import ast
 import json
@@ -20,12 +20,16 @@ from pathlib import Path
 from security_checks import JOBS
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests import parts  # noqa: E402
+
 PACKAGE = "hpc_hub"
 MOST = 0.5  # of the test files: a change that reaches more is one of shared code, and all run
 COMMON = "tests/conftest.py"
 DYNAMIC = {"import_module", "iter_modules", "walk_packages", "__import__"}
 PATHS = {"Path", "PurePath", "joinpath", "with_name", "join", "open", "glob", "rglob"}  # calls that take a file's name
 PARTS = [re.sub(r" \((\d+)\)$", r"-\1", job) for job, _ in JOBS if "-part (" in job]  # the records there should be
+TRIED = re.compile(r"tried-(\d+)-(.+)")  # the record of a part that failed, kept when the part is run again
 RUN = re.compile(rf"-m\s+({PACKAGE}(?:\.\w+)*)")  # python -m
 NAME = re.compile(rf"\b{PACKAGE}(?:\.\w+)+")
 FROM = re.compile(rf"\bfrom\s+({PACKAGE}(?:\.\w+)*)\s+import\s+\(?([\w\s,]+)")
@@ -51,6 +55,29 @@ def is_python(root: Path, file: str) -> bool:
     return first.startswith(b"#!") and b"python" in first
 
 
+def by_suffix(node: ast.AST) -> bool:
+    """path.with_suffix(".py")"""
+    return isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "with_suffix" and any(
+        isinstance(a, ast.Constant) and a.value == ".py" for a in node.args)
+
+
+def names_made_up(nodes: Iterable[ast.AST]) -> set[str]:
+    """The names that such a file name is given to before it is used."""
+    out = set()
+    for node in nodes:
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value:
+            targets, value = [node.target], node.value
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            targets, value = [node.target], node.iter
+        else:
+            continue
+        if any(map(made_up, ast.walk(value))):
+            out |= {n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name)}
+    return out
+
+
 def made_up(node: ast.AST) -> bool:
     """A module's file name that is put together as it runs: f"{name}.py", name + ".py", "*.py"."""
     if isinstance(node, ast.JoinedStr):
@@ -58,6 +85,8 @@ def made_up(node: ast.AST) -> bool:
         return isinstance(last, ast.Constant) and last.value.endswith(".py") and "/" not in last.value
     if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
         return any(isinstance(n, ast.Constant) and str(n.value).endswith(".py") for n in (node.left, node.right))
+    if by_suffix(node):
+        return True
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format":
         return isinstance(node.func.value, ast.Constant) and str(node.func.value.value).endswith("}.py")
     return isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.endswith("*.py")
@@ -84,12 +113,14 @@ class Graph:
                 self.by_name.setdefault(Path(f).name, []).append(f)
         self.loaders: dict[str, set[str]] = {}  # {a function's name: what it may load}
         self.uses: dict[str, set[str]] = {}
+        common = ast.Module([], [])
         names: dict[str, set[str]] = {}  # {file: the names in it}
         for f in self.files:
             tree = ast.parse((root / f).read_text(encoding="utf-8"), f)
             self.uses[f], names[f] = self._read(f, tree)
             if f == COMMON:
-                fixtures = self._fixtures(tree)
+                common = tree
+        fixtures = self._fixtures(common)  # once all loaders are known
         for f in self.files:
             for name in names[f] & self.loaders.keys():
                 self.uses[f] |= self.loaders[name]
@@ -125,15 +156,21 @@ class Graph:
                 beside.update((n.id, node) for t in targets for n in ast.walk(t) if isinstance(n, ast.Name))
         out = {}
         for name, node in beside.items():
-            said = " ".join(ast.unparse(d) for d in getattr(node, "decorator_list", ()))
-            if "fixture" in said and "autouse=True" not in said:
-                seen, todo, out[name] = set(), [name], set()
+            for d in getattr(node, "decorator_list", ()):
+                options = {k.arg: getattr(k.value, "value", None) for k in getattr(d, "keywords", ())}
+                if "fixture" not in ast.unparse(d) or options.get("autouse"):
+                    continue
+                loads, seen, todo = set(), set(), [name]
                 while todo:
-                    if (n := todo.pop()) in beside and n not in seen:
-                        seen.add(n)
+                    if (n := todo.pop()) in seen:
+                        continue
+                    seen.add(n)
+                    loads |= self.loaders.get(n, set())
+                    if n in beside:
                         used, names = self._read(COMMON, beside[n])
-                        out[name] |= used
+                        loads |= used
                         todo += names
+                out[options.get("name") or name] = loads  # @pytest.fixture(name="api"): what the tests call it
         return out
 
     def _read(self, file: str, tree: ast.AST) -> tuple[set[str], set[str]]:
@@ -150,6 +187,15 @@ class Graph:
         near = mine and "__file__" in (self.root / file).read_text(encoding="utf-8")  # knows its own folder
         docs = {n.value for n in ast.walk(tree) if isinstance(n, ast.Expr)}  # texts that nothing reads
 
+        by_place: dict[str, list[ast.AST]] = {}  # {a function's name, "" for none: what is in it}
+        for node in ast.walk(tree) if near else ():
+            by_place.setdefault(inside.get(node, ""), []).append(node)
+        built = {place: names_made_up(nodes) for place, nodes in by_place.items()}
+
+        def loose(node: ast.AST) -> bool:
+            known = built.get("", set()) | built.get(inside.get(node, ""), set())
+            return any(made_up(n) or isinstance(n, ast.Name) and n.id in known for n in ast.walk(node))
+
         def anything_here(node: ast.AST) -> None:
             if node in inside:
                 self.loaders.setdefault(inside[node], set()).update(self._below(package))
@@ -165,7 +211,7 @@ class Graph:
                 names.add(node.name)
             elif isinstance(node, ast.arg):  # a fixture
                 names.add(node.arg)
-            elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) and near and made_up(node.right):
+            elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) and near and loose(node.right):
                 anything_here(node)  # HERE / f"{name}.py"
             if isinstance(node, ast.Import):
                 for a in node.names:
@@ -181,7 +227,7 @@ class Graph:
                 called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
                 literal = node.args and isinstance(node.args[0], ast.Constant)
                 if called in DYNAMIC and not literal and mine or (
-                        called in PATHS and near and any(map(made_up, node.args))):
+                        near and (by_suffix(node) or called in PATHS and any(map(loose, node.args)))):
                     anything_here(node)
             elif isinstance(node, ast.JoinedStr):  # f"hpc_hub.agents.{name}"
                 for part in node.values:
@@ -266,64 +312,109 @@ def changes(root: Path, old: str, new: str) -> list[tuple[str, str]]:
 def unknown(records: dict[str, dict]) -> list[str]:
     """The parts whose failed tests are not all known, and why."""
     out = []
+    systems: dict[str, list[str]] = {}
     for part in PARTS:
-        if part not in records:
-            out.append(f"{part} left no record")
-        # 0: all passed, 1: tests failed. Others: pytest stopped before the end, or never ran a test
-        elif (code := records[part].get("exit")) != 0 and not (code == 1 and records[part].get("failed")):
-            out.append(f"{part} ended with exit status {code} and names " + (
-                "not all that failed" if records[part].get("failed") else "no failed test"))
+        systems.setdefault(part.rpartition("-")[0], []).append(part)
+    for system, mine in systems.items():
+        before = len(out)
+        for part in mine:
+            if part not in records:
+                out.append(f"{part} left no record")
+                continue
+            code, failed = records[part]["exit"], records[part]["failed"]
+            # 0: all passed, 1: tests failed. Others: pytest stopped before the end, or never ran a test
+            if code != 0 and not (code == 1 and failed):
+                out.append(f"{part} ended with exit status {code} and names " + (
+                    "not all that failed" if failed else "no failed test"))
+            elif other := [t for t in failed if not t.startswith("tests/")]:  # a worker, when they found other tests
+                out.append(f"{part} names {other[0]} as failed, which is no test")
+        if len(out) == before and (wrong := parts.missed([records[p] for p in mine], len(mine))):
+            out.append(f"{system}: the parts did not run each test once: {wrong[0]}")
     return out
 
 
-def report(chosen: set[str], why: str, files: int, records: dict[str, dict]) -> str:
-    """records: {the part, as python-part-1: what it wrote down}."""
-    lines = ["### Tests this change needs", "", "This is only a report: all the tests ran.", ""]
+def report(chosen: set[str], why: str, files: int, records: dict[str, dict], tried: dict[tuple[int, str], dict],
+           attempt: str = "1") -> str:
+    """records: {the part, as python-part-1: what it wrote down the last time}. tried: {(the attempt, the part): what
+    it wrote down when it failed}, so that running it again hides nothing."""
+    lines = ["### Tests this change needs", "", f"Attempt {attempt} of this run. This is only a report: all the tests "
+             "ran.", ""]
     if why:
         lines.append(f"**All {files} test files**, because {why}.")
     else:
         lines.append(f"**{len(chosen)} of {files} test files**, by the imports of the changed files.")
     spent: dict[str, float] = {}
     for r in records.values():
-        for f, s in r.get("seconds", {}).items():
+        for f, s in r["seconds"].items():
             spent[f] = spent.get(f, 0) + s
     whole, needed = sum(spent.values()), sum(s for f, s in spent.items() if f in chosen)
     if whole:
         lines.append(f"They took {needed / whole:.0%} of the test time on all systems.")
-    if gaps := unknown(records):
-        lines += ["", f"**This run does not count: {len(PARTS) - len(gaps)} of {len(PARTS)} parts say all that failed "
-                  "in them.**", *(f"- {shown(g)}" for g in gaps)]
-    failed = sorted({t for r in records.values() for t in r.get("failed", [])})
-    missed = [] if why else [t for t in failed if t.split("::")[0] not in chosen]
-    if records:
-        lines += ["", f"Failed tests{' that are known' if gaps else ''}: {len(failed)}. "
-                  f"**Not chosen, so missed: {len(missed)}.**"]
-        lines += [f"- {shown(t)}" for t in missed[:50]] + [f"- and {len(missed) - 50} more"] * (len(missed) > 50)
+    failed: dict[str, set[int]] = {}  # {a test: the attempts it is known to have failed in}
+    for r in records.values():
+        for t in r["failed"]:
+            failed.setdefault(t, set())
+    for (n, _), r in tried.items():
+        for t in r["failed"]:
+            failed.setdefault(t, set()).add(n)
+    failed = {t: n for t, n in failed.items() if t.startswith("tests/")}
+    gaps = unknown(records)
+    nothing = [*([f"{len(gaps)} of the {len(PARTS)} parts or their checks leave open what failed"] if gaps else []),
+               *(["all tests were chosen, so none could be missed"] if why else []),
+               *(["no test is known to have failed, so nothing was compared"] if not failed else [])]
+    lines += ["", f"**Nothing to learn from this run: {'; '.join(nothing)}.**" if nothing else
+              "**This run counts for the trial: not all tests were chosen, and at least one failed.**"]
+    lines += [f"- {shown(g)}" for g in gaps]
+    missed = [] if why else sorted(t for t in failed if t.split("::")[0] not in chosen)
+    lines += ["", f"Failed tests that are known, in all attempts: {len(failed)}. "
+              f"**Not chosen, so missed: {len(missed)}.**"]
+    if missed:
+        lines += ["", "Each one is to check by hand: it may fail for another reason than this change.", ""]
+    for t in missed[:50]:
+        at = ", ".join(map(str, sorted(failed[t])))
+        lines.append(f"- {shown(t)}" + (f" (attempt {at})" if at else ""))
+    lines += [f"- and {len(missed) - 50} more"] * (len(missed) > 50)
     if not why:
         lines += ["", "<details><summary>The chosen test files</summary>", "",
                   *(f"- {shown(f)}" for f in sorted(chosen)), "", "</details>"]
     return "\n".join([*lines, ""])
 
 
-def read_records(folder: Path) -> dict[str, dict]:
-    """One folder for each part, with its name. A record that can't be read is one that isn't there."""
-    out = {}
+def is_record(got) -> bool:
+    """What tests/conftest.py writes, with the kinds of values it has there."""
+    return (isinstance(got, dict) and all(isinstance(got.get(k), int) for k in ("part", "exit"))
+            and all(isinstance(got.get(k), list) and all(isinstance(t, str) for t in got[k])
+                    for k in ("all", "ran", "failed"))
+            and isinstance(got.get("seconds"), dict)
+            and all(isinstance(s, (int, float)) for s in got["seconds"].values()))
+
+
+def read_records(folder: Path) -> tuple[dict[str, dict], dict[tuple[int, str], dict]]:
+    """(the parts' newest records, those of the attempts that failed), from one folder for each. A record that can't
+    be read, or has other kinds of values, is one that isn't there."""
+    newest, tried = {}, {}
     for f in sorted(folder.rglob("part-*.json")):
+        name = f.parent.name
         try:
             got = json.loads(f.read_text(encoding="utf-8"))
         except (ValueError, OSError) as e:
-            print(f"{shown(f.parent.name)}: {shown(str(e))}")
+            print(f"{shown(name)}: {shown(str(e))}")
             continue
-        if isinstance(got, dict):
-            out[f.parent.name] = got
-    return out
+        if not is_record(got):
+            print(f"{shown(name)}: not what a part writes down")
+        elif m := TRIED.fullmatch(name):
+            tried[int(m[1]), m[2]] = got
+        else:
+            newest[name] = got
+    return newest, tried
 
 
 def main(argv: list[str]) -> int:
     old, new, *folder = argv
     files = tracked(ROOT)
     chosen, why = choose(ROOT, files, changes(ROOT, old, new))
-    text = report(chosen, why, sum(map(is_test, files)), read_records(Path(folder[0])) if folder else {})
+    records, tried = read_records(Path(folder[0])) if folder else ({}, {})
+    text = report(chosen, why, sum(map(is_test, files)), records, tried, os.environ.get("GITHUB_RUN_ATTEMPT", "1"))
     print(text)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf-8") as f:

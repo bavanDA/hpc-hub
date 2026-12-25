@@ -44,6 +44,19 @@ TREE = {
     "hpc_hub/g/send.py": "from pathlib import Path\nHERE = Path(__file__).parent\n"
                          "def source(name):\n    return (HERE / f'{name}.py').read_text()\n",
     "hpc_hub/g/sent.py": "",
+    "hpc_hub/i/__init__.py": "",
+    "hpc_hub/i/suffix.py": "from pathlib import Path\nHERE = Path(__file__).parent\n"
+                           "def by_suffix(n):\n    return HERE / Path(n).with_suffix('.py')\n",
+    "hpc_hub/i/sent.py": "",
+    "hpc_hub/j/__init__.py": "",
+    "hpc_hub/j/whole.py": "from pathlib import Path\nHERE = Path(__file__).parent\n"
+                          "def whole(n):\n    return (HERE / n).with_suffix('.py').read_text()\n",
+    "hpc_hub/j/sent.py": "",
+    "hpc_hub/k/__init__.py": "",
+    "hpc_hub/k/later.py": "from pathlib import Path\nHERE = Path(__file__).parent\n"
+                          "def made_first(n):\n    f = f'{n}.py'\n    return HERE / f\n"
+                          "def other(f):\n    return HERE / f\n",
+    "hpc_hub/k/sent.py": "",
     "hpc_hub/h/__init__.py": "",
     "hpc_hub/h/lab.py": "",
     "hpc_hub/h/server.py": "",
@@ -51,7 +64,11 @@ TREE = {
     "tests/__init__.py": "",
     "tests/conftest.py": "import pytest\nfrom hpc_hub.a import low\nfrom hpc_hub.h import server as made\n"
                          "def start():\n    return made\n@pytest.fixture\ndef server():\n    return start()\n"
-                         "@pytest.fixture(autouse=True)\ndef _always():\n    low.X = 2\n",
+                         "@pytest.fixture(autouse=True)\ndef _always():\n    low.X = 2\n"
+                         "@pytest.fixture(name='api')\ndef _api():\n    from hpc_hub import l\n    l.load_more()\n",
+    "hpc_hub/l/__init__.py": "import importlib\ndef load_more():\n"
+                             "    for n in ('mo' + 're',):\n        importlib.import_module(__name__ + '.' + n)\n",
+    "hpc_hub/l/more.py": "",
     "tests/helpers.py": "",
     "tests/a/test_low.py": "from hpc_hub.a.low import X\n",
     "tests/a/test_top.py": "import hpc_hub.a.top\n",
@@ -68,6 +85,11 @@ TREE = {
     "tests/f/test_says.py": "\"\"\"What python -m hpc_hub.f does.\"\"\"\n",
     "tests/g/test_sent.py": "from hpc_hub.g import send\nsend.source('se' + 'nt')\n",
     "tests/g/test_other.py": "from hpc_hub.g import send\n",
+    "tests/i/test_suffix.py": "from hpc_hub.i import suffix\nsuffix.by_suffix('sent')\n",
+    "tests/i/test_whole.py": "from hpc_hub.j import whole\nwhole.whole('sent')\n",
+    "tests/i/test_later.py": "from hpc_hub.k import later\nlater.made_first('sent')\n",
+    "tests/i/test_apart.py": "from hpc_hub.k import later\nlater.other('x')\n",
+    "tests/i/test_api.py": "def test(api):\n    pass\n",
     "tests/h/conftest.py": "from hpc_hub.h import lab\n",
     "tests/h/test_lab.py": "",
     "tests/h/deep/test_deep.py": "",
@@ -106,6 +128,10 @@ def chosen(tree, *files, how="M"):
     ("hpc_hub/d/by_path.py", {"d/test_by_path.py"}),
     ("hpc_hub/f/started.py", {"f/test_run.py", "f/test_shell.py"}),  # python -m runs __main__.py
     ("hpc_hub/g/sent.py", {"g/test_sent.py"}),  # read by a file name made up as it runs, for who calls source
+    ("hpc_hub/i/sent.py", {"i/test_suffix.py"}),
+    ("hpc_hub/j/sent.py", {"i/test_whole.py"}),
+    ("hpc_hub/k/sent.py", {"i/test_later.py"}),  # the name is made first and used later
+    ("hpc_hub/l/more.py", {"i/test_api.py"}),  # a fixture with a name of its own calls what loads it
     ("hpc_hub/h/lab.py", {"h/test_lab.py", "h/deep/test_deep.py"}),  # by the conftest.py above them
     ("hpc_hub/h/server.py", {"e/test_asks.py", "e/test_marks.py"}),  # by a fixture they ask for
     ("hpc_hub/nobody.py", set()),
@@ -162,62 +188,102 @@ def test_the_changes_are_gits(tmp_path):
         ("A", "new name"), ("D", "gone"), ("D", "old name"), ("M", "changed")]
 
 
+GOOD = {"part": 1, "all": ["tests/a.py::test"], "ran": [], "seconds": {}, "failed": [], "exit": 0}
+
+
 def all_parts(**others) -> dict[str, dict]:
-    """Every part's record, all passed, but for the named ones (python_part_1)."""
-    return {p: others.get(p.replace("-", "_"), {"seconds": {}, "failed": [], "exit": 0}) for p in ct.PARTS}
+    """Every part's record, all passed, but for what is given of some (python_part_1)."""
+    out = {}
+    for p in ct.PARTS:
+        n = int(p[-1])
+        out[p] = {**GOOD, "part": n, "ran": GOOD["all"] if n == 1 else [], **others.pop(p.replace("-", "_"), {})}
+    assert not others
+    return out
+
+
+def said(records, why="", chosen=("tests/a.py",), tried=None, attempt="1"):
+    return ct.report(set(chosen), why, 2, records, tried or {}, attempt)
+
+
+NOTHING = "**Nothing to learn from this run: "
 
 
 def test_the_report_names_the_failed_tests_that_were_not_chosen():
     records = all_parts(
         python_part_1={"seconds": {"tests/a.py": 1, "tests/b.py": 2}, "failed": ["tests/b.py::test_x[1]"], "exit": 1},
         python_macos_part_2={"seconds": {"tests/a.py": 1}, "failed": ["tests/a.py::test_y"], "exit": 1})
-    text = ct.report({"tests/a.py"}, "", 2, records)
-    assert "1 of 2 test files" in text and "50% of the test time" in text and "does not count" not in text
-    assert "Failed tests: 2. **Not chosen, so missed: 1.**\n- `tests/b.py::test_x[1]`\n" in text
-    assert "missed: 0" in ct.report({"tests/a.py", "tests/b.py"}, "it is shared", 2, records)
+    text = said(records)
+    assert "1 of 2 test files" in text and "50% of the test time" in text and "Attempt 1 of this run" in text
+    assert "**This run counts for the trial: " in text and "Nothing to learn" not in text
+    assert "in all attempts: 2. **Not chosen, so missed: 1.**" in text
+    assert "to check by hand: it may fail for another reason" in text and "\n- `tests/b.py::test_x[1]`\n" in text
+
+
+def test_a_run_that_could_not_miss_a_test_teaches_nothing():
+    failed = all_parts(python_part_1={"failed": ["tests/b.py::test"], "exit": 1})
+    text = said(failed, why="it is shared")
+    assert f"{NOTHING}all tests were chosen, so none could be missed.**" in text and "missed: 0" in text
+    assert f"{NOTHING}no test is known to have failed, so nothing was compared.**" in said(all_parts())
+    assert "chosen, so none could be missed; no test is known" in said(all_parts(), why="it is shared")
+    for text in (said(failed, why="it is shared"), said(all_parts())):
+        assert "counts for the trial" not in text and "by hand" not in text
+
+
+def test_a_failure_is_kept_when_the_part_is_run_again():
+    bad = {**GOOD, "failed": ["tests/b.py::test"], "exit": 1}
+    tried = {(1, "python-part-1"): bad, (2, "python-part-1"): {**bad, "failed": ["tests/b.py::test", "tests/a.py::u"]}}
+    text = said(all_parts(), tried=tried, attempt="3")
+    assert "Attempt 3 of this run" in text and "counts for the trial" in text
+    assert "in all attempts: 2. **Not chosen, so missed: 1.**" in text and "- `tests/b.py::test` (attempt 1, 2)" in text
 
 
 def test_a_test_file_that_can_not_be_imported_is_a_missed_one():
-    text = ct.report({"tests/a.py"}, "", 2, all_parts(python_part_1={"failed": ["tests/b.py"], "exit": 1}))
-    assert "missed: 1.**\n- `tests/b.py`\n" in text
+    text = said(all_parts(python_part_1={"failed": ["tests/b.py"], "exit": 1}))
+    assert "missed: 1.**" in text and "\n- `tests/b.py`\n" in text
 
 
-@pytest.mark.parametrize("record, said", [
+@pytest.mark.parametrize("record, why", [
     (None, "python-part-1 left no record"),
-    ({"failed": [], "exit": 3}, "exit status 3 and names no failed test"),
-    ({"failed": [], "exit": 1}, "exit status 1 and names no failed test"),
+    ({"exit": 3}, "exit status 3 and names no failed test"),
+    ({"exit": 1}, "exit status 1 and names no failed test"),
     ({"failed": ["tests/a.py"], "exit": 2}, "exit status 2 and names not all that failed"),
-    ({"failed": []}, "exit status None")])
-def test_a_run_whose_failures_are_not_all_known_does_not_count(record, said):
-    records = all_parts(python_part_1=record)
+    ({"failed": ["gw1"], "exit": 1}, "names gw1 as failed, which is no test"),
+    ({"ran": []}, "python-part: the parts did not run each test once: ran 0 times, not 1: tests/a.py::test")])
+def test_a_run_whose_failures_are_not_all_known_teaches_nothing(record, why):
+    records = all_parts(python_part_1=record or {}, python_part_2={"failed": ["tests/a.py::u"], "exit": 1})
     if record is None:
         del records["python-part-1"]
-    text = ct.report({"tests/a.py"}, "", 2, records)
-    of = len(ct.PARTS)
-    assert f"**This run does not count: {of - 1} of {of} parts" in text and said in text
-    assert "Failed tests that are known: " in text
+    text = said(records)
+    assert f"{NOTHING}1 of the {len(ct.PARTS)} parts" in text and why in text and "missed: 0" in text
 
 
-def test_a_run_without_any_record_does_not_count():
-    text = ct.report({"tests/a.py"}, "", 2, {})
-    assert f"does not count: 0 of {len(ct.PARTS)} parts" in text and "missed" not in text
+def test_a_run_without_any_record_teaches_nothing():
+    n = len(ct.PARTS)
+    assert f"{NOTHING}{n} of the {n} parts" in said({})
 
 
 def test_a_damaged_record_is_a_missing_one(tmp_path):
-    for part, text in (("python-part-1", '{"exit": 0}'), ("python-part-2", '{"exit"'), ("python-part-3", "[]")):
-        (tmp_path / part).mkdir()
-        (tmp_path / part / f"part-{part[-1]}.json").write_text(text)
-    assert ct.read_records(tmp_path) == {"python-part-1": {"exit": 0}}
+    texts = [json.dumps(GOOD), '{"exit"', "[]", json.dumps({"exit": 0}),
+             *(json.dumps({**GOOD, k: v}) for k, v in (
+                 ("seconds", [1]), ("seconds", {"tests/a.py": "1"}), ("failed", None), ("failed", [1]), ("exit", "0"),
+                 ("ran", {}), ("all", "tests")))]
+    for n, text in enumerate(texts):
+        (tmp_path / f"python-part-{n}").mkdir()
+        (tmp_path / f"python-part-{n}" / f"part-{n}.json").write_text(text)
+    (tmp_path / "tried-12-python-macos-part-3").mkdir()
+    (tmp_path / "tried-12-python-macos-part-3" / "part-3.json").write_text(json.dumps(GOOD))
+    assert ct.read_records(tmp_path) == ({"python-part-0": GOOD}, {(12, "python-macos-part-3"): GOOD})
 
 
 def test_a_name_can_not_write_into_the_report(tree):
     name = "x`\n::warning::hello\n# big\u202e" + "y" * 900
     _, why = ct.choose(tree, list(TREE), [("M", name)])
-    text = ct.report({name}, "", 2, all_parts(python_part_1={"failed": [name + "::t"], "exit": 1}))
-    assert name not in text
-    for said in (why, text, ct.report({"tests/a.py"}, "", 2, all_parts(python_part_1={"failed": [name], "exit": 1}))):
-        assert not re.search(r"^(::|# )", said, re.M) and "x`" not in said and "\u202e" not in said
-        assert max(map(len, said.splitlines())) < 400
+    failed = {"failed": [f"tests/{name}"], "exit": 1}
+    for text in (why, said(all_parts(python_part_1=failed), chosen=[name]),
+                 said(all_parts(python_part_1={**failed, "failed": [name]}))):
+        assert "warning" in text and name not in text
+        assert not re.search(r"^(::|# )", text, re.M) and "x`" not in text and "\u202e" not in text
+        assert max(map(len, text.splitlines())) < 400
 
 
 def test_the_real_imports_that_no_import_line_shows():
@@ -319,7 +385,8 @@ def test_the_workflow_only_reports():
     test = (ROOT / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
     job = re.search(r"\n  test-choice:\n(.*?)(?=\n  [\w-]+:\n|\Z)", test, re.S)[1]
     assert "github.event_name == 'pull_request'" in job and "HEAD^1 HEAD" in job and "fetch-depth: 2" in job
-    assert job.count("continue-on-error: true") == 2 and "steps.records.outcome == 'failure'" in job
+    assert "\n    continue-on-error: true" in job and job.count("\n        continue-on-error: true") == 2
+    assert "pattern: '{python*-part-*,tried-*}'" in job and "steps.records.outcome == 'failure'" in job
     parts = set(re.findall(r"\n  (python(?:-\w+)?-part):\n", test))
     assert len(parts) == 4 and set(re.search(r"needs: \[(.+)\]", job)[1].split(", ")) == parts
     assert "test-choice" not in test.replace(job, "").replace("\n  test-choice:\n", "")  # nothing waits for it
@@ -332,6 +399,12 @@ def test_every_part_sends_its_record_also_when_a_test_failed():
         numbers = re.search(r"\n +part: \[([\d, ]+)\]\n", text)[1].split(", ")
         names += [f"{job}-{n}" for n in numbers]
         assert re.search(r"actions/upload-artifact@\S+ # \S+\n        if: \$\{\{ !cancelled\(\) \}\}", text), job
+        # and once more under a name of its own when it failed, which a part that is run again leaves alone
+        kept = text[text.index("if: ${{ failure() }}"):]
+        assert f"name: tried-${{{{ github.run_attempt }}}}-{job}-${{{{ matrix.part }}}}\n" in kept
+        assert "overwrite" not in kept
+        paths = re.findall(r"\n          path: (\S.*part-\S+ .*)\n", text)
+        assert len(paths) == 2 and len(set(paths)) == 1
     assert sorted(names) == sorted(ct.PARTS)
 
 
@@ -368,3 +441,20 @@ def test_a_run_writes_down_a_failure(tmp_path, workers, bad, name, code):
     got = json.loads(out.read_text(encoding="utf-8"))
     assert got["failed"] == [name] and res.returncode == got["exit"] == (1 if workers else code), res.stdout
     assert ("tests/test_good.py::test_it" in got["ran"]) == (got["exit"] == 1)
+
+
+def test_workers_that_find_other_tests_leave_the_failures_open(tmp_path):
+    """pytest-xdist then runs none, and names a worker as failed."""
+    (tmp_path / "tests").mkdir()
+    for f in ("__init__.py", "conftest.py", "parts.py", "helpers.py"):
+        shutil.copy(ROOT / "tests" / f, tmp_path / "tests" / f)
+    (tmp_path / "tests" / "test_odd.py").write_text(
+        "import os\nimport pytest\n@pytest.mark.parametrize('n', [os.getpid()])\ndef test_it(n):\n    pass\n")
+    out = tmp_path / "part-1.json"
+    res = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "2", "--part-record",
+                          str(out), "--basetemp", str(tmp_path / "in"), "tests"], cwd=tmp_path, capture_output=True,
+                         text=True, env={**os.environ, "PYTHONPATH": str(ROOT)})
+    got = json.loads(out.read_text(encoding="utf-8"))
+    assert res.returncode == got["exit"] != 0 and got["ran"] == [], res.stdout
+    text = said(all_parts(python_part_1=got))
+    assert NOTHING in text and "python-part-1" in text and "missed: 0" in text

@@ -73,6 +73,13 @@ jobs:
           if-no-files-found: error
           retention-days: 3
           overwrite: true  # a part that is run again
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() }}  # kept when the part is run again
+        with:
+          name: tried-${{ github.run_attempt }}-python-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/part-${{ matrix.part }}.json
+          if-no-files-found: ignore
+          retention-days: 3
 
   python-lint:
     runs-on: ubuntu-24.04
@@ -156,6 +163,13 @@ jobs:
           if-no-files-found: error
           retention-days: 3
           overwrite: true  # a part that is run again
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() }}  # kept when the part is run again
+        with:
+          name: tried-${{ github.run_attempt }}-python-windows-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/part-${{ matrix.part }}.json
+          if-no-files-found: ignore
+          retention-days: 3
 
   # passes only when every part did, and the parts together ran every test exactly once
   python-windows:
@@ -276,6 +290,13 @@ jobs:
           if-no-files-found: error
           retention-days: 3
           overwrite: true  # a part that is run again
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() }}  # kept when the part is run again
+        with:
+          name: tried-${{ github.run_attempt }}-python-macos-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/part-${{ matrix.part }}.json
+          if-no-files-found: ignore
+          retention-days: 3
 
   # passes only when every part did, and the parts together ran every test exactly once
   python-macos:
@@ -354,6 +375,13 @@ jobs:
           if-no-files-found: error
           retention-days: 3
           overwrite: true  # a part that is run again
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() }}  # kept when the part is run again
+        with:
+          name: tried-${{ github.run_attempt }}-python-fedora-part-${{ matrix.part }}
+          path: /tmp/part-${{ matrix.part }}.json
+          if-no-files-found: ignore
+          retention-days: 3
 
   # passes only when every part did, and the parts together ran every test exactly once
   python-fedora:
@@ -381,6 +409,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    continue-on-error: true  # nor can the job itself make the run fail
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -390,13 +419,14 @@ jobs:
         id: records
         continue-on-error: true  # a report that can't be made is no failed test
         with:
-          pattern: python*-part-*
+          pattern: '{python*-part-*,tried-*}'
           path: ${{ runner.temp }}/parts
       - id: report
         continue-on-error: true
         run: python3 .github/ci/choose_tests.py HEAD^1 HEAD "$RUNNER_TEMP/parts"
       - if: ${{ steps.records.outcome == 'failure' || steps.report.outcome == 'failure' }}
-        run: echo "**The report of the tests this change needs could not be made in full. This run does not count.**" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "**Nothing to learn from this run: the report of the tests this change needs could not be made in full.**" >> "$GITHUB_STEP_SUMMARY"
 
   # the window shell and the VPN helper on the systems they ship on: their Windows and macOS code is only compiled
   # there (the helper ships only on Windows and macOS)
