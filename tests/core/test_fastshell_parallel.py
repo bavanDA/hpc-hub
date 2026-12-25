@@ -83,6 +83,18 @@ def test_a_command_that_is_stopped_never_gets_to_its_next_step(shell, tmp_path):
     assert not mark.exists()
 
 
+def test_stopping_many_programs_holds_nobody_up(shell, tmp_path):
+    """One look at the list of programs for all of them, not one for each: 200 took 24 seconds."""
+    pids = tmp_path / "pids"
+    with pytest.raises(subprocess.TimeoutExpired):
+        shell.run(f"for i in $(seq 150); do sleep 60 & echo $! >> {pids}; done; (sleep 61; echo no) | cat; wait", 4)
+    start = time.monotonic()
+    assert shell.run("echo still here", 30).stdout == "still here\n" and time.monotonic() - start < 6
+    numbers = pids.read_text().split()
+    left = subprocess.run(["ps", "-o", "stat=", "-p", ",".join(numbers)], capture_output=True, text=True).stdout
+    assert len(numbers) == 150 and not [s for s in left.split() if not s.startswith("Z")]
+
+
 def test_the_lock_is_free_after_a_timeout(shell):
     with pytest.raises(subprocess.TimeoutExpired):
         shell.run("sleep 5", 0.2)
