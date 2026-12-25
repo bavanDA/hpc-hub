@@ -61,6 +61,9 @@ OPTIONS: dict = {}  # more asyncssh connect options (tests leave your keys and a
 # the bridge's token: handed only to the bridge processes argv() starts (ssh_bridge.env_for), never put in
 # os.environ, where every program HPC Hub starts would inherit it
 TOKEN = secrets.token_hex(16)
+# False: a login opens no port for the bridge, so only this process uses it, and argv(), copies and terminals don't
+# work (the server engine, which runs commands itself: hpc_hub/engine/serve.py)
+BRIDGE = True
 LINE_LIMIT = 16 * 1024 * 1024  # a request line: a command can be longer than asyncio's 64 KiB default
 # what a request may send before its token is checked: a program without HPC Hub's token gets no 16 MiB line read
 AUTH_LIMIT = 4096
@@ -706,6 +709,13 @@ class AsyncSshMaster(SshMaster):
             self.log(f"ssh: Your SSH settings (.ssh/config) name {e.filename or 'a file'}, which isn't there. "
                      "Signing in without them.")
             conn, _ = await connect(config=[])
+        if BRIDGE:
+            await self._open_bridge(conn)
+        self._conn = conn
+        if _sleeping:
+            conn.set_keepalive(0, 0)
+
+    async def _open_bridge(self, conn: asyncssh.SSHClientConnection) -> None:
         self._one_time = ssh_bridge.OneTime(TOKEN)  # each bridge process's own token, made with TOKEN
         try:
             self._bridge = await asyncio.start_server(self._serve_bridge, "127.0.0.1", 0, limit=LINE_LIMIT)
@@ -714,9 +724,6 @@ class AsyncSshMaster(SshMaster):
             raise
         self._port = self._bridge.sockets[0].getsockname()[1]
         ssh_bridge.register(self._port, TOKEN)
-        self._conn = conn
-        if _sleeping:
-            conn.set_keepalive(0, 0)
 
     def pace(self, keepalive: tuple[int, int]) -> None:
         """How often this login says it is there (NEAR or AWAY)."""

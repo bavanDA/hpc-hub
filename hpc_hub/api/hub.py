@@ -3,6 +3,7 @@ login asks, answered from the UI."""
 
 import json
 import secrets
+import socket
 import threading
 import time
 import traceback
@@ -48,6 +49,7 @@ CONNECTED: list[Callable[[str], None]] = []  # run (on a thread of their own) wh
 class Hub:
     """Listener of every session (called on worker threads): changes become events, questions wait for the UI."""
 
+    Session = ClusterSession  # what holds one cluster (engine/hub.py has its own)
     blocked = False  # another HPC Hub holds the lock: leave the clusters alone (see core/single.py)
     why = single.MESSAGE  # what a blocked one says: that, or what is wrong here
 
@@ -73,6 +75,8 @@ class Hub:
             return
         if not single.take(wait):
             self.blocked = True  # sessions stay empty: nothing to adopt, check or connect
+            if engine_holds():
+                self.why = t("backend.engine.holds")
             self.emit("blocked", {"message": self.why})
             threading.Thread(target=self._wait_for_lock, name="single", daemon=True).start()
             return
@@ -95,7 +99,7 @@ class Hub:
 
     def _begin(self) -> None:
         self.askpass.start()
-        self.sessions = {c.id: ClusterSession(c, self.askpass, self) for c in self.clusters}
+        self.sessions = {c.id: self.Session(c, self.askpass, self) for c in self.clusters}
         threading.Thread(target=self._adopt_all, daemon=True).start()
 
     def _adopt_all(self) -> None:
@@ -134,7 +138,7 @@ class Hub:
                 del self.sessions[cid]
         for c in self.clusters:
             if c.id not in self.sessions:
-                self.sessions[c.id] = ClusterSession(c, self.askpass, self)
+                self.sessions[c.id] = self.Session(c, self.askpass, self)
         self.save_clusters()
 
     def add_cluster(self, cfg: config.ClusterConfig) -> ClusterSession | None:
@@ -142,7 +146,7 @@ class Hub:
         self.clusters.append(cfg)
         made = None
         if not self.blocked:  # blocked: _begin makes its session once this HPC Hub has the lock
-            made = self.sessions[cfg.id] = ClusterSession(cfg, self.askpass, self)
+            made = self.sessions[cfg.id] = self.Session(cfg, self.askpass, self)
         self.save_clusters()
         if made:
             self.emit("session", session_json(made))
@@ -371,8 +375,20 @@ def hub() -> Hub:
     return _hub
 
 
-def start(emit) -> Hub:
+def engine_holds() -> bool:
+    """The server engine (hpc_hub/engine) is what holds the lock: it has no window to look for and close."""
+    if paths.WINDOWS:
+        return False
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        try:  # its file alone may be left from one that was killed
+            s.connect(str(paths.runtime_dir() / "engine.sock"))
+            return True
+        except OSError:  # quiet: no engine there, which is the answer
+            return False
+
+
+def start(emit, make: type[Hub] = Hub) -> Hub:
     global _hub
-    _hub = Hub(emit)
+    _hub = make(emit)
     _hub.start()
     return _hub

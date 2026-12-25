@@ -1,0 +1,101 @@
+"""The engine's Unix socket: one connection for each command, a JSON object on each line. The first line is the
+request, {"do": name, ...}. Back come {"say": state} and {"ask": question} (answered with {"id", "answer"}), and at the
+end {"done": result} or {"error": text}. What goes over it may be a password, so no line is ever logged."""
+
+import json
+import os
+import socket
+import threading
+import traceback
+from collections.abc import Callable
+from pathlib import Path
+
+from ..connect.askpass_server import peer_uid
+from ..core import applog
+from ..core.text import message, t
+
+LINE = 1024 * 1024  # bytes of a request or an answer
+FIRST = 10.0  # seconds for the request to come
+
+
+class Conn:
+    """One command's connection."""
+
+    def __init__(self, sock: socket.socket):
+        self.sock = sock
+        self._file = sock.makefile("rb")
+        self._lock = threading.Lock()
+
+    def send(self, said: dict) -> bool:
+        """False: the command is gone."""
+        data = json.dumps(said).encode() + b"\n"
+        try:
+            with self._lock:
+                self.sock.sendall(data)
+            return True
+        except OSError:  # quiet: the answer says it; whoever reads from it sees its end too
+            return False
+
+    def read(self, limit: int = LINE) -> dict | None:
+        """The next line (limit -1: however long). None: the other end is gone, or said something else."""
+        try:
+            line = self._file.readline(limit)
+            got = json.loads(line) if line.endswith(b"\n") else None
+        except (OSError, ValueError, RecursionError):  # quiet: None is the answer
+            return None
+        return got if isinstance(got, dict) else None
+
+
+class Listener:
+    def __init__(self, path: Path, calls: dict[str, Callable]):
+        self.path, self.calls = path, calls
+        self._sock: socket.socket | None = None
+
+    def open(self) -> None:
+        """Only after the lock is taken: a socket that is there then is a dead engine's."""
+        self.path.unlink(missing_ok=True)
+        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._sock.bind(str(self.path))
+        os.chmod(self.path, 0o600)
+        self._sock.listen(16)
+        threading.Thread(target=self._accept, name="engine-socket", daemon=True).start()
+
+    def close(self) -> None:
+        sock, self._sock = self._sock, None
+        if sock:
+            sock.close()
+            self.path.unlink(missing_ok=True)
+
+    def _accept(self) -> None:
+        while sock := self._sock:
+            try:
+                conn, _ = sock.accept()
+            except OSError as e:
+                if self._sock:
+                    applog.note(f"engine: its socket stopped taking commands: {e}")
+                return
+            threading.Thread(target=self._serve, args=(conn,), name="engine-command", daemon=True).start()
+
+    def _serve(self, sock: socket.socket) -> None:
+        with sock:
+            if peer_uid(sock) != os.getuid():
+                applog.note("engine: refused a command from a program of another user")
+                return
+            sock.settimeout(FIRST)
+            conn = Conn(sock)
+            req = conn.read()
+            if req is None:
+                return
+            sock.settimeout(None)
+            name = req.pop("do", "")
+            call = self.calls.get(name) if isinstance(name, str) else None
+            if call is None:  # a command from a newer version than the engine that runs
+                conn.send({"error": t("backend.engine.unknownCall")})
+                return
+            try:
+                conn.send({"done": call(conn, req)})
+            except (ValueError, RuntimeError) as e:  # said to a person by the command
+                conn.send({"error": message(e)})
+            except Exception as e:  # noqa: BLE001 - one command that breaks never ends the engine
+                applog.note(f"engine: {name} failed:\n{traceback.format_exc().rstrip()}")
+                conn.send({"error": message(e)})

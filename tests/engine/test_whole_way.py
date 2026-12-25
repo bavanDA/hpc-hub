@@ -1,0 +1,175 @@
+"""The engine from end to end, as its user has it: the real command in a terminal, the engine it starts, and an SSH
+server with a password and Duo (tests/fake_sshd.py) on 127.0.0.1."""
+
+import os
+import secrets
+import socket
+import stat
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+if not sys.platform.startswith("linux"):
+    pytest.skip("the engine is for Linux servers", allow_module_level=True)
+
+from tests import fake_sshd  # noqa: E402
+from tests.engine.helpers import Server  # noqa: E402
+
+PASSWORD = "horse-" + secrets.token_hex(8)  # of this run, so what is found with it is from this run
+
+
+@pytest.fixture
+def server(sshd, tmp_path, monkeypatch):
+    monkeypatch.setattr(fake_sshd, "PASSWORD", PASSWORD)
+    made = Server(tmp_path / "h", sshd.port)
+    yield made
+    made.ends()
+
+
+def connected(server) -> None:
+    who = server.signs_in(PASSWORD)
+    who.sees("Connected to Wulver (NJIT).")
+    assert who.leaves() == 0, who.seen
+
+
+def test_sign_in_close_the_terminal_run_and_disconnect(server, sshd):
+    who = server.signs_in(PASSWORD)
+    who.sees("Approve the Duo push on your phone")
+    who.sees("Connected to Wulver (NJIT).")
+    who.closes_the_terminal()
+    assert sshd.duo == [["1"]] and sshd.users == ["jdoe"]
+    assert PASSWORD not in who.seen
+
+    got = server("run", "wulver", "echo out; echo err >&2; exit 7")  # one word: a shell line
+    assert (got.stdout, got.stderr, got.returncode) == ("out\n", "err\n", 7)
+    got = server("run", "wulver", "--", "printf", "%s|", "a b", "$HOME", "it's")  # more: each word as typed
+    assert (got.stdout, got.returncode) == ("a b|$HOME|it's|", 0)
+
+    assert server.wulver()["connected"] and server("status", "wulver").returncode == 0
+    assert server("disconnect", "wulver").returncode == 0
+    assert not server.wulver()["connected"] and server("status", "wulver").returncode == 3
+    late = server("run", "wulver", "true")
+    assert late.returncode == 255 and "hpc-hub-engine connect wulver" in late.stderr
+    assert len(sshd.duo) == 1  # nothing but the person's connect ever sent a push
+
+
+def test_the_password_is_nowhere(server):
+    connected(server)
+    server("run", "wulver", "true")
+    assert server.files_with(PASSWORD) == []
+    assert PASSWORD not in server("status", "--json").stdout + server("log", "wulver").stdout + server("log").stdout
+    pid = server.status()["engine"]["pid"]
+    if os.getuid():  # root may read any program's memory
+        with pytest.raises(PermissionError):  # closed to other programs of the same user
+            Path(f"/proc/{pid}/environ").read_bytes()
+
+
+def test_the_engine_opens_no_port_and_its_socket_is_private(server):
+    connected(server)
+    pid = server.status()["engine"]["pid"]
+    folder = server.run_dir / "hpc-hub"
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+    assert stat.S_IMODE((folder / "engine.sock").stat().st_mode) == 0o600
+    sshd_port = f":{server.port:04X}"
+    listening = [line.split() for line in Path("/proc/net/tcp").read_text().splitlines()[1:]]
+    before = {x[1] for x in listening if x[3] == "0A"}
+    assert any(x.endswith(sshd_port) for x in before)  # the control: the stand-in cluster is seen
+    server("stop")
+    time.sleep(0.5)
+    after = {x[1] for x in (line.split() for line in Path("/proc/net/tcp").read_text().splitlines()[1:])
+             if x[3] == "0A"}
+    assert not {x for x in before - after if x.startswith("0100007F")}, f"the engine ({pid}) listened"
+
+
+def test_a_wrong_password_is_tried_once(server, sshd):
+    who = server.signs_in("not-it-at-all")
+    who.sees("didn't accept the password for jdoe")
+    assert who.leaves() == 1 and sshd.duo == []
+    assert not server.wulver()["connected"]
+    who = server.person("connect", "wulver")  # the name is kept, the password isn't
+    who.sees("Password for jdoe on Wulver (NJIT):")
+    who.types(PASSWORD)
+    who.sees("Connected to")
+
+
+def test_closing_the_terminal_during_duo_stops_the_sign_in(server, sshd):
+    sshd.unanswered = 1
+    who = server.signs_in(PASSWORD)
+    who.sees("Approve the Duo push on your phone")
+    who.closes_the_terminal()
+    end = time.monotonic() + 30
+    while server.wulver()["state"] != "Disconnected":
+        assert time.monotonic() < end, server.wulver()
+        time.sleep(0.2)
+    assert len(sshd.duo) == 1
+
+
+def test_an_agent_cannot_sign_in_and_starts_nothing(server):
+    got = server("connect", "wulver")
+    assert got.returncode == 1 and "needs a person at a terminal" in got.stderr
+    assert server.status() == {"engine": {"running": False}, "clusters": []}
+
+
+def test_a_passcode_is_typed_without_being_shown(server, sshd):
+    who = server.person("connect", "wulver", "--user", "jdoe", "--duo", "passcode")
+    who.sees("Password for jdoe")
+    who.types(PASSWORD)
+    who.sees("Code (not shown)")
+    who.types("8315522")
+    who.leaves()
+    assert sshd.duo == [["8315522"]] and "8315522" not in who.seen
+    assert server.files_with("8315522") == []
+
+
+def test_remember_without_a_keyring_is_refused_before_anything_is_asked(server, sshd):
+    who = server.person("connect", "wulver", "--user", "jdoe", "--remember")
+    who.sees("no keyring")
+    assert who.leaves() == 1 and "Password" not in who.seen and sshd.users == []
+
+
+def test_a_command_that_takes_too_long(server):
+    connected(server)
+    got = server("run", "wulver", "--timeout", "1", "sleep 5")
+    assert got.returncode == 124 and "didn't end in 1 seconds" in got.stderr
+    assert server("run", "wulver", "echo on").stdout == "on\n"
+
+
+def test_a_restart_means_not_connected(server, sshd):
+    connected(server)
+    assert server("stop").returncode == 0
+    assert server.status()["engine"] == {"running": False}
+    server("forget", "yale")  # starts it again
+    assert server.status()["engine"]["running"] and not server.wulver()["connected"]
+    assert len(sshd.users) == 1
+
+
+def test_the_app_and_the_engine_never_hold_the_clusters_together(server):
+    import subprocess
+    hold = "from hpc_hub.core import single; import time; print(single.take(), flush=True); time.sleep(60)"
+    app = subprocess.Popen([sys.executable, "-c", hold], env=server.env, stdout=subprocess.PIPE, text=True)
+    try:
+        assert app.stdout.readline() == "True\n"
+        got = server("forget", "wulver")
+        assert got.returncode == 1 and "app or another engine runs on this computer" in got.stderr
+    finally:
+        app.kill()
+        app.wait()
+    assert server("forget", "wulver").returncode == 0
+    blocked = ("from hpc_hub.api import hub; h = hub.Hub(lambda *a: None); h.start(0.1); "
+               "print(h.blocked, h.why)")
+    out = subprocess.run([sys.executable, "-c", blocked], env=server.env, capture_output=True, text=True).stdout
+    assert out.startswith("True") and "hpc-hub-engine stop" in out
+
+
+def test_a_request_that_makes_no_sense_ends_nothing(server):
+    server("forget", "wulver")
+    for line in (b"GET / HTTP/1.1\r\n", b"[]\n", b'{"do": ["x"]}\n', b'{"do": "run", "cluster": "wulver"}\n'):
+        with socket.socket(socket.AF_UNIX) as s:
+            s.connect(str(server.run_dir / "hpc-hub" / "engine.sock"))
+            s.sendall(line)
+            s.shutdown(socket.SHUT_WR)
+            s.settimeout(20)
+            assert b"done" not in s.makefile("rb").read()
+    assert server.status()["engine"]["running"]
