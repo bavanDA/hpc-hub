@@ -41,7 +41,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import applog, credentials, loopback, quickfix, ssh_async, ssh_bridge, tunnels
+from . import applog, credentials, loopback, quickfix, ssh_async, ssh_bridge, ssh_turns, tunnels
 from .config import ClusterConfig
 from .paths import WINDOW_ID, WINDOWS, runtime_dir, safe_above
 from .ssh import NODE_SSH, SshError
@@ -1091,6 +1091,7 @@ class KeeperServer:
             req = await asyncio.wait_for(ssh_async.read_request(reader, self.token), 10.0)
             if req is None:  # no token, a wrong one, or nothing: nothing more is read from it
                 return
+            ssh_turns.small_reads(reader)
             op = req.get("op")
             self._touch()
             ssh_async.asker_gone.set(reader.at_eof)  # for the threads that work for this request

@@ -33,7 +33,7 @@ from pathlib import Path
 import asyncssh
 
 from ..clusters import host_keys
-from . import applog, loopback, remote_shell, ssh_bridge, ssh_copy, stall, tunnels
+from . import applog, loopback, remote_shell, ssh_bridge, ssh_copy, ssh_turns, stall, tunnels
 from .config import ClusterConfig
 from .fastshell import SLOTS, START, FastShellError, stop_line, wrap
 from .paths import runtime_dir
@@ -386,6 +386,7 @@ class _Client(asyncssh.SSHClient):
     def connection_made(self, conn: asyncssh.SSHClientConnection) -> None:
         self.conn = conn
         self.m._reached = True
+        self.m._turns = ssh_turns.share(conn)
 
     def connection_lost(self, exc: Exception | None) -> None:
         self.m._lost = True
@@ -629,6 +630,7 @@ class AsyncSshMaster(SshMaster):
         self.control_path = None  # nothing on disk: the login lives in this process
         self.ask = ask
         self._conn: asyncssh.SSHClientConnection | None = None
+        self._turns: ssh_turns.Turns | None = None  # what the connection sends takes turns
         self._lost = False
         self._reached = False  # this login got as far as the cluster itself, past any jump host
         self._bridge: asyncio.Server | None = None
@@ -892,7 +894,19 @@ class AsyncSshMaster(SshMaster):
     def _check(self, timeout: float) -> subprocess.CompletedProcess:
         """Whether the server answers, for the connection check: that waits for no place, so a busy connection isn't
         taken for a lost one, and a lost one is noticed in timeout also when it is busy. A free place in a shell that is
-        open, else a session, whose refusal is an answer as well (network.answered)."""
+        open, else a session, whose refusal is an answer as well (network.answered). On a slow link a big transfer can
+        still hold it up: then what came from the server in the last third of that time is its answer. Not what came
+        before: a link that breaks during a transfer is noticed as soon as any other."""
+        turns = self._turns
+        given = turns.given if turns else 0
+        try:
+            return self._ask(timeout)
+        except subprocess.TimeoutExpired:
+            if turns and self._turns is turns and self.alive() and turns.takes_data(given, timeout / 3):
+                return subprocess.CompletedProcess(CHECK, 0, "", "")
+            raise
+
+    def _ask(self, timeout: float) -> subprocess.CompletedProcess:
         with self._shell_lock:
             shell = None if self._queue else self._place()
         if shell:
@@ -1239,6 +1253,7 @@ class AsyncSshMaster(SshMaster):
                 writer.write(ssh_bridge.frame(b"e", f"{said}\n".encode()) + ssh_bridge.frame(b"x", b"255"))
                 await writer.drain()
                 return True
+            ssh_turns.small_reads(reader)
             if header is None:
                 self.log("ssh: a local program without HPC Hub's token asked to use the connection: refused")
                 return False

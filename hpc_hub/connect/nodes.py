@@ -262,30 +262,38 @@ class NodesMixin:
         threading.Thread(target=run, daemon=True).start()
 
     def check_node(self) -> None:
-        """Blocking. Our job can end under us (time limit, scancel): switch to another running one."""
-        a = self.allocation
-        if not a or not self.connected or not self._slurm():
+        """Blocking. Our job can end under us (time limit, scancel): switch to another running one. A login that ends
+        or is made anew meanwhile ends the check: the next one asks the new login."""
+        a, ssh = self.allocation, self.ssh
+        if not a or not ssh or not self.connected or not self._slurm():
             return
         try:
-            running = {j.job_id for j in slurm.running_jobs(self.ssh)}
+            running = {j.job_id for j in slurm.running_jobs(ssh)}
         except (OSError, subprocess.SubprocessError) as e:  # can't tell, keep it
             self._log(f"Couldn't check that job {a.job_id} still runs, so it is kept: {message(e)}")
             return
-        if a.job_id in running or self.allocation is not a:
-            return
+        with self._card():
+            if a.job_id in running or self.allocation is not a or self.ssh is not ssh or not self.connected:
+                return
+            self.allocation = None
         self._log(f"Job {a.job_id} on {a.node} has ended")
-        self.allocation = None
         self._reuse_running_job()
-        self._set(State.CONNECTED)
+        if self.ssh is ssh and self.connected:  # else disconnected, or lost, while the jobs were listed
+            self._set(State.CONNECTED)
 
     def _reuse_running_job(self, quiet: bool = False) -> bool:
         """The app's own node ("hpc-hub") first, then, with "Reuse a node you already have" on, its other nodes
         (Claude, ChatGPT…). Never a job you started yourself: 2026-12-08 it moved onto the owner's benchmark jobs
         (two runs of a benchmark) on SDSC when its own node ended, and ran its reads there."""
+        ssh = self.ssh
+        if not ssh:  # the login ended meanwhile
+            return False
         try:
-            jobs = slurm.running_jobs(self.ssh)
+            jobs = slurm.running_jobs(ssh)
         except (OSError, subprocess.SubprocessError) as e:
             self._log(f"Could not list jobs: {e}")
+            return False
+        if self.ssh is not ssh:  # ended while it was asked: its answer isn't for the next login
             return False
         own = [j for j in jobs if j.name == slurm.MAIN_JOB]
         if own:
