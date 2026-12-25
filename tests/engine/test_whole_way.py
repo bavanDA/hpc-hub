@@ -66,21 +66,29 @@ def test_the_password_is_nowhere(server):
             Path(f"/proc/{pid}/environ").read_bytes()
 
 
-def test_the_engine_opens_no_port_and_its_socket_is_private(server):
+RECORD = """import os, sys
+def note(event, args):
+    if event == "socket.bind":
+        with open(os.environ["BINDS"], "a") as f:
+            f.write(repr(args[1]) + "\\n")
+sys.addaudithook(note)
+"""
+
+
+@pytest.mark.skipif("HPCHUB_TEST_ENGINE" in os.environ, reason="the frozen program loads no sitecustomize")
+def test_the_engine_opens_no_port_and_its_socket_is_private(server, tmp_path):
+    (tmp_path / "hook").mkdir()  # each address that a Python of this server binds a socket to
+    (tmp_path / "hook" / "sitecustomize.py").write_text(RECORD)
+    server.env["PYTHONPATH"] += f":{tmp_path / 'hook'}"
+    server.env["BINDS"] = str(tmp_path / "binds")
     connected(server)
-    pid = server.status()["engine"]["pid"]
+    assert server("run", "wulver", "echo on").stdout == "on\n"
     folder = server.run_dir / "hpc-hub"
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
     assert stat.S_IMODE((folder / "engine.sock").stat().st_mode) == 0o600
-    sshd_port = f":{server.port:04X}"
-    listening = [line.split() for line in Path("/proc/net/tcp").read_text().splitlines()[1:]]
-    before = {x[1] for x in listening if x[3] == "0A"}
-    assert any(x.endswith(sshd_port) for x in before)  # the control: the stand-in cluster is seen
-    server("stop")
-    time.sleep(0.5)
-    after = {x[1] for x in (line.split() for line in Path("/proc/net/tcp").read_text().splitlines()[1:])
-             if x[3] == "0A"}
-    assert not {x for x in before - after if x.startswith("0100007F")}, f"the engine ({pid}) listened"
+    bound = (tmp_path / "binds").read_text().splitlines()
+    assert repr(str(folder / "engine.sock")) in bound  # the control: the engine's own is seen
+    assert all(address.startswith("'/") for address in bound), bound  # a port would be a pair
 
 
 def test_a_wrong_password_is_tried_once(server, sshd):
