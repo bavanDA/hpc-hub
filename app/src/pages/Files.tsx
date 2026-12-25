@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { inTauri } from '../components/app/platform'
 import { ScratchBanner } from '../components/backup/ScratchBanner'
 import { setActiveCluster, useActiveCluster } from '../components/clusters/active'
+import { ClustersWait } from '../components/clusters/ClustersWait'
 import { shortName } from '../components/clusters/loginCopy'
 import { ActionBar, type Action } from '../components/files/ActionBar'
 import { ClipBanner } from '../components/files/ClipBanner'
@@ -29,7 +30,6 @@ import { isMarkdown } from '../components/markdown/viewMode'
 import { noted } from '../components/report/recent'
 import { noSlurm } from '../components/clusters/server'
 import { useTools } from '../components/tools/useTools'
-import { Spinner } from '../components/ui/Spinner'
 import { useToast } from '../components/useToast'
 import { t, tn } from '../i18n'
 import { useGo, usePageParams } from '../nav'
@@ -236,7 +236,7 @@ export function Files() {
   }, onMenu.length)
 
   if (clustersError && !clusters) return <p className="p-8 text-bad">{t('code.files.page.couldNotLoad', { error: clustersError })}</p>
-  if (!clusters || !active) return <div className="grid h-full place-items-center"><Spinner size={24} /></div>
+  if (!clusters || !active) return <ClustersWait clusters={clusters} />
 
   return (
     <div className="flex h-full flex-col bg-window">

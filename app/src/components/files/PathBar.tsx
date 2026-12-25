@@ -50,7 +50,7 @@ export function PathBar(p: Props) {
               focus:ring-1 focus:ring-accent disabled:opacity-50" />
           {p.loading && <span className="absolute right-2.5 top-1/2 -translate-y-1/2"><Spinner size={16} /></span>}
         </div>
-        <IconButton icon={FolderPlus} label={t('code.files.pathBar.newFolder')} onClick={p.onNewFolder} />
+        <IconButton icon={FolderPlus} label={t('code.files.pathBar.newFolder')} disabled={!p.path} onClick={p.onNewFolder} />
         <IconButton icon={Upload} label={t('code.files.pathBar.upload')} onClick={p.onUpload} />
         <button onClick={p.onPreview} aria-label={t('code.files.pathBar.preview')} title={t('code.files.pathBar.previewTitle')}
           aria-pressed={p.preview}

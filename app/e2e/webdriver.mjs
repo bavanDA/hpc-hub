@@ -55,6 +55,7 @@ export async function openApp(path) {
       return found.map((e) => Object.values(e)[0])
     },
     click: (element) => wd('POST', `${s}/element/${element}/click`, {}),
+    type: (element, text) => wd('POST', `${s}/element/${element}/value`, { text }),
     screenshot: () => wd('GET', `${s}/screenshot`),
     delete: () => wd('DELETE', s),
   }
