@@ -10,6 +10,7 @@ from hpc_hub.api import hub as hub_mod
 from hpc_hub.api.hub import Hub
 from hpc_hub.api.methods import keys
 from hpc_hub.core import config, my_key, text
+from tests.helpers import closed_port
 
 
 class Session:
@@ -199,9 +200,9 @@ def test_it_answers_from_a_real_socket(home):
     import time
 
     server = socket.socket()
-    server.bind(("127.0.0.1", 0))
+    port = closed_port()  # and closed again below: no other test's server may get it then
+    server.bind(("127.0.0.1", port))
     server.listen(1)
-    port = server.getsockname()[1]
     cfg = hub_mod._hub.sessions["yale"].cfg
     cfg.key_page = f"https://127.0.0.1:{port}/"
     assert keys.page_reachable("yale") == {"reachable": True, "via_vpn": False}

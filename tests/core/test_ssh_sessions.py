@@ -23,7 +23,7 @@ from hpc_hub.connect.session import ClusterSession  # noqa: E402
 from hpc_hub.core import fastshell, ssh, ssh_async, ssh_bridge, ssh_keeper, stall  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from hpc_hub.files import remote_fs  # noqa: E402
-from tests.helpers import until  # noqa: E402
+from tests.helpers import closed_port, until  # noqa: E402
 
 SSHD = next((p for p in ("/usr/sbin/sshd", "/usr/local/sbin/sshd") if os.path.exists(p)), "")
 pytestmark = pytest.mark.skipif(not (sys.platform == "linux" and SSHD), reason="needs Linux's OpenSSH server (sshd)")
@@ -56,9 +56,7 @@ def server(tmp_path, monkeypatch):
     home.mkdir()
     for name in ("host", "me"):
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(tmp_path / name)], check=True)
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
+    port = closed_port()  # until this sshd opens it
     (tmp_path / "conf").write_text(
         f"Port {port}\nListenAddress 127.0.0.1\nHostKey {tmp_path}/host\nAuthorizedKeysFile {tmp_path}/me.pub\n"
         "PidFile none\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n"
