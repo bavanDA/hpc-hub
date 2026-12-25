@@ -15,6 +15,8 @@ CODEQL = ".github/workflows/codeql.yml"
 DEPS = ".github/workflows/dependency-review.yml"
 # test.yml's jobs, in the order shown; a job name the pull request made up is not shown
 JOBS = [("python", "Linux"), ("python-windows", "Windows"), ("python-macos", "macOS"), ("python-fedora", "Fedora"),
+        ("python-lint", "Lint"), *((f"{job}-part ({n})", f"{system} part {n}") for job, system in (
+            ("python", "Linux"), ("python-macos", "macOS"), ("python-fedora", "Fedora")) for n in (1, 2, 3)),
         ("app", "App"), ("mobile", "Mobile"), ("rust (windows-latest)", "Rust on Windows"),
         ("rust (macos-15)", "Rust on macOS")]
 WORDS = {"success": "passed", "failure": "failed", "cancelled": "cancelled", "skipped": "skipped",

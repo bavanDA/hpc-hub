@@ -7,7 +7,7 @@ name: Mutation
 # part way, the tool exited non-zero, or a status is unknown: a run that proved nothing never looks clean. Changed
 # code that holds no mutant at all passes, saying "Nothing to mutate".
 #
-# Python's mutants are split between 5 jobs (shards, by each mutant's number) so a big module finishes within the
+# Python's mutants are split between 10 jobs (shards, by each mutant's number) so a big module finishes within the
 # job's time, and each job's mutmut run has its own time limit, so its summary always says how many of its mutants
 # were tested; a shard that tested none fails, and one with no mutant of its own tests them all. mutmut runs with process_isolation=forkserver: its default, fork, runs
 # the stats and clean runs in mutmut's own process and forks each mutant from it, so a mutant inherits what those
@@ -58,12 +58,12 @@ jobs:
     needs: targets
     if: needs.targets.outputs.python != ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 150
     continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,7 +84,7 @@ jobs:
         env:
           FILES: ${{ needs.targets.outputs.python }}
           TESTS: ${{ needs.targets.outputs.python_tests }}
-          SHARD: "${{ matrix.shard }}/5"
+          SHARD: "${{ matrix.shard }}/10"
           GIT_CEILING_DIRECTORIES: ${{ github.workspace }}
         run: |
           cp .github/ci/mutation.py "$RUNNER_TEMP/mutation.py"
@@ -95,7 +95,7 @@ jobs:
           # was tested. The tests run without this step's settings: the workflow's own tests would read them.
           # timeout also gives mutmut a process group of its own (so no --foreground): a mutant that signals its group
           # (kill 0) ends mutmut, which the summary says, not the runner's worker beside this step
-          limit=$((SECONDS + 75 * 60))
+          limit=$((SECONDS + 130 * 60))
           mutate() {
             env -u FILES -u TESTS -u SHARD timeout --signal=INT --kill-after=2m "$((limit - SECONDS))s" \
               mutmut run --max-children 4 "$@"
@@ -113,7 +113,7 @@ jobs:
       - if: always()
         env:
           FILES: ${{ needs.targets.outputs.python }}
-          SHARD: "${{ matrix.shard }}/5"
+          SHARD: "${{ matrix.shard }}/10"
           LEFT: ${{ needs.targets.outputs.python_left }}
         run: python "$RUNNER_TEMP/mutation.py" summary mutmut mutmut-results.txt "$RUNNER_TEMP/mutmut-exit" mutants >> "$GITHUB_STEP_SUMMARY"
 

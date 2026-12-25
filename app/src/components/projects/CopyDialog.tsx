@@ -2,12 +2,13 @@ import { useState } from 'react'
 
 import { t } from '../../i18n'
 import { call } from '../../rpc'
-import type { Project } from '../../types/projects'
+import type { CopyTargets, Project } from '../../types/projects'
 import { useAskForNode } from '../clusters/AskForNode'
 import { shortName } from '../clusters/loginCopy'
 import { EDialog } from '../e/EDialog'
 import { MainButton } from '../e/MainButton'
 import { size } from '../files/format'
+import { askTaken, type There } from '../files/taken'
 import { ReportLink } from '../report/ReportLink'
 import { Spinner } from '../ui/Spinner'
 import { CopyChats } from './CopyChats'
@@ -45,16 +46,21 @@ export function CopyDialog({ p, onClose, onStarted }:
     if (!dst) return
     if (!dst.connected) return setError(t('app.projects.copy.connectFirst', { name: dstName }))
     setBusy(true)
+    call<There[]>('projects.copy_taken', { id: p.id, to: dst.id, into: intoPath }).then(askTaken).then((got) => {
+      if (!got) { setBusy(false); return }  // closed without an answer
+      return send(dst, Object.values(got.answers)[0] ?? '')
+    }).catch((e: Error) => { setError(e.message); setBusy(false) })
+  }
+  const send = (dst: CopyTargets['targets'][number], exists: string) =>
     call<{ id: string; chats: string }>('projects.copy', {
-      id: p.id, to: dst.id, into: intoPath, how, size: files,
+      id: p.id, exists, to: dst.id, into: intoPath, how, size: files,
       skip: (plan?.parts ?? []).filter((x) => !keep[x.name]).map((x) => x.name), chats: picked.map((c) => c.id),
     }).then((r) => {
       const where = same ? intoPath : dstName
       onStarted([r.id, r.chats].filter(Boolean),
         t(sync ? 'app.projects.copy.syncing' : 'app.projects.copy.copying', { name: p.name, where }))
       onClose()
-    }).catch((e: Error) => { setError(e.message); setBusy(false) })
-  }
+    })
   // on its own cluster the copy runs there, on your compute node: never on the login node
   const go = () => (dst?.same ? nodeFirst.guard(dst.id, t('app.projects.copy.theCopy'), start) : start())
 

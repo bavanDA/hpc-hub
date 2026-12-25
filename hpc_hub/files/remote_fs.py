@@ -1,11 +1,10 @@
 """Files on a cluster, through the SSH master: list, read, write, zip, copy."""
 
 import base64
-import json
+import hashlib
 import os
 import posixpath
 import re
-import shlex
 import subprocess
 import threading
 import weakref
@@ -13,11 +12,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import BinaryIO
 
-from ..core import applog, ssh_bridge, stall
+from ..core import applog, hub_dir, ssh_bridge, stall
+from ..core.file_names import quote, shown_name, text, unpack
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
+from ..core.sums import SUM, TOOLS
 from ..core.text import t
-from . import transfer
+from . import place, transfer
+from .place import REPLACE_SH, FsError
 
 LIST_FORMAT = r"%Y\t%s\t%T@\t%f\0"  # \0 ends an entry: a file name can hold a newline, never a NUL
 # the same listing where find has no -printf (macOS and the BSDs, which have perl)
@@ -30,10 +32,6 @@ for my $n (readdir $h) {
 }"""
 MAX_READ = 64 * 1024 * 1024
 UPLOAD_CHECK = 2.0  # seconds between asks for an upload's size on the cluster
-
-
-class FsError(Exception):
-    pass
 
 
 @dataclass
@@ -58,7 +56,7 @@ def ext(name: str) -> str:
 
 
 def q(path: str) -> str:
-    return shlex.quote(path)
+    return quote(path)
 
 
 def q_start(path: str) -> str:
@@ -67,11 +65,11 @@ def q_start(path: str) -> str:
     return q("./" + path if path.startswith("-") or path in ("(", ")", "!", ",") else path)
 
 
-def parse_listing(text: str) -> list[Entry]:
+def parse_listing(listing: str) -> list[Entry]:
     """Entries from find -printf LIST_FORMAT: ended by NUL (a name can hold a newline); a listing without NULs is
     read a line at a time."""
     out = []
-    for line in text.split("\0") if "\0" in text else text.splitlines():
+    for line in listing.split("\0") if "\0" in listing else listing.splitlines():
         parts = line.split("\t", 3)
         if len(parts) != 4 or parts[3] in (".", ".."):
             continue
@@ -145,7 +143,7 @@ def list_dir(ssh: SshMaster, path: str) -> list[Entry]:
     gnu = f"find -H {q_start(path)} -mindepth 1 -maxdepth 1 -printf {q(LIST_FORMAT)}"
     raw = _run(ssh, f"set -o pipefail; case ${{OSTYPE-}} in darwin*|*bsd*) perl -e {q(LIST_PERL)} -- {q(path)};; "
                     f"*) {gnu};; esac | base64 -w0", timeout=60)
-    return parse_listing(base64.b64decode(raw.strip()).decode("utf-8", "replace"))
+    return parse_listing(text(base64.b64decode(raw.strip())))
 
 
 # Where people keep work on clusters: $HOME, $SCRATCH/$PROJECT/$WORK, site scratch/project trees, links in ~.
@@ -161,7 +159,7 @@ for p in /scratch/$USER /scratch/*/$USER /mmfs1/scratch/*/$USER /project/*/$USER
   d=$(dirname "$p"); emit "$(basename "$(dirname "$d")")/$(basename "$d")" "$p"
 done 2>/dev/null
 find "$HOME" -mindepth 1 -maxdepth 1 -type l -xtype d -printf '%f\0' 2>/dev/null | sort -z |
-  while IFS= read -r -d '' n; do case $n in *$'\n'*|*$'\t'*) continue;; esac; emit "$n" "$HOME/$n"; done
+  while LC_ALL=C IFS= read -r -d '' n; do case $n in *$'\n'*|*$'\t'*) continue;; esac; emit "$n" "$HOME/$n"; done
 """
 
 
@@ -201,7 +199,7 @@ def parse_places(text: str) -> list[Place]:
 
 
 def places(ssh: SshMaster) -> list[Place]:
-    return parse_places(ssh.run(f"bash -c {q(PLACES)}", timeout=30).stdout)
+    return parse_places(unpack(ssh.run(f"bash -c {q(PLACES)} | base64", timeout=30).stdout))
 
 
 def storage(found: list[Place]) -> list[Place]:
@@ -235,94 +233,101 @@ def read_bytes(ssh: SshMaster, path: str, limit: int = MAX_READ) -> bytes:
     return data
 
 
-# Shell: `replace_file PATH [SOURCE]` puts SOURCE (or stdin) in the file PATH points to, through a link (the link stays
-# a link). Nobody gets more access than before, and nobody loses it: the new content goes to a temp file next to it
-# that takes the old one's place, but only when that file provably has the same mode, owner, group and ACL and there is
-# no hard link to keep; checked before the content goes in. Otherwise (a colleague's file, a folder you may not write
-# in, an ACL that can't be copied) the file itself is written, once the new content is on the cluster whole, with a
-# copy of the old content at hand until that worked. A new file gets the usual umask mode.
-# chmod and chgrp take their -- first: macOS and the BSDs take one after the mode for a file's name.
-REPLACE_SH = r"""
-GNU=; ! mv --version > /dev/null 2>&1 || GNU=1
-# the ls that lists an ACL with -e; a Mac's own one is asked also when GNU's tools come first in PATH
-LS_E=; [ -n "$GNU" ] || LS_E=ls
-[ "$(uname)" != Darwin ] || LS_E=/bin/ls
-# what stat says of $3, by GNU's format $1 or BSD's $2 (a Mac's own tools); $4: -L follows a link
-facts() { if [ -n "$GNU" ]; then stat $4 -c "$1" -- "$3"; else stat $4 -f "$2" -- "$3"; fi; }
-mode_of() { facts %a %Mp%Lp "$1" "$2"; }
-# all that decides who may open $1, as text; fails when it can't tell
-access_of() {
-  local acl
-  facts '%a %u %g' '%Mp%Lp %u %g' "$1" || return 1
-  if [ -n "$LS_E" ]; then acl=$("$LS_E" -lde -- "$1") || return 1; printf '%s\n' "$acl" | tail -n +2; return 0; fi
-  if command -v getfattr > /dev/null 2>&1; then
-    getfattr -d -m acl -e hex --absolute-names -- "$1" 2> /dev/null | tail -n +2; return 0
-  fi
-  case $(stat -f -c %T -- "$1") in nfs*) return 1;; esac  # its ACLs don't show in ls
-  case $(LC_ALL=C ls -ld -- "$1") in ??????????+*) return 1;; esac
-}
-# give the still empty file $2 the access of $1; fails when it isn't the same afterwards
-same_access() {
-  chgrp -- "$(facts %g %g "$1")" "$2" 2> /dev/null
-  if [ -n "$GNU" ]; then  # a cp built without xattr (Homebrew's) refuses the first
-    cp --attributes-only --preserve=mode,xattr -- "$1" "$2" 2> /dev/null ||
-      cp --attributes-only --preserve=mode -- "$1" "$2" 2> /dev/null
-  else chmod -- "$(mode_of "$1")" "$2" 2> /dev/null; fi
-  was=$(access_of "$1") && now_is=$(access_of "$2") && [ "$was" = "$now_is" ]
-}
-# write the content of $2 into the file $1 itself; a copy of the old content waits in the folder $3
-write_over() {
-  [ -w "$1" ] || { echo "No permission to write to $1" >&2; return 1; }
-  old=$(mktemp -- "$3/hpchub-old-XXXXXX") || return 1
-  cat -- "$1" > "$old" || { rm -f -- "$old"; return 1; }
-  if cat -- "$2" > "$1"; then rm -f -- "$old"; return 0; fi
-  if cat -- "$old" > "$1"; then
-    rm -f -- "$old"; echo "Could not write to $1. It is as it was before" >&2
-  else
-    echo "Writing to $1 stopped part way. The file as it was before is $old on $(hostname)" >&2
-  fi
-  return 1
-}
-replace_file() {
-  # x after readlink's own newline: $(...) drops trailing newlines, and a name can end in one
-  target=$(readlink -f -- "$1" 2>/dev/null && printf x) && [ "$target" != x ] && target=${target%?x} || target=$1
-  case $target in */*) dir=${target%/*}; base=${target##*/};; *) dir=.; base=$target;; esac
-  from=${2:-/dev/stdin}
-  if [ ! -e "$target" ]; then
-    tmp=$(mktemp -- "${dir:-/}/.$base.hpchub-XXXXXX") || return 1
-    cat -- "$from" > "$tmp" && chmod -- "$(printf %o $((0666 & ~$(umask))))" "$tmp" &&
-      mv -f -- "$tmp" "$target" || { rm -f -- "$tmp"; return 1; }
-    return 0
-  fi
-  if [ -O "$target" ] && [ "$(facts %h %l "$target")" = 1 ] &&
-      tmp=$(mktemp -- "${dir:-/}/.$base.hpchub-XXXXXX" 2> /dev/null); then
-    exec 8> "$tmp"  # opened now: the file's own mode may not let you write to it
-    if same_access "$target" "$tmp"; then
-      if cat -- "$from" >&8 && exec 8>&- && mv -f -- "$tmp" "$target"; then return 0; fi
-      exec 8>&-; rm -f -- "$tmp"; return 1
-    fi
-    exec 8>&-; rm -f -- "$tmp"
-  fi
-  if [ -n "${2:-}" ]; then write_over "$target" "$2" "${TMPDIR:-/tmp}"; return; fi
-  held=$(mktemp -- "${TMPDIR:-/tmp}/hpchub-new-XXXXXX") || return 1
-  cat > "$held" && write_over "$target" "$held" "${TMPDIR:-/tmp}"; code=$?
-  rm -f -- "$held"; return $code
-}
-"""
-
-# Shell: `whole FILE BYTES` puts stdin in FILE, and fails when fewer than BYTES came: a lost connection ends stdin as
-# a finished upload does. More is fine, a log can grow while it is sent.
-WHOLE_SH = r"""
+# Shell: `whole FILE BYTES [SHA]` puts stdin in FILE, and fails when fewer than BYTES came (a lost connection ends stdin
+# as a finished upload does) or their sha256 is another one. Without SHA more is fine, a log can grow while it is sent.
+WHOLE_SH = SUM + r"""
+sha_of() { hpchub_sum < "$1"; }
+no_sum() { echo "There is no TOOLS here to check the file with, so nothing was saved" >&2; }
 whole() {
   cat > "$1" || return 1
   [ "$(wc -c < "$1")" -ge "$2" ] || { echo "Only part of the file arrived, so nothing was saved" >&2; return 1; }
+  [ -n "${3:-}" ] || return 0
+  hpchub_sum < /dev/null > /dev/null || { no_sum; return 1; }
+  [ "$(sha_of "$1")" = "$3" ] || { echo "The file didn't arrive as it was sent, so nothing was saved" >&2; return 1; }
+}
+""".replace("TOOLS", TOOLS)
+
+# Shell: lock_9 locks the open file 9, for SECONDS at most (then 75, someone else has it; 1: nothing here can lock). An
+# fcntl lock is seen on every node of the cluster; on GPFS flock only counts on its own node. Taken for the open file
+# (37: F_OFD_SETLK), it stays when python ends. A python3 that hangs, prints, or finds a struct.py of yours changes
+# nothing: only its own word for a lock counts. One that hung ($hung) isn't asked again by the same script.
+LOCK_SH = r"""
+hung=
+limit() { if command -v timeout > /dev/null 2>&1; then timeout -k 1 "$@"; else shift; "$@"; fi; }
+lock_9() {
+  local until said ended got wait=3
+  until=$((SECONDS + ${1:-20}))
+  while [ -z "$hung" ] && [ "$(uname)" = Linux ]; do  # a Mac without python3 opens a window that offers to install it
+    said=$(limit $wait python3 -I -S -c '
+import fcntl, struct
+try:
+    fcntl.fcntl(9, 37, struct.pack("hhqqi4x", fcntl.F_WRLCK, 0, 0, 0, 0))
+    print("hub:locked")
+except OSError as e:
+    if e.errno in (11, 13): print("hub:busy")' 2> /dev/null); ended=$?
+    case $said in
+      *hub:locked*) return 0;;
+      *hub:busy*) [ $SECONDS -lt $until ] || return 75; sleep 0.1;;
+      # it can start slowly, from a disk nobody read for a while: once more, with more time
+      *) case $wait:$ended in 3:124|3:137) wait=9;; 9:124|9:137) hung=1;; *) break;; esac;;
+    esac
+  done
+  flock -w "${1:-20}" -E 75 9 2> /dev/null; got=$?
+  [ $got = 0 ] || [ $got = 75 ] || got=1
+  return $got
 }
 """
 
-# Shell: a save in steps, for a script that looks at the file in between: `receive PATH BYTES` (the BYTES bytes of
-# stdin go to the temp file $sent; $at is the file PATH points to), then `lock_file`, then the script's check, then
-# `put_in_place`, or `put_if_new` (2 when there is a file by now). `save_file PATH BYTES` is all of them.
-SAVE_STEPS_SH = REPLACE_SH + WHOLE_SH + r"""
+# Shell: `cut_place PATH` makes and prints a folder of your own for the old text of a file that is written itself: a
+# killed save leaves it there, in your home on every node, and `cut_save PATH` finds it when the file is opened: it
+# prints where the text from before the cut save is, a tab, and the node when only that one has it; until its folder has
+# a file "told" (the app makes it once it has the answer). `no_save_runs PATH FOLDER`: no save of the file runs now;
+# where nothing can lock, one that began over an hour ago (its FOLDER's age) counts as ended.
+CUT_SH = SUM + r"""
+cut_key() { printf %s "$1" | hpchub_sum | cut -c1-16; }  # nothing: no file's, so no folder is made or looked for
+cut_place() {
+  key=$(cut_key "$1"); [ -n "$key" ] || return 1
+  """ + hub_dir.PRIVATE + r""" && mkdir -p "$HOME/.hpc-hub/cut-saves" &&
+    mktemp -d "$HOME/.hpc-hub/cut-saves/$key-XXXXXX"
+}
+no_save_runs() {
+  local got=1
+  if { exec 9<> "$1"; } 2> /dev/null; then lock_9 0; got=$?; exec 9>&-; fi  # not in a subshell: it would forget $hung
+  [ $got = 0 ] || { [ $got != 75 ] && [ -n "$(find "$2" -maxdepth 0 -mmin +60)" ]; }
+}
+cut_save() {
+  key=$(cut_key "$1"); [ -n "$key" ] || return 0
+  for d in "$HOME/.hpc-hub/cut-saves/$key"-*; do
+    [ -d "$d" ] && [ ! -e "$d/told" ] && [ -n "$(find "$d" -maxdepth 0 -mmin +1)" ] || continue
+    no_save_runs "$1" "$d" || continue
+    for f in "$d"/hpchub-old-*; do
+      [ -f "$f" ] && [ -O "$f" ] || continue
+      # all of it is in the file still: stopped before or after the writing
+      if head -c "$(wc -c < "$f")" -- "$1" | cmp -s - "$f"; then
+        [ ! -L "$f" ] || rm -f -- "$(readlink -- "$f")"
+        rm -f -- "$f"
+      else printf '%s\t%s\n' "$f" "$([ ! -L "$f" ] || hostname)"; fi
+    done
+    rmdir -- "$d" 2> /dev/null
+  done
+  return 0
+}
+"""
+
+
+def bare(script: str) -> str:
+    """script without its lines that are only a comment: they are for who reads this file, and Windows counts them. Not
+    for a script in which such a line is text (a here-document, a program in quotes with # lines)."""
+    return "\n".join(line for line in script.split("\n") if not line.lstrip().startswith("#"))
+
+
+# Shell: a save in steps, for a script that looks at the file in between: `receive PATH BYTES SHA` (stdin goes to the
+# temp file $sent; $at is the file PATH points to), then `lock_file`, then the script's check, then
+# `put_in_place`, or `put_if_new` (2 when there is a file by now). `save_file PATH BYTES SHA` is all
+# of them. SUM goes along once, for Windows' limit on a command (tests/core/test_commands_fit_windows.py).
+# Over NFS ln can make its link and still end with an error: a file at $at that is $sent itself is the one it made. A
+# symlink there that points to $sent is someone else's.
+SAVE_STEPS = LOCK_SH + CUT_SH + REPLACE_SH + WHOLE_SH.removeprefix(SUM) + r"""
 sent=
 trap '[ -z "$sent" ] || rm -f -- "$sent"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -330,22 +335,26 @@ receive() {
   # x after readlink's own newline: $(...) drops trailing newlines, and a name can end in one
   at=$(readlink -f -- "$1" 2>/dev/null && printf x) && [ "$at" != x ] && at=${at%?x} || at=$1
   case $at in */*) near=${at%/*}/.${at##*/};; *) near=./.$at;; esac
+  for left in "$near".hpchub-??????; do  # of a save killed days ago: ours by name, owner and age
+    [ -f "$left" ] && [ ! -L "$left" ] && [ -O "$left" ] && [ -n "$(find "$left" -maxdepth 0 -mmin +1440)" ] &&
+      rm -f -- "$left"
+  done
   if ! sent=$(mktemp -- "$near.hpchub-XXXXXX" 2> /dev/null); then
     # a file of yours in a folder you may not write in
     if [ -e "$at" ]; then sent=$(mktemp -- "${TMPDIR:-/tmp}/hpchub-new-XXXXXX") || return 1
     else sent=$(mktemp -- "$near.hpchub-XXXXXX") || return 1; fi
   fi
-  whole "$sent" "$2"
+  whole "$sent" "$2" "$3"
 }
 # One save of a file at a time. The lock is on the file itself, so there is no lock file to leave behind, and it ends
 # with the script, killed or not. The file may be another one once the lock is there (the save before put its own in
-# place): then that one is locked. Without flock, or where the disk can't lock, there is only the script's check.
+# place): then that one is locked. Where nothing can lock, there is only the script's check.
 # Which file is open is known from its path, the same before and after: macOS answers something else for /dev/fd/9.
 # A file that is another one at every look is not saved, and that is said: the text is still in the app.
 id_at() { stat -L -c %d:%i -- "$at" 2>/dev/null; }
 lock_file() {
-  command -v flock >/dev/null 2>&1 || return 0
-  tries=0; until=$((SECONDS + 60))
+  local until id got tries=0
+  until=$((SECONDS + 60))
   while [ -e "$at" ]; do
     tries=$((tries + 1))
     [ $tries -le 100 ] && [ $SECONDS -le $until ] ||
@@ -353,11 +362,8 @@ lock_file() {
     id=$(id_at)
     { exec 9<"$at"; } 2>/dev/null || return 0
     [ "$id" = "$(id_at)" ] || continue
-    flock -w 20 -E 75 9 2>/dev/null; got=$?
-    if [ $got != 0 ] && [ $got != 75 ]; then  # NFS only locks a file that is open for writing
-      { exec 9>>"$at"; } 2>/dev/null || return 0
-      flock -w 20 -E 75 9 2>/dev/null; got=$?
-    fi
+    { exec 9<>/dev/fd/9; } 2>/dev/null  # fcntl and NFS only lock a file that is open for writing
+    lock_9; got=$?
     [ $got != 75 ] || { echo "Another save of this file isn't done yet" >&2; return 1; }
     [ $got = 0 ] || return 0
     [ "$id" != "$(id_at)" ] || return 0
@@ -368,12 +374,14 @@ lock_file() {
 put_in_place() { trap '' HUP INT TERM; replace_file "$at" "$sent"; }
 put_if_new() {
   chmod -- "$(printf %o $((0666 & ~$(umask))))" "$sent" || return 1
-  ln -- "$sent" "$at" 2>/dev/null && return 0  # fails when there is one, also one made just now
+  # fails when there is one, also one made just now, which can be ours
+  ln -- "$sent" "$at" 2>/dev/null || { [ ! -L "$at" ] && [ "$at" -ef "$sent" ]; } && return 0
   [ ! -e "$at" ] && [ ! -L "$at" ] || return 2
   put_in_place  # a disk without hard links
 }
-save_file() { receive "$1" "$2" && lock_file && put_in_place; }
+save_file() { receive "$1" "$2" "$3" && lock_file && put_in_place; }
 """
+SAVE_STEPS_SH = bare(SAVE_STEPS)
 
 
 def _piped(code: int, out: bytes, err: bytes) -> str:
@@ -423,8 +431,13 @@ def pipe_file(ssh: SshMaster, script: str, args: list[str], data: BinaryIO, sent
     return _piped(p.returncode, out, err)
 
 
+def sizes(data: bytes) -> list[str]:
+    """What `whole` checks the bytes by."""
+    return [str(len(data)), hashlib.sha256(data).hexdigest()]
+
+
 def write_bytes(ssh: SshMaster, path: str, data: bytes) -> None:
-    pipe(ssh, SAVE_STEPS_SH + 'save_file "$1" "$2"', [path, str(len(data))], data)
+    pipe(ssh, SAVE_STEPS_SH + 'save_file "$1" "$2" "$3"', [path, *sizes(data)], data)
 
 
 # Shell: copy the file $1 to $1.bad (taken: $1.bad2, $1.bad3, ...) and print where it went. A copy that is the
@@ -449,14 +462,40 @@ def mkdir(ssh: SshMaster, path: str) -> None:
     _run(ssh, f"mkdir -p -- {q(path)}")
 
 
+def make_folder(ssh: SshMaster, path: str) -> None:
+    """A new folder; FsError when its name is taken."""
+    path = path.rstrip("/") or "/"
+    if _run(ssh, f"if [ -e {q(path)} ] || [ -L {q(path)} ]; then echo taken; else mkdir -- {q(path)}; fi").strip():
+        raise FsError(t("backend.files.alreadyThere", name=shown_name(posixpath.basename(path))))
+
+
+# $1 to $2, a new name in the same folder: "taken" or "gone" when that is why not; any other trouble in mv's own words
+RENAME_SH = place.PORTABLE_SH + r"""
+there() { [ -e "$1" ] || [ -L "$1" ]; }
+there "$1" || { echo gone; exit 0; }
+if there "$2"; then echo taken; exit 0; fi
+why=$(move_new "$1" "$2" 2>&1); code=$?
+there "$1" || exit 0
+if [ -z "$why" ] && there "$2"; then echo taken; exit 0; fi
+echo "${why:-exit code $code}" >&2; exit 1
+"""
+
+
 def rename(ssh: SshMaster, src: str, dst: str) -> None:
-    _run(ssh, f"test ! -e {q(dst)} && mv -- {q(src)} {q(dst)} || {{ echo 'Name already exists' >&2; exit 1; }}")
+    src = src.rstrip("/")
+    if src == dst:
+        return
+    said = _run(ssh, f"bash -c {q(RENAME_SH)} rename {q(src)} {q(dst)}").strip()
+    if said == "taken":
+        raise FsError(t("backend.files.alreadyThere", name=shown_name(posixpath.basename(dst))))
+    if said:
+        raise FsError(t("backend.files.notThere", path=src))
 
 
 # Shell: move each argument after the first into the folder $1; one whose name is taken there stays put and is
 # printed as "taken", NUL, its name, NUL; one that is the folder itself or holds it as "inside" (NULs: a name can
 # hold any other character)
-MOVE_SH = r"""
+MOVE_SH = place.PORTABLE_SH + r"""
 # names by parameter expansion, and an x after pwd's output: $(...) drops trailing newlines, and a name can end in one
 phys() { p=$(cd -- "$1" && pwd -P && printf x) && p=${p%?x}; }
 say() { printf '%s\0%s\0' "$1" "$2"; }
@@ -471,7 +510,8 @@ for src in "$@"; do
   case "$real/" in "$s"/*) say inside "$name"; continue;; esac
   [ "$p" = "$real" ] && continue
   if [ -e "$dst/$name" ] || [ -L "$dst/$name" ]; then say taken "$name"; continue; fi
-  mv -- "$src" "$dst/$name" || exit 1
+  move_new "$src" "$dst/$name" || exit 1
+  if [ -e "$src" ] || [ -L "$src" ]; then say taken "$name"; fi  # its name was taken just now
 done
 """
 
@@ -486,63 +526,48 @@ def move(ssh: SshMaster, paths: list[str], folder: str) -> list[str]:
     return [t(why[kind], name=shown_name(name)) for kind, name in zip(items[::2], items[1::2]) if kind in why]
 
 
-def shown_name(name: str) -> str:
-    """A file's name for a message: as it is, or, when it holds a control character (a newline, a tab...), quoted
-    with that character escaped (a\\nb), so it can't read as another name."""
-    if not any(c < " " or c == "\x7f" for c in name):
-        return name
-    return json.dumps(name, ensure_ascii=False).replace("\x7f", "\\u007f")
-
-
 def remove(ssh: SshMaster, path: str) -> None:
     if len([part for part in path.split("/") if part not in ("", ".", "~")]) < 2:
         raise FsError(t("backend.files.refuseDelete"))
     _long(ssh, f"rm -rf -- {q(path)}", timeout=600)
 
 
-def zip_command(path: str) -> str:
-    parent, name = posixpath.split(path.rstrip("/"))
-    name = "./" + name  # a name like "--checkpoint-action=..." must never pass as an option
-    return (f"cd {q(parent or '/')} && if command -v zip >/dev/null; then zip -qry {q(name + '.zip')} {q(name)}; "
-            f"else tar czf {q(name + '.tar.gz')} {q(name)}; fi")
+# $1 folder, $2 the archive's name without its ending, then what goes in. A fresh archive under a free name: zip on an
+# archive that is there adds to it, so files deleted since stayed in it.
+ZIP_SH = place.PLACE_SH + r"""
+cd -- "$1" || exit 1
+base=$2; shift 2
+new_stage . || exit 1
+if command -v zip > /dev/null; then ext=.zip; zip -qry "$stage/new$ext" "$@"
+else ext=.tar.gz; tar czf "$stage/new$ext" "$@"; fi || exit 1
+free_name . "$base$ext"
+while ! mv_new "$stage/new$ext" "./$FREE"; do there "./$FREE" || exit 1; free_name . "$base$ext"; done
+say made "$FREE"
+"""
 
 
-def zip_many_command(paths: list[str], name: str) -> str:
-    """Several files or folders of one folder into one archive, name.zip there (name.tar.gz without zip)."""
-    folders = {posixpath.split(p.rstrip("/"))[0] or "/" for p in paths}
-    if not paths or len(folders) != 1:
+def make_zip(ssh: SshMaster, path: str) -> str:
+    """An archive of path next to it; its name (never one that was taken)."""
+    return _archive(ssh, [path], posixpath.basename(path.rstrip("/")))
+
+
+def zip_many(ssh: SshMaster, paths: list[str], name: str) -> str:
+    """Several files or folders of one folder into one new archive there: name.zip (name.tar.gz without zip), or
+    "name (1).zip" when that is taken. Its name."""
+    if not paths or len({posixpath.split(p.rstrip("/"))[0] for p in paths}) != 1:
         raise FsError(t("backend.files.pickFromOneFolder"))
-    name = name.strip().removesuffix(".zip").removesuffix(".tar.gz")
+    return _archive(ssh, paths, name.strip().removesuffix(".zip").removesuffix(".tar.gz"))
+
+
+def _archive(ssh: SshMaster, paths: list[str], name: str) -> str:
     if not name or "/" in name or name in (".", ".."):
         raise FsError(t("backend.files.zipNameNoSlashes"))
-    items = " ".join(q("./" + posixpath.basename(p.rstrip("/"))) for p in paths)  # never read as options
-    out = "./" + name
-    return (f"cd {q(folders.pop())} && if command -v zip >/dev/null; then zip -qry {q(out + '.zip')} {items}; "
-            f"else tar czf {q(out + '.tar.gz')} {items}; fi")
+    items = ["./" + posixpath.basename(p.rstrip("/")) for p in paths]  # never read as options
+    folder = posixpath.split(paths[0].rstrip("/"))[0] or "/"
+    return place.only_one(place.run(ssh, ZIP_SH, [folder, name, *items]))
 
 
-def unzip_command(path: str) -> str:
-    parent, name = posixpath.split(path)
-    name = "./" + name  # never an option, whatever the file is called
-    if name.endswith(".zip"):
-        extract = f"unzip -oq {q(name)}"
-    elif name.endswith((".tar.gz", ".tgz", ".tar", ".tar.bz2", ".tar.xz")):
-        extract = f"tar xf {q(name)}"
-    else:
-        raise FsError(t("backend.files.notArchive"))
-    return f"cd {q(parent or '/')} && {extract}"
-
-
-def make_zip(ssh: SshMaster, path: str) -> None:
-    _long(ssh, zip_command(path), timeout=3600)
-
-
-def zip_many(ssh: SshMaster, paths: list[str], name: str) -> None:
-    _long(ssh, zip_many_command(paths, name), timeout=3600)
-
-
-def extract(ssh: SshMaster, path: str) -> None:
-    _long(ssh, unzip_command(path), timeout=3600)
+extract = place.extract
 
 
 def upload(ssh: SshMaster, local_path: str, remote_dir: str) -> None:

@@ -125,7 +125,7 @@ export function FileWindowPage() {
   const nav = useMemo(() => ({ go: (page: string, params: Record<string, string> = {}) =>
     void askMain({ what: 'go', page, params }), params: {} }), [])
   return (
-    <ToastProvider>
+    <ToastProvider news={false}>
       <NavContext.Provider value={nav}>
         {spec ? <Content spec={spec} /> : null}
       </NavContext.Provider>

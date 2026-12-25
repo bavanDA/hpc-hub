@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { describe as describeTool, atRest, itemText, pickedNow, gaveBack, toolHolds, diff, items, needsTerminal, sameItem, shortPath, starting, type ChatEvent, type Screen } from './model'
+import { takesPlaceOf, describe as describeTool, atRest, itemText, pickedNow, gaveBack, toolHolds, diff, items, needsTerminal, sameItem, shortPath, starting, type ChatEvent, type Screen } from './model'
 
 describe('the chat as items', () => {
   const events: ChatEvent[] = [
@@ -47,6 +47,11 @@ describe('commands', () => {
     expect(needsTerminal('/compact')).toBe(false)
     expect(needsTerminal('/agents')).toBe(true)
     expect(needsTerminal('fix the plot')).toBe(false)
+    expect(needsTerminal('/cost')).toBe(true)  // Claude's settings, open on Usage: nothing of it in the chat
+    expect(needsTerminal('/context')).toBe(false)
+    // a path is a message: the view jumped to the terminal, saying the command opens a menu there
+    expect(needsTerminal('/home/me/x.py fails, why?')).toBe(false)
+    expect(needsTerminal('/home/me/x.py')).toBe(false)
   })
 })
 
@@ -66,8 +71,9 @@ describe('starting', () => {
   it('only while Claude has no input box and nothing waits on you', () => {
     expect(starting(s({ ready: false }))).toBe(true)
     expect(starting(s({ ready: true }))).toBe(false)
+    expect(starting(s({ ready: false, ended: true }))).toBe(false)  // its card says so, with Continue
     expect(starting(s({}))).toBe(false)  // an older backend that doesn't say: never stuck on "starting"
-    expect(starting(s({ ready: false, ask: { question: 'Trust this folder?', detail: '', options: [], permission: false } })))
+    expect(starting(s({ ready: false, ask: { id: 'q', question: 'Trust this folder?', detail: '', options: [], permission: false } })))
       .toBe(false)  // the trust question comes first: answer it
     expect(starting(s({ ready: false, gone: true }))).toBe(false)
     expect(starting(null)).toBe(false)
@@ -140,7 +146,7 @@ describe('telling which items changed between two reads', () => {
 describe('a chat whose session is over', () => {
   // 2026-12-06 report: an ended chat still said "Claude is working" with Stop, as its last look had
   const last: Screen = { busy: true, background: true, mode: 'auto', box: true, draft: 'Press up to edit queued messages',
-    ask: { question: 'Run it?', detail: '', options: [], permission: true } }
+    ask: { id: 'q', question: 'Run it?', detail: '', options: [], permission: true } }
   it('is at rest: not working, nothing to answer, nothing in its box', () => {
     expect(atRest(last, true)).toEqual({ busy: false, background: false, mode: 'auto', box: true, draft: '', ask: null })
   })
@@ -188,5 +194,16 @@ describe('the model Claude says it switched to', () => {
     expect(pickedNow(items(said))).toEqual({ model: 'haiku', effort: 'low' })
     expect(pickedNow(items([...said, note('Set model to `Sonnet 5.6`')])).model).toBe('sonnet')
     expect(pickedNow(items([...said, { ...answer, id: 'b' }]))).toEqual({ model: '', effort: '' })
+  })
+})
+
+describe('a text that sits unsent in the box of the agent', () => {
+  it('is replaced only when Chat gave it to you to edit, and none of your words go lost', () => {
+    expect(takesPlaceOf('fix the plot', 'fix the plot', 'fix the second plot', true)).toBe('fix the plot')  // given back
+    expect(takesPlaceOf('fix the plot', 'fix the plot', 'fix the plot, please', false)).toBe('fix the plot')
+    expect(takesPlaceOf('fix the plot', '', 'fix  the plot', false)).toBe('fix the plot')
+    expect(takesPlaceOf('my own notes', 'my own notes', 'something else', false)).toBe('')
+    expect(takesPlaceOf('my own notes', '', 'my own notes and more', false)).toBe('')  // it never was in your box
+    expect(takesPlaceOf('', '', 'hello', true)).toBe('')
   })
 })

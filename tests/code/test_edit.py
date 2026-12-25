@@ -9,7 +9,7 @@ import pytest
 
 from hpc_hub.code import edit
 from hpc_hub.files.remote_fs import FsError
-from tests.helpers import LocalShell
+from tests.helpers import LocalShell, Without
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the stand-in cluster needs GNU stat, sha256sum, "
                                                                 "find and base64; clusters run Linux")
@@ -138,6 +138,12 @@ def test_new_file_never_overwrites(sh, tmp_path):
     with pytest.raises(FsError, match="exists"):
         edit.new_file(sh, str(f), "other")
     assert f.read_text() == "def test_x():\n    pass\n"
+
+
+def test_opening_without_a_way_to_check_says_so(tmp_path):
+    (tmp_path / "a").write_text("a")
+    with pytest.raises(FsError, match="no sha256sum, shasum, python3 or openssl here"):
+        edit.open_file(Without("sha256sum", "shasum", "python3", "openssl"), str(tmp_path / "a"))
 
 
 def test_find_files_skips_noise(sh, tmp_path):

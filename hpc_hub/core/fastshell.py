@@ -17,6 +17,11 @@ SLOTS = 4  # commands one shell runs at once on the login node, which allows lit
 NODE_SLOTS = 16  # the same on a compute node: most of these wait on the disk or Slurm, not the CPU
 START = (TOOLS + '; T=$(mktemp -d /dev/shm/hpchub.XXXXXX 2>/dev/null || mktemp -d); trap \'rm -rf "$T"\' EXIT; '
          'stop() { for c in $(pgrep -P "$1"); do stop "$c"; done; kill "$1" 2>/dev/null; }; '
+         # when a program started, in $hh_b ("" without /proc, and in Git for Windows' bash, which has a /proc of its
+         # own and ends at this read), with the shell's own words: no program runs for it
+         'hh_began() { hh_b=; case ${OSTYPE-} in msys*|cygwin*) return 0;; esac; '
+         '[ -r "/proc/$1/stat" ] || return 0; { read -r hh_b <"/proc/$1/stat"; } 2>/dev/null; '
+         'hh_b=${hh_b##*) }; set -- $hh_b; hh_b=${20-}; }; '
          'echo "$1"\n')
 
 
@@ -33,9 +38,11 @@ def wrap(command: str, token: str) -> str:
     folder goes (a killed shell runs no trap) and the wait ends: it went on for ever, one busy loop for each command
     that a dropped connection cut off (2026-12-21: 53 of them filled the job's two CPUs). The command goes in quoted,
     for eval: one with an open quote or here-document fails by itself, where as shell text it took in every command
-    after it. Sizes by wc -c, which every system has: macOS's stat has no -c, and every output came back empty."""
+    after it. Sizes by wc -c, which every system has: macOS's stat has no -c, and every output came back empty.
+    Its number and start are kept (.p) for stop_line only until it was waited for: then the number can be another's."""
     o, e, p = f'"$T/{token}.o"', f'"$T/{token}.e"', f'"$T/{token}.p"'
-    return (f"{{ ( eval {shlex.quote(command)} ) >{o} 2>{e} </dev/null & c=$!; echo $c >{p}; wait $c; rc=$?; "
+    return (f"{{ ( eval {shlex.quote(command)} ) >{o} 2>{e} </dev/null & c=$!; hh_began $c; echo $c $hh_b >{p}; "
+            f"wait $c; rc=$?; : >{p}; "
             f'while :; do [ -d "$T" ] && kill -0 $$ 2>/dev/null || {{ rm -rf "$T"; exit; }}; '
             'mkdir "$T/l" 2>/dev/null && break; sleep 0.01; done; '
             f"printf '%s %d %d %d\\n' {token} \"$rc\" $(($(wc -c <{o}))) $(($(wc -c <{e}))); "
@@ -43,7 +50,9 @@ def wrap(command: str, token: str) -> str:
 
 
 def stop_line(token: str) -> str:
-    return f'[ -f "$T/{token}.p" ] && stop "$(cat "$T/{token}.p")"\n'
+    """Stop that command, while it is still the one .p names."""
+    return (f'[ -s "$T/{token}.p" ] && ( read -r c b <"$T/{token}.p"; hh_began "$c"; '
+            '[ -n "$c" ] && [ "$hh_b" = "$b" ] && stop "$c" )\n')
 
 
 class _Waiter:

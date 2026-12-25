@@ -4,40 +4,42 @@ import type { OpenedFile, SaveResult } from '../../types/code'
 import { arrived, combine } from '../code/combine'
 import { keepEnds } from '../code/lineEnds'
 import { under } from './bits'
+import { kept, type Held } from './kept'
 
 /** What the editor shows. A new version starts a new editor; typing doesn't change it. */
 export type Doc = { path: string; text: string; version: number; line?: number; readOnly: string }  // why, or ''
 /** The file changed on the cluster since it was opened. sha: of the cluster's version now, '' when it is gone. */
-export type Conflict = { path: string; sha: string }
+export type Conflict = { path: string; sha: string
+  discard?: boolean }  // only asks whether to throw your text away
 
-type Held = { path: string; text: string; saved: string; sha: string; eol: OpenedFile['eol']; readOnly: string
-  sent: string[] }  // texts whose save got no answer: one of them may be on the cluster
 type State = { doc: Doc | null; error: string; dirty: boolean; saving: boolean; conflict: Conflict | null }
 
 const unsaved = (o: Held) => o.text !== o.saved
-const held = (r: OpenedFile, path: string): Held =>
-  ({ path, text: r.text, saved: r.text, sha: r.sha, eol: r.eol, readOnly: r.writable ? '' : r.readonly_reason, sent: [] })
+const held = (r: OpenedFile, path: string, paper: string): Held =>
+  ({ path, paper, text: r.text, saved: r.text, sha: r.sha, eol: r.eol, readOnly: r.writable ? '' : r.readonly_reason, sent: [] })
 
-/** Files with text that isn't on the cluster yet, so it is still there after you visit another page. */
-const kept = new Map<string, Held>()
 /** The last save of each paper. One at a time: the next one starts from its version. */
 const queues = new Map<string, Promise<unknown>>()
 
 export type Docs = ReturnType<typeof openDocs>
 
 export function openDocs(cluster: string, folder: string,
-  failed: { save: (e: Error) => void; read: (e: Error, path: string) => void }) {
+  failed: { save: (e: Error) => void; read: (e: Error, path: string) => void
+    back?: (path: string) => (() => void) | void }) {  // says so; answers how to take that away
   let state: State = { doc: null, error: '', dirty: false, saving: false, conflict: null }
   let open: Held | null = null
   let version = 0
   let asked = 0
   let reading: { path: string; line?: number; given?: string } | null = null  // what the last load asked for
   let moved: { n: number; then: Promise<string> } | null = null  // load n goes on under the file's new name
+  let said: { path: string; over: () => void } | null = null  // the message that text from before is back
   const listeners = new Set<() => void>()
   const keyOf = (path: string) => `${cluster}:${path}`
 
+  const quiet = () => { said?.over(); said = null }
   const set = (next: Partial<State>) => {
     state = { ...state, ...next }
+    if (said && (state.doc?.path !== said.path || !state.dirty)) quiet()
     listeners.forEach((fn) => fn())
   }
   const note = (o: Held) => {
@@ -121,11 +123,15 @@ export function openDocs(cluster: string, folder: string,
 
   async function read(n: number, path: string, line?: number, given?: string): Promise<string> {
     const fresh = given !== undefined
+    await kept.ready()
     await queues.get(keyOf(folder))
     if (n !== asked) return ''
+    const before = fresh ? undefined : kept.takeBack(keyOf(path))
     const mine = kept.get(keyOf(path))
     if (mine && !fresh) {
       show(mine, line)
+      const over = before && failed.back?.(path)
+      if (over) said = { path, over }
       return ''
     }
     if (state.error) set({ error: '' })
@@ -148,7 +154,7 @@ export function openDocs(cluster: string, folder: string,
       if (from.path === path && (unsaved(from) || from.sha !== sha)) return ''
       if (!(await saveAll()) || n !== asked) return ''
     }
-    const o = held(got, path)
+    const o = held(got, path, folder)
     if (fresh && open && open.text !== given) {
       if (o.readOnly) {
         failed.read(new Error(o.readOnly), path)
@@ -167,8 +173,12 @@ export function openDocs(cluster: string, folder: string,
     state: () => state,
     save, saveAll, load,
     /** The first file of the paper, or the one that still has unsaved text from before you went to another page. */
-    start: (first: string) => {
-      const left = [...kept.entries()].find(([key, o]) => key === keyOf(o.path) && under(o.path, folder))
+    start: async (first: string) => {
+      const n = ++asked
+      kept.opened(cluster, folder)
+      await kept.ready()
+      if (n !== asked) return ''  // you left, or opened a file meanwhile
+      const left = kept.paths().find(([key, o]) => key === keyOf(o.path) && under(o.path, folder))
       return load(left ? left[1].path : first)
     },
     /** The editor's text now. of: the version it shows, so an editor that is being replaced can't change the next file. */
@@ -184,12 +194,13 @@ export function openDocs(cluster: string, folder: string,
     stop: () => {
       asked += 1
       reading = null
+      quiet()
     },
     /** The open file has a new path. */
     renamed: (path: string) => {
       if (!open) return
       const again = reading?.path === open.path ? reading : null
-      kept.delete(keyOf(open.path))
+      kept.rename(keyOf(open.path), keyOf(path), path)
       open.path = path
       show(open)
       note(open)
@@ -197,11 +208,14 @@ export function openDocs(cluster: string, folder: string,
     },
     /** The open file was deleted, with what you typed in it. */
     deleted: () => {
-      if (open) kept.delete(keyOf(open.path))
+      if (open) kept.forget(keyOf(open.path))
       open = null
       asked += 1
       set({ doc: null, dirty: false, conflict: null })
     },
+
+    /** Asks before the open file's text is thrown away for the cluster's version. */
+    discard: () => { if (open && unsaved(open)) set({ conflict: { path: open.path, sha: open.sha, discard: true } }) },
 
     // -- after a conflict
     keepEditing: () => set({ conflict: null }),
@@ -215,7 +229,7 @@ export function openDocs(cluster: string, folder: string,
     merged: (text: string, r: OpenedFile): Promise<boolean> => {
       if (!open) return Promise.resolve(false)
       asked += 1  // an older read would show its version in place of this one
-      const o = held(r, open.path)
+      const o = held(r, open.path, folder)
       o.text = keepEnds(o.saved, text)
       kept.delete(keyOf(o.path))
       show(o)

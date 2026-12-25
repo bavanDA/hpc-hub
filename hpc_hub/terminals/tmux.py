@@ -36,7 +36,8 @@ LIST = ("printf '%s\\037%s\\037%s\\n' \"$(hostname)\" \"$HOME\" \"$(cd && pwd -P
         f'echo JOB_LIST; squeue -h -u "$USER" -t RUNNING -o "%i %N" 2>/dev/null || echo {JOBS_FAILED}; '
         'echo NODE_LIST; squeue -h -u "$USER" -t RUNNING -o "%j %N" 2>/dev/null | '
         "awk '$1 ~ /^hpc-hub/ {print $NF}' | xargs -r -n1 scontrol show hostnames 2>/dev/null | sort -u")
-SCREEN_RE = re.compile(r"^\s+(\d+)\.(\S+)\s+\((?:\d.*?\)\s+\()?(Attached|Detached)\)", re.M)
+# (blank lines before a session are read from the first one on, once)
+SCREEN_RE = re.compile(r"(?:\A|(?<!\s)[^\S\n]*\n)\s+(\d+)\.(\S+)\s+\((?:\d.*?\)\s+\()?(Attached|Detached)\)")
 AGENT_COLORS = {"claude": "#d97757", "codex": "#10a37f", "agy": "#4285f4", "cursor": "#8b8b8b",
                 "ask": "#9141ac", "vscode": "#3584e4"}
 
@@ -272,6 +273,17 @@ def send_text(name: str, text: str, node: str = "", enter: bool = True) -> str:
     return on(node, line)
 
 
+def text_at_once(name: str, text: str) -> tuple[str, str, str]:
+    """(line, buffer, commands) for the same, in two steps: line puts the text into a buffer of tmux's; commands, for
+    one call of tmux, paste it and press Enter, so nothing but that call comes after a look at the pane."""
+    if len(text) > SEND_MAX:
+        raise ValueError(t("backend.terminals.tooMuchText"))
+    buf, target = "hpchub-send-" + secrets.token_hex(3), _opt(name)
+    data = base64.b64encode(text.encode()).decode()
+    return (f"{leave_scroll(target)}printf %s {data} | base64 -d | tmux load-buffer -b {buf} -", buf,
+            f"paste-buffer -p -d -b {buf} -t {target} ; send-keys -t {target} Enter")
+
+
 def save_buffer(node: str) -> str:
     return on(node, "tmux save-buffer - 2>/dev/null")
 
@@ -316,7 +328,8 @@ def run(ssh: SshMaster, line: str) -> None:
     the Chat view skips the ssh hop from the login node (about 0.5 s on Wulver); never twice, though."""
     node, there = _on_which(line)
     res = ssh.once_on_host(node, there, 30) if node else None
-    if res is None:
-        res = ssh.on_login(line, timeout=30)
+    if res is None:  # the line on stdin (it may hold what you type to an agent), never in a command line there
+        hop = f"{NODE_SSH} {shlex.quote(node)} bash -s" if node else "bash -s"
+        res = ssh.fed(hop, (there if node else line) + "\n", timeout=30)
     if res.returncode != 0:
         raise RuntimeError(res.stderr.strip() or t("backend.terminals.tmuxFailed"))

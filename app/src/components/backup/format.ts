@@ -20,6 +20,11 @@ export function count(n: number): string {
   return n.toLocaleString(locale())
 }
 
+/** When a copy ended, from seconds since 1970: "Dec 22, 2026, 5:30 PM"; nothing when that isn't known. */
+export function time(seconds?: number): string {
+  return seconds ? new Date(seconds * 1000).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' }) : ''
+}
+
 /** "Wulver (NJIT)" -> "Wulver" */
 export function shortName(name: string): string {
   return short({ name })

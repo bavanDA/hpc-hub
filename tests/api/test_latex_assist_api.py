@@ -5,6 +5,7 @@ import json
 import os
 import stat
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -33,6 +34,7 @@ def h(monkeypatch, tmp_path):
         s.allocation = SimpleNamespace(job_id="123", node="n0007")
     monkeypatch.setattr(hub_module, "_hub", fake)
     monkeypatch.setattr(agent.tmux, "on", lambda node, line, tty=False: line)  # the node is this machine
+    monkeypatch.setattr(agent.noted, "node_line", lambda host, line: line)
     monkeypatch.setattr(config, "APP_FILE", tmp_path / "app.toml")
     bin_ = tmp_path / "bin"
     bin_.mkdir()
@@ -122,7 +124,8 @@ def test_write_message_in_the_background(h, repo, tmp_path):
     assert running["about"] == {"files": 2, "lines": 4}
     prompt = (tmp_path / "last-prompt").read_text()
     assert "+Hello, Section 14." in prompt and "- First draft" in prompt
-    assert "--tools  --no-session-persistence --model haiku --effort low" in (tmp_path / "last-args").read_text()
+    assert ("--tools  --setting-sources  --strict-mcp-config --no-session-persistence --model haiku --effort low"
+            in (tmp_path / "last-args").read_text())
     assert git(repo, "status", "--porcelain").strip()  # nothing committed
 
 
@@ -192,8 +195,21 @@ def test_cancel(h, repo, tmp_path):
             break
         wait_for.wait(0.05)
     assert agent.agent_cancel(job["id"])
+    asked = time.monotonic()
     e = end(h, job)
     assert not e["ok"] and e["cancelled"] and "result" not in e
+    assert time.monotonic() - asked < 20  # it was ended, not waited for: it would have run for 30 s
+
+
+def test_a_cancel_that_does_not_end_the_agent_says_so(h, repo, tmp_path, monkeypatch):
+    (tmp_path / "slow").write_text("")
+    job = write.agent_write("wulver", str(repo))
+    wait(h, "latex-agent", lambda e: e["id"] == job["id"] and e.get("stage") == "running")
+    real = agent.noted.ask
+    monkeypatch.setattr(agent.noted, "ask", lambda *a, **kw: real(*a, **kw) and agent.noted.Answer("running"))
+    with pytest.raises(RuntimeError, match=r"but it still runs\.$"):
+        agent.agent_cancel(job["id"])
+    assert end(h, job)["cancelled"]
 
 
 def test_notes_and_check_my_list(h, repo, tmp_path):

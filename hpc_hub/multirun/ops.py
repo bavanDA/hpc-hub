@@ -12,9 +12,10 @@ import subprocess
 from collections.abc import Callable
 from typing import Any
 
+from ..agents import permissions
 from ..agents.ask_all import shell_path
 from ..compute import limits as slurm_limits
-from ..core import applog
+from ..core import applog, git_look
 from ..core.config import AgentSettings
 from ..core.text import message, t
 from . import run_files
@@ -29,6 +30,12 @@ Say = Callable[[str], None]
 # git needs a name for a commit; a cluster where you never told git yours gets HPC Hub's on these commits
 IDENTITY = ("who=''; git config user.email >/dev/null 2>&1 || "
             "who='-c user.name=HPC-Hub -c user.email=hpc-hub@localhost'")
+
+
+def _fetch(folder: str) -> str:
+    """For the lists of runs, which open by themselves: git starts no hook for it, and looks into no submodule.
+    It fails where a file of the project holds settings for git (core/git_look.py): what was fetched last is shown."""
+    return f'{git_look.LOOK} "{folder}" fetch -q --no-recurse-submodules'
 
 
 def _kv(text: str) -> dict[str, list[str]]:
@@ -73,7 +80,7 @@ def same_repo(a: str, b: str) -> bool:
     def key(u: str) -> str:
         u = re.sub(r"^(https?://|ssh://|git://)", "", u.strip().lower())
         u = re.sub(r"^[^@/]+@", "", u).replace(":", "/")
-        return re.sub(r"(\.git)?/*$", "", u)
+        return u.rstrip("/").removesuffix(".git")
     return bool(a.strip()) and key(a) == key(b)
 
 
@@ -103,7 +110,8 @@ def source_script(run: dict, folder: str, files: dict[str, str]) -> str:
         'if [ "$new" = yes ]; then',
         # big files stay out of git (kept out in .git/info/exclude, not in your .gitignore): the data copy has them
         "  mkdir -p .git/info",
-        f"  find . -path ./.git -prune -o -type f -size +{BIG_MB}M -print | sed 's|^\\./||' | while IFS= read -r b; do",
+        f"  find . -path ./.git -prune -o -type f -size +{BIG_MB}M -print | sed 's|^\\./||' | "
+        "while LC_ALL=C IFS= read -r b; do",
         # the name as a pattern that matches only itself: [ ] * ? \\ are glob characters there, and a trailing space
         # is dropped unless escaped
         "    e=$(printf '%s' \"$b\" | sed 's/[][*?\\\\]/\\\\&/g; s/ $/\\\\ /')",
@@ -394,6 +402,8 @@ def _submit_one(s: Any, run: dict, plan: dict, entry: dict, say: Say) -> dict:
             _send(s, rid, cid, name, entry["order"], res_out, say)
         if not watched:
             return res_out
+        if (c.get("agent") or "claude") == "claude":  # it runs with nobody watching: an older broad list narrowed
+            permissions.migrate_quietly(s.ssh)
         if scron:
             w = _kv(_run(s, install_scrontab_command(rid, run_files.scrontab_entry(rid, cid, small, home))).stdout)
             res_out["watcher"] = _one(w, "watcher")
@@ -456,9 +466,11 @@ def status_script(run_id: str, folder: str, cid: str = "") -> str:
         "fi",
         *([f'if [ -f "$S/{d}/bin/cap.sh" ]; then echo "@@SU"; sh "$S/{d}/bin/cap.sh" {run_id} {shlex.quote(cid)} '
            "</dev/null 2>/dev/null; fi"] if cid else []),
-        'if [ -d "$S/.git" ]; then G="$S"; git -C "$G" fetch -q 2>/dev/null </dev/null && ref="@{u}" || ref=HEAD',
-        f'elif [ -d "$F/.git" ]; then G="$F"; git -C "$G" fetch -q origin {run_files.BRANCH} 2>/dev/null </dev/null '
-        "&& ref=FETCH_HEAD || ref=''",
+        f'if [ -d "$S/.git" ]; then G="$S"; {_fetch("$G")} 2>/dev/null </dev/null '
+        '&& ref="@{u}" || ref=HEAD',
+        f'elif [ -d "$F/.git" ]; then G="$F"; {_fetch("$G")} origin {run_files.BRANCH} '
+        "2>/dev/null </dev/null "
+        f"&& ref=FETCH_HEAD || ref=$(git -C \"$G\" rev-parse -q --verify origin/{run_files.BRANCH})",
         "else G=''; fi",
         'if [ -n "$G" ] && [ -n "$ref" ]; then',
         f'  echo "@@RUN"; git -C "$G" show "$ref:{d}/run.json" 2>/dev/null',
@@ -676,7 +688,7 @@ def stop_command(run_id: str, cid: str) -> str:
             f"{shlex.quote(cid)}; else squeue -h -u \"${{USER:-$(id -un)}}\" -t PENDING -o '%i|%j|%T' </dev/null | "
             f"while IFS='|' read -r i n st; do case \"$n\" in {prefix}watch) scancel \"$i\" ;; "
             f"{prefix}*) scancel \"$i\" && echo \"cancelled ${{n#{prefix}}} $i\" ;; esac; done; "
-            f"scancel --name={prefix}watch 2>/dev/null; true; fi")
+            f"scancel --name={prefix}watch --user=\"$(id -un)\" 2>/dev/null; true; fi")
 
 
 def stop(sessions: dict[str, Any], run: dict, say: Say) -> dict:
@@ -713,7 +725,7 @@ def runs_script(folder: str) -> str:
     return "\n".join([
         f"F={f}",
         '[ -d "$F/.git" ] || exit 0',
-        f'if git -C "$F" fetch -q origin {run_files.BRANCH} 2>/dev/null </dev/null; then ref=FETCH_HEAD; '
+        f'if {_fetch("$F")} origin {run_files.BRANCH} 2>/dev/null </dev/null; then ref=FETCH_HEAD; '
         f'else ref=origin/{run_files.BRANCH}; fi',
         f'for p in $(git -C "$F" ls-tree -r --name-only "$ref" {run_files.RUNS}/ 2>/dev/null | '
         "grep '/run.json$'); do",

@@ -415,22 +415,37 @@ def network_changed() -> int:
     return told
 
 
+def _began(pid: int) -> str:
+    """When pid started, in clock ticks after boot (field 22; the name, field 2, may hold spaces and brackets)."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError, ValueError):  # quiet: it ended, or this system has no /proc: unknown
+        return ""
+
+
 def kill_one(pid: int, sig: int) -> None:
     """os.kill for one process only. kill(2) takes 0 for the caller's own process group and -1 for every process
-    it may signal: a pid read from a note, or a bug, must never get there. OSError like a process that is gone."""
-    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+    it may signal: a pid read from a note, or a bug, must never get there. Nor 1, which is the system's own. OSError
+    like a process that is gone."""
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
         raise ProcessLookupError(f"not one process: {pid!r}")
     os.kill(pid, sig)
 
 
 def stop(pid: int, proc: subprocess.Popen | None = None, timeout: float = 5,
-         running: Callable[[int], bool] = lambda pid: _is_openconnect(pid)) -> None:
+         running: Callable[[int], bool] = lambda pid: _is_openconnect(pid),
+         since: Callable[[int], str] = lambda pid: _began(pid)) -> None:
     """SIGTERM: openconnect logs out of the VPN; SIGKILL if it takes too long. ocproxy stops by itself a second
     after openconnect is gone. running: is pid still that openconnect (vpn_local's knows the computer's: the
-    phone's check took every one of them for gone at once, so a logout that hung was never ended, 2026-12-06)."""
-    def gone() -> bool:
-        return proc.poll() is not None if proc else not running(pid)
+    phone's check took every one of them for gone at once, so a logout that hung was never ended, 2026-12-06).
+    since: when pid started: an openconnect with another start is another one that got the number."""
+    began = since(pid) if not proc and isinstance(pid, int) else ""
 
+    def gone() -> bool:
+        return proc.poll() is not None if proc else not running(pid) or since(pid) != began
+
+    if proc and gone():  # waited for already: its number is free
+        return
     try:
         kill_one(pid, signal.SIGTERM)
     except OSError:  # quiet: ended meanwhile (the callers checked it ran just before)
@@ -440,6 +455,8 @@ def stop(pid: int, proc: subprocess.Popen | None = None, timeout: float = 5,
         if gone():
             return
         time.sleep(0.1)
+    if gone():
+        return
     try:
         kill_one(pid, signal.SIGKILL)
     except ProcessLookupError:  # quiet: it did end, just late

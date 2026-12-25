@@ -83,6 +83,14 @@ def _failed(run: subprocess.CompletedProcess, ssh: SshMaster, fallback: str) -> 
     return transfer.TransferError(t("backend.chat.failedExit", what=fallback, code=run.returncode))
 
 
+def write_command(folder: str, chat_id: str, size: int) -> str:
+    """The line that writes a chat of size bytes from its stdin into folder: a part of it never takes its name. umask
+    077: the file is only yours."""
+    target = shlex.quote(f"{folder}/{chat_id}.jsonl")
+    return (f"umask 077 && mkdir -p {shlex.quote(folder)} && cat > {target}.new && "
+            f'[ "$(wc -c < {target}.new)" -eq {int(size)} ] && mv {target}.new {target}')
+
+
 def copy(src: SshMaster, chat: Chat, dst: SshMaster, dest_folder: str, progress: transfer.Progress,
          on_update: Callable[[transfer.Progress], None] = lambda p: None) -> str:
     """Blocking. Returns the folder on dst the chat now belongs to."""
@@ -98,10 +106,7 @@ def copy(src: SshMaster, chat: Chat, dst: SshMaster, dest_folder: str, progress:
                     f"{got.stderr.decode(errors='replace').strip()}")
         raise _failed(got, src, t("backend.chat.unread"))
     data = moved(got.stdout, chat.cwd, folder)
-    target = shlex.quote(f"{dst_dir}/{chat.id}.jsonl")
-    # umask 077: on a cluster others can read a home folder that isn't 700, and a chat can hold anything
-    put = _run_ssh(dst, f"umask 077 && mkdir -p {shlex.quote(dst_dir)} && cat > {target}.new && "
-                        f"mv {target}.new {target}", data=data)
+    put = _run_ssh(dst, write_command(dst_dir, chat.id, len(data)), data=data)
     if put.returncode != 0:
         applog.note(f"chat_copy: writing {dst_dir}/{chat.id}.jsonl failed (exit {put.returncode}): "
                     f"{put.stderr.decode(errors='replace').strip()}")
@@ -119,6 +124,8 @@ def copy(src: SshMaster, chat: Chat, dst: SshMaster, dest_folder: str, progress:
 
         def update(p, base=base):
             progress.done = base + p.done
+            progress.sent, progress.moved = p.sent, p.moved
+            progress.placed, progress.to_place = p.placed, p.to_place
             on_update(progress)
-        transfer.copy(src, path, dst, into, part, update)
+        transfer.copy(src, path, dst, into, part, update, answer="replace")  # a chat copied before: brought up to date
     return folder

@@ -14,7 +14,7 @@ import type { Conflict, Docs } from './openDoc'
 export function SaveConflict({ cluster, clusterName, conflict, docs }:
   { cluster: string; clusterName: string; conflict: Conflict; docs: Docs }) {
   const toast = useToast()
-  const [step, setStep] = useState<'ask' | 'theirs' | OpenedFile>('ask')
+  const [step, setStep] = useState<'ask' | 'theirs' | OpenedFile>(conflict.discard ? 'theirs' : 'ask')
   const name = basename(conflict.path)
   const compare = () => call<OpenedFile>('latex.read', { cluster, path: conflict.path })
     .then((r) => {

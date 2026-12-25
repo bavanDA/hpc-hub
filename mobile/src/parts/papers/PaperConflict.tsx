@@ -31,5 +31,6 @@ export function PaperConflict({ cluster, clusterName, conflict, docs }:
   return comparing
     ? <ConflictSheet compare={{ kind: 'cluster', file }} clusterName={clusterName} settle={settle} onDone={done} />
     : <ConflictChoice file={file} clusterName={clusterName} gone={!conflict.sha} settle={settle}
+        discard={conflict.discard}
         onCompare={() => setComparing(true)} onDone={done} />
 }

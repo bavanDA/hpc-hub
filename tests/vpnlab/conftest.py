@@ -133,7 +133,7 @@ def hub(lab, tmp_path, tmp_path_factory, monkeypatch):
     monkeypatch.setenv("LAB_BROWSER_LOG", str(browser_log))
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    sso = bin_dir / "hpc-hub-sso"  # the name the real window has (vpn.end_stale_sign_ins looks for it)
+    sso = bin_dir / "hpc-hub-sso"  # the name the real window has
     sso.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -I {shlex.quote(str(HERE / 'browser.py'))} "
                    '"$@"\n')
     sso.chmod(0o755)

@@ -11,7 +11,9 @@ export type ChatEvent = (
   | { kind: 'tool'; id: string; name: string; input: Record<string, unknown> }
   | { kind: 'result'; id: string; tool: string; text: string; error: boolean }) & { line?: string }
 
-export type ReadAnswer = { waiting?: boolean; unknown?: boolean; file?: string; offset?: number; size?: number
+/** The tab began another chat in which nothing is said yet, or it can't be told which chat it shows. */
+export type Apart = 'new' | 'unsure'
+export type ReadAnswer = { waiting?: boolean; unknown?: boolean; apart?: Apart; file?: string; offset?: number; size?: number
   start?: number  // the byte the earliest line of the read begins at: 0 once the file's start is held
   trimmed?: boolean; reset?: boolean; cwd?: string; events?: ChatEvent[]; links?: [string, string][]
   now?: { model?: string; effort?: string } }  // what Claude's latest answer in this read used
@@ -19,14 +21,24 @@ export type ReadAnswer = { waiting?: boolean; unknown?: boolean; file?: string; 
 /** chat.read_before: the piece before the earliest line the view holds, for a scroll to its top. */
 export type BeforeAnswer = { start: number; trimmed: boolean; events: ChatEvent[]; links: [string, string][] }
 
-export type Ask = { question: string; detail: string; options: { key: string; label: string }[]; permission: boolean
+export type Ask = { id?: string; question: string; detail: string; permission: boolean  // id: goes back with the
+  // answer (none from a backend of before)
+  options: { key: string; label: string
+    checked?: boolean  // several may be picked: is this one?
+    done?: boolean  // sends what is picked (Submit, Next)
+    type?: boolean  // takes words of your own
+    look?: boolean }[]  // a Yes to something that isn't all here (cut): the terminal first
+  cut?: number  // lines of it that are missing here (-1: some)
   menu?: boolean; signIn?: boolean }  // menu: one of the agent's own (/auto-mode-setup, /config) only the terminal
 // can work; signIn: Claude's sign-in, done in the terminal (signIn.ts)
 /** One of Claude's own agents at work, as listed under its box (chat_view.working_agents). */
 export type AgentAtWork = { kind: string; task: string; time: string; tokens: string }
-export type Screen = { busy: boolean; mode: Mode; ask: Ask | null; gone?: boolean
+export type Screen = { busy: boolean; mode: Mode | 'bypass' | 'dontAsk' | '';  // '': a question or a notice hides it
+  ask: Ask | null; gone?: boolean
+  ended?: boolean  // the agent has ended, and its session goes on with the shell it left
   background?: boolean  // a shell command runs now that Ctrl+B sends to the background
   ready?: boolean  // false while Claude is starting: no input box yet
+  lost?: boolean  // it runs, but its input box can't be told on its screen: only the terminal shows it
   box?: boolean  // Claude's input box shows (no question or menu in its place)
   agents?: AgentAtWork[]
   draft?: string
@@ -34,13 +46,18 @@ export type Screen = { busy: boolean; mode: Mode; ask: Ask | null; gone?: boolea
   using?: { model?: string; effort?: string } }  // ChatGPT: the model and reasoning level under its box  // what is in that box, not sent: a message Claude gave back when stopped, or one gone back to
 
 /** Claude is still starting: nothing to answer or switch yet (2026-11-20 report: nothing said so). */
-export const starting = (s: Screen | null) => !!s && s.ready === false && !s.ask && !s.gone
+export const starting = (s: Screen | null) => !!s && s.ready === false && !s.ask && !s.gone && !s.ended
 /** The agent's screen once its session is over (it ended, or went with its node). The last look stays as it was,
  * and nothing looks again: so it said "working", with Stop, a question to answer or text in its box, for an agent
  * that is no longer there (2026-12-06 report: an ended chat read as a lost connection). Over: at rest. */
 export const atRest = (s: Screen | null, over: boolean): Screen | null =>
   s && over ? { ...s, busy: false, background: false, ask: null, draft: '', ...(s.warning ? { warning: '' } : {}) } : s
 export type Mode = 'ask' | 'edits' | 'plan' | 'auto'
+/** Modes Claude can be started in that the view names but never switches to. */
+export const OTHER_MODES: Record<string, { label: () => string; note: (who: string) => string; warn?: boolean }> = {
+  bypass: { label: () => t('terminals.chat.mode.bypass.label'), note: (who) => t('terminals.chat.mode.bypass.note', { who }), warn: true },
+  dontAsk: { label: () => t('terminals.chat.mode.dontAsk.label'), note: (who) => t('terminals.chat.mode.dontAsk.note', { who }) },
+}
 
 export type DiffLine = { kind: 'same' | 'del' | 'add'; text: string }
 export type Todo = { text: string; status: 'pending' | 'in_progress' | 'completed' }
@@ -191,6 +208,14 @@ export const hookBlocked = (events: ChatEvent[]) => {
   return last?.kind === 'note' && hookOf(last) === 'message'
 }
 
+/** What is in the agent's box (given) when your message may take its place there, or '': only a text that Chat put
+ * into your box to edit, and that the agent gave back or your message still holds. Anything else you wrote there stays. */
+export function takesPlaceOf(given: string, editing: string, message: string, back: boolean): string {
+  const flat = (s: string) => s.replace(/\s+/g, ' ').trim()
+  if (!given || (given !== editing && flat(message) !== flat(given))) return ''
+  return back || flat(message).includes(flat(given)) ? given : ''
+}
+
 /** Is what sits in the agent's input box your last message, given back unsent (you stopped it before it took it)?
  * Otherwise it was typed there some other way: in the terminal, a stray key, a 5 on a Persian keyboard (2026-11-30). */
 export function gaveBack(events: ChatEvent[], draft: string): boolean {
@@ -308,10 +333,13 @@ export const CURSOR_COMMANDS: Command[] = [
 export const opensUsage = (text: string, commands: Command[] = COMMANDS): boolean =>
   commands.some((c) => c.card && c.name === text.trim().split(/\s+/)[0])
 
+/** A slash command, not a path ("/home/me/x.py fails, why?"): that is a message, as Claude takes it. */
+export const isCommand = (text: string) => /^\/[^\s/]*(\s|$)/.test(text.trim())
+
 /** A slash command HPC Hub can't show (it opens a menu in the terminal): the view switches to the terminal. */
 export function needsTerminal(text: string, commands: Command[] = COMMANDS): boolean {
   const cmd = text.trim().split(/\s+/)[0]
-  if (!cmd.startsWith('/')) return false
+  if (!isCommand(text)) return false
   const known = commands.find((c) => c.name === cmd)
   if (!known) return true
   return !known.now && text.trim() === cmd  // /model alone opens its menu; /model opus does not

@@ -285,8 +285,10 @@ def lock_down(opts, pid, argv):
     job = os.environ.get("SLURM_JOB_ID", "")
     if opts.get("scancel") and job.isdigit():
         steps.append("scancel " + job)
-    steps.append("kill %d" % pid)
-    subprocess.Popen(["sh", "-c", "sleep 1; " + "; ".join(steps)], stdin=subprocess.DEVNULL,
+    # only that Claude: the steps before take seconds, and its number can be another program's once it ended
+    began = 'sed "s/.*) //" /proc/%d/stat 2>/dev/null | cut -d " " -f 20' % pid
+    steps.append('[ -n "$was" ] && [ "$(%s)" = "$was" ] && kill %d' % (began, pid))
+    subprocess.Popen(["sh", "-c", "was=$(%s); sleep 1; " % began + "; ".join(steps)], stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
@@ -329,9 +331,22 @@ def deny_rules(folder):
     return ["Read(%s/**)" % folder, "Edit(%s/**)" % folder, "Bash(remote-lock:*)"]
 
 
+def without_lock(entries):
+    """The entries without remote-lock's hook; another hook in the same entry stays."""
+    out = []
+    for e in entries:
+        if isinstance(e, dict) and isinstance(e.get("hooks"), list):
+            left = [h for h in e["hooks"] if "remote-lock" not in json.dumps(h)]
+            if e["hooks"] and not left:
+                continue
+            e = dict(e, hooks=left)
+        out.append(e)
+    return out
+
+
 def add_hook(settings, command, folder):
     hooks = settings.setdefault("hooks", {}).setdefault("UserPromptSubmit", [])
-    hooks[:] = [h for h in hooks if "remote-lock" not in json.dumps(h)]
+    hooks[:] = without_lock(hooks)
     hooks.append({"hooks": [{"type": "command", "command": command}]})
     deny = settings.setdefault("permissions", {}).setdefault("deny", [])
     deny += [r for r in deny_rules(folder) if r not in deny]
@@ -341,7 +356,7 @@ def add_hook(settings, command, folder):
 def remove_hook(settings, folder):
     hooks = settings.get("hooks", {})
     if "UserPromptSubmit" in hooks:
-        hooks["UserPromptSubmit"] = [h for h in hooks["UserPromptSubmit"] if "remote-lock" not in json.dumps(h)]
+        hooks["UserPromptSubmit"] = without_lock(hooks["UserPromptSubmit"])
         if not hooks["UserPromptSubmit"]:
             del hooks["UserPromptSubmit"]
     if not hooks:
@@ -358,6 +373,17 @@ def remove_hook(settings, folder):
 
 def edit_settings(change):
     path = settings_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(os.path.join(os.path.dirname(path), ".hpchub-settings.lock"), "a") as held:
+        try:
+            import fcntl
+            fcntl.flock(held, fcntl.LOCK_EX)  # one change at a time, HPC Hub's saves included
+        except (ImportError, OSError):  # quiet: no flock here: the change goes on as before
+            pass
+        _edit_settings(os.path.realpath(path), change)  # a link (dotfiles) stays one
+
+
+def _edit_settings(path, change):
     try:
         with open(path) as f:
             settings = json.load(f)

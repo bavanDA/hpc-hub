@@ -1,6 +1,7 @@
 """code.* methods over a made-up connected cluster that runs commands locally."""
 
 import sys
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -46,6 +47,22 @@ def test_new_file_and_find(tmp_path):
     made = code.new_file("wulver", "~/test_train.py", "def test_lr():\n    assert True\n")
     assert made["path"] == "~/test_train.py" and made["writable"]
     assert [f["name"] for f in code.find_files("wulver", "~", "test_")] == ["test_train.py"]
+
+
+def test_the_message_about_a_killed_save_goes_with_the_next_save(tmp_path, monkeypatch):
+    said = []
+    monkeypatch.setattr(hub_module._hub, "emit", lambda name, data: said.append((name, data)), raising=False)
+    (tmp_path / "train.py").write_text("epochs = 3\n")
+    real = code.edit.open_file
+    kept = tmp_path / "kept"
+    kept.mkdir()
+    monkeypatch.setattr(code.edit, "open_file", lambda *a: replace(real(*a), cut=f"{kept}/hpchub-old-x"))
+    o = code.open_file("wulver", "~/train.py")
+    [(name, notice)] = said
+    assert name == "notice" and f"{kept}/hpchub-old-x" in notice["message"] and (kept / "told").exists()
+    assert code.save("wulver", "~/train.py", "epochs = 5\n", "another")["conflict"] and len(said) == 1
+    assert code.save("wulver", "~/train.py", "epochs = 5\n", o["sha"])["saved"]
+    assert said[1:] == [("notice-over", {"about": notice["about"]})]
 
 
 def test_not_connected():

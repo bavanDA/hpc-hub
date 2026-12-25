@@ -67,11 +67,13 @@ def test_the_backend_says_how_it_ended(tmp_path):
     env = {**os.environ, "XDG_RUNTIME_DIR": str(tmp_path / "run"), "XDG_CACHE_HOME": str(tmp_path / "c"),
            "APPDATA": str(tmp_path / "c")}
     bye = json.dumps({"jsonrpc": "2.0", "method": "app.bye"}) + "\n"
-    subprocess.run([sys.executable, "-m", "hpc_hub.api"], input=bye, capture_output=True, text=True, timeout=60,
-                   env=env)
+    res = subprocess.run([sys.executable, "-m", "hpc_hub.api"], input=bye, capture_output=True, text=True, timeout=60,
+                         env=env)
+    assert res.returncode == 0, res.stderr  # it ran at all: one that couldn't start says why here
     assert _log(tmp_path / "c").rstrip().endswith(applog.ENDED)
-    subprocess.run([sys.executable, "-m", "hpc_hub.api"], input="", capture_output=True, text=True, timeout=60,
-                   env=env)
+    res = subprocess.run([sys.executable, "-m", "hpc_hub.api"], input="", capture_output=True, text=True, timeout=60,
+                         env=env)
+    assert res.returncode == 0, res.stderr
     text = _log(tmp_path / "c")
     assert text.count(applog.STARTED) == 2 and text.rstrip().endswith(applog.DIED)
     assert "app.bye" in server.METHODS

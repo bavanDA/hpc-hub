@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 from ..core import applog, browser, ssh_bridge
 from ..core.config import ClusterConfig
-from ..core.paths import SSO_BIN, WINDOWS, runtime_dir
+from ..core.paths import SSO_BIN, WINDOWS, no_window, runtime_dir
 from ..core.text import t
 from . import prompts
 from .messages import duo_said_no
@@ -72,20 +72,154 @@ class NeedsWebLogin(VpnError):
     """Server wants the embedded-browser SAML flow, which openconnect's CLI can't do."""
 
 
-def end_stale_sign_ins() -> None:
+_waiting: dict[int, Callable[[], bool]] = {}  # this app's sign-ins that wait -> whether that attempt was given up
+
+
+def end_stale_sign_ins() -> list[int]:
     """A sign-in left waiting by an app that quit keeps openconnect's browser port, so the next one fails with
-    "Address already in use": end ours (the ones whose browser is hpc-hub-sso) before starting."""
-    if not hasattr(os, "getuid"):  # Windows: no pkill, and no user id to give it; os.getuid raised there (CI)
-        return
-    try:  # exit code 1: none found, which is the usual case
-        res = subprocess.run(["pkill", "-u", str(os.getuid()), "-f", "openconnect --authenticate .*hpc-hub-sso"],
-                             capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError) as e:  # a sign-in left waiting may then hold the port
-        applog.note(f"vpn: sign-ins left waiting couldn't be ended (pkill: {type(e).__name__}: {e})")
-        return
-    if res.returncode > 1:
-        applog.note(f"vpn: sign-ins left waiting couldn't be ended (pkill exit code {res.returncode}): "
-                    f"{res.stderr.strip()[:200]}")
+    "Address already in use": end ours before starting. The ones run_interactive noted, each only while its number
+    still has the start noted with it, and only when nobody waits for it: its app has gone, or it is this app's and
+    that attempt was given up. And the ones without a note (an earlier HPC Hub's) whose app has gone. The numbers of
+    those that still wait: another HPC Hub's or another cluster's, or ones that couldn't be ended."""
+    if not hasattr(os, "killpg"):  # Windows: its sign-in opens no window of HPC Hub's, so none is noted
+        return []
+    left, ended = [], []
+    for path in runtime_dir().glob(f"{SIGN_IN}*"):
+        try:
+            pid, (since, app, app_since, host) = int(path.name[len(SIGN_IN):]), _read_note(path)
+            if host and host != socket.gethostname():
+                continue  # its numbers are that computer's
+            if pid > 1 and since and not _gone(pid, since):
+                if why := _waited_for(pid, app, app_since):
+                    applog.note(f"vpn: another sign-in still waits (program {pid}) and wasn't ended: {why}")
+                    left.append(pid)
+                    continue
+                try:
+                    os.killpg(pid, signal.SIGTERM)  # a session of its own: openconnect and its window
+                    ended.append(pid)
+                except PermissionError:
+                    left.append(pid)
+                    raise
+            path.unlink(missing_ok=True)
+        except ProcessLookupError:  # quiet: it ended meanwhile
+            path.unlink(missing_ok=True)
+        except (OSError, ValueError) as e:  # a sign-in left waiting may then hold the port
+            applog.note(f"vpn: a sign-in left waiting ({path.name}) couldn't be ended: {type(e).__name__}: {e}")
+    for pid, parent, since in _sign_ins():
+        if pid in left or pid in ended:  # its note told
+            continue
+        why = f"program {parent} started it"
+        if _adopts(parent):
+            try:
+                if pid <= 1 or _began(pid) != since:
+                    continue
+                if os.getpgid(pid) == pid:
+                    os.killpg(pid, signal.SIGTERM)
+                else:
+                    os.kill(pid, signal.SIGTERM)
+                applog.note(f"vpn: ended a sign-in that an earlier HPC Hub left waiting (program {pid})")
+                continue
+            except ProcessLookupError:  # quiet: it ended meanwhile
+                continue
+            except OSError as e:
+                why = f"{type(e).__name__}: {e}"
+        applog.note(f"vpn: another sign-in still waits (program {pid}) and wasn't ended: {why}")
+        left.append(pid)
+    return left
+
+
+# openconnect as authenticate() starts it, with HPC Hub's own window; a script of that name has its shell in front
+SIGN_IN_LINE = re.compile(r"(?:\S+ )?(?:\S*/)?openconnect --authenticate .*hpc-hub-sso")
+
+
+def _sign_ins() -> list[tuple[int, int, str]]:
+    """Your sign-ins that wait on this computer: number, parent, start."""
+    try:
+        res = subprocess.run(["ps", "-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "uid=", "-o", "stat=", "-o",
+                              "args="], capture_output=True, text=True, errors="replace", timeout=10, **no_window())
+    except (OSError, subprocess.SubprocessError) as e:  # one left waiting may then hold the port
+        applog.note(f"vpn: sign-ins left waiting couldn't be looked for (ps: {type(e).__name__}: {e})")
+        return []
+    found = []
+    for line in res.stdout.splitlines():
+        words = line.split(None, 4)
+        if (len(words) == 5 and words[2] == str(os.getuid()) and not words[3].startswith("Z")
+                and SIGN_IN_LINE.match(words[4]) and (since := _began(int(words[0])))):
+            found.append((int(words[0]), int(words[1]), since))
+    return found
+
+
+def _adopts(pid: int) -> bool:
+    """Is pid what gets the programs whose own parent has gone: the first program, or your systemd (or WSL's init)?"""
+    if pid == 1:
+        return True
+    try:
+        return Path(f"/proc/{pid}/comm").read_text().strip() in ("systemd", "init")
+    except OSError:  # quiet: no /proc (macOS: always 1), or it ended just now: the next sign-in looks again
+        return False
+
+
+SIGN_IN = "sign-in-"  # + the process id: the note of a sign-in that waits, in runtime_dir()
+
+
+def _began(pid: int) -> str:
+    """When pid started, with the boot it was in where the system tells it: a note can outlive a restart in /tmp."""
+    from . import vpn_local  # it needs VpnError from here
+    since = vpn_local.started(pid)
+    try:
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:  # quiet: no /proc (macOS): the start is a date there
+        boot = ""
+    return f"{boot} {since}".strip() if since else ""
+
+
+def _gone(pid: int, since: str) -> bool:
+    """Has the program with this number and start ended? False too when the system can't tell."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:  # quiet: that is the answer
+        return True
+    except OSError:  # quiet: somebody else's program: its start tells
+        pass
+    now = _began(pid)
+    return bool(now) and now != since
+
+
+def _waited_for(pid: int, app: int, app_since: str) -> str:
+    """Who waits for the noted sign-in pid ("": nobody). A note that names no app: the program's parent tells."""
+    if not app:
+        try:
+            parent = int(subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True,
+                                        timeout=10, **no_window()).stdout)
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            return f"who started it is unknown ({type(e).__name__}: {e})"
+        return "" if _adopts(parent) else f"program {parent} started it"
+    if _gone(app, app_since):
+        return ""
+    if app != os.getpid():
+        return f"the HPC Hub that started it runs (program {app})"
+    given_up = _waiting.get(pid)
+    return "this HPC Hub waits for it" if given_up and not given_up() else ""
+
+
+def _read_note(path: Path) -> tuple[str, int, str, str]:
+    """A note's sign-in start, app, that app's start, and computer. Only the start is in an earlier HPC Hub's."""
+    since, app, app_since, host = (path.read_text().strip().split("\n") + ["", "", ""])[:4]
+    return since, int(app or 0), app_since, host
+
+
+def _note_sign_in(pid: int) -> Path | None:
+    """Written while it waits, so the next HPC Hub can end it (end_stale_sign_ins)."""
+    try:
+        path, since, ours = runtime_dir() / f"{SIGN_IN}{pid}", _began(pid), _began(os.getpid())
+        if since:
+            new = path.with_name(f".{path.name}")  # another cluster's sign-in reads it whole or not at all
+            new.write_text("\n".join([since, str(os.getpid()), ours, socket.gethostname()] if ours else [since]))
+            os.replace(new, path)
+            return path
+    except OSError as e:  # the sign-in goes on; left waiting, it would hold the port until it ends by itself
+        applog.note(f"vpn: the sign-in's note couldn't be written: {type(e).__name__}: {e}")
+    return None
 
 
 def run_interactive(
@@ -108,6 +242,8 @@ def run_interactive(
         argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         start_new_session=True, env=ssh_bridge.clean_env(env), creationflags=0x0800_0000 if WINDOWS else 0,
     )
+    _waiting[proc.pid] = cancelled
+    note = _note_sign_in(proc.pid) if with_window and hasattr(os, "killpg") else None
     chunks: queue.Queue = queue.Queue()
 
     def pump(stream, name):
@@ -141,9 +277,13 @@ def run_interactive(
 
     try:
         return _talk(proc, chunks, answer, log, deadline, cancelled)
-    except VpnError:  # stopped (cancelled, timed out, or answer/log said why): the program goes with it
+    except BaseException:  # stopped (cancelled, timed out, answer/log said why, or a fault): the program goes with it
         end()
         raise
+    finally:
+        _waiting.pop(proc.pid, None)
+        if note:
+            note.unlink(missing_ok=True)
 
 
 def _talk(proc, chunks: queue.Queue, answer, log, deadline: float, cancelled) -> tuple[int, list[str], list[str]]:
@@ -170,6 +310,8 @@ def _talk(proc, chunks: queue.Queue, answer, log, deadline: float, cancelled) ->
                     reply = answer(text.strip())
                     if reply is None:
                         raise VpnError(t("backend.vpn.loginCancelled"))
+                    if cancelled():  # stopped while it asked: the answer may send a push
+                        raise VpnError(t("backend.vpn.cancelled"))
                     try:
                         proc.stdin.write((reply + "\n").encode())
                         proc.stdin.flush()
@@ -335,8 +477,9 @@ class Vpn:
         if username:
             argv += ["--user", username]
         ext = self.external_browser or ("" if sys.platform.startswith("linux") else browser.vpn_external_browser())
+        waiting: list[int] = []
         if ext:
-            end_stale_sign_ins()
+            waiting = end_stale_sign_ins() or []
             argv += ["--external-browser", ext]
         argv += self.extra_args
         if v.useragent:
@@ -417,6 +560,8 @@ class Vpn:
         if code != 0 or "COOKIE" not in result:
             if unchecked:
                 raise VpnError(t("backend.vpn.certUnchecked", server=unchecked[0], who=self.cfg.who))
+            if waiting and any("Address already in use" in line for line in err):
+                raise VpnError(t("backend.vpn.otherSignIn", number=waiting[0]))
             if any("No SSO handler" in line or NO_BROWSER.search(line) for line in err):
                 raise NeedsWebLogin("VPN wants web sign-in")
             if no_user:

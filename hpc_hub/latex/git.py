@@ -2,6 +2,8 @@ import secrets
 import shlex
 from dataclasses import dataclass, field
 
+from ..core import file_names, git_look
+from ..core.file_names import quote
 from ..core.ssh import SshMaster
 from ..core.text import t
 from . import built
@@ -14,9 +16,17 @@ from .built import committed, left_out  # noqa: F401 - what commit_all's output 
 PINNED = ("diff.noprefix=false", "diff.mnemonicPrefix=false", "diff.srcPrefix=a/", "diff.dstPrefix=b/",
           "diff.relative=false", "diff.renames=true", "status.renames=true", "status.showUntrackedFiles=normal",
           "log.showSignature=false", "color.ui=false", "i18n.logOutputEncoding=UTF-8",
-          "core.fsmonitor=", "safe.bareRepository=explicit")
-ENV = ("GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' "
-       "GIT_CONFIG_PARAMETERS=\"" + " ".join(f"'{p}'" for p in PINNED) + "\"")
+          "core.fsmonitor=", "safe.bareRepository=explicit",
+          "core.quotePath=true")  # so a name that isn't UTF-8 comes back whole
+
+
+def _env(*settings: str) -> str:
+    return ("GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' "
+            "GIT_CONFIG_PARAMETERS=\"" + " ".join(f"'{p}'" for p in settings) + "\"")
+
+
+ENV = _env(*PINNED)
+NO_HOOKS = _env(*PINNED, "core.hooksPath=/dev/null")  # for what HPC Hub does by itself: ENV, and no hook in a folder
 LOG_FORMAT = "%h{FS}%ad{FS}%an{FS}%s"
 
 
@@ -83,7 +93,7 @@ def unquote(name: str) -> str:
                 continue
         out += _utf8(c)
         i += 1
-    return out.decode("utf-8", "replace")
+    return file_names.text(bytes(out))
 
 
 def _utf8(c: str) -> bytes:
@@ -182,23 +192,31 @@ def porcelain(text: str) -> list[Change]:
     return out
 
 
+def not_yours(said: str) -> None:
+    """Raises when git's message says that it doesn't read this repository because another user owns it."""
+    if "safe.directory" in said:  # in git's hint, in every language
+        raise GitError(t("backend.latex.notYours"))
+
+
 def info(ssh: SshMaster, folder: str) -> RepoInfo:
     m = marks()
     sep, G = m.sep, f"{ENV} git -C {shlex.quote(folder)}"
     script = (f"{G} rev-parse --show-toplevel || exit 3; echo {sep}; "
               f"{G} branch --show-current; echo {sep}; "
               f"{G} remote -v; echo {sep}; "
-              f"{G} status --porcelain -z; echo {sep}; "
+              f"{ENV} {git_look.LOOK} {shlex.quote(folder)} status --porcelain {git_look.NOT_IN_SUBMODULES} -z "
+              f"| base64; echo {sep}; "
               f"{G} log --date=short --pretty=format:{shlex.quote(m.fmt(LOG_FORMAT))} -n 200"
               " 2>/dev/null; true")  # a new repository has no commits yet: no history, not an error
     res = ssh.run(script, timeout=60)
     if res.returncode == 3:
+        not_yours(res.stderr)
         return RepoInfo()
     if res.returncode != 0:
         raise GitError(res.stderr.strip() or t("backend.latex.gitFailed"))
     parts = m.parts(res.stdout, 5)
     return RepoInfo(root=parts[0].strip(), branch=parts[1].strip(), remotes=parse_remotes(parts[2]),
-                    changes=porcelain(parts[3].rstrip("\n")), history=parse_log(parts[4], m))
+                    changes=porcelain(file_names.unpack(parts[3])), history=parse_log(parts[4], m))
 
 
 BUILD_FILES = ("aux", "log", "out", "toc", "fls", "fdb_latexmk", "synctex.gz", "bbl", "blg", "lof", "lot", "nav", "snm")
@@ -226,7 +244,7 @@ def commit_paths(ssh: SshMaster, folder: str, message: str, paths: list[str]) ->
     is. For a change split into several commits."""
     if not paths or any(p.startswith("/") or ".." in p.split("/") for p in paths):
         raise GitError(t("backend.latex.badPath"))
-    specs = " ".join(shlex.quote(f":(top,literal){p}") for p in paths)
+    specs = " ".join(quote(f":(top,literal){p}") for p in paths)
     return _git(ssh, folder, f"add -A -- {specs} && {ENV} git -C {shlex.quote(folder)} commit -q "
                              f"-m {shlex.quote(message)} -- {specs}")
 

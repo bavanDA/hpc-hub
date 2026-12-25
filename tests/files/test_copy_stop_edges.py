@@ -15,7 +15,7 @@ def _run(tmp_path, monkeypatch, source: str):
     its error, the programs it started)."""
     monkeypatch.setattr(stall, "STALL_LIMIT", 4.0)  # a copy that never notices Stop still ends, later
     monkeypatch.setattr(transfer, "pack_command", lambda src, skip=None: source)
-    monkeypatch.setattr(transfer, "unpack_command", lambda dest: "cat > /dev/null")  # takes any bytes
+    monkeypatch.setattr(transfer, "receive_command", lambda *a: "cat > /dev/null")  # takes any bytes
     started = []
     real = stall.popen
     monkeypatch.setattr(stall, "popen", lambda argv, **kw: started.append(real(argv, **kw)) or started[-1])

@@ -1,7 +1,9 @@
 import ast
 import io
 import json
+import ntpath
 import os
+import posixpath
 import re
 from pathlib import Path
 
@@ -146,7 +148,7 @@ def test_the_agent_answer_is_checked():
 
 def test_the_agent_gets_no_shell():
     line = agent.agent_command(catalog.CLAUDE, AgentSettings())
-    assert "--disallowedTools Bash" in line and "--allowedTools Read,Write,Glob,Grep" in line
+    assert "--disallowedTools 'Bash," in line and "Read,Write" not in line  # its file tools: its folders only
     assert "—" not in agent.PROMPT and "–" not in agent.PROMPT
 
 
@@ -323,3 +325,103 @@ def test_a_record_with_an_empty_path_keeps_the_next_ones_in_step():
     stream = io.BytesIO("\0".join([head("l", "/elsewhere"), "", head(), "a/b.csv", head(), "c.txt", ""]).encode())
     got = [(f[7], path) for f, path in summarize.entries(stream)]
     assert got == [("l", ""), ("f", "a/b.csv"), ("f", "c.txt")]
+
+
+# -- whether the search went through all of scratch -----------------------------------------------------------------
+
+@pytest.mark.parametrize("code, said, unseen, unread", [
+    ("0", [], "", []),
+    ("1", ["find: '/s/me/a b\\n\\'x\\303\\251': Permission denied"], "", [["a b\n'x\u00e9", "Permission denied"]]),
+    ("1", ["find: \u2018/s/me/shut\u2019: Permission denied"], "", [["shut", "Permission denied"]]),  # an older job's
+    ("1", ["find: '/s/me/x': Input/output error", "find: '/s/me/went': No such file or directory"], "",
+     [["x", "Input/output error"]]),
+    ("1", ["find: '/s/me/went': No such file or directory"], "", []),
+    ("1", [], "stopped", []),  # it says nothing: its errors could not be kept
+    ("1", ["find: '/s/me': Permission denied"], "stopped", []),
+    ("1", ["find: '/s/me/': No such file or directory"], "stopped", []),
+    ("1", ["find: '/s/meow/a': Permission denied"], "stopped", []),
+    ("1", ["find: '/s/me/a': Permission denied", "find: write error"], "stopped", [["a", "Permission denied"]]),
+    ("124", ["find: '/s/me/a': Permission denied"], "time", [["a", "Permission denied"]]),
+    # lfs find's words aren't known to say whether it went on; what they name is told
+    ("91", ["lfs find: cannot open /s/me/a b: Permission denied (13)"] * 3, "stopped",
+     [["a b", "Permission denied (13)"]]),
+    ("91", ["error: find: '/s/me/c': failed: Permission denied"], "stopped", [["c", "Permission denied"]]),
+    ("91", ["lfs find: /s/me: Permission denied", "lfs find: /s/meow/a: Permission denied"], "stopped", []),
+    ("125", [], "stopped", []), ("127", ["timeout: failed to run command 'find'"], "stopped", []),
+    ("137", [], "stopped", []), ("running", [], "stopped", []), ("", [], "stopped", []),
+])
+def test_a_search_is_whole_only_when_that_is_known(code, said, unseen, unread):
+    lines = [s.encode() + b"\n" for s in said]
+    assert summarize.judge(code, lines, "/s/me/") == (unseen, unread, len(unread))
+
+
+def test_the_places_that_could_not_be_read_are_all_counted_and_the_first_named():
+    lines = [b"find: '/s/me/%d': Permission denied\n" % i for i in range(1000)]
+    unseen, places, count = summarize.judge("1", lines, "/s/me")
+    assert (unseen, len(places), count) == ("", summarize.UNREAD_SHOWN, 1000)
+
+
+def test_the_clusters_paths_are_read_the_same_on_every_system(monkeypatch):
+    """The app reads what an earlier version's scan said on your own computer: Windows has other paths there."""
+    said = [b"find: '/s/me/a/b': Permission denied\n", b"find: '/s/me/a/../c': Permission denied\n"]
+    with monkeypatch.context() as m:
+        m.setattr(summarize.os, "path", ntpath)
+        got = summarize.judge("1", said, "/s/me/")
+    assert got == ("", [["a/b", "Permission denied"], ["c", "Permission denied"]], 2)
+
+
+def test_a_scan_that_kept_nothing_of_its_search_is_not_whole(tmp_path):
+    assert summarize.ended(str(tmp_path), "/s/me")[0] == "stopped"
+    (tmp_path / "find.rc").write_text("0\n")
+    assert summarize.ended(str(tmp_path), "/s/me")[0] == "stopped"  # nor what it said
+    (tmp_path / "find.err").touch()
+    assert summarize.ended(str(tmp_path), "/s/me")[0] == ""
+
+
+@pytest.mark.parametrize("mounts, disks", [
+    ({"/": 1}, []),
+    ({"/": 1, "/s": 5, "/s/me/a\\040b": 2, "/s/me/a\\040b/in": 3, "/s/meow": 4}, ["a b"]),  # one in another
+    ({"/": 1, "/s/me/again": 5}, []),  # the same disk: find goes in
+    ({"/s/me": 5, "/s/me/again": 5, "/s/me/root": 1}, ["root"]),
+    ({"/s/me/went": FileNotFoundError, "/s/me/dead": OSError, "/s/me/shut": PermissionError}, ["dead", "shut"]),
+    ({"/s/me/.snapshot/day": 2, "/s/me/z": 2, "/s/me/z-b": 3}, ["z", "z-b"]),
+    ({"/s/me/caf\\303\\251": 2, "/s/me/x\\012y": 3}, ["caf\u00e9", "x\ny"]),
+])
+def test_other_disks_in_scratch_are_found(monkeypatch, mounts, disks):
+    monkeypatch.setattr(posixpath, "realpath", lambda p: "/s/me")  # a link leads there
+    monkeypatch.setattr(summarize.os, "path", posixpath)  # as on the cluster, on Windows too
+    devices = {summarize.unescaped(at.encode()): dev for at, dev in mounts.items()}
+
+    def device(path):
+        dev = devices.get(path, 5)
+        if not isinstance(dev, int):
+            raise dev()
+        return dev
+    table = [f"30 1 8:1 / {at} rw - ext4 /dev/x rw\n".encode() for at in mounts]
+    assert [summarize.shown(p) for p in summarize.other_disks("/link", table, device)] == disks
+
+
+@pytest.mark.parametrize("progress, code, partial", [
+    ({"unseen": ""}, "1", False), ({"unseen": "stopped"}, "0", True), ({"unseen": "time"}, "124", True),
+    ({}, "0", False), ({}, "1", False), ({}, "124", True), ({}, "137", True), ({}, "", True)])
+def test_the_list_of_scans_says_which_are_not_whole(progress, code, partial):
+    rec = "\x1f".join([json.dumps({"id": "x"}), "done", json.dumps(progress), code, "", "1", ""]) + scan.SEP
+    [row] = scan.parse_list(rec)
+    assert row["partial"] is partial
+    assert row["detail"] == ("The check did not see all of scratch" if partial else "Done")
+    [runs] = scan.parse_list(rec.replace("\x1fdone\x1f", "\x1fscanning\x1f"))
+    assert runs["partial"] is False
+
+
+@pytest.mark.parametrize("unseen, unread", [("", 0), ("time", 0), ("stopped", 3), ("old", 0), ("", 2)])
+def test_a_copys_job_says_all_only_for_a_whole_scan(unseen, unread):
+    said = copy._not_seen(unseen, unread)
+    assert bool(said) == bool(unseen or unread) and (str(unread) in said) == bool(unread)
+    script = copy.script("copy", "20261222-120000-abcd", "/s/me", "/p/from-scratch", "", "h", ComputeProfile(),
+                         unseen=unseen, unread=unread)
+    assert f'"$VERIFIED" {unseen or chr(39) * 2} {unread} ||' in script
+
+
+def test_a_copy_of_an_earlier_version_did_not_note_what_its_scan_saw():
+    old = copy.parse_result('{"copied_files": 3, "verified": "checksum"}')
+    assert old.unseen is None and copy.parse_result('{"verified": "checksum", "unseen": ""}').unseen == ""

@@ -5,9 +5,11 @@ import json
 import os
 import stat
 import subprocess
+import sys
 
 import pytest
 
+from hpc_hub.agents.ask_all import pointer
 from hpc_hub.agents.catalog import AGY, CLAUDE, CODEX, CURSOR
 from hpc_hub.latex import assist
 from tests.helpers import GNU_PATH, on_linux_cluster
@@ -169,12 +171,15 @@ def test_parse_check_one_result_per_note_in_order():
 def test_agent_lines_have_no_tools_and_the_choice():
     c = assist.Choice("claude", "haiku", "low")
     line = assist.agent_line(CLAUDE, "claude", c)
-    assert line == "claude -p --tools '' --no-session-persistence --model haiku --effort low < \"$D/prompt.md\""
+    assert line.endswith("; claude -p --tools '' --setting-sources '' --strict-mcp-config --no-session-persistence "
+                         "--model haiku --effort low --settings \"$D/settings.json\" < \"$D/prompt.md\"")
     assert assist.agent_line(CLAUDE, "claude", c, plain=True) == "claude -p --model haiku < \"$D/prompt.md\""
     codex = assist.agent_line(CODEX, "codex", assist.Choice("codex", "", "medium"))
     assert "exec --skip-git-repo-check -s read-only -c model_reasoning_effort=medium" in codex
     assert "--mode ask --model auto" in assist.agent_line(CURSOR, "cursor-agent", assist.Choice("cursor", "auto"))
-    assert assist.agent_line(AGY, "agy", assist.Choice("agy", "", "low")).endswith('-p "$(cat "$D/prompt.md")"')
+    assert codex.endswith(' - < "$D/prompt.md"')  # the paper on stdin, never on the command line
+    assert assist.agent_line(AGY, "agy", assist.Choice("agy", "", "low")).endswith(
+        "-p " + pointer('"$D/agent/prompt.md"'))  # a copy in its own folder
 
 
 def _fake(tmp_path, body: str):
@@ -190,7 +195,8 @@ def _fake(tmp_path, body: str):
 
 def _run(env, job_id, prompt, choice=assist.Choice("claude", "haiku", "low")):
     run_sh = assist.run_script(job_id, CLAUDE, "claude", choice, timeout=20)
-    subprocess.run(["bash", "-c", assist.prepare_script(job_id, run_sh)], input=prompt.encode(), env=env, check=True)
+    subprocess.run(["bash", "-c", assist.prepare_script(job_id)], input=assist.prepare_input(run_sh, prompt),
+                   env=env, check=True)
     return subprocess.run(["bash", "-c", assist.start_line(job_id)], capture_output=True, text=True, env=env,
                           timeout=60)
 
@@ -201,7 +207,8 @@ def test_run_script_answers_after_the_mark_and_cleans_up(tmp_path):
     res = _run(env, "abc123", "Write a message")
     assert res.returncode == 0
     out = assist.answer("noise from .bashrc\n" + res.stdout)
-    assert "args: -p --tools  --no-session-persistence --model haiku --effort low" in out
+    assert ("args: -p --tools  --setting-sources  --strict-mcp-config --no-session-persistence --model haiku "
+            "--effort low") in out
     assert "prompt: Write a message" in out
     assert not (tmp_path / assist.RUN_ROOT / "abc123").exists()
 
@@ -221,7 +228,8 @@ def test_run_script_failure_and_cancel(tmp_path):
     assert res.returncode == 3 and "Not logged in" in res.stderr
     env = _fake(tmp_path, "sleep 30\n")
     run_sh = assist.run_script("abc126", CLAUDE, "claude", assist.Choice(), timeout=60)
-    subprocess.run(["bash", "-c", assist.prepare_script("abc126", run_sh)], input=b"x", env=env, check=True)
+    subprocess.run(["bash", "-c", assist.prepare_script("abc126")], input=assist.prepare_input(run_sh, "x"),
+                   env=env, check=True)
     p = subprocess.Popen(["bash", "-c", assist.start_line("abc126")], env=env, stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, text=True)
     pid = tmp_path / assist.RUN_ROOT / "abc126" / "pid"
@@ -237,3 +245,14 @@ def test_run_script_failure_and_cancel(tmp_path):
 def test_ids_are_checked():
     with pytest.raises(ValueError):
         assist.run_dir("../etc")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the cluster's bash and file modes")
+def test_the_paper_prompt_is_written_private(tmp_path):
+    env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}
+    subprocess.run(["bash", "-c", "umask 022; " + assist.prepare_script("abc127")],
+                   input=assist.prepare_input("echo\n", "My paper."), env=env, check=True)
+    d = tmp_path / assist.RUN_ROOT / "abc127"
+    assert (d / "prompt.md").read_text() == "My paper."
+    assert (d / "prompt.md").stat().st_mode & 0o777 == 0o600 and d.stat().st_mode & 0o777 == 0o700
+    assert (tmp_path / ".hpc-hub").stat().st_mode & 0o777 == 0o700

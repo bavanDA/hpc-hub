@@ -18,6 +18,14 @@ from .catalog import BY_ID
 # one is read (the app asks for each by itself, so a slow one never holds the others up).
 SCRIPT = r'''
 import calendar, glob, json, os, re, shutil, signal, subprocess, sys, threading, time
+def aged(paths):  # (mtime, path), oldest first; one gone since it was listed (or a link to nothing) is left out
+    out = []
+    for p in paths:
+        try:
+            out.append((os.path.getmtime(p), p))
+        except OSError:  # quiet: gone since glob listed it, or a link to nothing: not a chat to show
+            pass
+    return sorted(out)
 
 now = time.time()
 FRESH = "fresh" in sys.argv[1:]
@@ -75,7 +83,7 @@ def tail_lines(path, max_bytes=262144):
             if size > max_bytes:
                 f.seek(size - max_bytes)
                 f.readline()
-            return f.read().decode("utf-8", "replace").splitlines()
+            return f.read().decode("utf-8", "replace").split("\n")  # a message may hold other line separators
     except OSError:
         return []
 
@@ -262,8 +270,9 @@ def claude_now(windows, seen_labels, plan_sign_in):
                       secs, env)
     if not got or got[0] != 0:
         return 0
-    by_key = False
+    by_key = answered = False
     for raw in got[1].splitlines():
+        answered = answered or re.search(r'"local_command"\s*:\s*"usage"', raw) is not None
         if '"apiKeySource"' in raw:
             by_key = re.search(r'"apiKeySource"\s*:\s*"(?!none"|oauth")[^"]', raw) is not None
         if '"usage_report"' not in raw:
@@ -277,9 +286,19 @@ def claude_now(windows, seen_labels, plan_sign_in):
         add_limits(rl.get("limits") if isinstance(rl, dict) else None, windows, seen_labels)
         if windows:
             return int(time.time())
-        if by_key and isinstance(rep, dict):
-            no_limits.add("claude")
+        answered = answered or isinstance(rep, dict)
+    # only after its own answer to /usage: a Claude too old for that could take "auth status" for a message
+    if answered and (by_key or plan_sign_in and "ANTHROPIC_API_KEY" in os.environ and no_plan(exe, env)):
+        no_limits.add("claude")
     return 0
+
+def no_plan(exe, env):
+    """Does Claude itself say that nobody is signed in to a plan? Its sign-in file can hold only an MCP server's."""
+    got = run_bounded([exe, "auth", "status", "--json"], max(1, time_for(5)), env)
+    try:
+        return json.loads(got[1]).get("loggedIn") is False
+    except (TypeError, ValueError, AttributeError):  # quiet: no answer, or an odd one, says nothing
+        return False
 
 # 1. Claude Code (~/.claude.json + ~/.claude)
 def read_claude():
@@ -303,10 +322,9 @@ def read_claude():
             if got_ts > as_of:
                 as_of, windows, seen_labels = got_ts, got_w, got_seen
     if not windows and os.path.isdir(claude_dir):
-        files = sorted(glob.glob(os.path.join(claude_dir, "projects", "*", "*.jsonl")),
-                       key=os.path.getmtime, reverse=True)[:16]
-        for path in files:
-            mtime = int(os.path.getmtime(path))
+        files = list(reversed(aged(glob.glob(os.path.join(claude_dir, "projects", "*", "*.jsonl")))))[:16]
+        for when, path in files:
+            mtime = int(when)
             for raw in reversed(tail_lines(path)):
                 if not any(k in raw for k in (
                     "rate_limits", "rateLimits", "quotaLimits", "five_hour", "seven_day", "% used", "% left"
@@ -359,7 +377,9 @@ def read_claude():
                 msg = d.get("message")
                 txt = msg.get("content") if isinstance(msg, dict) and isinstance(msg.get("content"), str) else ""
                 if "local-command-stdout" in txt and ("% used" in txt or "% left" in txt):
-                    pat = r"(Current session|Current week(?:\s*\([^)]+\))?)[^\n]*?(\d{1,3})%\s*(used|left)"
+                    # each up to the next one only: a long text that repeats these words is still read at once
+                    pat = (r"(Current session|Current week(?:\s*\([^()]+\))?)(?:(?!Current (?:session|week))[^\n])*?"
+                           r"(\d{1,3})%\s*(used|left)")
                     for m in re.finditer(pat, txt, re.I):
                         kind, num, unit = m.group(1), int(m.group(2)), m.group(3).lower()
                         if "session" in kind.lower():
@@ -375,8 +395,8 @@ def read_claude():
                             as_of = max(as_of, mtime)
             if windows:
                 break
-    if windows or signed:
-        no_limits.discard("claude")  # a plan is known here: its last numbers stay, as old ones
+    if windows:
+        no_limits.discard("claude")  # a plan was known here: its last numbers stay, as old ones
     elif "claude" in no_limits:
         live, as_of = True, int(time.time())
     signed_in = bool(os.environ.get("ANTHROPIC_API_KEY")) or signed
@@ -590,8 +610,8 @@ def read_agy():
     plan = ""
     def cached():
         nonlocal as_of
-        for path in sorted(glob.glob(os.path.join(agy_dir, "cache", "*.json")) +
-                           glob.glob(os.path.join(agy_dir, "*.json")), key=os.path.getmtime, reverse=True):
+        for when, path in reversed(aged(glob.glob(os.path.join(agy_dir, "cache", "*.json")) +
+                                        glob.glob(os.path.join(agy_dir, "*.json")))):
             bn = os.path.basename(path).lower()
             if any(s in bn for s in ("auth", "token", "cred", "secret", "key")):
                 continue
@@ -600,7 +620,7 @@ def read_agy():
                 continue
             buckets = d.get("buckets") or d.get("quotas") or d.get("quota") or d.get("windows")
             if isinstance(buckets, list):
-                as_of = max(as_of, int(os.path.getmtime(path)))
+                as_of = max(as_of, int(when))
                 for b in buckets:
                     if not isinstance(b, dict):
                         continue
@@ -642,7 +662,7 @@ def read_agy():
                     elif "claude" in gl and "gpt" in gl:
                         model = "Claude & GPT"
                     else:
-                        model = re.sub(r"\s+models$", "", gname, flags=re.I).strip()
+                        model = re.sub(r"(?<!\s)\s+models$", "", gname, flags=re.I).strip()
                     buckets = g.get("buckets")
                     for b in buckets if isinstance(buckets, list) else []:
                         if not isinstance(b, dict):
@@ -769,7 +789,7 @@ def read(ssh: SshMaster, fresh: bool = False, agent: str = "") -> dict:
 def _read(ssh: SshMaster, fresh: bool, agent: str) -> dict:
     args = " fresh" * fresh + (f" {agent}" if agent else "")
     try:
-        res = ssh.read(f"python3 -c {shlex.quote(SCRIPT)}{args}", timeout=34 if fresh else 20)
+        res = ssh.read(f"python3 -I -c {shlex.quote(SCRIPT)}{args}", timeout=34 if fresh else 20)
     except subprocess.TimeoutExpired:
         raise RuntimeError(t("backend.agents.usage.noAnswer")) from None
     try:

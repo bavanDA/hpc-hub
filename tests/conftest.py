@@ -7,7 +7,10 @@
   PATH (brew install coreutils findutils gnu-sed grep gnu-tar util-linux rsync), and are skipped without them.
 """
 
+import getpass
+import json
 import os
+import shutil
 import sys
 import tempfile
 import weakref
@@ -22,7 +25,12 @@ for _name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_H
 # The runtime folder too (the VPN's note, SSH sockets, the app's lock): a test that ended the phone's tunnels
 # deleted the real vpn-wulver.json, so the running HPC Hub lost its VPN: it couldn't pick it up or stop it, and
 # signed in to a second one (2026-12-06). A short name: Unix sockets go in it.
-os.environ["XDG_RUNTIME_DIR"] = str(_HOME / "run")
+_OURS: list[Path] = []  # short folders beside the usual ones, which nothing else clears (pytest_unconfigure)
+_RUN = _HOME / "run"
+if sys.platform != "win32" and len(os.fsencode(_RUN / "hpc-hub/askpass-app.sock")) > 103:  # a deep TMPDIR
+    _OURS.append(Path(tempfile.mkdtemp(prefix="hpchub-tests-", dir="/tmp")))
+    _RUN = _OURS[-1] / "run"
+os.environ["XDG_RUNTIME_DIR"] = str(_RUN)
 # And the home folder: a stand-in cluster is the local bash, so its "home" was the person's real one in every test that
 # didn't set HOME. The tests' made-up projects were saved in the real ~/.hpc-hub/projects.json (the list every HPC Hub
 # of yours shares), and a later test read them back (2026-12-22: a run of an earlier test run was listed).
@@ -45,14 +53,15 @@ for _name in ("TMUX", "TMUX_PANE"):
 import pytest  # noqa: E402
 
 from hpc_hub.compute import job_size  # noqa: E402
+from tests import parts  # noqa: E402
 from tests.helpers import GNU_PATH  # noqa: E402
 
 HERE = Path(__file__).parent
 WINDOWS = sys.platform == "win32"
 MACOS = sys.platform == "darwin"
 POSIX = {
-    "agents/test_ask_all.py", "agents/test_chat_copy.py", "agents/test_chats.py", "agents/test_lock.py",
-    "agents/test_permissions.py", "agents/test_schedules.py", "agents/test_skills.py",
+    "agents/test_ask_all.py", "agents/test_chat_copy.py", "agents/test_chat_follows.py", "agents/test_chats.py",
+    "agents/test_lock.py", "agents/test_schedules.py", "agents/test_skills.py",
     "api/test_cluster_settings.py", "api/test_files.py", "api/test_files_local.py", "api/test_latex_api.py",
     "api/test_permissions_api.py", "api/test_projects.py", "api/test_schedules_api.py", "api/test_skills_api.py",
     "api/test_backup.py", "backup/test_flow.py", "api/test_latex_assist_api.py", "connect/test_vpn_stale.py",
@@ -72,6 +81,17 @@ POSIX_TESTS = {
         "test_tidy_and_send_never_sbatch_on_a_cluster_with_jobs_here_off",
         "test_the_agent_on_a_cluster_with_jobs_here_off_never_sends_a_fixed_job_there")),
     "agents/test_agents.py::test_claude_start_reads_its_program_first",  # runs bash
+    "agents/test_chat_live.py::test_a_row_that_was_blank_is_no_full_row_of_claudes_box",  # the cluster's awk
+    *(f"agents/test_permissions.py::{t}" for t in (  # the save and the trash run in the cluster's bash; its file modes
+        "test_save_command_is_valid_bash", "test_trash_script_is_valid_bash", "test_set_key_keeps_other_settings",
+        "test_a_save_that_was_cut_off_changes_nothing", "test_a_save_on_a_mac",
+        "test_a_change_made_meanwhile_is_kept_on_a_mac", "test_with_any_tool_a_change_made_meanwhile_is_kept",
+        "test_with_no_tool_nothing_is_written_over", "test_settings_that_cant_be_read_are_not_written_over",
+        "test_a_save_stops_at_the_first_file_it_cant_write",
+        "test_the_trash_tests_skip_where_every_folder_to_write_to_is_yours",  # os.getuid
+        "test_trash_keeps_files_on_their_own_disk", "test_trash_keeps_files_private",
+        "test_settings_go_on_stdin_not_the_command_line", "test_settings_written_private",
+        "test_remote_off_turns_off_resumed_chats_too")),
     "terminals/test_pages.py::test_a_relative_page_not_in_the_session_folder_is_found_below_it",  # runs bash
     *(f"compute/test_usage_{m}.py::test_script_is_valid_bash" for m in ("accounts", "load", "people", "storage")),
     "compute/test_usage_weekly.py::test_weekly_script_is_valid_bash",
@@ -112,12 +132,45 @@ GNU_TOOLS = {
         "test_scan_plan_try_copy_check", "test_copy_needs_the_trial_run_of_the_same_plan",
         "test_refuses_without_space", "test_destination_must_be_from_scratch_outside_scratch",
         "test_newer_files_in_project_win_and_replaced_ones_are_kept", "test_a_killed_copy_starts_again_where_it_was",
-        "test_the_weekly_check_scans_like_a_scan_by_hand", "test_a_copy_out_of_time_goes_on_in_a_new_job")),
+        "test_the_weekly_check_scans_like_a_scan_by_hand", "test_a_copy_out_of_time_goes_on_in_a_new_job",
+        "test_every_name_arrives", "test_a_name_that_the_copy_passed_over_comes_the_second_time",
+        "test_a_file_that_never_arrives_is_counted_and_named",
+        "test_the_next_copy_brings_what_an_earlier_version_left_out_and_says_so",
+        "test_a_file_changed_in_the_copy_is_found_by_its_own_name", "test_the_from_scratch_folder_keeps_its_own_mode",
+        "test_a_folder_that_closed_is_named_with_its_reason", "test_a_scratch_that_is_not_there_is_no_finished_copy",
+        "test_files_that_went_are_counted_and_named", "test_the_counts_are_of_all_files_not_of_the_list",
+        "test_a_folder_where_scratch_has_a_file_is_told_and_the_rest_comes", "test_a_full_project_is_said",
+        "test_the_time_limit_is_heard_while_the_copy_is_checked", "test_an_earlier_version_reads_the_new_lists",
+        "test_a_file_that_changed_during_the_copy_goes_where_its_folder_goes",
+        "test_all_copied_and_then_scratch_was_emptied", "test_a_scratch_that_closes_before_the_check_is_named",
+        "test_a_check_that_breaks_off_says_what_rsync_said",
+        "test_a_newer_link_in_project_is_kept_beside_the_file_that_replaces_it",
+        "test_the_trial_run_counts_links_that_give_way",
+        "test_a_file_that_waited_in_a_job_that_ran_out_of_time_and_then_went_is_named",
+        "test_a_big_backup_says_how_many_files_were_not_compared_with_scratch",
+        "test_the_jobs_own_words_say_done_only_when_every_file_is_in_project",
+        "test_a_changed_link_is_mended_however_rsyncs_processes_meet",
+        "test_a_changed_file_is_replaced_however_rsyncs_processes_meet",
+        "test_the_folder_of_replaced_files_is_for_you_alone",
+        "test_a_group_copies_into_one_folder",
+        "test_two_copies_in_the_same_second_keep_their_old_files_apart",
+        "test_a_copy_that_replaces_nothing_needs_no_folder_for_it",
+        "test_a_file_is_not_replaced_where_the_older_one_cannot_be_kept",
+        "test_the_last_copy_is_told_whatever_ran_after_it", "test_the_last_copy_is_told_when_it_failed",
+        "test_the_last_copy_of_an_earlier_version_is_its_result", "test_a_copys_job_is_gone_only_when_slurm_says_so",
+        "test_a_newer_copy_is_never_shown_as_the_one_before_it",
+        "test_a_copy_is_not_started_when_nothing_can_be_kept_of_it",
+        "test_of_two_copies_at_once_the_one_that_started_last_counts")),
+    *(f"api/test_schedules_api.py::{t}" for t in (  # the stand-in Slurm's sed -i, the script's date -d
+        "test_a_schedule_an_older_hpc_hub_saved_gets_the_new_script_once",
+        "test_an_old_schedule_slurm_refuses_keeps_waiting_says_why_and_is_tried_again",
+        "test_two_saves_at_once_leave_one_waiting_job")),
     *(f"api/test_backup.py::{t}" for t in (
         "test_scan_plan_try_and_copy", "test_your_choices_are_kept_for_later_scans",
         "test_reminders_are_a_scheduled_job", "test_cancel_and_not_connected",
         "test_choices_that_cant_be_read_are_kept_before_a_save",
-        "test_choices_are_saved_to_a_new_file_that_takes_the_old_ones_place")),
+        "test_choices_are_saved_to_a_new_file_that_takes_the_old_ones_place",
+        "test_a_copy_whose_job_was_killed_ends_without_a_word")),
     "agents/test_chat_copy.py::test_copy_files_the_chat_under_the_real_folder",  # readlink -m
     "api/test_files.py::test_real_path_follows_links",
     # the paper search's stat -c (projects/papers.py PAPERS)
@@ -136,7 +189,10 @@ GNU_TOOLS = {
         "test_copy_into_another_group_on_the_same_cluster",
         "test_a_shared_list_that_cant_be_read_is_kept_before_the_sync_writes_over_it",
         "test_a_second_bad_list_never_writes_over_the_first_copy")),
-    "latex/test_notes.py::test_damaged_notes_are_kept_before_the_next_note_writes_over_them",  # sha1sum, stat -c
+    *(f"latex/test_notes.py::{t}" for t in (  # stat -c, base64 -w0
+        "test_damaged_notes_are_kept_before_the_next_note_writes_over_them",
+        "test_a_mac_without_the_gnu_tools_keeps_notes",
+        "test_a_system_that_cannot_check_what_arrived_says_so")),
     *(f"latex/test_papers_save.py::{t}" for t in (  # stat -c, base64 -w0
         "test_a_save_over_a_file_someone_else_changed_is_refused",
         "test_a_save_needs_the_version_it_started_from",
@@ -146,9 +202,16 @@ GNU_TOOLS = {
         "test_a_windows_file_keeps_its_line_ends",
         "test_putting_back_a_line_keeps_the_files_other_bytes",
         "test_a_file_with_the_replacement_sign_of_its_own_can_be_put_back",
+        "test_putting_back_a_line_keeps_what_was_saved_meanwhile",
+        "test_a_line_changed_meanwhile_is_not_put_back",
+        "test_a_place_that_moved_meanwhile_is_not_taken_for_the_same",
+        "test_a_page_older_than_the_file_puts_nothing_back_elsewhere",
+        "test_lines_around_the_place_are_compared_as_the_page_shows_them",
+        "test_putting_back_a_line_in_a_file_that_keeps_changing_ends",
+        "test_settling_a_spot_keeps_what_was_saved_meanwhile",
         "test_settling_a_spot_keeps_the_files_other_bytes")),
     *(f"latex/test_latex_edges.py::{t}" for t in (
-        "test_notes_hpc_hub_cannot_read_are_kept_before_a_new_note_replaces_them",  # sha1sum, stat -c
+        "test_notes_hpc_hub_cannot_read_are_kept_before_a_new_note_replaces_them",  # stat -c, base64 -w0
         "test_an_empty_notes_file_takes_a_new_note",
         "test_changes_name_non_ascii_files_as_they_are")),  # head -z
     *(f"latex/test_git_names.py::{t}" for t in (  # new files: git ls-files -z | head -z, as on the cluster
@@ -228,9 +291,57 @@ def _name(path: Path) -> str:
     return path.relative_to(HERE).as_posix() if path.is_relative_to(HERE) else ""
 
 
+def _short_base() -> str | None:
+    """Linux: a short folder for the tests' own ones when pytest's usual one is too deep for a Unix socket, whose path
+    may take 107 characters; None when it fits. 2026-12-22: with a TMPDIR of its own and more than 10 workers it was
+    108, and two tests failed that passed alone."""
+    room = 107 - len("/run/hpc-hub/askpass-app.sock") - len("/") - 33  # a test's own folder: 30 of its name, a number
+    temp = os.environ.get("PYTEST_DEBUG_TEMPROOT") or tempfile.gettempdir()
+    try:
+        user = getpass.getuser()
+    except (KeyError, OSError):  # quiet: a user id without a name, which pytest calls so too
+        user = "unknown"
+    if len(f"{temp}/pytest-of-{user}/pytest-999/popen-gw99") <= room:
+        return None
+    _BASE.append(Path(tempfile.mkdtemp(prefix="hh", dir=temp if len(f"{temp}/hh12345678/popen-gw99") <= room
+                                       else "/tmp")))
+    return str(_BASE[-1])
+
+
+_BASE: list[Path] = []  # _short_base's: kept after a run with a failure, to look into
+
+
+_ALL: list[str] = []  # --part-record: the tests there are, and those that ran (skipped ones too)
+_RAN: list[str] = []
+
+
+def pytest_addoption(parser):
+    parser.addoption("--part", type=parts.which, metavar="2/3", help="run one part of the tests (tests/parts.py)")
+    parser.addoption("--part-record", metavar="FILE", help="write down which tests there are and which ran")
+
+
+def pytest_runtest_logfinish(nodeid, location):
+    _RAN.append(nodeid)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if exitstatus == 0:
+        _OURS.extend(_BASE)
+    if file := session.config.option.part_record:
+        part, _ = session.config.option.part or (1, 1)
+        Path(file).write_text(json.dumps({"part": part, "all": _ALL, "ran": _RAN}), encoding="utf-8")
+
+
+def pytest_unconfigure(config):
+    for folder in _OURS:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def pytest_configure(config):
     if MACOS and not config.option.basetemp:  # Unix socket paths may not pass 104 characters
         config.option.basetemp = f"/tmp/hpc-hub-tests-{os.getuid()}"
+    if not WINDOWS and not config.option.basetemp:  # a worker of pytest-xdist has its own already
+        config.option.basetemp = _short_base()
     config.addinivalue_line("markers", "posix: needs a POSIX system (bash, coreutils, Unix sockets)")
     config.addinivalue_line("markers", "gnu: the stand-in cluster needs GNU tools (macOS: Homebrew's, first in PATH)")
     config.addinivalue_line("markers", "keyring_backends: may call credentials' real backend functions "
@@ -259,11 +370,17 @@ def pytest_collection_modifyitems(config, items):
             if WINDOWS:
                 item.add_marker(pytest.mark.skip(reason="posix: the stand-in cluster is the local bash and "
                                                         "Unix tools; runs on Linux"))
-        if MACOS and test in GNU_TOOLS:
+        if MACOS and (test in GNU_TOOLS or item.get_closest_marker("gnu")):
             item.add_marker(pytest.mark.gnu)
             if not GNU_PATH:
                 item.add_marker(pytest.mark.skip(reason="gnu: the stand-in cluster needs GNU tools (brew install "
                                                         "coreutils findutils gnu-sed grep gnu-tar util-linux rsync)"))
+    _ALL[:] = [item.nodeid for item in items]
+    if config.option.part:
+        part, of = config.option.part
+        mine = parts.split(_ALL, of)
+        config.hook.pytest_deselected(items=[i for i in items if mine[parts.file_of(i.nodeid)] != part])
+        items[:] = [i for i in items if mine[parts.file_of(i.nodeid)] == part]
 
 
 @pytest.fixture
@@ -353,6 +470,14 @@ def _no_ssh_g(monkeypatch):
     from hpc_hub.core import ssh, ssh_async
     known = str(ssh_async.SYSTEM_KNOWN_HOSTS)
     monkeypatch.setattr(ssh, "_global_known_files", lambda host, port: [known, known + "2"])
+
+
+@pytest.fixture(autouse=True)
+def _no_sign_ins_of_this_computer(monkeypatch):
+    """A VPN sign-in ends the ones an app that quit left waiting. In a test there are none: it never looks at the
+    computer's own programs, which can be yours or another test's (test_vpn_stale.py looks at those it started)."""
+    from hpc_hub.connect import vpn
+    monkeypatch.setattr(vpn, "_sign_ins", lambda: [])
 
 
 @pytest.fixture(autouse=True)

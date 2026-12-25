@@ -26,6 +26,7 @@ import { DemoCrash, PageBoundary } from './components/report/PageBoundary'
 import { PartBoundary } from './components/report/PartBoundary'
 import { noted } from './components/report/recent'
 import { ReportHost } from './components/report/ReportHost'
+import { TakenHost } from './components/files/TakenHost'
 import { Sidebar } from './components/Sidebar'
 import { startWorkspace } from './components/terminals/workspace/watch'
 import { ToastProvider } from './components/toast'
@@ -112,7 +113,7 @@ export default function App() {
     if (moved) { setPage(moved[0]); setParams({ ...with_, tab: moved[1] }) } else { setPage(p); setParams(with_) }
     setFloating(false)
   }), [])
-  const [blocked, setBlocked] = useState('')
+  const [blocked, setBlocked] = useState<{ message: string; here?: boolean } | null>(null)
   const [setup, setSetup] = useState<SetupStatus | null>(null)
   const [onboard, setOnboard] = useState<string[] | null>(null)  // the clusters just chosen, to set up
   const [looked, setLooked] = useState(false)  // the first start's first screen, the theme, is behind you
@@ -124,7 +125,7 @@ export default function App() {
       setMenuBar(!!p.menu_bar)
       if (off(start as Page, experimentsOf(p))) setPage('clusters')  // ?page=latex while it's off
     }).catch(noted('Could not read the preferences at start')).finally(() => setPrefsRead(true))
-    call<{ blocked: boolean; message: string }>('app.status').then((s) => setBlocked(s.blocked ? s.message : ''))
+    call<{ blocked: boolean; message: string; here?: boolean }>('app.status').then((s) => setBlocked(s.blocked ? s : null))
       .catch(noted('Could not ask whether another HPC Hub is open'))
     call<SetupStatus>('setup.status').then(setSetup).catch(noted('Could not read the setup status'))
   }, [])
@@ -176,7 +177,7 @@ export default function App() {
     return (
       <div className="flex h-full flex-col">
         <HeaderBar title={t('app.name')} />
-        <EmptyState icon={Server} title={t('app.alreadyOpen')} text={blocked} />
+        <EmptyState icon={Server} title={t(blocked.here ? 'app.cantStart' : 'app.alreadyOpen')} text={blocked.message} />
       </div>
     )
   }
@@ -220,6 +221,7 @@ export default function App() {
       <PartBoundary name="update checker" quiet><UpdateChecker /></PartBoundary>
       <PartBoundary name="link picker" quiet><LinkPicker /></PartBoundary>
       <PartBoundary name="report window" quiet><ReportHost /></PartBoundary>
+      <PartBoundary name="taken names"><TakenHost /></PartBoundary>
     </ToastProvider>
     </NavContext.Provider>
   )

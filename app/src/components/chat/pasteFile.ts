@@ -2,6 +2,7 @@
 // "I can't copy paste pdf into the chat ... maybe the directory that we are chatting you can add tmp"). Each goes up
 // to tmp/pasted in the chat's folder (terminals.paste_file), waits above the box under its name, and its path goes
 // with your message, after your words and the pictures (pasteImage.ts).
+import { dropEnd } from '../../text'
 import { inTauri } from '../app/platform'
 import { noted } from '../report/recent'
 
@@ -45,21 +46,36 @@ export function typeInto(el: HTMLTextAreaElement, text: string, set: (value: str
 }
 
 /** What a path is called: its last part, on any system. */
-export const nameOf = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path
+export const nameOf = (path: string) => dropEnd(path, /[\\/]/).split(/[\\/]/).pop() || path
 
-const PLACE = String.raw`\/(?:tmp|\.hpc-hub)\/pasted\/`
-// only at the end of a message, where withFiles puts them: a path you wrote among your words stays there
-const LAST = new RegExp(String.raw`(?:^|\s)(?:"(\/[^"\n]*${PLACE}[^"\/\n]+)"|(\/\S*${PLACE}[^\s"\/]+|\/(?:tmp|\.hpc-hub)\/pasted\/[^\s"\/]+))\s*$`)
+const PLACE = /\/(?:tmp|\.hpc-hub)\/pasted\/$/
 
-/** Your message as it is shown: the rest, and the files you pasted (their paths taken off its end). */
+/** Is path a file in a folder of pasted files? With quotes around it, that folder is in another one, and the name may
+ *  have spaces. */
+function isPasted(path: string, quoted: boolean): boolean {
+  const name = path.lastIndexOf('/') + 1, folder = PLACE.exec(path.slice(Math.max(0, name - 20), name))
+  if (!folder || path[0] !== '/' || name === path.length) return false
+  return quoted ? !path.includes('\n') && name > folder[0].length : !path.includes('"', name)
+}
+
+/** Your message as it is shown: the rest, and the files you pasted (their paths taken off its end). Only at the end of
+ *  a message, where withFiles puts them: a path you wrote among your words stays there. */
 export function splitFiles(text: string): { rest: string; files: string[] } {
   const files: string[] = []
-  let rest = text
-  for (let m = LAST.exec(rest); m; m = LAST.exec(rest)) {
-    files.unshift(m[1] ?? m[2])
-    rest = rest.slice(0, m.index)
+  let left = text.length  // the message goes up to here
+  for (;;) {
+    let end = left
+    while (end > 0 && /\s/.test(text[end - 1])) end--
+    const quoted = text[end - 1] === '"'
+    if (quoted) end--
+    let from = end
+    while (from > 0 && (quoted ? text[from - 1] !== '"' : !/\s/.test(text[from - 1]))) from--
+    const start = quoted ? from - 1 : from  // with its quote
+    if (start < 0 || (start > 0 && !/\s/.test(text[start - 1])) || !isPasted(text.slice(from, end), quoted)) break
+    files.push(text.slice(from, end))
+    left = Math.max(0, start - 1)
   }
-  return { rest, files }
+  return { rest: text.slice(0, left), files: files.reverse() }
 }
 
 /** What goes to the agent: your message, then each file's path (in quotes when a folder's name has a space). */

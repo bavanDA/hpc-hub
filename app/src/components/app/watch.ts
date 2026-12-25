@@ -6,6 +6,7 @@ import { call } from '../../rpc'
 import type { Transfer } from '../../types/files'
 import type { Cluster, Session } from '../../types/clusters'
 import type { JobList } from '../../types/jobs'
+import { jobNote } from '../backup/ended'
 import { noSlurm } from '../clusters/server'
 import { useClusters } from '../clusters/store'
 import { LIVE } from '../jobs/states'
@@ -66,7 +67,8 @@ export function useWatch() {
           if (before) {
             for (const [jid, jname] of before) {
               if (!now.has(jid)) {
-                notify(tr('app.watch.jobEnded', { name, job: jid }), jname, { kind: 'job', page: 'jobs', params: { cluster: id } })
+                notify(tr('app.watch.jobEnded', { name, job: jid }), jobNote(jname) || jname,
+                  { kind: 'job', page: jobNote(jname) ? 'backup' : 'jobs', params: { cluster: id } })
                   .catch(() => {})  // quiet: notify() keeps its own failure
               }
             }
@@ -106,7 +108,7 @@ export function useWatch() {
     const was = copies.current.get(t.id)
     copies.current.set(t.id, t.finished)
     if (t.finished && was === false) {
-      notify(t.error ? tr('app.watch.copyFailed') : tr('app.watch.copyDone'), t.error || t.title,
+      notify(t.error ? tr('app.watch.copyFailed') : tr('app.watch.copyDone'), t.error || t.note || t.title,
         { kind: 'copy', page: 'files', params: { tab: 'transfers' } })
           .catch(() => {})  // quiet: notify() keeps its own failure
     }

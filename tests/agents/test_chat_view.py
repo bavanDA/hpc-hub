@@ -6,11 +6,12 @@ import os
 import shlex
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
-from hpc_hub.agents import chat_view
+from hpc_hub.agents import chat_ask, chat_view
 from hpc_hub.core.text import t
 
 SID = "3f2a9c1e-0000-4000-8000-000000000001"
@@ -97,15 +98,16 @@ def test_what_you_and_claude_say_is_never_cut(home):
     call = {"command": f"cat > a.txt <<E\n{long}", "description": "Write it"}
     (folder / f"{SID}.jsonl").write_text(
         line(type="user", uuid="u1", message={"role": "user", "content": long})
-        + line(type="user", uuid="u2", message={"role": "user", "content": [{"type": "text", "text": long}]})
+        + line(type="user", uuid="u2", message={"role": "user", "content": [{"type": "text", "text": long + " 2"}]})
         + line(type="user", uuid="u3", message={"role": "user", "content":
-               f'<pasted_content id="b253">\n{long}\n</pasted_content id="b253">'})
+               f'<pasted_content id="b253">\n{long} 3\n</pasted_content id="b253">'})
         + line(type="attachment", uuid="u4", attachment={"type": "queued_command", "prompt": long + "!"})
         + line(type="assistant", uuid="a1", message={"role": "assistant", "content": [
             {"type": "text", "text": long}, {"type": "tool_use", "id": "t1", "name": "Bash", "input": call},
             {"type": "tool_use", "id": "t2", "name": "ExitPlanMode", "input": {"plan": long}}]}))
     got = chat_view.events(run(h)["lines"])
-    assert [e["text"] for e in got if e["kind"] in ("user", "text")] == [long, long + "!", long]
+    assert [e["text"] for e in got if e["kind"] in ("user", "text")] == [
+        long, long + " 2", long + " 3", long + "!", long]
     assert [e["input"] for e in got if e["kind"] == "tool"] == [call, {"plan": long}]
 
 
@@ -185,7 +187,7 @@ def test_a_line_longer_than_line_max_is_left_out_whole(home, monkeypatch):
 def run_shorter(home, more: int, **args) -> subprocess.CompletedProcess:
     """The reader, with the file holding `more` bytes less than its size said (it shrank, or was written anew, between
     the two): a read that comes back empty must end the reading, not spin on the login node."""
-    python, _, script, *argv = shlex.split(chat_view.read_command(SID[:8], **args))
+    python, _, _, script, *argv = shlex.split(chat_view.read_command(SID[:8], **args))
     lie = f"import os, sys; g = os.path.getsize; os.path.getsize = lambda p: g(p) + {more}; exec(sys.argv.pop(1))"
     return subprocess.run([python, "-c", lie, script, *argv], capture_output=True, text=True, timeout=10,
                           env={**os.environ, "HOME": str(home)})
@@ -209,8 +211,9 @@ def test_after_clear_it_follows_the_newer_chat_in_the_folder(home):
     h, folder = home
     (folder / f"{SID}.jsonl").write_text(USER)
     other = folder / "9b9b9b9b-0000-4000-8000-000000000002.jsonl"
-    other.write_text(TOOL)
-    got = run(h, file=f"~/.claude/projects/-home-jdoe-proj/{SID}.jsonl", offset=10, since=1)
+    begun = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    other.write_text(json.dumps({**json.loads(TOOL), "timestamp": begun}) + "\n")
+    got = run(h, file=f"~/.claude/projects/-home-jdoe-proj/{SID}.jsonl", offset=10, ago=30)
     assert got["file"].endswith(other.name) and [d["uuid"] for d in got["lines"]] == ["a1"]
 
 
@@ -241,23 +244,11 @@ def test_the_view_gets_messages_tools_and_results():
     assert tool["id"] == "toolu_1" and got[3]["tool"] == "toolu_1" and not got[3]["error"]
 
 
-PERMISSION = """\
-● Bash(sbatch job.sh)
-  ⎿  Running…
-
-╭──────────────────────────────────────────────────────────╮
-│ Bash command                                             │
-│                                                          │
-│   sbatch job.sh                                          │
-│   Submit the resized job                                 │
-│                                                          │
-│ Do you want to proceed?                                  │
-│ ❯ 1. Yes                                                 │
-│   2. Yes, and don't ask again for sbatch commands in     │
-│   /home/jdoe/proj                                        │
-│   3. No, and tell Claude what to do differently (esc)    │
-╰──────────────────────────────────────────────────────────╯
-"""
+PERMISSION = "\n".join([
+    "● Bash(sbatch job.sh)", "  ⎿  Running…", "", "─" * 60, " Bash command", " Submit the resized job", "╌" * 60,
+    " │ sbatch job.sh", "╌" * 60, " Do you want to proceed?", " ❯ 1. Yes",
+    "   2. Yes, and don't ask again for sbatch commands in", "      /home/jdoe/proj",
+    "   3. No, and tell Claude what to do differently (esc)", "", " Esc to cancel · Tab to amend", ""])
 
 
 def test_claudes_own_sign_in_error_is_marked_never_a_reply_with_its_words():
@@ -285,14 +276,28 @@ def test_a_permission_question_is_read_with_its_own_choices():
 
 
 def test_working_and_the_mode_come_from_the_footer():
-    working = "● Reading files…\n\n> \n  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt\n"
+    line = "─" * 60
+    working = f"● Reading files…\n\n{line}\n> \n{line}\n  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt\n"
     got = chat_view.parse_screen(working)
-    assert got == {"busy": True, "background": False, "mode": "edits", "ask": None, "ready": True, "box": False,
+    at = got.pop("at")
+    assert set(at) == {"box", "foot", "busy", "rows", "high"} and at["high"] == 1
+    assert got == {"busy": True, "background": False, "mode": "edits", "ask": None, "ready": True, "box": True,
                    "draft": "", "agents": []}
     assert chat_view.parse_screen("> \n  ⏸ plan mode on (shift+tab to cycle)\n")["mode"] == "plan"
     assert chat_view.parse_screen("> \n  ? for shortcuts\n")["mode"] == "ask"
     # a numbered list in Claude's answer is not a menu: nothing is marked as picked
     assert chat_view.parse_screen("Steps:\n1. Build\n2. Test\n\n> \n")["ask"] is None
+
+
+@pytest.mark.parametrize("wide", [32, 100])
+def test_the_box_shows_while_claude_goes_through_what_you_sent(wide):
+    """Up in an empty box brings back an earlier message; the edge over it says which."""
+    at, line = "─── History 4/6 ", "─" * wide
+    got = chat_view.parse_screen(f"● Done.\n\n{at.ljust(wide, '─')}\n❯\u00a0run it again\n{line}\n  ? for shortcuts\n")
+    assert got["box"] and got["ready"] and got["draft"] == "run it again"
+    # not as wide as the lower edge, or in other words: something Claude wrote
+    for top in (at.ljust(wide - 1, "─"), "─── History ".ljust(wide, "─"), "─── Results 4/6 ".ljust(wide, "─")):
+        assert not chat_view.parse_screen(f"● Done.\n\n{top}\n❯\u00a0run it again\n{line}\n  ? for shortcuts\n")["box"]
 
 
 def test_only_known_keys_are_sent():
@@ -316,7 +321,7 @@ def test_a_real_permission_question_with_its_four_choices():
     assert ask["options"][0]["label"] == "Yes" and ask["options"][3]["label"] == "No"
     assert ask["options"][1]["label"].endswith("from this project")  # a choice that wraps stays one choice
     assert "printf 'hi" in ask["detail"] and "╌" not in ask["detail"]  # the command, not the dividers
-    assert r["mode"] == "ask" and not r["busy"]
+    assert r["mode"] == "" and not r["busy"]  # a question hides the row that names the mode
 
 
 def test_a_real_auto_mode_footer():
@@ -441,6 +446,19 @@ def test_claudes_first_start_text_style_is_a_question_with_its_choices():
     assert not r["box"]
 
 
+@pytest.mark.parametrize("wide", [76, 40, 32])
+def test_the_text_styles_are_read_with_the_hints_of_a_newer_claude(wide):
+    """A narrow pane wraps the question and cuts the choices: all of it is there again."""
+    screen = (SCREENS / f"claude-theme-{wide}.txt").read_text(encoding="utf-8")
+    old = chat_view.parse_screen((SCREENS / "claude-theme.txt").read_text(encoding="utf-8"))["ask"]
+    r = chat_view.parse_screen(screen)
+    assert not r["box"] and (r["ask"]["question"], r["ask"]["options"]) == (old["question"], old["options"])
+    assert " ".join(r["ask"]["detail"].split()) == old["detail"]
+    for what, other in (("enter to continue", "enter to erase all"), ("text style", "text colour"),
+                        ("     Light mode\n", "     Lights off\n")):
+        assert not (chat_view.parse_screen(screen.replace(what, other, 1))["ask"] or {}).get("options"), what
+
+
 def test_picking_a_text_style_moves_to_it_and_presses_enter():
     assert chat_view.key_command("hpchub-claude-1-ab12cd34", "move:+1").endswith(" Down Enter")
     assert chat_view.key_command("hpchub-claude-1-ab12cd34", "move:+0").endswith(" Enter")
@@ -463,13 +481,12 @@ def test_an_echoed_message_with_the_box_up_is_still_no_menu():
     assert chat_view.parse_screen(screen)["ask"] is None
 
 
-def test_a_press_enter_page_gets_a_continue_button():
+def test_a_press_enter_page_is_left_to_the_terminal():
     screen = "\n".join([" Security notes:", "", " 1. Claude can make mistakes", "    Review its answers.", "",
                         " 2. Due to prompt injection risks, only use it with code you trust", "",
                         " Press Enter to continue…"])
     ask = chat_view.parse_screen(screen)["ask"]
-    assert ask and ask["question"] == "Security notes:" and ask["options"] == [{"key": "enter", "label": "Continue"}]
-    assert "prompt injection" in ask["detail"]
+    assert ask["menu"] and ask["options"] == [] and ask["question"] == "Claude has a menu open"
 
 
 # 2026-12-04 owner: "when user want to login, it won't switch from chat to terminal": the view said Claude was starting
@@ -481,18 +498,18 @@ def test_claudes_sign_in_page_is_a_sign_in_the_view_sends_to_the_terminal():
                         " Paste code here if prompted >"])
     s = chat_view.parse_screen(screen)
     assert s["ask"] == {"question": "Claude needs you to sign in", "detail": "", "options": [], "permission": False,
-                        "menu": True, "signIn": True}
+                        "menu": True, "signIn": True, "pane": chat_ask.rows_of(screen.split("\n"))}
     assert not s["box"] and not s["busy"]
 
 
-def test_the_login_method_menu_keeps_its_choices_and_says_sign_in():
+def test_the_login_method_menu_says_sign_in():
     screen = "\n".join([" Claude Code can be used with your Claude subscription or billed based on API usage", "",
                         " Select login method:", "",
                         " ❯ 1. Claude account with subscription · Pro, Max, Team, or Enterprise", "",
                         "   2. Anthropic Console account · API usage billing", "",
                         "   3. 3rd-party platform · Amazon Bedrock, Microsoft Foundry, or Vertex AI"])
     ask = chat_view.parse_screen(screen)["ask"]
-    assert ask["signIn"] and [o["key"] for o in ask["options"]] == ["1", "2", "3"]
+    assert ask["signIn"] and ask["menu"] and ask["options"] == []
 
 
 def test_talk_about_signing_in_above_the_input_box_is_no_sign_in():

@@ -1,4 +1,5 @@
 import { locale, tn } from '../../i18n'
+import { dropEnd } from '../../text'
 import type { Entry, Sort } from '../../types/files'
 
 const ARCHIVES = ['.zip', '.tar.gz', '.tgz', '.tar', '.tar.bz2', '.tar.xz']
@@ -82,9 +83,9 @@ export function join(dir: string, name: string): string {
 }
 
 export function parent(path: string): string {
-  const p = path.replace(/\/+$/, '')
+  const p = dropEnd(path, /\//)
   const i = p.lastIndexOf('/')
   return i <= 0 ? '/' : p.slice(0, i)
 }
 
-export const basename = (path: string) => path.replace(/\/+$/, '').split('/').pop() || path
+export const basename = (path: string) => dropEnd(path, /\//).split('/').pop() || path

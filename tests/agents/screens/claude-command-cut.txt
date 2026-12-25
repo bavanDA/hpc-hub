@@ -1,0 +1,23 @@
+ [2m│ [0m[39m[49mecho step 21
+ [2m│ [0m[39m[49mecho step 22
+ [2m│ [0m[39m[49mecho step 23
+ [2m│ [0m[39m[49mecho step 24
+ [2m│ [0m[39m[49mecho step 25
+ [2m│ [0m[39m[49mecho step 26
+ [2m│ [0m[39m[49mecho step 27
+ [2m│ [0m[39m[49mecho step 28
+ [2m│ [0m[39m[49mecho step 29
+ [2m│ [0m[39m[49mecho step 30
+ [2m│ [0m[39m[49mecho step 31
+ [2m│ [0m[39m[49mEOF
+ [2m│ [0m[39m[49mchmod +x run.sh
+[30m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m Do you want to proceed?
+ [97m❯ [2m[37m1. [0m[97m[49mYes[39m
+   [2m[37m2. [0m[39m[49mYes, and don't ask again for [1mcat [0m[39m[49mand [1mchmod +x run.sh [0m[39m[49mcommands in
+      [1m/home/jdoe/proj[0m[39m[49m
+   [2m[37m3. [0m[39m[49mYes, and switch to auto mode [2m[37m· auto mode handles these prompts for you[0m[39m[49m
+   [2m[37m4. [0m[39m[49mNo
+ [93m↑ 27 more lines[39m
+ [2m[37mtab to amend · ctrl+x r to report unwanted prompt · esc to cancel[0m[39m[49m
+

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from hpc_hub.agents import chat_codex, codex_where
+from hpc_hub.agents import chat_ask, chat_codex, codex_where
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the reader runs on the cluster's Linux")
 HERE = Path(__file__).parent
@@ -90,24 +90,24 @@ def test_only_codex_rollouts_are_read(home):
     assert run(h, file="") == {"waiting": True}
 
 
-def test_after_new_it_follows_the_newer_chat_in_the_same_folder(home):
+def test_the_chats_of_the_same_folder_and_which_were_written_later(home):
     h, day = home
     shutil.copy(ITEMS, day / NAME)
     os.utime(day / NAME, (1804000000, 1804000000))
-    newer = day / "rollout-2027-03-02T15-00-00-01b0aa22-0000-7000-8000-000000000002.jsonl"
-    other = day / "rollout-2027-03-02T15-01-00-01b0aa33-0000-7000-8000-000000000003.jsonl"
     meta = lambda cwd: json.dumps({"type": "session_meta", "payload": {"cwd": cwd}}) + "\n"  # noqa: E731
-    newer.write_text(meta("/home/jdoe/survey"))
-    other.write_text(meta("/home/jdoe/conf2027"))  # some other tab's, in another folder
-    os.utime(newer, (1804001000, 1804001000))
-    os.utime(other, (1804002000, 1804002000))
-    got = run(h, file=SHOWN, offset=500, since=1804000500)
-    assert got["file"] == f"~/.codex/sessions/2027/03/02/{newer.name}" and got["offset"] == newer.stat().st_size
-    # a home that is a link (as on some clusters): the file still reads as ~/.codex/..., where the link leads
-    link = h / "home-link"
+    said = json.dumps({"type": "event_msg", "payload": {"type": "user_message", "message": "hello"}}) + "\n"
+    for n, cwd, at in ((2, "/home/jdoe/survey", 1804001000), (3, "/home/jdoe/conf2027", 1804002000),
+                       (4, "/home/jdoe/survey", 1803000000)):
+        f = day / f"rollout-2027-03-02T15-0{n}-00-01b0aa33-0000-7000-8000-00000000000{n}.jsonl"
+        f.write_text(meta(cwd) + said)
+        os.utime(f, (at, at))
+    link = h / "home-link"  # a home that is a link (as on some clusters)
     link.symlink_to(h)
-    got = run(link, file=SHOWN, offset=500, since=1804000500)
-    assert got["file"] == f"~/.codex/sessions/2027/03/02/{newer.name}"
+    for at in (h, link):
+        out = subprocess.run(["python3", "-c", chat_codex.OTHERS, SHOWN], capture_output=True, text=True,
+                             env={**os.environ, "HOME": str(at)})
+        got = [(o["file"][-14:], o["later"]) for o in json.loads(out.stdout)]
+        assert got == [("00000002.jsonl", True), ("00000004.jsonl", False)]  # an older one: taken up with /resume
 
 
 # -- the items ---------------------------------------------------------------------------------------------------
@@ -307,6 +307,11 @@ TRUST = "\n".join([
 
 def test_codexs_idle_box_is_ready_and_empty():
     got = chat_codex.parse_screen(IDLE)
+    at = got.pop("at")
+    top, end = at.pop("rows")
+    assert "› " in IDLE.splitlines()[top] and end == top + 1
+    assert at == {"high": 2,  # its one row and the empty one under it
+        "box": "› Ask Codex to do anything\n  gpt-x high · /home/jdoe/survey\n  ? for shortcuts"}
     assert got == {"busy": False, "background": False, "mode": "ask", "ask": None, "ready": True, "box": True,
                    "draft": "", "using": {"model": "gpt-x", "effort": "high"}}  # the footer's model and level
 
@@ -326,20 +331,13 @@ def test_a_message_of_yours_in_the_history_is_not_the_box():
     assert not got["box"] and got["busy"]
 
 
-def test_a_permission_question_has_its_choices_as_moves_from_the_picked_one():
-    got = chat_codex.parse_screen(APPROVAL)
-    ask = got["ask"]
-    assert ask["question"] == "Would you like to run the following command?" and ask["permission"]
-    assert "$ squeue -u jdoe" in ask["detail"] and "Reason: see which jobs are waiting" in ask["detail"]
-    assert [o["key"] for o in ask["options"]] == ["move:+0", "move:+1", "move:+2"]
-    assert ask["options"][2]["label"] == "No, and tell Codex what to do differently (esc)"
+@pytest.mark.parametrize("screen", ["APPROVAL", "TRUST"])
+def test_a_question_without_a_captured_screen_is_left_to_the_terminal(screen):
+    got = chat_codex.parse_screen(globals()[screen])
+    assert got["ask"].pop("pane")
+    assert got["ask"] == {"question": "ChatGPT is waiting for you in the terminal", "detail": "", "options": [],
+                          "permission": False, "menu": True}
     assert not got["box"] and not got["busy"]
-
-
-def test_a_menu_with_another_choice_picked_moves_up_too():
-    ask = chat_codex.parse_screen(TRUST)["ask"]
-    assert ask["question"].startswith("Do you trust the contents of this directory?") and not ask["permission"]
-    assert [o["key"] for o in ask["options"]] == ["move:-1", "move:+0"]
 
 
 def test_a_numbered_list_in_an_answer_is_not_a_question():
@@ -352,7 +350,7 @@ def test_a_screen_only_the_terminal_can_answer_says_so():
                                   "  Press enter to confirm or esc to go back\n")
     assert got["ask"]["options"] == [] and got["ask"]["question"] == "ChatGPT is waiting for you in the terminal"
     assert got["ready"] and not got["box"]
-    assert not got["ask"].get("menu")  # what Esc does on a screen it can't read is not known: no button for it
+    assert got["ask"]["menu"] and got["ask"]["pane"]  # Close goes to these rows only, and the card says it means no
 
 
 def test_starting_codex_is_not_ready():
@@ -457,10 +455,13 @@ def test_words_about_interrupting_are_not_a_working_codex(text):
     footer = "\n\n  GPT-6-Astra medium · ~/survey\n  ? for shortcuts"
     for screen in (f"› {text}{footer}", f"› fix the docs\n  {text}{footer}",
                    f"› fix the docs\n  {text}\n  then rest{footer}",
-                   f"› fix the docs\n  {text}\n  GPT-6-Astra medium · ~/survey",
-                   f"› fix the docs\n  {text}\n\n• Done.\n\n› \x1b[2mAsk Codex\x1b[0m{footer}"):
+                   f"› fix the docs\n  {text}\n  GPT-6-Astra medium · ~/survey"):
         assert not chat_codex.parse_screen(screen)["busy"], screen
         assert chat_codex.parse_screen(f"• Working (1m 02s • esc to interrupt)\n\n{screen}")["busy"], screen
+    # only the row over the box says so: not your message further up, nor a piece of an answer
+    for said in (f"› fix the docs\n  {text}\n\n• Done.", f"• It says {text}\n\n• Done.", "ng (3s • esc to interrupt)`"):
+        screen = f"{said}\n\n› \x1b[2mAsk Codex\x1b[0m{footer}"
+        assert not chat_codex.parse_screen(screen)["busy"], screen
 
 
 def test_a_question_is_not_hidden_by_working():
@@ -586,16 +587,25 @@ def test_codex_interactive_side_panel_reports_menu_and_clears_draft():
         "options": [],
         "permission": False,
         "menu": True,
+        "pane": chat_ask.rows_of(raw.splitlines()[2:]),  # Close goes to these rows only, the panel's among them
     }
+    assert "at" not in got  # nothing is typed while the panel has the keys
     busy = chat_codex.parse_screen(raw, working=True)
     assert busy["ask"] and busy["ask"]["menu"] is True and busy["box"] is False and busy["draft"] == ""
     assert busy["busy"] is True and got["busy"] is False  # it works on behind its panel: Stop stays
 
 
-def test_a_question_beside_a_side_panel_still_waits_on_you():
+def test_a_question_beside_a_side_panel_is_answered_in_the_terminal():
     rows = [ln + " " * (78 - len(ln)) + "│" for ln in APPROVAL.rstrip().splitlines()]
     got = chat_codex.parse_screen("\n".join([*rows, " " * 78 + "│ esc close"]), working=True)
-    assert got["ask"]["options"] and not got["busy"]
+    assert got["ask"] == {"question": "ChatGPT is waiting for you in the terminal", "detail": "", "options": [],
+                          "permission": False, "menu": True, "pane": got["ask"]["pane"]} and not got["busy"]
+
+
+def test_a_message_beside_a_side_panel_is_checked_against_the_whole_pane():
+    raw = _split_screen("› check the plot", " Preview")
+    got = chat_codex.parse_screen(raw)
+    assert got["box"] and got["at"]["box"] == chat_ask.rows_of(raw.splitlines()[2:])
 
 
 def test_codex_side_panel_border_and_footer_do_not_leak_into_draft():

@@ -2,6 +2,7 @@
 // command from the / menu). What you type is kept per tab until you send it.
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import prefs from '../app/Preferences.tsx?raw'
 import view from './ChatView.tsx?raw'
 import run from '../terminals/workspace/run.ts?raw'
 import tabs from '../terminals/tabs.ts?raw'
@@ -68,7 +69,6 @@ describe('Clear chat previews and drafts (Settings)', () => {
   })
   it('empties the box of a chat open at the time', async () => {
     expect(view).toContain('window.addEventListener(DRAFTS_CLEARED, cleared)')
-    const prefs = (await import('../app/Preferences.tsx?raw')).default
     expect(prefs).toContain('window.dispatchEvent(new Event(DRAFTS_CLEARED))')
     expect(prefs).toContain("call('app.clear_chats')")
     expect(prefs).toMatch(/inner === 'clearChats' && <ConfirmDialog/)  // asks first
@@ -154,7 +154,6 @@ describe('a chat that comes back under a new session name', () => {
   it('is wired where a chat comes back', () => {
     expect(run).toContain('moveDraft(cluster, p.session, c.name)')
     expect(tabs).toContain('moveDraft(cluster, session, c.name)')
-    expect(view).toContain('setDraft((d) => unsentInto(d, fresh))')
   })
 })
 
@@ -184,9 +183,10 @@ describe('the pictures and files waiting with it', () => {
   })
   it('go with Clear chat previews and drafts; a message on its way stays', () => {
     const { at } = put('hpchub-claude-3-cccccccc')
-    change(at, 'pending', [{ id: 'p', text: 'hi', at: 1, before: 0 }])
+    change(at, 'pending', [{ id: 'p', text: 'hi', at: 1 }, { id: 'q', text: 'ho', at: 1, fate: 'unsure' }])
     clearDrafts()
-    expect(held(at)).toMatchObject({ pics: [], files: [], pending: [{ id: 'p' }] })
+    expect(held(at)).toMatchObject({ pics: [], files: [] })
+    expect(held(at).pending.map((p) => p.id)).toEqual(['p'])
     expect([...store.keys()].filter((k) => k.includes('attached'))).toEqual([])
   })
 })

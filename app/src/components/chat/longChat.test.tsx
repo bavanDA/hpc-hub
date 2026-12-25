@@ -7,8 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { inView, testPage, type PageElement } from '../../testPage'
 import type { Tab } from '../terminals/tabs'
 import type { ChatEvent } from './model'
+import '../../rpc'
+import '../reader/hits'
+import './ChatView'
+import './useChat'
 
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })  // each test loads the whole chat view anew: slow from a cold or shared disk
+// The chat view is imported above so its first load, seconds on a busy computer, is in no test's time: a test past its limit
+// goes on, and broke every test after it. Each test still gets the code anew, from memory.
+vi.resetModules()
+
 const h = vi.hoisted(() => ({ replies: 0, reads: [] as ((r: unknown) => void)[], next: null as null | object }))
 vi.mock('../markdown/MarkdownView', async () => {
   const { createElement, memo } = await import('react')
@@ -27,6 +34,7 @@ vi.mock('../app/platform', () => ({ inTauri: false, isMac: false }))
 
 let VIEW = 600
 const SIZES = [120, 600, 7201]
+const HEAVY = 30_000  // ms, for the three tests that compute the most: up to 1.5 s, and 10 s on processors shared by many
 /** A chat of n rows: yours, a reply, a tool card, over and over. */
 const chat = (n: number, from = 0): ChatEvent[] => Array.from({ length: n }, (_, j) => j + from).flatMap((i): ChatEvent[] => i % 3 === 2
   ? [{ kind: 'tool', id: `e${i}`, name: 'Bash', input: { command: `echo ${i}` } }, { kind: 'result', id: `r${i}`, tool: `e${i}`, text: 'ok', error: false }]
@@ -130,7 +138,7 @@ describe('the work of an update does not grow with the chat', () => {
   it('a letter in Find draws only the rows in the page', async () => {
     same(await each(async (c) => { await type(c.host.querySelector('input')!, 'memory'); await wait(3000) },
       async (c) => { await openFind(c); await wait(3000) }), 1500, 60)
-  })
+  }, HEAVY)
   it('a new message draws itself', async () => {
     same(await each((c, n) => c.put({ file: 'f', offset: 10, events: [{ kind: 'text', id: `e${n}`, text: 'New' }] })), 60, 2)
   })
@@ -253,7 +261,7 @@ describe('rows above that are much shorter than guessed', () => {
       expect(fromEnd(c)).toBeLessThan(1)
       await c.show(false)
     }
-  })
+  }, HEAVY)
   it('a scroll of yours is not taken back when a row above changes before the page heard of it', async () => {
     const c = await open(chat(600))
     await c.scroll(9000)
@@ -298,7 +306,7 @@ describe('what works on the whole chat still does', () => {
     expect(at.empty).toBe(0)
     expect(Number(at.seen[0].id.slice(1))).toBeLessThan(Number(first[0].slice(1)) - 80)
     expect(at.seen.some((r) => Number(r.id.slice(1)) % 3 === 0 && Math.abs(r.top - 16) < 2)).toBe(true)
-  })
+  }, HEAVY)
   it('a card you opened is still open when you come back to it', async () => {
     const c = await open(chat(600))
     const card = () => c.rows().find((e) => e.dataset.row === 'e599')!.querySelector('button')!

@@ -13,6 +13,11 @@ Papers is an editor for a LaTeX paper in a project on the cluster. The cluster b
 1. Turn on **Papers**.
 2. Open a project made as a **LaTeX paper**.
 
+Text you didn't save is kept on your computer or phone, and is back when you open the paper again, also after you
+closed HPC Hub. It goes when you save or discard it. When you haven't opened the paper for 30 days, HPC Hub says so,
+and the text goes a week or more after that. Opening the paper keeps the text of all its files, and their 30 days
+start again.
+
 How the build runs:
 
 - latexmk reads your own latexmkrc only: `~/.config/latexmk/latexmkrc`, else `~/.latexmkrc`. A `latexmkrc` or
@@ -25,6 +30,8 @@ How the build runs:
 - On a Mac, or a cluster without user namespaces for everyone, a link that leads outside the paper's folder to files
   you can change stops the build too: put a copy in place of the link, or give the full path in the paper. With the
   lualatex engine, the build output has a warning there.
+- When HPC Hub can't keep a build in the paper's folder though the computer allows it, the build has the warning
+  "this build could write outside the paper's folder".
 - The output folders your own latexmkrc sets (`$aux_dir`, `$out_dir`) work outside the paper's folder. If your
   latexmkrc writes to another place, name it in the build setup:
   `export HPCHUB_BUILD_DIRS="$HOME/public_html:/another/folder"`.

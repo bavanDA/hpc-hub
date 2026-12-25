@@ -13,7 +13,7 @@ import { PasteDialog, type How } from './PasteDialog'
  * cluster) or moves them there (on the same cluster). */
 export function usePaste({ cluster, here, path, connected, sessions, start, moveInto, setDialog, close }: {
   cluster: string; here: string; path: string; connected: boolean; sessions: Record<string, Session>
-  start: (c: Clip, skip: string[], how: How, total: number) => void
+  start: (clips: Clip[], skip: string[], how: How, total: number) => Promise<boolean>
   moveInto: (paths: string[], folder: string) => void
   setDialog: (d: ReactNode) => void; close: () => void
 }) {
@@ -46,11 +46,15 @@ export function usePaste({ cluster, here, path, connected, sessions, start, move
       toast(t('code.files.pasting.connectFirst', { cluster: from.clusterName }))
       return
     }
-    const all = () => { setHeld(null); items.forEach((c) => start(c, [], 'laptop', 0)) }
+    // closing the question about a taken name keeps them aside, unless something else was put aside meanwhile
+    const go = (skip: string[], how: How, total: number) => {
+      void start(items, skip, how, total).then((went) => { if (went && memory.held === held) setHeld(null) })
+    }
+    const all = () => go([], 'laptop', 0)
     if (from.cluster === cluster) { all(); return }
     if (items.length === 1) {
       setDialog(<PasteDialog clip={from} dstName={here} dstDir={path} onClose={close}
-        onGo={(skip, how, total) => { setHeld(null); start(from, skip, how, total) }} />)
+        onGo={go} />)
       return
     }
     setDialog(<ConfirmDialog title={tn('code.files.pasting.copyMany', items.length, { cluster: here })}

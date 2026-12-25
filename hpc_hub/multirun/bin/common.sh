@@ -54,9 +54,9 @@ unlock() {
   if [ "${LOCKED:-}" = 1 ]; then rmdir "$LOCK" 2>/dev/null; LOCKED=""; fi
 }
 
-no_hooks() (  # no_hooks <folder> <git's arguments>: git there with your settings but no hook of yours. They are for
-  # your work: one that fails or asks would stop the run, and one can run a file of the project. core.hooksPath turns
-  # off those in a folder; those named in git's settings (git 2.54 and later) are turned off by name, in the
+no_hooks() (  # no_hooks <folder> <git's arguments>: git there with your settings but no file monitor and no hook of
+  # yours. Hooks are for your work: one that fails or asks would stop the run.
+  # core.hooksPath turns off those in a folder; those named in git's settings (git 2.54 and later) are turned off by name, in the
   # environment of this git alone (the ( ) of this function). A node that can't reach GitHub must not hang a job
   dir=$1
   shift
@@ -73,7 +73,7 @@ HOOKS
   if ! git -C "$dir" config user.email >/dev/null 2>&1; then
     set -- -c user.name="HPC Hub" -c user.email="hpc-hub@localhost" "$@"
   fi
-  timeout "${HPCHUB_GIT_TIME:-120}" git -C "$dir" -c core.hooksPath=/dev/null "$@"
+  timeout "${HPCHUB_GIT_TIME:-120}" git -C "$dir" -c core.hooksPath=/dev/null -c core.fsmonitor= "$@"
 )
 
 g() {  # git in the sync clone; your own name on its commits when git knows it, else HPC Hub's

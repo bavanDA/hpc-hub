@@ -33,7 +33,7 @@ GONE = re.compile(r"DOWN|MAINT|NOT_RESPONDING|POWER|INVAL|FAIL|FUTURE|UNKNOWN")
 def _draining(state: str) -> bool:
     busy = state.startswith(("MIXED", "ALLOCATED", "COMPLETING")) and "DRAIN" in state
     return (busy or state.startswith("DRAINING")) and not GONE.search(state)
-FIELD = re.compile(r"(\w+)=(\S*)")
+FIELD = re.compile(r"\b(\w+)=(\S*)")
 
 
 @dataclass

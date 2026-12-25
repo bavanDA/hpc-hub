@@ -56,11 +56,12 @@ function TheirsQuestion({ clusterName, onTheirs, onClose }:
 type Props = { compare: Compare; clusterName: string; settle?: Settle; onDone: (msg?: string) => void }
 
 /** A save found a newer file on the cluster: what to do about it. The dimmed part and Back keep editing. */
-export function ConflictChoice({ file, clusterName, gone, sha = '', settle, onCompare, onDone }: { file: AFile; clusterName: string
-  gone: boolean; sha?: string; settle?: Settle; onCompare: () => void; onDone: (msg?: string) => void }) {
+export function ConflictChoice({ file, clusterName, gone, sha = '', discard = false, settle, onCompare, onDone }: {
+  file: AFile; clusterName: string; gone: boolean; sha?: string; discard?: boolean; settle?: Settle
+  onCompare: () => void; onDone: (msg?: string) => void }) {
   const how = useRef(settle ?? openFileSettle(file, sha)).current
   const [problem, setProblem] = useState('')
-  const [asking, setAsking] = useState(false)
+  const [asking, setAsking] = useState(discard)  // discard: only that question, no save found another version
   async function saveMine() {
     const wrong = await how.mine()
     if (wrong) setProblem(wrong)
@@ -68,7 +69,8 @@ export function ConflictChoice({ file, clusterName, gone, sha = '', settle, onCo
   }
   const useTheirs = () => void how.theirs()
     .then((wrong) => wrong ? setProblem(wrong) : onDone(t('phone.code.conflict.using', { cluster: clusterName })))
-  if (asking) return <TheirsQuestion clusterName={clusterName} onTheirs={useTheirs} onClose={() => setAsking(false)} />
+  if (asking) return <TheirsQuestion clusterName={clusterName} onTheirs={useTheirs}
+    onClose={() => discard ? onDone() : setAsking(false)} />
   return (
     <BottomSheet onClose={() => onDone()}>
       <h2 className="text-lg font-semibold">{gone ? t('code.save.goneFrom', { name: file.name, cluster: clusterName })

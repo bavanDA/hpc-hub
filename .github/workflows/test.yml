@@ -25,7 +25,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  python:
+  # the tests in three parts at the same time (tests/parts.py), as on macOS and Fedora below; ruff and the other
+  # linters are python-lint's, and python passes only when all of these did
+  python-part:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 45  # room for apt-install.sh to try other mirrors
     steps:
@@ -51,8 +57,32 @@ jobs:
           cache-dependency-path: packaging/test-locks/test-linux.txt
       # by hash: the backend's libraries at the versions the build ships, pytest and ruff (packaging/lock_deps.py)
       - run: pip install --require-hashes --only-binary ':all:' -r packaging/test-locks/test-linux.txt
+      # --durations: names what takes long there, for SECONDS in tests/parts.py
+      - run: python -m pytest -q --durations=40 --part "$PART/3" --part-record "$RUNNER_TEMP/part-$PART.json"
+        env:
+          PART: ${{ matrix.part }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/part-${{ matrix.part }}.json
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true  # a part that is run again
+
+  python-lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packaging/test-locks/test-linux.txt
+      - run: pip install --require-hashes --only-binary ':all:' -r packaging/test-locks/test-linux.txt
       - run: ruff check hpc_hub tests packaging
-      - run: python -m pytest -q
       # the shell scripts and the workflows: shellcheck (every *.sh, .shellcheckrc; actionlint runs it on each run:
       # block too), actionlint and zizmor (workflow linting at its default settings). Pinned releases, each checked
       # by its SHA-256 (.github/lint-tools.sh)
@@ -70,10 +100,30 @@ jobs:
         run: |
           if [ "$EVENT" = push ] || [ "$EVENT" = pull_request ]; then zizmor .; else zizmor --offline .; fi
 
+  # passes only when every part and the linters did, and the parts together ran every test exactly once
+  python:
+    needs: [python-part, python-lint]
+    if: ${{ always() }}  # also when one failed or the run was cancelled: a skipped job would count as passed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: '[ "$PARTS" = success ] && [ "$LINT" = success ]'
+        env:
+          PARTS: ${{ needs.python-part.result }}
+          LINT: ${{ needs.python-lint.result }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: python-part-*
+          path: ${{ runner.temp }}/parts
+      - run: python3 tests/parts.py "$RUNNER_TEMP/parts" 3
+
   python-windows:
     # on every push too: the repository is public, so GitHub's Windows runners cost nothing
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 45  # the tests alone take 16 to 20 minutes there (2026-12-22)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -148,9 +198,14 @@ jobs:
 
   # 2026-11-24, owner: "I fix a bug in fedora, and then I see I got same error in mac". The same tests on macOS and on
   # Fedora (newer Python, OpenSSL and glib than Ubuntu's)
-  python-macos:
+  # in three parts at once (tests/parts.py): in one job they took 31 to 52 minutes (2026-12-22)
+  python-macos-part:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     runs-on: macos-15
-    timeout-minutes: 40  # the tests alone take 15 to 20 minutes there (2026-12-22)
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -164,9 +219,42 @@ jobs:
           cache: pip
           cache-dependency-path: packaging/test-locks/test-macos.txt
       - run: pip install --require-hashes --only-binary ':all:' -r packaging/test-locks/test-macos.txt
-      - run: python -m pytest -q -rsx
+      # --durations: names what takes long there, for SECONDS in tests/parts.py
+      - run: python -m pytest -q -rsx --durations=40 --part "$PART/3" --part-record "$RUNNER_TEMP/part-$PART.json"
+        env:
+          PART: ${{ matrix.part }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-macos-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/part-${{ matrix.part }}.json
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true  # a part that is run again
 
-  python-fedora:
+  # passes only when every part did, and the parts together ran every test exactly once
+  python-macos:
+    needs: python-macos-part
+    if: ${{ always() }}  # also when a part failed or the run was cancelled: a skipped job would count as passed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: '[ "$PARTS" = success ]'
+        env:
+          PARTS: ${{ needs.python-macos-part.result }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: python-macos-part-*
+          path: ${{ runner.temp }}/parts
+      - run: python3 tests/parts.py "$RUNNER_TEMP/parts" 3
+
+  python-fedora-part:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     runs-on: ubuntu-24.04
     container:
       # the newest Fedora, pinned by digest so a moved tag can't change what runs: Docker Hub's official image,
@@ -177,7 +265,7 @@ jobs:
       image: mirror.gcr.io/library/fedora:latest@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
       # an init that reaps: a stopped background job (a scan on the node) must not stay a zombie, as on a real system
       options: --init
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       # the container is a bare Fedora: rsync and hostname are on every cluster and desktop, so the stand-in needs them
       - run: dnf install -y -q git python3 python3-pip tmux bash openssh-clients procps-ng which findutils diffutils rsync hostname util-linux
@@ -196,7 +284,39 @@ jobs:
       - run: |
           runuser -u tester -- python3 -m venv /tmp/venv
           runuser -u tester -- /tmp/venv/bin/pip install -q --require-hashes --only-binary ':all:' -r packaging/test-locks/test-linux.txt
-      - run: runuser -u tester -- /tmp/venv/bin/python -m pytest -q -rsx -p no:cacheprovider
+      # the record in /tmp: tester may not write to the runner's own temp folder, and runner.temp is its path outside
+      # the container
+      - run: >-
+          runuser -u tester -- /tmp/venv/bin/python -m pytest -q -rsx -p no:cacheprovider --durations=40
+          --part "$PART/3" --part-record "/tmp/part-$PART.json"
+        env:
+          PART: ${{ matrix.part }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-fedora-part-${{ matrix.part }}
+          path: /tmp/part-${{ matrix.part }}.json
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true  # a part that is run again
+
+  # passes only when every part did, and the parts together ran every test exactly once
+  python-fedora:
+    needs: python-fedora-part
+    if: ${{ always() }}  # also when one failed or the run was cancelled: a skipped job would count as passed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: '[ "$PARTS" = success ]'
+        env:
+          PARTS: ${{ needs.python-fedora-part.result }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: python-fedora-part-*
+          path: ${{ runner.temp }}/parts
+      - run: python3 tests/parts.py "$RUNNER_TEMP/parts" 3
 
   # the window shell and the VPN helper on the systems they ship on: their Windows and macOS code is only compiled
   # there (the helper ships only on Windows and macOS)

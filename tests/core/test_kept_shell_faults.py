@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from hpc_hub.core import config, ssh
-from hpc_hub.core.fastshell import START, FastShell, FastShellError, wrap
+from hpc_hub.core.fastshell import START, FastShell, FastShellError, stop_line, wrap
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="FastShell runs a local ssh; Windows uses asyncssh")
 
@@ -238,4 +238,76 @@ def test_a_command_still_running_when_the_shell_goes_leaves_nothing_behind(how):
             os.killpg(sh.pid, signal.SIGKILL)
         except ProcessLookupError:  # quiet: all gone, as it should be
             pass
+        sh.stdout.close()
+
+
+@pytest.mark.parametrize("kept,stops", [("{pid} {start}", True), ("{pid} 1{start}", False), ("", False)])
+def test_a_given_up_command_is_stopped_only_as_noted(kept, stops):
+    """What .p names is stopped while it has the start in it; emptied once the command was waited for."""
+    word = f"HPCHUB_READY_{uuid.uuid4().hex}"
+    sh, p = _kept_shell(word), subprocess.Popen(["sleep", "60"])
+    try:
+        sh.stdin.write(f'hh_began {p.pid}; echo "$T $hh_b"\n'.encode())
+        sh.stdin.flush()
+        folder, start = (sh.stdout.readline().decode().rstrip("\n").split(" ") + [""])[:2]
+        if not start and not stops:
+            pytest.skip("no /proc here: the number is kept only while its command isn't waited for")
+        (Path(folder) / "HPCHUB_a.p").write_text((kept.format(pid=p.pid, start=start) + "\n") if kept else "")
+        sh.stdin.write((stop_line("HPCHUB_a") + "echo done\n").encode())
+        sh.stdin.flush()
+        assert sh.stdout.readline() == b"done\n"
+        if stops:
+            assert p.wait(5) != 0
+        else:
+            time.sleep(0.3)
+            assert p.poll() is None
+    finally:
+        p.kill()
+        p.wait()
+        sh.stdin.close()
+        sh.wait(10)
+        sh.stdout.close()
+
+
+@pytest.mark.parametrize("system,reads", [("linux-gnu", True), ("linux-musl", True), ("Linux", True), ("", True),
+                                          ("msys", False), ("cygwin", False)])
+def test_a_programs_start_is_not_read_from_the_proc_of_git_for_windows(system, reads):
+    """Its bash ends at that read, and no answer came. A command answers and can be stopped without it too. An odd
+    OSTYPE, handed down by someone's own settings, changes nothing."""
+    word = f"HPCHUB_READY_{uuid.uuid4().hex}"
+    sh = _kept_shell(word)
+    try:
+        sh.stdin.write((f"OSTYPE={system}\nset -x\nexec 2>&1\nhh_began $$\nset +x\n"
+                        + wrap("sleep 60", "HPCHUB_a") + 'until [ -s "$T/HPCHUB_a.p" ]; do sleep 0.05; done\n'
+                        + stop_line("HPCHUB_a")).encode())
+        sh.stdin.flush()
+        said = []
+        while not said or not said[-1].startswith("HPCHUB_a "):
+            said.append(sh.stdout.readline().decode())
+            assert said[-1], said
+        assert any("/proc/" in line for line in said) is reads, said  # a Mac has none, but it is looked for
+        assert said[-1].split()[1] != "0"  # stopped
+    finally:
+        sh.stdin.close()
+        sh.wait(10)
+        sh.stdout.close()
+
+
+def test_what_names_a_command_is_emptied_once_it_was_waited_for():
+    word = f"HPCHUB_READY_{uuid.uuid4().hex}"
+    sh = _kept_shell(word)
+    try:  # the lock is taken, so its result waits to be printed
+        sh.stdin.write(('mkdir "$T/l"; ' + wrap("sleep 0.3", "HPCHUB_a") + 'echo "$T"\n').encode())
+        sh.stdin.flush()
+        note = Path(sh.stdout.readline().decode().strip()) / "HPCHUB_a.p"
+        end = time.monotonic() + 5
+        while not (note.exists() and note.read_text()) and time.monotonic() < end:
+            time.sleep(0.02)
+        assert note.read_text().split()[0].isdigit()
+        while note.read_text() and time.monotonic() < end:
+            time.sleep(0.05)
+        assert note.read_text() == ""
+    finally:
+        sh.stdin.close()
+        sh.wait(10)
         sh.stdout.close()

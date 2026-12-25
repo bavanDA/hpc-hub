@@ -3,6 +3,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { kindOf } from '../components/files/format'
+import { getFile, openFile, reloadFile, viewerSeen } from '../components/code/store'
 import pane from '../components/code/desktop/EditorPane.tsx?raw'
 import code from './Code.tsx?raw'
 
@@ -18,7 +19,6 @@ describe('the Code page shows PDFs in a tab of their own', () => {
   })
 
   it('opens a PDF as a viewer tab without asking the editor for its text', async () => {
-    const { openFile, getFile, reloadFile } = await import('../components/code/store')
     await openFile('wulver', '/home/jdoe/survey/main.pdf')
     const f = getFile('wulver:/home/jdoe/survey/main.pdf')
     expect(f?.viewer).toBe('pdf')
@@ -31,7 +31,6 @@ describe('the Code page shows PDFs in a tab of their own', () => {
 
   // 2026-12-01: the watch saw a PDF tab's empty sha as a change every 10 s, and the PDF was read and drawn again
   it('draws a PDF again only when the file on the cluster really changed', async () => {
-    const { openFile, getFile, viewerSeen } = await import('../components/code/store')
     await openFile('wulver', '/home/jdoe/survey/fig.pdf')
     const key = 'wulver:/home/jdoe/survey/fig.pdf'
     const v = getFile(key)!.version

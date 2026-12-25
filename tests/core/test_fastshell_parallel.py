@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from hpc_hub.core.fastshell import SLOTS, FastShell, FastShellError
+from tests.helpers import when_all_are_here
 
 # FastShell waits on a local ssh's pipes with selectors, which Windows only has for sockets; Windows signs in with
 # asyncssh instead (core/ssh_async.py), whose shells reuse only fastshell's protocol, tested on its own.
@@ -25,11 +26,10 @@ def test_a_command_gives_output_errors_and_code(shell):
     assert (got.returncode, got.stdout, got.stderr) == (3, "out\n", "err\n")
 
 
-def test_commands_really_run_at_the_same_time(shell):
-    start = time.monotonic()
+def test_commands_really_run_at_the_same_time(shell, tmp_path):
     with ThreadPoolExecutor(3) as pool:
-        got = list(pool.map(lambda i: shell.run(f"sleep 0.6; echo {i}", 10).stdout, range(3)))
-    assert got == ["0\n", "1\n", "2\n"] and time.monotonic() - start < 1.5
+        got = list(pool.map(lambda i: shell.run(when_all_are_here(tmp_path, 3, i), 20).stdout, range(3)))
+    assert got == ["0\n", "1\n", "2\n"]
 
 
 def test_big_outputs_at_once_stay_whole(shell):
@@ -45,31 +45,31 @@ def test_only_so_many_run_at_once(shell):
     assert time.monotonic() - start >= 0.95
 
 
-def test_a_shell_can_be_given_more_room():
+def test_a_shell_can_be_given_more_room(tmp_path):
     wide = FastShell(["bash", "-c"], slots=16)
-    start = time.monotonic()
-    with ThreadPoolExecutor(16) as pool:
-        got = list(pool.map(lambda i: wide.run(f"sleep 1; echo {i}", 10).stdout, range(16)))
-    wide.close()
-    # all 16 at once take about 1 s; four at a time (the default) would take 4 s. A slow Mac CI runner needed more
-    # than the 0.9 s of room starting 16 shells (failed three times on 2026-11-30)
-    assert got == [f"{i}\n" for i in range(16)] and time.monotonic() - start < 3
+    try:
+        with ThreadPoolExecutor(16) as pool:  # with the usual number at a time none of them would end
+            got = list(pool.map(lambda i: wide.run(when_all_are_here(tmp_path, 16, i), 30).stdout, range(16)))
+    finally:
+        wide.close()
+    assert got == [f"{i}\n" for i in range(16)]
 
 
 def test_a_slow_command_does_not_hold_up_the_others(shell):
-    slow = threading.Thread(target=lambda: shell.run("sleep 3", 10), daemon=True)
+    slow = threading.Thread(target=lambda: shell.run("sleep 20", 30), daemon=True)
     slow.start()
     time.sleep(0.1)
     start = time.monotonic()
-    assert shell.run("echo quick", 5).stdout == "quick\n" and time.monotonic() - start < 1
+    assert shell.run("echo quick", 15).stdout == "quick\n" and time.monotonic() - start < 10  # not the 20 s
 
 
 def test_a_timeout_stops_only_that_command(shell, tmp_path):
     mark = tmp_path / "ran"
+    end = time.monotonic() + 3.5
     with pytest.raises(subprocess.TimeoutExpired):
-        shell.run(f"sleep 1; touch {mark}", 0.2)
-    assert shell.alive and shell.run("echo still here", 5).stdout == "still here\n"
-    time.sleep(1.2)
+        shell.run(f"sleep 3; touch {mark}", 0.2)
+    assert shell.alive and shell.run("echo still here", 15).stdout == "still here\n"
+    time.sleep(max(0.5, end - time.monotonic()))
     assert not mark.exists()
 
 

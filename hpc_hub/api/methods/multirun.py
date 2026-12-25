@@ -14,6 +14,7 @@ from ...projects import store
 from ..hub import CONNECTED, hub
 from ..server import method
 from . import files_copy, projects_copy, tools
+from . import globus as globus_methods
 from . import jobs as job_list
 from . import projects as project_list
 
@@ -101,7 +102,7 @@ def _copy(cid: str, run: dict, step: dict) -> dict:
         else:
             try:
                 got = projects_copy.copy(id=pid, to=to, into=step["into"][to], how=step["how"], skip=step["skip"],
-                                         chats=chats)
+                                         chats=chats, exists="skip")  # git made the folder: add what it left out
             except (ValueError, RuntimeError, OSError) as e:
                 why = message(e)
             else:
@@ -156,35 +157,35 @@ def _copy_route(src_cid: str, src_path: str, dst_cid: str, dst_dir: str, how: st
 def _file_copy(src_cid: str, src_path: str, dst_cid: str, dst_dir: str, *, skip: list[str], how: str,
                folder: bool, wait_until: float, fallback: bool) -> dict:
     """Starts the copy you said yes to; waits for it until wait_until (time.monotonic(), 0: not at all), so hpchub
-    still waits for the answer. fallback: Globus can't start it, so it goes through this computer."""
+    still waits for the answer. Once it is done, the answer waits for what else there is to say about it (the links
+    Globus left out). fallback: Globus can't start it, so it goes through this computer."""
     note = ""
 
-    def start(route: str) -> str:
+    def start(route: str) -> dict:  # replace: the question you said yes to says so
         return files_copy.copy(src_cluster=src_cid, src_path=src_path, dst_cluster=dst_cid, dst_dir=dst_dir,
-                               skip=skip, how=route, folder=folder)["id"]
+                               skip=skip, how=route, folder=folder, exists="replace")
     try:
-        tid = start(how)
+        started = start(how)
     except Exception as e:  # noqa: BLE001 - "auto": through this computer instead; else hpchub hears why
         if not (how == "globus" and fallback):
             raise
         applog.note(f"hpchub copy: Globus couldn't start it, so it goes through this computer: {e}")
         note = t("backend.multirun.mailbox.globusFellBack", error=message(e))
         how = "laptop"
-        tid = start(how)
+        started = start(how)
+    tid = started["id"]
     with files_copy._lock:
         _agent_copies.add(tid)
-    while time.monotonic() < wait_until:
-        with files_copy._lock:
-            tr = files_copy._transfers.get(tid)
-            if tr is None or tr.progress.finished:
-                break
+        tr = files_copy._transfers.get(tid)  # kept: Clear in the app takes a done copy off the list
+    while tr and time.monotonic() < wait_until:
+        if tr.progress.finished:
+            tr.settled.wait(globus_methods.NOTE_SECONDS + 1)  # the look itself ends after NOTE_SECONDS
+            break
         time.sleep(0.5)
-    with files_copy._lock:
-        tr = files_copy._transfers.get(tid)
-        snap = tr.json() if tr else {"id": tid, "finished": True, "status": "", "error": "", "done": 0, "total": 0}
+    snap = tr.json() if tr else {"id": tid, "finished": True, "status": "", "error": "", "done": 0, "total": 0}
     if snap.get("error"):
         raise RuntimeError(str(snap["error"]))
-    dest = posixpath.join(dst_dir.rstrip("/") or "/", posixpath.basename(src_path.rstrip("/")))
+    dest = posixpath.join(dst_dir.rstrip("/") or "/", started["name"])
     return {"id": tid, "how": how, "from": src_cid, "to": dst_cid, "src": src_path, "dst": dest,
             "finished": bool(snap.get("finished")), "status": str(snap.get("status") or ""),
             "done": snap.get("done", 0), "total": snap.get("total", 0), **({"note": note} if note else {})}

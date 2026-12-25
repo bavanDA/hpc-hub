@@ -1,9 +1,11 @@
 import { CircleAlert, X } from 'lucide-react'
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
+import { useEvent } from '../hooks'
 import { t } from '../i18n'
 import { setDemoLinkNote } from './app/openLink'
 import { inWebDemo } from './app/platform'
+import { setDraftNews, type DraftNews } from './code/draftNews'
 import { errorReport, openReport, type ReportStart } from './report/open'
 import { failureFor } from './report/recent'
 import { ToastContext, type ToastOptions } from './useToast'
@@ -11,8 +13,16 @@ import { ToastContext, type ToastOptions } from './useToast'
 type Toast = { id: number; text: string; reportWith?: ReportStart } & ToastOptions
 
 const SHOWN_MS = 4000
+const NAMED = 3  // files named in one message; the others are a number
 
-export function ToastProvider({ children }: { children: ReactNode }) {
+function newsText(said: DraftNews): string {
+  if (said.kind !== 'old') return t('latex.doc.notKept')
+  const files = said.files.slice(0, NAMED).join(', '), n = said.files.length - NAMED
+  return n > 0 ? t('latex.doc.oldMany', { files, n }) : t('latex.doc.old', { files })
+}
+
+/** news: shows what the backend and the storage have to say. A tab's own window doesn't, the main one does. */
+export function ToastProvider({ children, news = true }: { children: ReactNode; news?: boolean }) {
   const [toasts, setToasts] = useState<Toast[]>([])
   const drop = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), [])
   const toast = useCallback((text: string, options: ToastOptions = {}) => {
@@ -24,8 +34,25 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     if (options.kind !== 'error' && !options.stay) {
       setTimeout(() => drop(id), options.action || reportWith ? SHOWN_MS * 2 : SHOWN_MS)
     }
-    return () => drop(id)
+    return (next?: string) => typeof next === 'string'
+      ? setToasts((t) => t.map((x) => x.id === id ? { ...x, text: next } : x)) : drop(id)
   }, [drop])
+  const notices = useRef(new Map<string, () => void>())
+  useEvent<{ message: string; about: string }>('notice', ({ message, about }) => {
+    if (news) notices.current.set(about, toast(message, { stay: true }))
+  })
+  useEvent<{ about: string }>('notice-over', ({ about }) => {  // it isn't true any more
+    notices.current.get(about)?.()
+    notices.current.delete(about)
+  })
+  useEffect(() => {
+    if (!news) return
+    setDraftNews((said) => {
+      const change = toast(newsText(said), { stay: true })
+      return (next) => change(next && newsText(next))
+    })
+    return () => setDraftNews(null)
+  }, [news, toast])
   useEffect(() => {  // a plain browser (design work): ?toast=error shows one
     if ('__TAURI_INTERNALS__' in window || new URLSearchParams(location.search).get('toast') !== 'error') return
     toast('Could not connect: the sign-in was refused.',

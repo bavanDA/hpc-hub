@@ -22,7 +22,7 @@ class FakeSsh:
         self.ran.append(command)
         for key, out in self.answers:
             if key in command:
-                return subprocess.CompletedProcess(command, 0, out, "")
+                return subprocess.CompletedProcess(command, 0, out() if callable(out) else out, "")
         return subprocess.CompletedProcess(command, 0, "", "")
     on_login = run
 
@@ -58,6 +58,9 @@ def env(monkeypatch):
             self.target(*self.args)
     monkeypatch.setattr(code_ask.threading, "Thread", Now)
     monkeypatch.setattr(code_ask, "_pending", {})
+    ssh.piped = []  # run.sh goes to the cluster on stdin
+    monkeypatch.setattr(code_ask.remote_fs, "pipe", lambda ssh_, script, args, data, timeout=300: ssh.piped.append(
+        (script, data.decode())) or ssh.ran.append(script) or "")
     return ssh, s
 
 
@@ -67,7 +70,8 @@ def test_start_runs_the_agent_in_tmux_on_the_node(env):
     assert asks.ID.match(st["id"]) and st["kind"] == "explain"
     (line,) = [c for c in ssh.ran if "run.sh" in c]
     assert "n0042" in line and asks.SESSION_PREFIX + st["id"] in line  # tmux on the node, its own session
-    run_sh = base64.b64decode(line.split("printf %s ")[2].split(" ")[0]).decode()
+    [(_, run_sh)] = ssh.piped
+    assert "printf %s" not in line.split("meta.json")[1]  # run.sh, with the prompt, is not on the command line
     (p_line,) = [x for x in run_sh.splitlines() if x.startswith("P=$(printf %s ")]
     prompt = base64.b64decode(p_line.split("printf %s ")[1].split(" |")[0]).decode()
     assert "--output-format json" in run_sh and "lines 40 to 58" in prompt  # Claude answers JSON; lines swapped
@@ -130,8 +134,11 @@ def test_result_gives_answer_and_proposals(env):
 def test_cancel_stops_it_on_its_node(env):
     ssh, _ = env
     meta = {"id": "20261101-120000-abcd", "node": "n0042", "kind": "explain", "agent": "claude", "path": "~/a.py"}
-    ssh.answers += [("meta.json 2>/dev/null", json.dumps(meta)),
-                    ("asks", f"{json.dumps(meta)}\n{asks.LIST_SEP}cancelled\n\n{asks.LIST_SEP}\n")]
+
+    def listed():
+        state = "cancelled" if any("hh_end" in c for c in ssh.ran) else "running"
+        return f"{json.dumps(meta)}\n{asks.LIST_SEP}{state}\n\n{asks.LIST_SEP}\n"
+    ssh.answers += [("hh_end", "hh=stopped\n"), ("meta.json 2>/dev/null", json.dumps(meta)), ("asks", listed)]
     assert code_ask.ask_cancel("wulver", meta["id"])["state"] == "cancelled"
     assert any("n0042" in c and "kill -TERM" in c for c in ssh.ran)
 

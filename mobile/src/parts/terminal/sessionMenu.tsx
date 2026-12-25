@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from 'react'
 
 import { RenameDialog } from '@shared/components/terminals/RenameDialog'
+import type { Renamed } from '@shared/components/terminals/SessionMenu'
 import { tabKey } from '@shared/components/terminals/tabKey'
 import { getTab } from '@shared/components/terminals/tabStore'
 import { close, update } from '@shared/components/terminals/tabs'
@@ -19,7 +20,7 @@ export function useSessionMenu(target: Target, onChanged: () => void): { items: 
   const key = tabKey(target.cluster, target.name)
   const shut = () => setOpen(null)
 
-  const run = (method: string, extra: Record<string, unknown>, after: () => void = () => {}) => {
+  const run = (method: string, extra: Record<string, unknown>, after: (got: unknown) => void = () => {}) => {
     call(method, { ...params, ...extra })
       .then(after)
       .catch((e: Error) => toast(t('phone.sessions.menu.failed', { error: e.message })))
@@ -32,7 +33,11 @@ export function useSessionMenu(target: Target, onChanged: () => void): { items: 
   ]
   const dialog = open === 'rename'
     ? <BackLayer onBack={shut}><RenameDialog target={target} onClose={shut}
-        onRename={(label) => run('terminals.rename', { label, kind: target.kind }, () => update(key, { title: label }))} /></BackLayer>
+        onRename={(label, chat) => run('terminals.rename', { label, kind: target.kind, chat }, (got) => {
+          update(key, { title: label })
+          const { note } = got as Renamed
+          if (note) toast(note, { stay: true })
+        })} /></BackLayer>
     : open === 'stop'
       ? <ConfirmDialog title={t('phone.sessions.menu.stopTitle', { title: target.title })}
           keep={t('phone.sessions.menu.keepRunning')} confirm={t('phone.sessions.menu.stopSession')} danger

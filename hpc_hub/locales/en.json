@@ -243,6 +243,7 @@
       "restartsSoon": "Installing. HPC Hub restarts in a moment…",
       "couldNotCheck": "Could not check for updates: {error}",
       "notInstalled": "The update didn't install: {error}.",
+      "notKept": "what you typed in Papers can't be kept on this device, so the restart would lose it. Save it first, then try again. If you can't save it, copy the text to another app, quit HPC Hub, open it again and update",
       "notInstalledRestarts": "The update didn't install: {error}. HPC Hub restarts in a few seconds.",
       "noAnswer": "no answer from GitHub",
       "unfinished": "The update didn't finish. Part of HPC Hub is still on {version}. Install again puts it right.",
@@ -330,6 +331,8 @@
       "keptFiles": "Your files and jobs on the clusters",
       "onlyInApp": "Quitting works in the app",
       "stillConnecting": "Still connecting",
+      "notKeptAsk": "Quit without your unsaved text?",
+      "notKept": "What you typed in Papers can't be kept on this device, so quitting loses it. Save it first.",
       "keepOpen": "Keep it open",
       "quit": "Quit",
       "signingInOne": "{names} is still signing in. Quit anyway? Everything already connected keeps running.",
@@ -393,6 +396,7 @@
     },
     "name": "HPC Hub",
     "alreadyOpen": "HPC Hub is already open",
+    "cantStart": "HPC Hub can't start",
     "backendStopped": {
       "title": "HPC Hub stopped working in the background.",
       "text": "Pages can't load or save until it runs again. Your jobs on the clusters keep running.",
@@ -755,6 +759,7 @@
       "askFirst": "Ask first",
       "unlocked": "Unlocked",
       "others": "ChatGPT and Antigravity ask before running commands.",
+      "unattended": "Scheduled tasks, Ask all, code questions and a run's watcher have nobody to ask. There Claude runs only the suggested commands you allowed (the watcher: a short list of its own, to look at jobs), and your deny rules, hooks, sign-in and CLAUDE.md still count. Your other allow rules, skills, plugins, MCP servers and own subagents aren't used, nor are the project's own settings, apart from what they deny. A file that CLAUDE.md includes with @ is read only when it is in the same project, or beside your own CLAUDE.md. Antigravity and Cursor have no sandbox in these runs: there they can change every file that you can.",
       "reload": "Reload from the cluster",
       "lockOffAsk": "Turn off the passcode lock on {name}?",
       "keepLock": "Keep the lock",
@@ -1202,7 +1207,10 @@
         "agent": "Let Claude sort unclear folders",
         "agentHint": "Claude only looks. It can't change or run anything.",
         "last": "Last check {when}.",
-        "seeLast": "See the last check"
+        "seeLast": "See the last check",
+        "seeCopy": "See the last copy",
+        "copyRuns": "Not ended yet. Do not delete anything in scratch.",
+        "noCopy": "Could not read how the last copy ended, so do not delete anything in scratch yet. {why}"
       },
       "scanning": {
         "title": "Checking your scratch",
@@ -1237,7 +1245,20 @@
           "atime": "Days are counted from when each file was last opened."
         },
         "full": "Scratch is {pct}% full. {cluster} may delete files sooner than {days} days.",
-        "partial": "The check ran out of time before it saw every file. The numbers here are the least it found.",
+        "partial": "The check ran out of time before it saw every file. There can be more files than shown here.",
+        "headlineAtLeast": "At least {count} files in scratch will be deleted in the next {days} days",
+        "headlinePart": "The check did not see all of scratch",
+        "nothingPart": "In what it saw, nothing gets deleted in the next {days} days. There can be more files, so check again before you delete anything in scratch.",
+        "nothingUnread": "Nothing that the check read gets deleted soon.",
+        "stopped": "The check stopped before it saw every file, or did not say whether it did. There can be more files than shown here. Check again before you delete anything in scratch.",
+        "old": "Scratch has very many files, so the check listed only the ones that are deleted soon. The others are not in this plan.",
+        "unread": {
+          "one": "The check did not read {n} folder or file in scratch. What is in it is not in these numbers.",
+          "other": "The check did not read {n} folders or files in scratch. What is in them is not in these numbers."
+        },
+        "unreadTitle": "Not read",
+        "unreadMore": "and {count} more",
+        "otherDisk": "Another disk. The check does not search it.",
         "busy": "A job is writing here right now.",
         "plan": "Make a plan",
         "again": "Check again",
@@ -1297,9 +1318,21 @@
         "ready": "Ready: {count} files, {size}.",
         "replaced": "{count} files in project are older than their scratch copies. Backup replaces them and keeps the old versions in {folder}.",
         "replacedNone": "Nothing in project gets replaced.",
+        "firstTime": {
+          "one": "{n} file whose name begins with # or ; is copied for the first time. Earlier versions of HPC Hub left such names out.",
+          "other": "{n} files whose names begin with # or ; are copied for the first time. Earlier versions of HPC Hub left such names out."
+        },
         "busy": {
           "one": "{n} file is busy and will be copied next time.",
           "other": "{n} files are busy and will be copied next time."
+        },
+        "gone": {
+          "one": "{n} file that the scan found is no longer in scratch.",
+          "other": "{n} files that the scan found are no longer in scratch."
+        },
+        "unread": {
+          "one": "{n} file can't be read now. The copy tries it again and says so if it can't.",
+          "other": "{n} files can't be read now. The copy tries them again and says so if it can't."
         },
         "copy": "Copy {size} to project",
         "back": "Back to the plan",
@@ -1324,36 +1357,79 @@
         "keep": "Keep copying",
         "verifying": "Checking every file against the one in scratch",
         "copied": "Copied",
-        "starting": "Starting"
+        "starting": "Starting",
+        "wait": "Do not delete anything in scratch until this copy has ended."
       },
       "done": {
-        "title": "Done. {count} files are safe in project.",
-        "checkedChecksum": "Every file was checked against its scratch copy by checksum. Scratch files are unchanged.",
-        "checkedSize": "Every file was checked by size and date against its scratch copy. Scratch files are unchanged.",
+        "title": {
+          "one": "Done. {n} file is safe in project.",
+          "other": "Done. {n} files are safe in project."
+        },
+        "checkedChecksum": "Every copied file was checked against its scratch copy by checksum. Scratch files are unchanged.",
+        "checkedPartly": {
+          "one": "Files were checked against their scratch copies by checksum. {n} file was checked by size and date only, because it is newer in project or was no longer in scratch. Scratch files are unchanged.",
+          "other": "Files were checked against their scratch copies by checksum. {n} files were checked by size and date only, because they are newer in project or were no longer in scratch. Scratch files are unchanged."
+        },
+        "scratchEmpty": "All of these files had been copied before. None of them are in scratch now, so they were checked by size and date against the scan.",
+        "checkedSize": "Every copied file was checked by size and date against its scratch copy. Scratch files are unchanged.",
+        "checkedSizePartly": {
+          "one": "Files were checked by size and date. {n} file is newer in project or was no longer in scratch. Scratch files are unchanged.",
+          "other": "Files were checked by size and date. {n} files are newer in project or were no longer in scratch. Scratch files are unchanged."
+        },
         "notes": "Notes on what was copied and left out:",
         "notesRow": "Notes on what was copied and left out",
         "open": "Open in Files",
         "weekly": "Check again next week",
         "partial": "Copied {copied} of {total} files.",
+        "copyFirst": "Copy again before you delete anything in scratch.",
+        "some": {
+          "one": "Copied {n} file.",
+          "other": "Copied {n} files."
+        },
+        "none": "There were no files to copy.",
+        "checkFirst": "Check again before you delete anything in scratch.",
+        "part": "The check did not see all of scratch, so there can be files that were not copied.",
+        "old": "The check listed only files that are deleted soon. Other files in scratch were not copied.",
+        "othersFirst": "Look at the other files before you delete anything in scratch.",
+        "notNoted": "An earlier version of HPC Hub made this copy and did not note whether the check saw all of scratch.",
+        "unread": {
+          "one": "The check did not read {n} folder or file in scratch, so it was not copied. Look at it before you delete anything in scratch.",
+          "other": "The check did not read {n} folders or files in scratch, so they were not copied. Look at them before you delete anything in scratch."
+        },
+        "copyNext": "Copy again opens Space first. The copy starts when you select Copy there.",
+        "lookProject": "Look at what is in project before you delete anything in scratch.",
+        "when": "This copy ended {when}.",
+        "whenStarted": "This copy started {when}.",
+        "lookFirst": "Look at the files below before you delete anything in scratch.",
         "busy": {
           "one": "{n} file was still being written by a job. Copy it after the job ends.",
           "other": "{n} files were still being written by a job. Copy them after the job ends."
         },
         "failed": {
-          "one": "{n} file could not be read.",
-          "other": "{n} files could not be read."
+          "one": "{n} file could not be copied.",
+          "other": "{n} files could not be copied."
         },
         "mismatch": {
           "one": "{n} file does not match the one in scratch.",
           "other": "{n} files do not match the ones in scratch."
         },
-        "mismatchHelp": "Scratch still has them. Copy again, or write to {help}.",
+        "mismatchHelp": "If copying again does not help, write to {help}.",
         "helpDesk": "your cluster's help desk",
         "again": "Copy again",
         "newCheck": "Check scratch again",
         "summary": "{count} files, {size}",
         "notCopied": "Not copied",
-        "jobWriting": "A job was still writing it"
+        "jobWriting": "A job was still writing it",
+        "differs": "Not in project as it is in scratch",
+        "noLonger": "No longer in scratch",
+        "gone": {
+          "one": "{n} file was no longer in scratch.",
+          "other": "{n} files were no longer in scratch."
+        },
+        "more": {
+          "one": "and {n} more file",
+          "other": "and {n} more files"
+        }
       },
       "reminders": {
         "title": "Reminders",
@@ -1382,8 +1458,29 @@
       },
       "notices": {
         "atRisk": "Scratch on {cluster}",
+        "late": "The check is on, but it last ran on {when}. To start it again, open Backup, choose Reminders and select Save.",
+        "never": "The check is on, but it has not run yet. To start it again, open Backup, choose Reminders and select Save.",
         "done": "Your backup is done",
-        "doneText": "{count} files are safe in project."
+        "doneText": {
+          "one": "{n} file is safe in project.",
+          "other": "{n} files are safe in project."
+        },
+        "part": "Your backup is not complete",
+        "copied": "Your copy has ended",
+        "partText": {
+          "one": "Copied {copied} of {n} file. Before you delete anything in scratch, open Backup and copy again.",
+          "other": "Copied {copied} of {n} files. Before you delete anything in scratch, open Backup and copy again."
+        },
+        "goneText": {
+          "one": "Copied {copied} of {n} file. It was no longer in scratch. Look in Backup before you delete anything in scratch.",
+          "other": "Copied {copied} of {n} files. The others were no longer in scratch. Look in Backup before you delete anything in scratch."
+        },
+        "failed": "Your backup did not finish",
+        "stopped": "Your backup was stopped",
+        "unread": "Could not read how your backup ended",
+        "failedText": "{why} Before you delete anything in scratch, open Backup and copy again.",
+        "lostText": "{why} Look at what is in project before you delete anything in scratch.",
+        "job": "Look in Backup at what was copied before you delete anything in scratch."
       },
       "banner": {
         "files": "Some scratch files go {when}.",
@@ -2550,6 +2647,7 @@
       "withKey": "{label} ({key})",
       "explain": "Explain lines {lines}",
       "submit": "Submit job",
+      "submitting": "Submitting…",
       "following": "Following",
       "follow": "Follow",
       "seePage": "See this page in your browser",
@@ -2709,6 +2807,9 @@
       "keepsGoing": "It keeps going on the cluster while the app is closed.",
       "stop": "Stop",
       "youStopped": "You stopped this ask.",
+      "putBack": "Put back as they were:",
+      "leftAsIs": "Changed after you stopped the agent, so left as they are:",
+      "copies": "Copies are on the cluster in {folder}: the texts from before in snapshot, the agent's in proposed.",
       "couldNotFinish": "The agent couldn't finish.",
       "getting": "Getting the answer",
       "noAnswer": "No answer came back.",
@@ -2856,7 +2957,7 @@
         "extracting": "Extracting {name}…",
         "extracted": "Extracted {name}",
         "zipping": "Zipping {name} on {cluster}…",
-        "zipped": "Zipped {name}",
+        "zipped": "Zipped {name} as {zip}",
         "copiedPath": "Copied {path}",
         "couldNotStart": "Could not start: {error}",
         "couldNotUpload": "Could not upload: {error}",
@@ -3036,6 +3137,20 @@
           "one": "Downloading {n} item. Progress is below",
           "other": "Downloading {n} items. Progress is below"
         }
+      },
+      "taken": {
+        "title": "{name} is already there",
+        "file": "Replace writes over the file there. Keep both adds yours under a new name. Leave it out keeps only the file there.",
+        "folder": "Replace writes over files with the same names in that folder; its other files stay. Keep both adds a second folder. Add what is missing changes no file there.",
+        "forAll": {
+          "one": "Do the same for {n} more",
+          "other": "Do the same for {n} more"
+        },
+        "replace": "Replace",
+        "keep": "Keep both",
+        "skipFile": "Leave it out",
+        "skipFolder": "Add what is missing",
+        "skippedAll": "Nothing copied. What was there stays."
       }
     }
   },
@@ -3123,17 +3238,29 @@
         "unknown": "Open this older chat in the terminal. New or resumed chats appear here.",
         "openTheTerminal": "Open the terminal",
         "starting": "{who} is starting…",
+        "apartNew": "A new chat has begun in this tab. What you see above is the one before it.",
+        "apartUnsure": "Can't tell which chat this tab shows now. What you see above may be an older one, so nothing is sent from here. Send your next message in the terminal: then the chat can be told again.",
+        "lost": "The chat can't see {who}'s input box. Look in the terminal.",
+        "agentEnded": "{who} has ended here. Your chat is kept.",
         "earlier": "Earlier messages are in the terminal",
         "earlierScroll": "Scroll up for earlier messages",
         "earlierReading": "Reading earlier messages…",
         "toEnd": "Back to the end",
         "sent": "Sent: {answer}",
-        "menuOpenPhone": "Close the menu in {who} to send your waiting message.",
-        "menuOpen": "{who} has a menu open that only the terminal can handle. Your message sends once it is closed.",
+        "menuOpenPhone": "{who} has a menu open. Answer it in HPC Hub on your computer, or close it here. Closing it says no.",
+        "menuOpen": "{who} has a menu open that only the terminal can handle. Answer it there, or close it here: Esc says no.",
         "closeMenu": "Close it (Esc)",
         "openInTerminal": "Open in terminal",
         "findLoaded": "Searching the messages read so far.",
         "findEarlier": "Read earlier ones",
+        "cutLines": "{n} lines above are missing here. Read all of it in the terminal before you say yes (Ctrl+O there shows it whole).",
+        "cutSome": "The start is missing here. Read all of it in the terminal before you say yes (Ctrl+O there shows it whole).",
+        "cutPhone": "Part of this is missing here. Read all of it in HPC Hub on your computer to say yes. You can say no here.",
+        "readFirst": "Read all of it in the terminal first",
+        "questionChanged": "Nothing was sent: {who} asks something else now",
+        "yourWords": "Your answer",
+        "sendWords": "Send",
+        "scrollAll": "{n} lines: scroll to read them all",
         "signInHere": "{who} needs you to sign in. Its link is here in the terminal; the chat is a click away when you're done.",
         "loginExpired": "{who} needs you to sign in again. Run /login in the terminal, then come back here.",
         "loginExpiredPhone": "{who} needs you to sign in again. Open HPC Hub on your computer and run /login in the terminal.",
@@ -3149,7 +3276,7 @@
         "others": "Others open the terminal for that step.",
         "hookRefused": "A hook in your Claude setup refused this message. Follow the instructions above, then resend it from {who}’s input box.",
         "gaveBack": "{who} gave your message back, unsent. Edit it below and send: it replaces what is in {who}'s box.",
-        "unsent": "{who}'s box has text that wasn't sent: {text}. Sending a message replaces it.",
+        "unsent": "{who}'s box has text that wasn't sent: {text}. Clear it, or edit it here, before you send a message.",
         "clear": "Clear",
         "editCopy": "Edit {who}'s copy",
         "message": "Message {who}",
@@ -3228,6 +3355,14 @@
         "auto": {
           "label": "Auto",
           "note": "Goes ahead; asks only when a step looks risky"
+        },
+        "bypass": {
+          "label": "Bypass: asks nothing",
+          "note": "{who} edits files and runs commands without asking you first"
+        },
+        "dontAsk": {
+          "label": "Don't ask",
+          "note": "{who} refuses what isn't allowed yet, without asking you"
         }
       },
       "command": {
@@ -3253,6 +3388,8 @@
       "pending": {
         "waiting": "Waiting for {who}…",
         "sending": "Sending…",
+        "checking": "Checking whether {who} took it…",
+        "unsure": "HPC Hub can't tell whether {who} took this. Look in the chat before you send it again.",
         "notSent": "Not sent: the chat ended before {who} took it. It is back in the message box."
       },
       "menu": {
@@ -3882,7 +4019,8 @@
         "waiting": "Waiting",
         "next": "Next {when}",
         "notQueued": "Not queued",
-        "notQueuedNote": "Edit it and save to queue it"
+        "notQueuedNote": "Edit it and save to queue it",
+        "notRenewed": "It still runs the way an older HPC Hub set it up, as it couldn't be queued again: {error}. HPC Hub tries again when you open this tab later"
       },
       "log": {
         "title": "Last answer of {name}",
@@ -4092,6 +4230,11 @@
       "couldNotBuild": "Could not build: {error}"
     },
     "doc": {
+      "back": "{name} has unsaved text from before the app closed.",
+      "old": "Unsaved text from over 30 days ago: {files}. It goes in a week or more, unless you open its paper.",
+      "oldOn": "{file} on {cluster}",
+      "oldMany": "Unsaved text from over 30 days ago: {files} and {n} more. It goes in a week or more, unless you open its paper.",
+      "notKept": "Your unsaved text can't be kept on this device, its storage may be full. Save before you close HPC Hub.",
       "couldNotSave": "Could not save: {error}"
     },
     "editorPane": {
@@ -4703,6 +4846,7 @@
           "other": "{n} saved versions · {label}"
         },
         "since": "since {time}",
+        "noneByItself": "HPC Hub saves no versions by itself here. Git has a filter set other than Git LFS, and saving a version would start it each time. Commit to keep your work.",
         "beforeCommit": "before this commit",
         "notCommitted": "Not committed yet",
         "putAside": {
@@ -5266,6 +5410,7 @@
       "fileBar": {
         "more": "{path}, more",
         "submitJob": "Submit job",
+        "submitting": "Submitting…",
         "following": "Following",
         "follow": "Follow",
         "reload": "Reload",
@@ -5339,7 +5484,7 @@
       "extracting": "Extracting {name}…",
       "extracted": "Extracted {name}",
       "zipping": "Zipping {name} on {cluster}…",
-      "zipped": "Zipped {name}",
+      "zipped": "Zipped {name} as {zip}",
       "moveNotHere": "Moving files is in the desktop app for now. Copy, then delete, works here",
       "copying": "Copying {name}…",
       "sentToGlobus": "Sent to Globus. Progress is in Transfers",
@@ -5692,6 +5837,7 @@
         "pickTo": "Pick the To version in the list.",
         "noBranch": "no branch",
         "since": "since {time}",
+        "noneByItself": "HPC Hub saves no versions by itself here. Git has a filter set other than Git LFS, and saving a version would start it each time. Commit to keep your work.",
         "beforeCommit": "before this commit",
         "putAside": "Put aside for the push",
         "saved": "saved {when}",
@@ -6007,6 +6153,7 @@
         "runWithoutAskingNote": "Anything not allowed here asks you first.",
         "unlocked": "Unlocked",
         "othersAsk": "ChatGPT and Antigravity ask before running commands.",
+        "unattended": "Scheduled tasks, Ask all, code questions and a run's watcher have nobody to ask. There Claude runs only the suggested commands you allowed (the watcher: a short list of its own, to look at jobs), and your deny rules, hooks, sign-in and CLAUDE.md still count. Your other allow rules, skills, plugins, MCP servers and own subagents aren't used, nor are the project's own settings, apart from what they deny. A file that CLAUDE.md includes with @ is read only when it is in the same project, or beside your own CLAUDE.md. Antigravity and Cursor have no sandbox in these runs: there they can change every file that you can.",
         "reload": "Reload from the cluster",
         "turnOffTitle": "Turn off the passcode lock on {cluster}?",
         "keepLock": "Keep the lock",
@@ -6735,6 +6882,7 @@
       "addressEmpty": "The VPN address is empty. Set it in this cluster's Settings, under Advanced.",
       "noProfile": "Could not set up NetworkManager VPN profile",
       "needsUsername": "{name}'s VPN asks for a username first: add your VPN login in the cluster's settings",
+      "otherSignIn": "Another VPN sign-in still waits on this computer (program {number}), and only one can wait at a time. Finish or cancel it in the HPC Hub that started it, or end that program, then connect again.",
       "tunnelDown": "VPN tunnel did not come up",
       "tunnelDownWhy": "VPN tunnel did not come up: {why}",
       "tunnelLate": "VPN tunnel did not come up in time",
@@ -6950,6 +7098,7 @@
       "fileMissing": "Can't open {file}: the file isn't there",
       "connectFailed": "connect to host {host} port {port}: {error}",
       "notConnected": "Not connected to the cluster",
+      "noFreeSession": "The cluster allows no more sessions on this connection right now. Close a terminal you don't need, or wait a moment, then try again.",
       "noSsh": "SSH could not be started on this computer: {error}. Install OpenSSH and try again.",
       "keeperSlow": "HPC Hub's SSH helper took too long to start. Connect again.",
       "keeperUnreachable": "HPC Hub could not reach its SSH helper: {error}",
@@ -7017,6 +7166,7 @@
       "noVault": "No safe place to keep passwords here (no vault key)",
       "notYourFolder": "{path} is not your own folder. Remove it and start HPC Hub again",
       "anotherOpen": "Another HPC Hub is open. Close it, and this one carries on by itself.",
+      "runtimeTooDeep": "The folder for its sockets has a name that is too long: {path}. Set XDG_RUNTIME_DIR to a shorter folder, or to none, and open HPC Hub again.",
       "saveWaited": "{path} wasn't saved: another HPC Hub was still saving there after {seconds} s. Try again"
     },
     "settings": {
@@ -7140,7 +7290,73 @@
       },
       "installClipboardForFiles": "To paste files copied on this computer, install wl-clipboard (or xclip on X11)",
       "installClipboardForText": "No way to read the clipboard here: install wl-clipboard (or xclip)",
-      "copyTitle": "{name}: {source} → {target}:{folder}"
+      "copyTitle": "{name}: {source} → {target}:{folder}",
+      "taken": {
+        "one": "Already there: {names}. Nothing was replaced.",
+        "other": "{n} are already there: {names}. Nothing was replaced."
+      },
+      "andMore": {
+        "one": "{names} and {n} more",
+        "other": "{names} and {n} more"
+      },
+      "placing": "Putting files in place: {done} of {total}",
+      "placingStarts": "Putting files in place",
+      "placingSlow": {
+        "one": "{line}. No file done for 1 minute",
+        "other": "{line}. No file done for {n} minutes"
+      },
+      "stoppedBut": "{stopped}. {error}",
+      "endUnknown": "The cluster didn't say how the copy ended. It may still go on, so look there before you copy again",
+      "writingLost": "{lost}. {file} was being written then and may not be whole. What it held before is in {old}",
+      "halfWritten": "{file} is not whole: writing to it stopped part way. What it held before is in {old} on {host}",
+      "stoppedAfter": "Cancelled. Already done before that: {replaced} replaced, {added} added",
+      "stopTooLate": "Everything was copied before Stop could act",
+      "stopUnsent": "Stop could not be sent to the cluster yet. Trying again",
+      "placingLost": "The cluster stopped answering while it put files in place ({done} of {total} so far). It may still go on, so look there before you copy again",
+      "notPlaced": "Could not write {names}. {error}",
+      "linksOut": {
+        "one": "Copied {name}, but a link in it leads to something outside that was not copied: {links}",
+        "other": "Copied {name}, but {n} links in it lead to things outside that were not copied: {links}"
+      },
+      "globusLinks": {
+        "one": "Copied {name}, but Globus leaves links out: {links}",
+        "other": "Copied {name}, but Globus leaves links out ({n}): {links}"
+      },
+      "globusOthers": {
+        "one": "Copied {name}, but Globus leaves out what is not a file or folder: {links}",
+        "other": "Copied {name}, but Globus leaves out what is not a file or folder ({n}): {links}"
+      },
+      "linksNotChecked": "Copied {name}, but its links could not be checked. Some may lead to things that were not copied",
+      "bothNotes": "{first}. {second}",
+      "leftLinks": {
+        "one": "Copied {name}, but left out {links}: it leads nowhere, back into its own folder, or is not a file",
+        "other": "Copied {name}, but left out {n}: {links}. They lead nowhere, back into their own folder, or are not files"
+      },
+      "followedLinks": {
+        "one": "Copied {name}, and also what a link in it leads to outside: {links}",
+        "other": "Copied {name}, and also what {n} links in it lead to outside: {links}"
+      },
+      "brokeOff": "{error}. The copy is not complete. What came over is in {path}. A file there whose name ends in .part is not finished",
+      "wholeAsPart": "All of it came over, but it could not get its name: {error}. It is {path}",
+      "wholeMoved": "All of it came over, but {path} was renamed, moved or deleted before it got its real name",
+      "cameMeanwhile": "{path} was made by something else while this download waited, so nothing was downloaded. Try again: it then gets another name",
+      "partGone": "It was renamed, moved or deleted before the download began",
+      "tooDeep": "too many folders inside each other to copy",
+      "waitsForOthers": "Waiting for other downloads",
+      "waitsForSession": "Waiting: too many terminals and chats are open on this cluster. Close one you don't need.",
+      "noSession": "The copy didn't start: too many terminals and chats are open on this cluster. Close one you don't need, then try again.",
+      "cancelledKept": "Cancelled. {path} stays: it holds files that this download did not make, or that were changed since",
+      "cancelledMoved": "Cancelled. {path} was renamed, moved or deleted meanwhile, so what came over until then was left where it is now",
+      "stillPart": "it came over whole, but is still called {part} ({error})",
+      "alsoFollowed": "Also copied what these links lead to outside: {links}",
+      "alsoLeft": "Left out, as they lead nowhere, back into their own folder, or are not files: {links}",
+      "someNotRead": {
+        "one": "Could not copy {names}: {error}. The rest is in {path}",
+        "other": "Could not copy {n}: {names}: {error}. The rest is in {path}"
+      },
+      "folderThere": "{name} is a folder there, so a file can't replace it. Pick Keep both.",
+      "fileThere": "{name} is a file there, so a folder can't replace it. Pick Keep both.",
+      "skipped": "Left out {name}. What was there stays"
     },
     "projects": {
       "noProject": "No project {id}",
@@ -7192,7 +7408,12 @@
       "signInWithEither": "Sign in with your {domains} or {last} account",
       "notInCollection": "{path} is not in this Globus collection. It only has {top}. Pick a folder in one of those",
       "cannotReach": "Cannot reach Globus: {reason}",
+      "cantLeaveOut": "Globus can't leave out {name}, as its name has letters that aren't UTF-8. Copy it through this laptop instead, or rename it first",
       "noToken": "Globus did not return a transfer token",
+      "notInList": "Globus doesn't list \"{name}\" in the folder, so it can't leave it out for sure and nothing was copied. Look at the folder again, or copy through this computer instead",
+      "nothingLeft": "Besides what is left out, the folder has nothing that Globus copies",
+      "notListed": "Globus did not list all of {path}, so nothing was copied",
+      "notAllListed": "Globus did not list all of {path}",
       "signInFirst": "Sign in to Globus first",
       "setUpFirst": "Set up Globus first",
       "noCluster": "No cluster {id}",
@@ -7205,10 +7426,17 @@
     },
     "backup": {
       "clusterSaidNo": "The cluster said no",
+      "maybeStarted": "The cluster didn't answer in time, so the scan may be running. Look at your scans before you start another.",
       "noTricks": "HPC Hub never touches files to keep them longer. Clusters do not allow that.",
       "noScratch": "No scratch folder found on {cluster}",
       "noAgent": "No agent {agent}",
       "noResultsYet": "The scan has no results yet",
+      "scanElsewhere": "The scan runs on {node}, which can't be reached now, so it wasn't stopped. Try again in a moment, or give {node} back: the scan ends with it.",
+      "scanStillRuns": "The scan was asked to stop several times, but it still runs. Try again in a moment.",
+      "scanNodeGone": "The scan ran on {node}, where you have no job any more, so HPC Hub couldn't look whether it ended. It is marked as stopped.",
+      "scanUnknown": "An earlier version of HPC Hub started this scan and didn't note enough to stop it safely. It is marked as stopped. Its search ends within {minutes} minutes, but an agent that reads the result can go on until the node's job ends.",
+      "stopNotAsked": "Slurm did not say that the job was stopped, so it may still run. Try again in a moment.",
+      "weeklyNoNumber": "The check still runs. An earlier version of HPC Hub set it up and noted no job number, so it can't be stopped here. Open Jobs and cancel the running job whose name ends in {name}. The one that waits is the next check.",
       "summaryUnreadable": "The scan's summary can't be read: {error}",
       "planChanged": "The plan changed. Try it first again.",
       "doesNotFit": "This does not fit in project.",
@@ -7219,6 +7447,14 @@
       "alertText": {
         "one": "{n} file in scratch will be deleted {when}. {gb} GB.",
         "other": "{n} files in scratch will be deleted {when}. {gb} GB."
+      },
+      "weeklyTitle": "Weekly check of scratch on {cluster}",
+      "weeklyJoin": "{first} {rest}",
+      "weeklyPart": "The check did not see all of scratch. Check again before you delete anything there.",
+      "weeklyFailed": "The check did not finish. Check again before you delete anything there.",
+      "weeklyUnread": {
+        "one": "The check did not read {n} folder or file: {place}. What is in it is not in its numbers.",
+        "other": "The check did not read {n} folders or files, such as {place}. What is in them is not in its numbers."
       },
       "anyDayNow": "any day now",
       "tomorrow": "tomorrow",
@@ -7253,13 +7489,18 @@
       "agentReading": "The agent is reading your folders",
       "done": "Done",
       "stopped": "Stopped",
+      "donePart": "The check did not see all of scratch",
       "scanDidNotFinish": "The scan didn't finish",
+      "scanStopped": "The check was stopped before it was done",
       "makingList": "Making the list of files",
       "ready": "Ready",
       "gbDone": "{gb} GB done",
       "gbDoneLeft": "{gb} GB done, about {left} left",
       "verifying": "Checking every file against the one in scratch",
       "resubmitted": "The copy needed more time, so it goes on in a new job",
+      "copyEnded": "The copy has ended",
+      "noWord": "The copy is not in the queue any more, and did not say how it ended.",
+      "lastUnreadable": "The note about the last copy can not be read.",
       "copyStopped": "Stopped. Files copied so far stay in project.",
       "choicesKept": "Couldn't read your backup choices on {cluster}; kept a copy at {path}.",
       "choicesNoCopy": "Couldn't read your backup choices on {cluster} ({path}) or keep a copy of them, so they are left as they are: {error}"
@@ -7268,6 +7509,7 @@
       "badPath": "Bad path",
       "badCommitId": "Bad commit id",
       "gitFailed": "git failed",
+      "notYours": "Another user owns this repository's folder, so git doesn't read it. If you trust them, tell git so: run git config --global --add safe.directory with the folder's path in a terminal on the cluster.",
       "gitCommandFailed": "git {command} failed",
       "noVersion": "No version {name}",
       "noCommit": "No commit {ref}",
@@ -7297,15 +7539,28 @@
         "cantRead": "Couldn't read this paper's notes ({path}): {error}"
       },
       "versionPdf": {
+        "folderTaken": "HPC Hub keeps your PDFs of versions in {path}, but that folder is somebody else's or a link. Ask its owner to remove it.",
+        "fileInTheWay": "HPC Hub keeps PDFs of versions in the folder {path}, but there is a file with that name. Rename or remove it.",
+        "folderClosed": "HPC Hub builds PDFs of versions in {path}, but you can't write in that folder. Ask its owner to let the project's members write there.",
+        "notWritten": "HPC Hub couldn't write this PDF or its folders in the repository's .git folder: {error}",
+        "madeWithout": "Files that git ignores were left out of this PDF: those over 50 MB, and what goes over 500 MB or 3,000 files together. A figure, a text or a citation can be missing.",
+        "changedMeanwhile": "Files that git ignores changed while this PDF was made, so a figure, a text or a citation can be missing or old. Open it again to make a new one.",
+        "oldOnlyKept": "The older version has only files that git keeps. Text in a file that git ignores shows as new here.",
+        "onlyKept": "This PDF has only files that git keeps. The paper names files that git ignores, so a figure, a text or a citation can be missing.",
         "noLatexdiff": "latexdiff is not on {cluster}. Add it to the build setup (for example module load texlive) or ask your cluster's admins for it.",
         "diffFailed": "The red and blue version did not compile. latexdiff sometimes trips on custom macros.",
+        "diffFailedWith": "The red and blue version did not compile. latexdiff sometimes trips on custom macros. First error: {error}",
         "diffFailedAt": "The red and blue version did not compile. latexdiff sometimes trips on custom macros. First error: {file} line {line}, {error}",
+        "leftOut": "{error} Files that git ignores were left out: those over 50 MB, and what goes over 500 MB or 3,000 files together.",
+        "tooLong": "The PDF was not ready after {minutes} minutes, the most a build may take.",
         "versionFailed": "That version did not compile.",
+        "versionFailedWith": "That version did not compile. First error: {error}",
         "versionFailedAt": "That version did not compile. First error: {file} line {line}, {error}"
       },
       "saved": {
         "noSetting": "No setting {mode}",
-        "changedSince": "The file changed there since. Open it in the Editor to change it by hand."
+        "changedSince": "The file changed there since. Open it in the Editor to change it by hand.",
+        "keepsChanging": "The file keeps changing, so nothing was saved. Try again."
       },
       "github": {
         "thisRepository": "this repository",
@@ -7319,6 +7574,7 @@
         "noMessage": "The agent answered without a message",
         "didNotSay": "The agent did not say.",
         "badJobId": "That job id looks wrong",
+        "stillRuns": "The agent on {node} was asked to stop several times, but it still runs.",
         "noAgent": "No agent {agent}",
         "noOption": "{agent} has no {option} {value}",
         "notInstalled": "{agent} isn't installed on {cluster}, or not on the PATH of a login shell there",
@@ -7377,6 +7633,8 @@
         "noEngine": "No engine {engine}",
         "buildingAlready": "It is building already",
         "buildOnce": "Build once to link the PDF and the source",
+        "mayRun": "HPC Hub couldn't make sure that the build ended: it may still run on the cluster.",
+        "noEnd": "The file ended before \\end{document}: that line is missing, or something before it is not closed.",
         "linkToGit": "The paper was not built: the link {link} leads into git's own folder ({target}). Remove that link: no paper needs it.",
         "linkToHidden": "The paper was not built: the link {link} leads to a hidden file that isn't there ({target}). Remove that link, or point it at a file whose name doesn't start with a dot.",
         "linkOutside": "The paper was not built: the link {link} leads outside the paper's folder ({target}), which can't be used on this computer. Put a copy in place of the link, or give the file's full path in the paper.",
@@ -7588,6 +7846,7 @@
       "partsUnread": "HPC Hub couldn't check whether this cluster can cancel one part alone, so nothing was cancelled. Try again soon.",
       "noNode": "Job {job} has no node",
       "openScript": "Open a job script first",
+      "maybeSubmitted": "The cluster didn't answer in time, so the job may be submitted. Look on the Jobs page before you submit it again.",
       "sizeFailed": "Could not check the job size",
       "badIdWords": "That job id looks wrong",
       "stopFailed": "Couldn't stop job {job}. It may still be running."
@@ -7621,6 +7880,9 @@
       "unknownKind": "Unknown session kind {kind}",
       "noNode": "No compute node right now. Get one on the cluster card",
       "nothingToSend": "Nothing to send",
+      "agentEnded": "{agent} has ended in that tab, so nothing was sent. Pick another agent",
+      "noAgentThere": "No agent runs in this terminal, so nothing was sent",
+      "chatKeptName": "The tab has its new name. The chat in it keeps its old one: {why}",
       "notAnImage": "Not an image HPC Hub can paste (PNG, JPEG, GIF or WebP)",
       "nothingToPaste": "Nothing to paste",
       "imageUnread": "The pasted image could not be read",
@@ -7639,6 +7901,7 @@
       "listFailed": "Could not list chats",
       "stopped": "Stopped",
       "compacted": "The conversation was compacted",
+      "picture": "(picture)",
       "summarized": "Earlier messages were summarized",
       "cursorStopped": "Cursor stopped",
       "cursorStoppedWhy": "Cursor stopped: {why}",
@@ -7647,7 +7910,6 @@
       "waiting": "{agent} is waiting",
       "menuOpen": "{agent} has a menu open",
       "signIn": "{agent} needs you to sign in",
-      "continue": "Continue",
       "notAKey": "Not a key the chat sends: {pressed}",
       "notAKeyFor": "Not a key the chat sends to {agent}: {pressed}",
       "notAModel": "Not a model name: {name}",
@@ -7662,20 +7924,58 @@
       "codexSavedNone": "Codex saved no chat for this tab: it may have ended before you sent a message. Start a new one",
       "ended": "This {agent} session has ended",
       "menuOpenSend": "{agent} has a menu open ({menu}). Finish it in the terminal or close it, then send your message",
+      "programEnded": "{agent} has ended here, so nothing was sent. Press Continue to go on with this chat",
+      "notStopped": "{agent}'s screen keeps changing, so it was not stopped. Try again, or press Esc in the terminal",
       "answerNotTaken": "{agent} did not take the answer. Try it again, or answer in the terminal.",
+      "keyNotYet": "{agent} did not take the answer yet, so nothing more was pressed: a key may still be on its way. Look in the terminal, and answer there if it still runs. Here you can try again after 2 minutes",
+      "screenBusy": "{agent}'s screen keeps changing. Your message wasn't sent. Try again, or look in the terminal",
+      "sendAnswers": "Send these answers?",
+      "fromHelper": "From one of Claude's helpers",
+      "unsandboxed": "Runs outside the sandbox",
+      "nowWhole": "More of this question shows now. Read it, then answer again",
+      "oldPage": "HPC Hub was updated. Load this page again, then answer",
+      "lookFirst": "{n} lines of this can't be shown here. Read all of it in the terminal, then answer",
+      "lookFirstSome": "Part of this can't be shown here. Read all of it in the terminal, then answer",
       "askingSomething": "{agent} is asking something: answer it first, then send your message",
-      "stillStarting": "{agent} is still starting or has a menu open. Send once its input box shows, or finish the menu in the terminal",
+      "unsureChat": "Can't tell which of {agent}'s chats this tab shows now, so nothing was sent. Send your next message in the terminal: then the chat can be told again",
+      "otherChat": "{agent} shows another chat in the terminal than the one here, so nothing was sent. It appears here in a moment; then send again",
+      "unsureContinue": "Can't tell which of {agent}'s chats this tab showed last. Pick it under Continue a chat",
+      "boxLost": "The chat can't see {agent}'s input box, so nothing was sent. Look in the terminal: a long text left in the box hides it",
+      "noSign": "{agent} did not react to a key, so nothing was sent. It may have ended, or be in vim's normal mode. Look in the terminal",
+      "cursorShown": "{agent} can't be told from a shell here: it runs through ssh, srun or a script, and the terminal's cursor shows. Nothing was sent. Look in the terminal, and write there if {agent} still runs",
+      "draftThere": "{agent}'s input box has text you haven't sent, so nothing was typed there. Send or clear it first",
+      "draftStays": "{agent}'s input box holds a long text, so nothing was sent and the text is still there. Clear it first, then send",
+      "noMove": "{agent}'s choices did not react to an arrow key, so nothing was answered. It may have ended. Look in the terminal, and answer there if it still runs",
+      "oldTmux": "The tmux there is too old for sending from Chat (it needs 2.4 or newer), so nothing was sent. Write in the terminal instead",
+      "stillTyping": "HPC Hub is still typing something else into this tab. Nothing was sent. Try again in a moment",
+      "stillStarting": "{agent} is still starting, or shows something this view does not know. Nothing was sent. Look in the terminal",
       "unknownMode": "Unknown mode {mode}",
       "noModes": "{agent} has no permission modes to switch here",
       "startingSwitch": "{agent} is still starting. Switch once its input box shows",
       "answerFirst": "Answer {agent}'s question first",
+      "modeHidden": "{agent}'s screen doesn't say which mode it is in right now. Try again in a moment, or switch it in the terminal (Shift+Tab)",
+      "modeSlow": "{agent} hasn't switched yet. It may do so in a moment. If not, press Shift+Tab in the terminal, or try here again after 2 minutes",
+      "modeMoved": "{agent}'s screen changed, so its mode was not switched. Try again",
       "modeNotOffered": "{agent} didn't offer that mode. Some modes are only there when {agent} starts with them",
+      "modeLeft": "{agent} didn't offer that mode, and is in another one now. To pick one yourself, press Shift+Tab in the terminal",
+      "pastBypass": "On the way to that mode, {agent} would go through Bypass, where it asks nothing before it acts. Switch it in the terminal with Shift+Tab",
+      "maybeBypass": "HPC Hub can't tell how {agent} was started. On the way to that mode it could go through Bypass, where it asks nothing before it acts. Switch it in the terminal with Shift+Tab",
+      "bypassNow": "{agent} is in Bypass now, where it asks nothing before it acts. Leave it in the terminal with Shift+Tab",
       "connectionLost": "The connection to {cluster} was lost. Reconnect it, then copy again.",
       "failedExit": "{what} (exit {code})",
       "restartNotOurs": "HPC Hub didn't start an agent in this tab",
       "badChatId": "That chat id looks wrong"
     },
     "agents": {
+      "own": {
+        "trash": "Your own or changed, so HPC Hub leaves it as it is. If it is a changed copy of an older HPC Hub's, trash link/ can empty the folder the link leads to. For HPC Hub's, give yours another name and open this page again. Runs with nobody watching always use HPC Hub's own copy, which leaves your older deleted files alone.",
+        "unknown": "HPC Hub can't tell whether this is its own file: this cluster has no sha256sum, shasum, python3 or openssl. So it stays as it is, and may be an older one.",
+        "guard": "Your own or changed, so HPC Hub leaves it as it is. Once this page has been saved, Claude runs it before each command. With the switches above on, Claude's own rules go on refusing rm and asking before scancel and git push --force; asking before git reset --hard and git clean -f, and before those commands inside a longer line, is up to your file. Runs with nobody watching never run those two. For HPC Hub's, give yours another name and open this page again.",
+        "lock": "Your own or changed, so HPC Hub leaves it as it is. The lock then holds only as your file does. For HPC Hub's, give yours another name and set the lock up again.",
+        "hpchub": "Your own or changed, so HPC Hub leaves it as it is. Agents then reach your other clusters only as your file does. For HPC Hub's, give yours another name and start a chat.",
+        "size": "Your own or changed, so HPC Hub leaves it as it is, and agents get their job sizes from your file. For HPC Hub's, give yours another name and start a chat.",
+        "skill": "Your own or changed, so HPC Hub leaves it as it is, and that agent follows your text about other clusters. For HPC Hub's, give yours another name and start a chat."
+      },
       "couldNotSet": "could not set {setting}",
       "settingsUnread": "could not read the settings",
       "settingsNotSaved": "could not save the settings",
@@ -7785,7 +8085,8 @@
         "ready": "{name} is ready. You can start it from HPC Hub now.",
         "signInUnfinished": "Sign-in did not finish. You can sign in again by starting {name} from HPC Hub.",
         "startAgain": "{name} is installed. Start it again from HPC Hub: the first start asks you to sign in to {name}."
-      }
+      },
+      "taskNotSent": "Your task couldn't be sent to the cluster: {error}"
     },
     "research": {
       "stays": {
@@ -7801,6 +8102,9 @@
       "typeName": "Type a name",
       "badEmail": "That email looks wrong",
       "noCode": "gh did not give a code",
+      "signInNoAnswer": "The cluster didn't answer, so the sign-in may still wait there. It ends by itself after about 15 minutes.",
+      "signInStillRuns": "The sign-in was asked to stop several times, but it still waits. Its code stops working after about 15 minutes.",
+      "signInElsewhere": "The sign-in waits on {node}, which can't be reached now. It ends by itself after about 15 minutes.",
       "signInUnfinished": "The sign-in did not finish",
       "notAToken": "That isn't a GitHub token: a new one starts with github_pat_",
       "tokenTimeout": "GitHub did not answer in time. Try again",
@@ -7894,6 +8198,11 @@
       "writeQuestion": "Write a question first",
       "pasteError": "Paste the error first",
       "askGone": "That ask is gone",
+      "notReached": "The agent runs on {node}, which can't be reached now, so it wasn't stopped. Try again in a moment.",
+      "stillRuns": "The agent on {node} was asked to stop several times, but it still runs. The files it changed are as it left them. Once it has ended, HPC Hub puts them back, except files that changed after you stopped it. Try again in a moment.",
+      "nodeGone": "The agent ran on {node}, where you have no job any more, so HPC Hub couldn't look whether it ended. It is marked as stopped. Check the file it worked on: a change it made there wasn't put back.",
+      "stopNoAnswer": "The cluster didn't answer, so the agent may still run. Try again in a moment.",
+      "stopByHand": "An earlier version of HPC Hub started this agent and didn't note enough to stop it safely, so it may still run. To stop it, open a terminal on {node} and look at program {number} with ps -fp {number}. If that is the agent, end it with kill {number}.",
       "noAnswer": "That ask has no answer yet",
       "answerUnread": "Could not read the answer: {error}",
       "badAskId": "That ask id looks wrong",
@@ -7901,9 +8210,11 @@
         "starting": "Starting",
         "waitingForNode": "Waiting for a node",
         "reading": "{agent} is reading {file}",
+        "stopping": "{agent} was asked to stop, but it still runs. The files it changed are as it left them. Once it has ended, HPC Hub puts them back, except files that changed after you stopped it. You can stop it again.",
         "ready": "Answer ready",
         "failedWhy": "Didn't finish: {why}",
         "failed": "Didn't finish",
+        "unkept": "HPC Hub could not keep what the agent left. Your disk on the cluster may be full. Files the agent changed may still be as it left them.",
         "stopped": "Stopped",
         "theAgent": "The agent"
       },
@@ -7913,6 +8224,8 @@
       "noWrite": "No write permission",
       "openFailed": "Could not open the file",
       "changedWhileRead": "The file changed while it was read. Open it again",
+      "cutOn": "{path} on {node}",
+      "cutSave": "A save of {name} was stopped halfway. If you haven't saved it since, check the file. Its text from before is in {path}",
       "saveFailed": "Could not save the file"
     },
     "sessions": {
@@ -8027,8 +8340,8 @@
         "setUp": "Set up",
         "data": {
           "none": "not copied",
-          "globus": "copied with Globus",
-          "laptop": "copied from this laptop"
+          "globus": "copied with Globus (files already there stay as they are)",
+          "laptop": "copied from this laptop (files already there stay as they are)"
         },
         "chatsYes": "copied",
         "chatsNo": "not copied",

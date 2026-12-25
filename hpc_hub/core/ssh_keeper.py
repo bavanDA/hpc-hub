@@ -60,6 +60,9 @@ KEYRING_CLUSTER = "ssh-keeper"
 KEYRING_KIND = "token"
 VERSION = 2
 IDLE_EXIT = 15.0  # seconds with zero live connections before the keeper exits cleanly (0 s when draining)
+# Seconds more than its timeout and its wait for a place (ssh.longest_wait) that a command has to be answered: opening a
+# quick shell may take 20, a session's end 10, and 10 to spare. Were it less, the app could give up on one that runs.
+ANSWER_WAIT = 40.0
 START_WAIT = 15.0  # seconds to wait for a freshly spawned keeper to write its state file
 KEEP_DAYS = 7
 DONE = ".complete"
@@ -893,7 +896,7 @@ class PersistentSshMaster(ssh_async.AsyncSshMaster):
             return subprocess.CompletedProcess(command, 255, "", t("backend.ssh.notConnected"))
         try:
             ans = _rpc(state, {"op": "cmd", "cluster": self.cfg.id, "fn": fn, "args": args, "kwargs": kwargs},
-                       timeout=timeout + 20.0)
+                       timeout=timeout + ssh_async.longest_wait(timeout) + ANSWER_WAIT)
         except TimeoutError:
             raise subprocess.TimeoutExpired(command, timeout)
         except (OSError, ValueError) as e:
@@ -1090,9 +1093,11 @@ class KeeperServer:
                 return
             op = req.get("op")
             self._touch()
+            ssh_async.asker_gone.set(reader.at_eof)  # for the threads that work for this request
             self._busy += 1
             try:
                 await self._dispatch(op, req, reader, writer)
+                await ssh_async._last_words(reader, writer)  # still busy: a draining keeper ends only after them
             finally:
                 self._busy -= 1
                 self._touch()

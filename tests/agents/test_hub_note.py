@@ -18,8 +18,9 @@ def _home(tmp_path):
     home, bin_ = tmp_path / "home", tmp_path / "bin"
     home.mkdir()
     bin_.mkdir()
-    for exe in ("claude", "codex"):  # stand-ins: each argument, ending in a NUL
-        (bin_ / exe).write_text('#!/bin/bash\nfor a in "$@"; do printf "%s\\0" "$a"; done > "$HOME/args"\n')
+    for exe in ("claude", "codex"):  # stand-ins: each argument, ending in a NUL; and what came on stdin
+        (bin_ / exe).write_text('#!/bin/bash\nfor a in "$@"; do printf "%s\\0" "$a"; done > "$HOME/args"\n'
+                                '[ -t 0 ] || cat > "$HOME/stdin"\n')
         (bin_ / exe).chmod(0o755)
     env = {"HOME": str(home), "PATH": f"{bin_}:/usr/bin:/bin", "USER": "jdoe"}
     return home, env
@@ -47,7 +48,7 @@ def test_claude_gets_the_note_for_a_new_chat_and_on_continue(tmp_path):
     home, env = _home(tmp_path)
     _sh(notes.launch_command(), env)
     s = AgentSettings(command="claude")
-    for line in (catalog.command(catalog.CLAUDE, s, session_id="0ebb16f4-aaaa", task="go on"),
+    for line in (catalog.command(catalog.CLAUDE, s, session_id="0ebb16f4-aaaa", task_file="/h/t.md"),
                  catalog.command(catalog.CLAUDE, s, "0ebb16f4-aaaa")):
         _sh(line, env)
         args = _args(home)
@@ -66,7 +67,7 @@ def test_codex_gets_the_note_as_developer_instructions_new_and_resumed(tmp_path)
     home, env = _home(tmp_path)
     _sh(notes.launch_command(), env)
     s = AgentSettings(command="codex", effort="low")
-    for line in (catalog.command(catalog.CODEX, s, task="go on"), catalog.command(catalog.CODEX, s, "01a1")):
+    for line in (catalog.command(catalog.CODEX, s, task_file="/h/t.md"), catalog.command(catalog.CODEX, s, "01a1")):
         _sh(line, env)
         args = _args(home)
         i = args.index("developer_instructions=" + json.dumps(notes.hub_note()))
@@ -146,7 +147,8 @@ def _headless_env(tmp_path):
     out = tmp_path / "out"
     out.mkdir()
     (out / "prompt.md").write_text("Say hi.")
-    return home, {**env, "OUT": str(out), "DIR": str(out)}  # the backup scan reads $DIR/prompt.md
+    # the backup scan reads $DIR/prompt.md, a code ask $HPCHUB_RUN/prompt.md
+    return home, {**env, "OUT": str(out), "DIR": str(out), "HPCHUB_RUN": str(out)}
 
 
 def test_headless_claude_and_codex_get_the_note_as_each_caller_runs_them(tmp_path):
@@ -165,9 +167,10 @@ def test_headless_claude_and_codex_get_the_note_as_each_caller_runs_them(tmp_pat
         (catalog.CODEX, backup_command(catalog.CODEX, codex), '(cd "$OUT" && {line}) > /dev/null'),  # backup scan
     ]:
         (home / "args").unlink(missing_ok=True)
+        (home / "stdin").unlink(missing_ok=True)
         _sh(wrap.format(q=shlex.quote(line), line=line), env)
         args = _args(home)
-        assert args[-1] == "Say hi."
+        assert (home / "stdin").read_text() == "Say hi." and "Say hi." not in args  # stdin, not an argument
         if agent is catalog.CLAUDE:
             assert args[0] == "-p"
             assert args[args.index("--append-system-prompt") + 1] == notes.hub_note().rstrip("\n")
@@ -189,7 +192,7 @@ def test_headless_without_a_note_and_after_a_failed_cd(tmp_path):
     home, env = _headless_env(tmp_path)
     line = ask_all.headless(catalog.CLAUDE, AgentSettings(command="claude"), '"$OUT/prompt.md"')
     _sh(line, env)
-    assert "--append-system-prompt" not in _args(home) and _args(home)[-1] == "Say hi."
+    assert "--append-system-prompt" not in _args(home) and (home / "stdin").read_text() == "Say hi."
     (home / "args").unlink()
     subprocess.run(["bash", "-c", f"(cd {tmp_path}/missing 2>/dev/null && {line})"], env=env, timeout=30)
     assert not (home / "args").exists()  # still one command: no folder, no agent

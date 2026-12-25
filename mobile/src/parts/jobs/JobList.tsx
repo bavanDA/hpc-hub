@@ -3,8 +3,10 @@
 // are in the details. Over the list: pick all, and sort by name, state or time.
 import { Check, ChevronDown, ChevronUp, MoreVertical } from 'lucide-react'
 
+import { jobNote } from '@shared/components/backup/ended'
 import type { Sort } from '@shared/components/jobs/columns'
 import { reasonText, stateName, timeShare } from '@shared/components/jobs/format'
+import { LIVE } from '@shared/components/jobs/states'
 import { shortStartEstimate } from '@shared/components/jobs/startTime'
 import { shortId } from '@shared/components/jobs/tasks'
 import { Meter } from '@shared/components/ui/Meter'
@@ -87,6 +89,7 @@ export function JobRow({ job: j, showUser, anyCancel, picked, onPick, onOpen, on
           <span className={`flex shrink-0 items-center gap-1.5 text-sm font-semibold ${look === 'error' ? 'text-bad' : ''}`}>
             <StatusDot tone={look} />{stateName(j.state)}</span>
         </div>
+        {!LIVE.has(j.state) && jobNote(j.name) && <p className="text-sm text-dim">{jobNote(j.name)}</p>}
         <div className="flex items-baseline gap-3 text-sm text-dim">
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
             <span className="tabular-nums">{shortId(j.job_id)}</span>

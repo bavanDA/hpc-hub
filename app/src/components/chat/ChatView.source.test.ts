@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest'
 import { en } from '../../i18n'
 
 import tab from '../terminals/makeTab.ts?raw'
+import tauriConf from '../../../src-tauri/tauri.conf.json?raw'
 import view from './ChatView.tsx?raw'
+import pics from './pictures.tsx?raw'
 import chatTitle from './ChatTitle.tsx?raw'
 import terminalView from '../terminals/TerminalView.tsx?raw'
 import code from '../markdown/CodeBlock.tsx?raw'
@@ -79,7 +81,7 @@ describe('your pictures, small, with a click to see them whole', () => {
   })
   it('as data: addresses, the only kind the app shows besides its own files', async () => {
     // 2026-12-06: a blob: address showed only "Pasted picture" in the app (its CSP), though it showed in a browser
-    const conf = JSON.parse((await import('../../../src-tauri/tauri.conf.json?raw')).default) as { app: { security: { csp: string } } }
+    const conf = JSON.parse(tauriConf) as { app: { security: { csp: string } } }
     const img = conf.app.security.csp.split(';').map((x) => x.trim()).find((x) => x.startsWith('img-src')) ?? ''
     expect(img.split(/\s+/)).toContain('data:')
     expect(img).not.toContain('blob:')
@@ -87,7 +89,6 @@ describe('your pictures, small, with a click to see them whole', () => {
     expect(view).not.toContain('createObjectURL')
   })
   it('whole, with nothing but the picture: never its file name (2026-12-06 owner: "why do you show the name")', async () => {
-    const pics = (await import('./pictures.tsx?raw')).default
     expect(pics).toContain('<Whole src={src} onClose={() => setOpen(false)} />')
     expect(pics).not.toMatch(/lastIndexOf\('\/'\)|title=\{name/)
     expect(view).toContain('const { words, paths } = splitPictures(rest)')
@@ -104,7 +105,8 @@ describe('a chat whose session is over', () => {
     expect(view).toContain('const screen = useMemo(() => atRest(state.screen, over), [state.screen, over])')
     expect(terminalView).toContain('over={isDead(facts.mark)}')
     expect(view).toContain("t(over ? 'terminals.chat.tool.interrupted' : 'terminals.chat.tool.running')")
-    expect(view).toContain('if (!pending.length || over) return')  // the clock stops: what waits stays, to be copied
+    expect(view).toContain('if (!pending.length || over) return')
+    expect(view).toContain("${over ? phone ? 'pb-52' : 'pb-24' : 'pb-3'}")  // the last message clear of the card over the end
   })
 })
 
@@ -141,7 +143,8 @@ describe('stopping and editing a message (2026-11-22 report: messages ran togeth
     expect(view).toMatch(/setDraft\(\(d\) => d\.trim\(\) \? d : given\)/)  // never over what you are writing
     expect(view).toContain("t('terminals.chat.view.gaveBack', { who })")
     expect(words.gaveBack).toContain('{who} gave your message back, unsent.')
-    expect(view).toContain("onClick={() => setDraft(given)}")
+    expect(view).toContain('onClick={() => { editing.current = given; setDraft(given) }}')
+    expect(view).toContain('takesPlaceOf(given, editing.current, msg, back)')
   })
   // 2026-11-30 report: /auto-mode-setup was open, the chat said only "still starting or has a menu open"
   it("a menu only the terminal can work is named, with the terminal and a safe Esc", () => {
@@ -165,9 +168,9 @@ describe('stopping and editing a message (2026-11-22 report: messages ran togeth
   it('Stop goes through chat.stop (Esc only while Claude works), and a message not sent comes back to the box', () => {
     expect(view).toContain('stop().catch(fail)')
     expect(view).not.toContain("key('escape')")
-    expect(view).toContain('setDraft((d) => unsentInto(d, [{ text: text.trim() }]))')  // your words back, and your pictures
+    expect(view).toContain('setDraft((d) => mine ? backInto(d, text.trim())')  // your words back, and your pictures
     expect(view).toContain('if (withPics) setPics((ps) => [...kept, ...ps])')
-    expect(view).toContain('void during(send(msg).catch(keep))')
+    expect(view).toContain('void during(send(msg, place).catch(keep))')
   })
 })
 
@@ -175,11 +178,13 @@ describe('stopping and editing a message (2026-11-22 report: messages ran togeth
 // I should scroll myself"
 describe('the chat feels live', () => {
   it('your message shows at once, dimmed, until Claude\'s file has it (not a / command)', () => {
-    expect(view).toContain("const p = pends(msg) ? pend(msg, shownItems, pending, Date.now(), `pending-${newId()}`) : null")
-    expect(view).toContain('settle(pending, shownItems, given, over && read ? 0 : now)')
+    expect(view).toContain("const p = pends(msg) ? pend(msg, shownItems, pending, Date.now(), `pending-${newId()}`, state) : null")
+    expect(view).toContain('settle(pending, shownItems, given, state)')
     expect(view).toContain('{left.map((p) => (')
     expect(view).toContain('opacity-60')
-    expect(view).toContain('pendingNote(p, !!screen?.busy, now, who, over)')
+    expect(view).toContain('pendingNote(p, !!screen?.busy, now, who, done)')
+    expect(view).toContain("(p.fate === 'notSent' || p.fate === 'unsure') && <CopyButton text={p.text} beside />")
+    expect(view).toContain(": beside ? 'flex h-6 shrink-0")  // seen without pointing at it
   })
 
   it('follows the end whenever the chat grows, not only on a new item, and sending always goes there', () => {

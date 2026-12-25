@@ -4,7 +4,8 @@ import re
 
 from ...core.text import t
 
-CITE_RE = re.compile(r"\[\[\s*(?:(?:page|p\.)\s*(\d+)|([^\[\]\n:]+?):(\d+)(?:\s*[-–]\s*(\d+))?)\s*\]\]", re.I)
+# (a path has the spaces before it too: a pattern of their own for them would try each way to share a long run)
+CITE_RE = re.compile(r"\[\[(?:\s*(?:page|p\.)\s*(\d+)|(?:\s*\n)?([^\[\]\n:]+):(\d+)(?:\s*[-–]\s*(\d+))?)\s*\]\]", re.I)
 ASK_RULES = ("Answer in a few short sentences, plainly, for a researcher. When you point at a line, write it as "
              "[[path:line]] or [[path:first-last]], with the path exactly as given below; a page of the PDF as "
              "[[page N]]. Use no other kind of link. If the material below does not answer the question, say so.")

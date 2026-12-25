@@ -263,7 +263,7 @@ def test_read_goes_through_the_shell_kept_on_the_node(home):
     log(home, CID)
     ssh = FakeSsh(json.dumps(run(home)), node_shell=True)
     got = chat_agy.read(ssh, f"hpchub-agy-1700001-{TAG}", node="n0042")
-    assert ssh.ran == [] and ssh.on_node[0][0] == "n0042" and ssh.on_node[0][1].startswith("python3 -c ")
+    assert ssh.ran == [] and ssh.on_node[0][0] == "n0042" and ssh.on_node[0][1].startswith("python3 -I -c ")
     assert len(got["events"]) == 5
 
 
@@ -348,8 +348,8 @@ def test_starting_screen_is_not_ready():
     assert not s["ready"] and not s["box"]
 
 
-def test_login_method_screen_is_sign_in_and_uses_enter_keys():
-    """agy's login selector ignores digit keys and needs Enter (move:+N), and Chat view switches to Terminal."""
+def test_login_method_screen_is_sign_in():
+    """The Chat view switches to the terminal for agy's login selector."""
     raw = "\n".join([
         "Welcome to the Antigravity CLI. You are currently not signed in.",
         "",
@@ -362,10 +362,7 @@ def test_login_method_screen_is_sign_in_and_uses_enter_keys():
     s = chat_agy.parse_screen(raw)
     ask = s["ask"]
     assert ask and ask["signIn"] is True
-    assert [(o["key"], o["label"]) for o in ask["options"]] == [
-        ("move:+0", "Continue with Google"),
-        ("move:+1", "Use enterprise SSO"),
-    ]
+    assert ask["options"] == [] and not s["box"]
 
 
 def test_oauth_url_and_onboarding_screens_trigger_sign_in():

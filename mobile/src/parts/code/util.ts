@@ -3,10 +3,12 @@
 import type { Extension } from '@codemirror/state'
 
 import { detect, loadLanguage, type LangId } from '@shared/components/code/languages'
+import { compilerSpot } from '@shared/components/code/logSpot'
+import { dropEnd } from '@shared/text'
 import { chunkBars } from './chunkBars'
 
 // -- paths -------------------------------------------------------------------------------------------------------
-export const nameOf = (path: string) => path.replace(/\/+$/, '').split('/').pop() || path
+export const nameOf = (path: string) => dropEnd(path, /\//).split('/').pop() || path
 export const folderOf = (path: string) => path.replace(/\/[^/]*$/, '') || '/'
 
 function resolve(dir: string, path: string): string {
@@ -27,15 +29,13 @@ export const isLog = (path: string) => /\.(out|err|log)$/i.test(path) || /\/slur
 export type Spot = { path: string; line: number }
 
 const PYTHON = /File "([^"]+)", line (\d+)/
-const COMPILER = /((?:\/|\.{1,2}\/|~\/)?[\w./~+-]+\.(?:py|c|cc|cpp|cxx|h|hpp|cu|f|f90|f95|f03|jl|r|R|m|sh|tex)):(\d+)(?::\d+)?/
 
 /** Where a log line points (a Python traceback line, "file.c:12:5: error"), or null. dir is the log's folder. */
 export function spotIn(line: string, dir: string): Spot | null {
   const py = PYTHON.exec(line)
   if (py) return { path: resolve(dir, py[1]), line: Number(py[2]) }
-  const c = COMPILER.exec(line)
-  if (c) return { path: resolve(dir, c[1]), line: Number(c[2]) }
-  return null
+  const c = compilerSpot(line)
+  return c && { path: resolve(dir, c.path), line: c.line }
 }
 
 const ERROR = /Traceback \(most recent call last\)|\b(\w*Error|Exception|Segmentation fault|error:|FAILED|Killed|CANCELLED|OUT_OF_MEMORY|oom-kill)\b/

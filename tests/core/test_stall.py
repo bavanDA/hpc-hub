@@ -20,7 +20,7 @@ def short_limit(monkeypatch):
     monkeypatch.setattr(stall, "STALL_LIMIT", 0.5)
 
 
-def _gone(pid: int, seconds: float = 3) -> bool:
+def _gone(pid: int, seconds: float = 20) -> bool:
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         try:
@@ -107,3 +107,12 @@ def test_without_watch_a_quiet_program_runs_to_its_end():
 def test_a_failure_of_its_own_is_not_called_a_stall():
     code, err = stall.run(["bash", "-c", "echo 'No space left' >&2; exit 1"], lambda: 0, "the upload of a", every=0.05)
     assert (code, err.strip()) == (1, "No space left")
+
+
+def test_a_program_already_waited_for_is_not_killed_by_its_number(monkeypatch):
+    proc = stall.popen(["bash", "-c", "exit 0"])
+    proc.wait()
+    sent = []
+    monkeypatch.setattr(stall.os, "killpg", lambda *a: sent.append(a))  # the number may be another's by now
+    stall.kill(proc)
+    assert sent == []

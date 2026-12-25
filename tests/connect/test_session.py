@@ -615,7 +615,7 @@ def test_a_refused_node_request_says_why_on_every_path():
         on_login = run
     s = object.__new__(ClusterSession)
     s.cfg, s.ssh, s.default_account, s.allocation = config.default_clusters()[0], Ssh(), None, None
-    s._cancel = threading.Event()
+    s._mine, s._cancel = threading.local(), threading.Event()
     s.limits = limits.parse(WULVER)
     s.limits.gpu_only = ["gpu"]
     states, logged = [], []
@@ -691,7 +691,7 @@ def test_stop_waiting_goes_straight_back_to_get_one(monkeypatch):
         on_login = run
     s = object.__new__(ClusterSession)
     s.cfg, s.ssh, s.default_account, s.allocation, s.limits = config.default_clusters()[0], Ssh(), "", None, None
-    s._cancel = threading.Event()
+    s._mine, s._cancel = threading.local(), threading.Event()
     states, logged = [], []
     s._set = lambda state, detail="": states.append((state, detail))
     s._log = logged.append
@@ -1182,3 +1182,10 @@ def test_a_node_asked_for_while_the_first_limits_read_runs_waits_for_them(monkey
     s._read_limits()  # a first sign-in on this computer: none kept
     p = s.fit(config.ComputeProfile(cpus=4, mem_gb=16, time="01:00:00"))
     assert p.qos == "standard"
+
+
+def test_the_stand_in_cluster_says_it_has_slurm(env):
+    """As a real one does: with no answer HPC Hub asks again for 4 seconds, in every test here."""
+    s, rec = connect(env[0], "pw")
+    assert s.state == State.CONNECTED and s.ssh.has_slurm is True
+    assert not any("check where Slurm is" in line for line in rec.lines)

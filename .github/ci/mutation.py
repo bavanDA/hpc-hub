@@ -318,8 +318,8 @@ def mutmut_outcomes(text: str, part: tuple[int, int] | None = None) -> Outcome:
 
 
 # The python job's mutants are split between SHARDS jobs by their number's last digit (x_f__mutmut_<n>), which
-# mutmut run takes as globs: each job tests a fifth of them, so a big module finishes in the job's time.
-SHARDS = 5
+# mutmut run takes as globs: each job tests a tenth of them, so a big module finishes in the job's time.
+SHARDS = 10
 SHARD = re.compile(r"(\d+)/(\d+)")
 NUMBERED = re.compile(r"__mutmut_(\d+)$")
 

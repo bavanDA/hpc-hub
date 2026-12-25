@@ -1,17 +1,19 @@
 """Saved versions are commits on refs/hpc-hub/saved/<branch>, made with a temporary index so your
 index and files are never touched, and never part of a normal push."""
 
+import hashlib
 import posixpath
 import shlex
 import threading
 import time
 import traceback
+from collections.abc import Callable
 
 from ..core import applog
 from ..core.ssh import SshMaster
 from ..core.text import t
 from . import built, github
-from .git import BUILD_FILES, ENV, GitError, names
+from .git import BUILD_FILES, ENV, NO_HOOKS, GitError, names
 from .git_shell import g, marks, rev, run
 
 GAP = 300  # seconds between two automatic versions
@@ -22,19 +24,48 @@ SKIP = " ".join(shlex.quote(f":(top,exclude)*.{e}") for e in BUILD_FILES)
 IDENTITY = ('n=$(git config user.name || id -un); e=$(git config user.email || echo "$(id -un)@$(hostname)"); '
             'export GIT_AUTHOR_NAME="$n" GIT_AUTHOR_EMAIL="$e" GIT_COMMITTER_NAME="$n" GIT_COMMITTER_EMAIL="$e"')
 
+# A version is saved after every save and compile. By itself: no hook or file monitor, no git in a submodule, and only
+# when every filter there is Git LFS' own.
 
-def tree_script(folder: str, new_files: bool = True, made: bool = True) -> str:
+# Shell, in the repository: true when each filter set is as Git LFS sets it, word for word, and LFS has no extension.
+# Settings are listed with NUL and newline swapped, so that a value can't pass for a name or for a line of its own
+ONLY_LFS = ("{ hb_s=$(printf '\\001'); "
+            "! git config -l -z 2>/dev/null | LC_ALL=C tr '\\n\\000' '\\001\\n' | "
+            'LC_ALL=C grep -aE "^(filter[.].*[.](clean|smudge|process)|lfs[.]extension[.].*)($hb_s|\\$)" | '
+            'LC_ALL=C grep -aqvE "^filter[.][^$hb_s]*[.](clean$hb_s(git-lfs clean -- %f)?|'
+            'smudge$hb_s(git-lfs smudge (--skip )?-- %f)?|process$hb_s(git-lfs filter-process( --skip)?)?)\\$"; }')
+# Shell, in the repository: turns off the hooks that settings name (git 2.54 and later); NO_HOOKS has those in a folder
+NAMED_HOOKS_OFF = ("hb_n=${GIT_CONFIG_COUNT:-0}; hb_i=$IFS; set -f; IFS='\n'; "
+                   "for hb_k in $(git config --name-only --get-regexp '^hook\\..*\\.(command|event)$' 2>/dev/null); do "
+                   'export "GIT_CONFIG_KEY_$hb_n=${hb_k%.*}.enabled" "GIT_CONFIG_VALUE_$hb_n=false" '
+                   'GIT_CONFIG_COUNT=$((hb_n + 1)); hb_n=$((hb_n + 1)); done; set +f; IFS=$hb_i; ')
+# Shell, with HEAD in the index: the submodules' folders as pathspecs in "$@", to leave them as they are in HEAD
+NO_SUBMODULES = ("hb_s=$(printf '\\001'); hb_l=$(git ls-files -s -z | LC_ALL=C tr '\\n\\000' '\\001\\n' | "
+                 "LC_ALL=C grep -a '^160000 ' | cut -f 2-); "
+                 'case "$hb_l" in *"$hb_s"*) echo "a submodule with a line end in its name" >&2; exit 1 ;; esac; '
+                 "hb_i=$IFS; set -f; IFS='\n'; "
+                 'for hb_k in $hb_l; do set -- "$@" ":(exclude,literal)$hb_k"; done; set +f; IFS=$hb_i; ')
+
+
+def start_script(folder: str) -> str:
+    """Shell that cds to the project; git starts no hook from then on."""
+    return f"cd {shlex.quote(folder)} && export {NO_HOOKS} && {{ {NAMED_HOOKS_OFF}}}"
+
+
+def tree_script(folder: str, new_files: bool = True, made: bool = True, submodules: bool = True) -> str:
     """Shell that cds to the project and leaves the tree of its files now in $tree (and HEAD in $head). Without
-    new_files only changes to files git has are in it; without made, not the new files builds made (built.py)."""
+    new_files only changes to files git has are in it; without made, not the new files builds made (built.py);
+    without submodules those stay as in HEAD, and git doesn't look into them."""
     leave_out = "" if made else built.leave_out() + "; "
-    return (f"cd {shlex.quote(folder)} && export {ENV} && gd=$(git rev-parse --absolute-git-dir) && "
+    return (f"{start_script(folder)} && gd=$(git rev-parse --absolute-git-dir) && "
             'export GIT_INDEX_FILE="$gd/hpc-hub-index.$$" && rm -f "$GIT_INDEX_FILE" && big="$gd/hpc-hub-big.$$" && '
             'head=$(git rev-parse -q --verify HEAD); { [ -z "$head" ] || git read-tree HEAD; } && '
+            f"set -- && {{ {'' if submodules else NO_SUBMODULES}true; }} && "
             # ./ before each name (in sh: BSD sed has no -z), so a name that starts with - is a file to find
             f"git ls-files -z -o --exclude-standard -- . {SKIP} | xargs -0 -r sh -c "
             f"'for f; do set -- \"$@\" \"./$f\"; shift; done; find \"$@\" -maxdepth 0 -type f -size +{BIG} -print0' sh"
             f" > \"$big\"; "
-            f"git add {'-A' if new_files else '-u'} -- . {SKIP} && "
+            f"git add {'-A' if new_files else '-u'} -- . {SKIP} \"$@\" && "
             f"xargs -0 -r git rm -q --cached --ignore-unmatch -- < \"$big\"; {leave_out}"
             'tree=$(git write-tree); rm -f "$GIT_INDEX_FILE" "$big"; unset GIT_INDEX_FILE; [ -n "$tree" ]')
 
@@ -53,13 +84,17 @@ def _ref(branch: str) -> str:
 
 
 def save(ssh: SshMaster, folder: str, kind: str = "Saved", force: bool = False) -> dict:
-    """Keep a version now, unless the setting is off, the last one is under 5 minutes old (force skips that), or
-    nothing changed. {saved: hash or "", why: off|soon|same|clean|""}."""
+    """Keep a version now, unless the setting is off, the last one is under 5 minutes old, git has a filter other than
+    Git LFS' (force, for one you asked for, skips these two), or nothing changed. {saved: hash or "", why:
+    off|filter|soon|same|clean|""}. With another filter the files aren't stored without it instead: what git-crypt
+    keeps secret would be readable there."""
     now = int(time.time())
-    script = (f"{tree_script(folder, made=False)} && "
-              'setting=$(git config hpc-hub.saved || echo cluster); b=$(git branch --show-current); '
-              'ref="refs/hpc-hub/saved/${b:-detached}"; '
+    script = (f"{start_script(folder)} && "
+              'setting=$(git config hpc-hub.saved || echo cluster); '
               'if [ "$setting" = off ]; then echo off; exit 0; fi; '
+              + ("" if force else f"{ONLY_LFS} || {{ echo filter; exit 0; }}; ") +
+              f"{tree_script(folder, made=False, submodules=False)} && "
+              'b=$(git branch --show-current); ref="refs/hpc-hub/saved/${b:-detached}"; '
               'last=$(git rev-parse -q --verify "$ref"); '
               f'if [ -n "$last" ] && [ {int(not force)} = 1 ] && '
               f'[ $(( {now} - $(git log -1 --format=%ct "$last") )) -lt {GAP} ]; then echo soon; exit 0; fi; '
@@ -76,8 +111,11 @@ def save(ssh: SshMaster, folder: str, kind: str = "Saved", force: bool = False) 
               'c=$(git commit-tree "$tree" ${last:+-p "$last"} ${head:+-p "$head"} -m ' + shlex.quote(kind) +
               ' -m "$files") && git update-ref -m ' + shlex.quote(kind) + ' "$ref" "$c" && echo "saved $c" && '
               'if [ "$setting" = backup ] && git remote | grep -qx origin; then '
-              f'{github.SETUP}(timeout 60 git "$@" push -q -f origin '
-              '"$ref:refs/heads/saved/$(id -un)/${b:-detached}" >/dev/null 2>&1 &); '
+              # Git LFS sends its files from a hook, and hooks are off: so it is asked to, unless a program sends them
+              f'{github.SETUP}({{ if git config --get-regexp "^filter[.]lfs[.](clean|process)$" && '
+              '! git config --get-regexp "^lfs[.](customtransfer[.].*|standalonetransferagent)$"; '
+              'then timeout 600 git "$@" lfs push origin "$ref"; fi; timeout 60 git "$@" push -q -f origin '
+              '"$ref:refs/heads/saved/$(id -un)/${b:-detached}"; } >/dev/null 2>&1 &); '
               'fi')
     out = run(ssh, script).split()
     if out and out[0] == "saved":
@@ -138,9 +176,9 @@ def prune(ssh: SshMaster, folder: str, days: int = KEEP_DAYS, branch: str = "") 
         return 0
     qref = shlex.quote(_ref(b))
     if not keep:
-        run(ssh, f"{G} update-ref -d {qref}")
+        run(ssh, f"{start_script(folder)} && git update-ref -d {qref}")
         return len(found)
-    lines = [f"cd {shlex.quote(folder)}", f"export {ENV}", IDENTITY, 'prev=""']
+    lines = [start_script(folder), IDENTITY, 'prev=""']
     for v in reversed(keep):
         date = f"@{v['time']} +0000"
         h, tree = shlex.quote(v["hash"]), shlex.quote(v["hash"] + "^{tree}")
@@ -150,7 +188,7 @@ def prune(ssh: SshMaster, folder: str, days: int = KEEP_DAYS, branch: str = "") 
                      f"git commit-tree \"$t\" ${{prev:+-p \"$prev\"}} {base} "
                      f"-m \"$msg\") || exit 1")
     lines.append(f"git update-ref -m prune {qref} \"$prev\"")
-    run(ssh, " && ".join(lines[:3]) + "; " + "; ".join(lines[3:]))
+    run(ssh, " && ".join(lines[:2]) + "; " + "; ".join(lines[2:]))
     return len(found) - len(keep)
 
 
@@ -196,17 +234,45 @@ def with_ends(lines: list[str], like: list[str], text: str = "") -> list[str]:
     return [r.removesuffix("\r") + cr for r in lines] if cr else list(lines)
 
 
-def put_back(ssh: SshMaster, path: str, line: int, expect: list[str], lines: list[str]) -> None:
-    """Replace lines [line, line + len(expect)) of a file with `lines`, if they still read `expect`."""
+def change(ssh: SshMaster, path: str, fn: Callable[[str], str]) -> None:
+    """A file's text (to_text) becomes fn(text), only over the version that was read. When someone saved it in
+    between, fn gets what is there now: it raises when it no longer fits."""
+    from ..code import edit
     from ..files import remote_fs
-    text = to_text(remote_fs.read_bytes(ssh, path))
-    rows = text.split("\n")
-    at = max(0, int(line) - 1)
-    there = rows[at:at + len(expect)]
-    if [r.removesuffix("\r") for r in there] != [e.removesuffix("\r") for e in expect]:
-        raise GitError(t("backend.latex.saved.changedSince"))
-    rows[at:at + len(expect)] = with_ends(lines, there or rows[max(0, at - 1):at], text)
-    remote_fs.write_bytes(ssh, path, to_bytes("\n".join(rows)))
+    for _ in range(5):
+        data = remote_fs.read_bytes(ssh, path)
+        if edit.save_bytes(ssh, path, to_bytes(fn(to_text(data))), hashlib.sha256(data).hexdigest())["saved"]:
+            return
+    raise GitError(t("backend.latex.saved.keepsChanging"))
+
+
+def _shown(rows: list[str]) -> list[str]:
+    """Lines as the app has them: a stand-in for what isn't UTF-8, no CR."""
+    return [to_bytes(r).decode("utf-8", "replace").removesuffix("\r") for r in rows]
+
+
+def put_back(ssh: SshMaster, path: str, line: int, expect: list[str], lines: list[str],
+             before: list[str] | None = None, after: list[str] | None = None) -> None:
+    """Replace lines [line, line + len(expect)) of a file with `lines`, if they still read `expect` and the ones around
+    them `before` and `after`: a page older than the file has another line at that number. None: an older app, which
+    doesn't send them."""
+    seen: list = []  # the lines up to the place as first read: a line number means the same place only after them
+    before, after = before or [], after or []
+
+    def fn(text: str) -> str:
+        rows = text.split("\n")
+        at = max(0, int(line) - 1)
+        there = rows[at:at + len(expect)]
+        seen.append(rows[:at + len(expect)])
+        if seen[-1] != seen[0] or [r.removesuffix("\r") for r in there] != [e.removesuffix("\r") for e in expect]:
+            raise GitError(t("backend.latex.saved.changedSince"))
+        end = at + len(expect)
+        around = rows[max(0, at - len(before)):at], rows[end:end + len(after)]
+        if [_shown(x) for x in around] != [_shown(before), _shown(after)]:
+            raise GitError(t("backend.latex.saved.changedSince"))
+        rows[at:at + len(expect)] = with_ends(lines, there or rows[max(0, at - 1):at], text)
+        return "\n".join(rows)
+    change(ssh, path, fn)
 
 
 _last: dict[tuple[int, str], float] = {}

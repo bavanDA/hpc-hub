@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { ScheduleStatus } from '../../types/schedules'
 import { ownFrom } from './compute'
-import { computeText, isBackupCheck, localWhen, status } from './format'
+import { computeText, isBackupCheck, localWhen, notRenewed, status } from './format'
 
 vi.mock('../../rpc', () => ({ call: vi.fn() }))  // gpus.ts asks the backend, which needs a window
 
@@ -16,6 +16,12 @@ describe('status', () => {
     expect(status(st({ state: 'PENDING', start: '2026-10-20T02:00:00' }))).toEqual(
       { kind: 'dim', label: 'Waiting', note: 'Next Oct 20 02:00' }))
   it('warns when nothing is queued', () => expect(status(st({})).kind).toBe('warn'))
+})
+
+describe('notRenewed', () => {
+  it('says why, with one full stop', () =>
+    expect(notRenewed('Invalid account.')).toBe("It still runs the way an older HPC Hub set it up, as it couldn't be "
+      + 'queued again: Invalid account. HPC Hub tries again when you open this tab later'))
 })
 
 describe('localWhen', () => {

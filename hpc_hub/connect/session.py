@@ -5,6 +5,8 @@ import sys
 import threading
 import time
 import traceback
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Protocol
 from urllib.parse import urlsplit
 
@@ -14,7 +16,7 @@ from ..core import applog, people, ssh_keys, tunnels
 from ..core.config import ClusterConfig
 from ..core.credentials import Login
 from ..core.paths import log_dir
-from ..core.ssh import SshError, SshMaster, new_master
+from ..core.ssh import CHECK, SshError, SshMaster, new_master
 from ..core.text import message, t
 from . import chrome_window, duo_pushes, key_added, prompts, vpn_helper, vpn_local, vpn_sso
 from .askpass_server import AskpassServer
@@ -36,6 +38,7 @@ from .messages import (
     says_expired,
 )
 from .network import (
+    answered,
     cancel_with,
     hears_nothing,
     last_failure,
@@ -46,11 +49,12 @@ from .network import (
     ssh_greets,
 )
 from .nodes import NodesMixin
-from .state import State
+from .state import GivenUp, State
 from .vpn import NeedsWebLogin, Vpn, VpnError
 from .vpn_android import AndroidVpn, ssh_answers
 
 VPN_ROUTE_WAIT = 30  # seconds for the login node to answer once the VPN is up (_wait_for_tunnel)
+END_WAIT = 30  # seconds Disconnect gives the sign-in to end; what comes back later changes the card no more
 VPN_CHECKS = 2  # tries for the login node to answer through a VPN that is already up (_through_vpn)
 
 
@@ -91,46 +95,91 @@ def say(s, line: str) -> None:
         applog.note(f"{getattr(getattr(s, 'cfg', None), 'id', '?')}: {line}")
 
 
+class OnCard:
+    """A value that the card shows, or that says how it goes on. A sign-in that was given up can't set it (_card)."""
+
+    def __init__(self, first):
+        self.first = first
+
+    def __set_name__(self, owner, name: str) -> None:
+        self.name = name
+
+    def __get__(self, session, owner=None):
+        return self if session is None else session.__dict__.get(self.name, self.first)
+
+    def __set__(self, session, value) -> None:
+        with session._card():
+            session.__dict__[self.name] = value
+
+
 class ClusterSession(NodesMixin):
     _allocation: Allocation | None = None
     _ssh: SshMaster | None = None
+    _changing = threading.RLock()  # held for a moment by each change of a card, never while something waits
+    _mine = threading.local()  # each session has its own (__init__)
+
+    state = OnCard(State.DISCONNECTED)
+    detail = OnCard("")
+    detail_link = OnCard("")  # a page about the error: the cluster's maintenance page
+    duo_for = OnCard("")  # while Duo waits: "vpn" or "ssh", so the window can say which sign-in it is for
+    vpn_used = OnCard(False)
+    vpn_only = OnCard(False)
+    # True while SSH-key setup (KeyPanel) brings up HPC Hub's own VPN for the key page without leaving the card in
+    # VPN only
+    vpn_setup = OnCard(False)
+    pick_node = OnCard(False)  # connected and waiting for you to pick a node (cfg.ask_node)
+    lost_why = OnCard("")  # why the connection was lost, for the card and a report: a Text with nothing private in it
+    held = OnCard(False)  # a quiet try needed a new sign-in: it goes on when you open the phone app again
+    wrong_password = OnCard(False)  # the last sign-in failed because the password was refused
+    needs_password = OnCard(False)  # the last sign-in (reconnecting by itself) had no password and asked nobody
+    waiting_job = OnCard("")  # job id waiting in Slurm while State.ALLOCATING
+    waiting_start = OnCard("")  # Slurm's estimated start time (ISO-8601 with cluster offset), or ""
+    waiting_reason = OnCard("")  # plain-English reason the node request waits, or ""
+    admin = OnCard(False)  # a server: your account there is in a sudo group (People), read at each sign-in
+    _push_agreed = OnCard(False)  # you were asked already about the push that comes next (resend_duo)
+    _vpn_silent = OnCard(False)  # this try found that the VPN runs but carries nothing (_login_still_open)
 
     def __init__(self, cfg: ClusterConfig, askpass: AskpassServer, listener: Listener):
         self.cfg = cfg
         self.askpass = askpass
         self.listener = listener
-        self.state = State.DISCONNECTED
-        self.detail = ""
-        self.detail_link = ""  # a page about the error: the cluster's maintenance page
         self.resend = DuoResend()  # sending the Duo push again, when you ask for it
-        self._push_agreed = False  # you were asked already about the push that comes next (resend_duo)
-        self.duo_for = ""  # while Duo waits: "vpn" or "ssh", so the window can say which sign-in it is for
-        self.vpn_used = False
-        self.vpn_only = False
-        # True while SSH-key setup (KeyPanel) brings up HPC Hub's own VPN for the key page without leaving the card
-        # in VPN only
-        self.vpn_setup = False
+        self._mine = threading.local()  # .cancel: in a sign-in's threads, the event of that sign-in (_part_of)
         self._cancel = threading.Event()
         self._thread: threading.Thread | None = None
         self._starting = threading.Lock()  # connect: the busy check and turning busy are one step
         self.limits = limits.cached(cfg.id)  # longest time per partition and QoS
         self.default_account: str | None = None  # looked up once per login
-        self.pick_node = False  # connected and waiting for you to pick a node (cfg.ask_node)
         self.auto = False  # this sign-in was started by HPC Hub itself after the connection dropped (api/reconnect)
         self.waiting = False  # dropped, and will connect again by itself once the network is back
         self.quiet = False  # that try asks nothing: the phone app is out of sight (api/reconnect, api/away)
-        self.lost_why = ""  # why the connection was lost, for the card and a report: a Text with nothing private in it
         self._check_why = ""  # what the last connection check found, for mark_lost
-        self._vpn_silent = False  # this try found that the VPN runs but carries nothing (_login_still_open)
-        self.held = False  # a quiet try needed a new sign-in: it goes on when you open the phone app again
-        self.wrong_password = False  # the last sign-in failed because the password was refused
-        self.needs_password = False  # the last sign-in (reconnecting by itself) had no password and asked nobody
         self.unstopped: set[str] = set()  # the app's node requests whose Stop waiting scancel failed (nodes.py)
         self.stop_failed: StopFailed | None = None  # the last Stop waiting's, when its scancel failed
-        self.waiting_job = ""  # job id waiting in Slurm while State.ALLOCATING
-        self.waiting_start = ""  # Slurm's estimated start time (ISO-8601 with cluster offset), or ""
-        self.waiting_reason = ""  # plain-English reason the node request waits, or ""
-        self.admin = False  # a server: your account there is in a sudo group (People), read at each sign-in
+
+    @contextmanager
+    def _card(self) -> Iterator[None]:
+        """Around each change of the card, its login and its node: a sign-in changes them only while the card is its
+        own, and ends here (GivenUp) when it isn't. A thread that belongs to no sign-in always may."""
+        with self._changing:
+            mine = getattr(self._mine, "cancel", None)
+            if mine is not None and mine is not self._cancel_now:
+                raise GivenUp
+            yield
+
+    def _go_on(self) -> None:
+        """A sign-in that is no longer the card's ends here."""
+        with self._card():
+            pass
+
+    @contextmanager
+    def _part_of(self, cancel: threading.Event | None) -> Iterator[None]:
+        """What this thread does now belongs to the sign-in with this event (None: to none)."""
+        before, self._mine.cancel = getattr(self._mine, "cancel", None), cancel
+        try:
+            yield
+        finally:
+            self._mine.cancel = before
 
     @property
     def allocation(self) -> Allocation | None:
@@ -138,8 +187,9 @@ class ClusterSession(NodesMixin):
 
     @allocation.setter
     def allocation(self, a: Allocation | None) -> None:
-        self._allocation = a
-        self._point_reads()
+        with self._card():
+            self._allocation = a
+            self._point_reads()
 
     @property
     def ssh(self) -> SshMaster | None:
@@ -147,8 +197,9 @@ class ClusterSession(NodesMixin):
 
     @ssh.setter
     def ssh(self, master: SshMaster | None) -> None:
-        self._ssh = master
-        self._point_reads()
+        with self._card():
+            self._ssh = master
+            self._point_reads()
 
     def _point_reads(self) -> None:
         if self._ssh:
@@ -174,14 +225,15 @@ class ClusterSession(NodesMixin):
 
     # -- state -------------------------------------------------------------
     def _set(self, state: State, detail: str = "", duo_for: str = "", link: str = "") -> None:
-        self.state, self.detail, self.detail_link = state, detail, link
-        self.duo_for = duo_for if state == State.DUO else ""
+        with self._card():
+            self.state, self.detail, self.detail_link = state, detail, link
+            self.duo_for = duo_for if state == State.DUO else ""
+            if state == State.CONNECTED:
+                self.lost_why = ""
+            if state != State.ALLOCATING:
+                self.waiting_job = self.waiting_start = self.waiting_reason = ""
         if state != State.DUO:
             self._duo_over()
-        if state == State.CONNECTED:
-            self.lost_why = ""
-        if state != State.ALLOCATING:
-            self.waiting_job = self.waiting_start = self.waiting_reason = ""
         self.listener.state_changed(self)
 
     def _log(self, line: str) -> None:
@@ -243,7 +295,7 @@ class ClusterSession(NodesMixin):
                 quiet: bool = False, setup: bool = False) -> None:
         # one step under a lock: the reconnect wait (api/reconnect.py) connecting just as you pressed Reconnect
         # both found the card not busy, and two sign-ins started, each with a VPN of its own (2026-12-06)
-        with self._starting:
+        with self._starting, self._part_of(None):
             if self.state.busy:
                 return
             self.auto = auto
@@ -251,19 +303,43 @@ class ClusterSession(NodesMixin):
             self.held = self._vpn_silent = False
             if auto:
                 self._log("Connecting again by itself after the connection dropped")
-            self._cancel.clear()
+            self._cancel = cancel = threading.Event()  # its own: one that was given up and still ends stays given up
             self.resend, self._push_agreed = DuoResend(), False
             self.vpn_setup = bool(setup)
             self.vpn_only = bool(vpn_only) and not self.vpn_setup
             self._set(State.VPN if self.cfg.vpn.enabled else State.SIGNING_IN)  # busy now: a double-click is ignored
         self._thread = threading.Thread(
-            target=self._guarded, args=(self._connect, ssh_login, vpn_login), daemon=True)
+            target=self._as_part, args=(cancel, self._guarded, self._connect, ssh_login, vpn_login), daemon=True)
         self._thread.start()
+
+    @property
+    def _cancel(self) -> threading.Event:
+        """Set: stopped. In a sign-in's threads that sign-in's, elsewhere the one of what the card does now."""
+        return getattr(self._mine, "cancel", None) or self._cancel_now
+
+    @_cancel.setter
+    def _cancel(self, event: threading.Event) -> None:
+        with self._changing:
+            self._cancel_now = event
+
+    def _as_part(self, cancel: threading.Event, fn, *args) -> None:
+        """fn as a part of the sign-in with this event: it ends there once that was given up."""
+        with self._part_of(cancel):
+            try:
+                fn(*args)
+            except GivenUp:
+                self._log("The sign-in that was given up has ended")
+
+    def _part_thread(self, fn, *args) -> threading.Thread:
+        """A thread for fn, not started yet: a part of the sign-in that the card, or this thread, has now."""
+        return threading.Thread(target=self._as_part, args=(self._cancel, fn, *args), daemon=True)
 
     def _guarded(self, fn, *args) -> None:
         """Worker wrapper: an unexpected error shows on the card instead of hanging it."""
         try:
             fn(*args)
+        except GivenUp:
+            raise
         except Exception as e:  # noqa: BLE001
             for line in traceback.format_exc().splitlines():
                 self._log(line)
@@ -301,8 +377,7 @@ class ClusterSession(NodesMixin):
             self._log("Picked up running " + ("SSH session" if alive else "VPN"))
             self._set(State.CONNECTED, "" if alive else t("backend.connect.vpnOnly"))
         if alive and not self.allocation and self.runs_slurm:  # a node request still in the queue shows again
-            self._thread = threading.Thread(target=self._guarded, args=(self._wait_for_earlier_request,),
-                                            daemon=True)
+            self._thread = self._part_thread(self._guarded, self._wait_for_earlier_request)
             self._thread.start()
 
     def cancel(self) -> None:
@@ -338,18 +413,25 @@ class ClusterSession(NodesMixin):
 
     def _duo_over(self) -> None:
         """Duo waits no more: nothing to send again, and a question about sending another goes too."""
-        if self.resend.withdraw():
-            drop = getattr(self.listener, "drop_questions", None)
-            if drop:
-                drop(self.cfg.id)
+        with self._card():
+            asking = self.resend.withdraw()
+        if asking:
+            self._drop_questions()
 
-    def _attempt_over(self) -> bool:
-        """The VPN's or SSH's sign-in should end: you stopped it, or a new push means starting it again."""
-        return self._cancel.is_set() or self.resend.over()
+    def _drop_questions(self) -> None:
+        drop = getattr(self.listener, "drop_questions", None)
+        if drop:
+            drop(self.cfg.id)
+
+    def _over(self) -> Callable[[], bool]:
+        """Whether this sign-in, the VPN's or SSH's, should end: you stopped it, or a new push means starting it again.
+        It can be asked from any thread, also when another sign-in has begun."""
+        cancel, resend = self._cancel, self.resend
+        return lambda: cancel.is_set() or resend.over()
 
     def _start_again(self, step: str) -> bool:
         """That sign-in ended because you asked for a new push: True, and it starts again."""
-        if not self.resend.take() or self._cancel.is_set():
+        if self._cancel.is_set() or not self.resend.take():
             return False
         self._push_agreed = True
         self._log(f"Signing in again ({step}) for a new Duo request")
@@ -357,13 +439,24 @@ class ClusterSession(NodesMixin):
         return True
 
     def disconnect(self, on_done=None) -> None:
-        self._cancel.set()
+        ended = self._cancel
+        ended.set()
         self.pick_node = False
+        self._drop_questions()  # a sign-in that waits in one ends now
 
         def run():
             if self._thread and self._thread is not threading.current_thread():
-                self._thread.join(timeout=30)
-            self._guarded(self._disconnect)  # an error nobody expected: logged, and the card leaves Disconnecting
+                self._thread.join(timeout=END_WAIT)
+            with self._starting:
+                began = self._cancel_now is not ended and not self._cancel_now.is_set()
+                if not began:
+                    self._cancel = own = threading.Event()  # what still runs of that sign-in changes the card no more
+                    own.set()
+                    self.state = State.DISCONNECTING  # busy: no other one begins until this is done
+            if began:  # you pressed Connect as soon as that sign-in had ended: the card is the next one's
+                self._log("Connect was pressed since, so that sign-in goes on")
+            else:
+                self._guarded(self._disconnect)  # an error nobody expected: logged, and the card leaves Disconnecting
             if on_done:
                 on_done()
 
@@ -391,8 +484,8 @@ class ClusterSession(NodesMixin):
             return False
         for attempt in range(2):  # after sleep the master can look alive while its link is dead
             try:
-                res = ssh.on_login("true", timeout=15)
-                if res.returncode == 0:
+                res = ssh.on_login(CHECK, timeout=15)
+                if answered(res):
                     return True
                 why = f"a test command failed (exit code {res.returncode}): {(res.stderr or '').strip()[:200]}"
                 said = t("backend.connect.lostWhy.checkFailed")
@@ -447,6 +540,7 @@ class ClusterSession(NodesMixin):
         if not get:
             return ""
         typed = get(self, kind, login.username, not self.auto)
+        self._go_on()  # given up while it asked: the answer isn't used
         if typed is None:
             if self.auto:
                 self.needs_password = True
@@ -496,16 +590,28 @@ class ClusterSession(NodesMixin):
                 down.append(said)
             self._log(line)
 
+        cancel, over = self._cancel, self._over()
+
         def asking(answer: str | None) -> str | None:
             if answer is None:
                 stopped.append(True)
-                self._cancel.set()
+                cancel.set()
             return answer
 
         def on_prompt(prompt: str) -> str | None:
+            """Called on a thread of ssh's or of the sign-in window's. An answer that comes after the sign-in was
+            stopped goes nowhere."""
+            with self._part_of(cancel):
+                try:
+                    answer = answered(prompt)
+                except GivenUp:  # quiet: given up or replaced by a newer one; the attempt itself writes it down
+                    return None
+                return None if over() else answer
+
+        def answered(prompt: str) -> str | None:
             if prompt != SSO_PUSH:  # told, not asked
                 asked.append(prompt)
-            if stopped or self._attempt_over():
+            if stopped or over():
                 return None
             if prompt == SSO_PUSH:
                 # sent again only when HPC Hub can fill the page in by itself: else you would type it all over
@@ -577,7 +683,7 @@ class ClusterSession(NodesMixin):
         self._stop_ssh()
         token = self.askpass.register(on_prompt)
         try:
-            with cancel_with(self._attempt_over):
+            with cancel_with(self._over()):
                 self.vpn_used = False
                 if self.cfg.vpn.enabled:
                     if self._cancel.is_set():
@@ -630,10 +736,10 @@ class ClusterSession(NodesMixin):
                 if not self.cfg.host:
                     raise SshError(t("backend.connect.loginAddressEmpty"))
                 while True:
-                    self.ssh = new_master(self.cfg, ssh_login.username, self.askpass.env(token), ssh_log,
-                                          ask=on_prompt)
+                    self.ssh = master = new_master(self.cfg, ssh_login.username, self.askpass.env(token), ssh_log,
+                                                   ask=on_prompt)
                     try:
-                        self.ssh.start(cancelled=self._attempt_over)
+                        master.start(cancelled=self._over())
                         break
                     except SshError:
                         if duo_off or not self._start_again("ssh"):
@@ -647,6 +753,7 @@ class ClusterSession(NodesMixin):
                 self._log("SSH session ready")
                 duo_pushes.answered(self.cfg.id)
         except (VpnError, SshError, OSError) as e:
+            self._go_on()  # given up: how it ended is nothing the card says
             # OpenSSH's messages come on their own thread, so Duo's words may land after the password was asked again
             errors = list(getattr(self.ssh, "_errors", None) or [])
             if duo_off or any(duo_account_off(line) for line in errors):
@@ -944,6 +1051,8 @@ class ClusterSession(NodesMixin):
         if method != "sms" and not agreed and duo_pushes.ask_first(self.cfg.id) and not self._another_push():
             self._cancel.set()
             return asking(None)
+        if self._cancel.is_set():  # stopped while it asked: no push goes out, so none is counted
+            return None
         if method != "sms":
             duo_pushes.sent(self.cfg.id)
             self._log(f"Duo {'call' if method == 'phone' else 'push'} sent ({step})")
@@ -974,7 +1083,7 @@ class ClusterSession(NodesMixin):
         if not (self.vpn_only or self.vpn_setup or sys.platform == "android" or vpn_local.is_local(vpn)):
             self._log(f"HPC Hub's own VPN can't run here ({vpn_local.missing()}), so the system's VPN connects")
         vpn.ensure_profile()
-        resumed = vpn.resume(cancelled=self._attempt_over)
+        resumed = vpn.resume(cancelled=self._over())
         if resumed:  # the sign-in from before the drop still works (HPC Hub's own VPN): no Duo
             self._log("VPN connected again with the sign-in it had, so no Duo")
             return
@@ -985,7 +1094,7 @@ class ClusterSession(NodesMixin):
                 login.username, lambda: self._password(login, kind),
                 ask=lambda prompt: self.listener.ask(self, prompt),
                 on_duo=lambda: None,
-                cancelled=self._attempt_over,
+                cancelled=self._over(),
                 env=env,
                 duo=lambda prompt, times: self._duo(prompt, times, lambda a: a, duo, step="vpn"),
             )
@@ -1011,9 +1120,11 @@ class ClusterSession(NodesMixin):
                 raise VpnError(CANCELLED)
             self._duo_over()  # a page of its own: no push of ours waits there
             auth = self._web_vpn_login(login)
+        if self._cancel.is_set():
+            raise VpnError(CANCELLED)
         self._push_agreed = False  # it was for the VPN's push only
         self._set(State.VPN, t("backend.vpn.startingTunnel"))
-        vpn.up(auth, cancelled=self._attempt_over)
+        vpn.up(auth, cancelled=self._over())
         self._log("VPN connected")
         duo_pushes.answered(self.cfg.id)
         if not self.vpn_only:
@@ -1042,9 +1153,10 @@ class ClusterSession(NodesMixin):
         self._log(f"The VPN is up, but {self.cfg.host} doesn't answer through it. Starting the VPN again.")
         self._set(State.VPN, t("backend.vpn.startingAgain"))
         vpn = self.vpn
-        if vpn.resume(cancelled=self._attempt_over):
+        if vpn.resume(cancelled=self._over()):
             self._log("VPN connected again, with the same sign-in")
             return True
+        self._go_on()  # the VPN may be the next sign-in's by now
         try:
             vpn.down()
         except OSError as e:  # the helper's VpnError goes on to the card, as before
@@ -1096,7 +1208,8 @@ class ClusterSession(NodesMixin):
     def _stop_ssh(self) -> None:
         """End the SSH login, if there is one. A failure to end it is logged, not raised: Disconnect, or a connect that
         failed, must still reach its end, or the card stayed at Disconnecting (or busy) for good (2026-12-06)."""
-        ssh, self.ssh = self.ssh, None
+        with self._card():
+            ssh, self.ssh = self.ssh, None
         if ssh:
             try:
                 ssh.stop()

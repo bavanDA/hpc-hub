@@ -36,16 +36,19 @@ import { change, during, held, landed as pasted, newId, useHeld, type Held } fro
 import { pickedNow } from './model'
 import { arrive, history, rises, type Arrivals } from './arrivals'
 import { DRAFTS_CLEARED, isEcho } from './draft'
+import { agentOver } from './ending'
+import { looked } from './looked'
 import { mayHold, placeIn, spotAt, useHits, type Spot as HitSpot } from './findHits'
 import { earlierPrompt, nextPrompt, PROMPT_PAD, promptSpots, type PromptSpot } from './promptJump'
-import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, modelFamily, modelsNow, needsTerminal, opensUsage, sameItem, starting, toolHolds, type Item, type Mode } from './model'
+import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, OTHER_MODES, modelFamily, modelsNow, needsTerminal, opensUsage, sameItem, starting, takesPlaceOf, toolHolds, type Item, type Mode } from './model'
 import { goesToSignIn, needsLoginPrompt } from './signIn'
-import { pend, pendingNote, pends, settle, unsentInto, type Pending } from './pending'
+import { backInto, pend, PENDING_MS, pendingNote, pends, settle, without, type Pending } from './pending'
 import { previewable } from './fileKind'
 import { openSpot } from './openSpot'
 import { mayHoldPicture, picturesIn, splitPictures, withPictures } from './pasteImage'
 import { copiedFiles, filesIn, maybeCopied, nameOf, splitFiles, typeInto, withFiles } from './pasteFile'
 import { AgentsAtWork } from './AgentsAtWork'
+import { AskAnswers, AskDetail } from './AskAnswers'
 import { FileChip } from './FileChip'
 import { FileView } from './FileView'
 import { Pictures, rememberPicture, Thumb } from './pictures'
@@ -55,7 +58,7 @@ import { offersRestart } from './restart'
 import { RestartButton } from './RestartButton'
 import { Rows, type RowsHandle } from './Rows'
 import { UsagePopover } from './UsagePopover'
-import { useChat } from './useChat'
+import { lookBegan, useChat } from './useChat'
 import { useDictionary } from './dictionarySetting'
 import { WordCard, type WordPick } from './WordCard'
 import { wordUnder } from './words'
@@ -111,13 +114,15 @@ function Words({ text, className }: { text: string; className: string }) {
   return <div dir="auto" className={`[unicode-bidi:plaintext] ${className}`}>{parts.length ? parts : <Hl text={text} />}</div>
 }
 
-/** A small Copy button, shown when you point at what it copies (on a phone, always there, under the reply). */
-function CopyButton({ text, label = t('common.copy') }: { text: string; label?: string }) {
+/** A small Copy button, shown when you point at what it copies (on a phone, always there, under the reply). beside: always
+ * there, in a row with other things. */
+function CopyButton({ text, label = t('common.copy'), beside = false }: { text: string; label?: string; beside?: boolean }) {
   const toast = useToast()
   const phone = useContext(Phone)
   return (
     <button aria-label={label} title={label} onClick={() => copyText(text).then(() => toast(t('common.copied'))).catch((e: Error) => toast(e.message))}
-      className={phone ? '-ml-2 flex h-9 items-center gap-1.5 self-start rounded-md px-2 text-sm text-dim active:bg-pressed'
+      className={phone ? `${beside ? 'shrink-0' : '-ml-2 self-start'} flex h-9 items-center gap-1.5 rounded-md px-2 text-sm text-dim active:bg-pressed`
+        : beside ? 'flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 hover:bg-hover hover:text-text'
         : `absolute top-1.5 right-1.5 hidden items-center gap-1 rounded-md border border-line-strong bg-window px-2 py-0.5
         text-xs text-dim group-hover:flex hover:text-text`}>
       <Copy size={phone ? 14 : 12} />{t('common.copy')}</button>
@@ -344,8 +349,6 @@ function Menu<T extends string>({ label, value, choices, onPick, note }: { label
 /** A key of the input method's (Chinese, Japanese): WebKit says so only by 229 on the one that ends the composing. */
 const composing = (e: KeyPress) => e.nativeEvent.isComposing || e.keyCode === 229
 
-const ANSWER_SHOWS_MS = 6000  // a pick still on Claude's screen after this: its buttons come back
-
 /** phone: the Android app's layout; useBack: Android's Back closes the Model and Effort panels there; over: the
  * session is not running any more (it ended, or went with its node), so nothing here is still on its way. */
 type ChatProps = { tab: Tab; shown: boolean; title: ReactNode; toggle: ReactNode; onTerminal: () => void
@@ -363,7 +366,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   const toast = useToast()
   const input = useRef<HTMLTextAreaElement>(null)
   const go = useGo()
-  const { state, landed, send, key, clear, closeMenu, stop, background, mode, earlier, readingBack } = useChat(tab, shown)
+  const { state, landed, send, key, answer, clear, closeMenu, stop, background, mode, earlier, readingBack } = useChat(tab, shown)
   const agent = chatAgentOf(tab.session) ?? CHAT_AGENTS[0]
   const who = agent.name
   const [switching, setSwitching] = useState<Mode | null>(null)  // a mode switch on its way (a few presses)
@@ -414,18 +417,20 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     [state.events, state.cwd, given, state.links])
   const picked = useMemo(() => pickedNow(shownItems), [shownItems])  // what it says it switched to since its last answer
   const took = useRef('')
+  const editing = useRef('')  // the text of the agent's box that came into yours to edit
   // read since the view opened: what it held from before may be old by now (the tab was in a window of its own)
   const read = landed > 0 || (!!tab.ended && !!state.file)
   useEffect(() => {
     if (!read) return
     if (echo) { sent.current!.seen = true; return }
     if (!given) {
-      took.current = ''
+      took.current = editing.current = ''
       if (sent.current?.seen) sent.current = null  // Enter took it: what shows there from now on is Claude's
       return
     }
     if (given === took.current) return
     took.current = given
+    if (!draft.trim()) editing.current = given
     setDraft((d) => d.trim() ? d : given)
   }, [given, echo, read])  // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {  // Settings > Clear chat previews and drafts: the open box empties too
@@ -446,41 +451,31 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   // your message at once, dimmed until Claude's file has it (2026-11-24 report: sending looked like nothing happened)
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    if (!pending.length || over) return  // over: the clock stops, so what waits stays, marked not sent
+    if (!pending.length || over) return
     const tick = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(tick)
   }, [pending.length, over])
-  const { left, took: inFile } = settle(pending, shownItems, given, over && read ? 0 : now)
+  const { left, took: inFile } = settle(pending, shownItems, given, state)
   const gone = pending.filter((p) => !left.includes(p)).map((p) => p.id)
   useEffect(() => {
-    if (read && gone.length) setPending((ps) => ps.filter((p) => !gone.includes(p.id)))
+    if (read && gone.length) setPending((ps) => without(ps, shownItems, given, state))
   }, [read, gone.join()])  // eslint-disable-line react-hooks/exhaustive-deps
-  // over: what the agent never took goes back into your box, kept with the tab and taken along when it opens again
+  // the agent has ended: its file is read a last time, then what it never took is back in your box (ending.ts). Its
+  // screen says how things were when that look began
+  const done = over || !!screen?.ended
+  const lookedAt = over ? Infinity : lookBegan(tab.key)
+  useEffect(() => { if (lookedAt) agentOver(tab, done, lookedAt) }, [tab, tab.key, done, lookedAt, pending.length])
+  // long after, nothing at work and its file read: nobody knows what became of it
+  const lost = read && !done && !screen?.busy && left.some((p) => !p.fate && now - p.at > PENDING_MS)
   useEffect(() => {
-    const fresh = over && read ? left.filter((p) => !p.back) : []  // once: you may have taken it out of the box again
-    if (!fresh.length) return
-    setDraft((d) => unsentInto(d, fresh))
-    setPending((ps) => ps.map((p) => fresh.some((x) => x.id === p.id) ? { ...p, back: true } : p))
-  }, [over, read, left.length])  // eslint-disable-line react-hooks/exhaustive-deps
+    if (lost) setPending((ps) => ps.map((p) => !p.fate && now - p.at > PENDING_MS ? { ...p, fate: 'unsure' } : p))
+  }, [lost])  // eslint-disable-line react-hooks/exhaustive-deps
   const swapped = useRef(new Set<string>())  // yours, in Claude's file in a dimmed copy's place: no second rise
   for (const id of inFile) swapped.current.add(id)
 
   // what arrives while you watch comes in with a short rise; never the history, on opening or coming back
   const seen = useRef<Arrivals | undefined>(undefined)
-  const askId = ask ? `ask:${ask.question}` : ''
-  // your pick shows at once, and the buttons can't be pressed again (a second press would answer the next question);
-  // the card goes when Claude's screen moves on, or comes back after a while if it didn't
-  const [answered, setAnswered] = useState<{ id: string; label: string } | null>(null)
-  useEffect(() => {
-    if (!answered) return
-    if (answered.id !== askId) { setAnswered(null); return }
-    const timer = setTimeout(() => setAnswered(null), ANSWER_SHOWS_MS)
-    return () => clearTimeout(timer)
-  }, [answered, askId])
-  const pick = (o: { key: string; label: string }) => {
-    setAnswered({ id: askId, label: o.label })
-    key(o.key).catch((e) => { setAnswered(null); fail(e) })
-  }
+  const askId = ask ? `ask:${(ask.id ?? ask.question).split('.')[0]}` : ''  // after the dot: what is checked in it so far
   if (seen.current && state.older.length) seen.current = history(seen.current, state.older)  // read back: still
   seen.current = arrive(seen.current, [...shownItems.map((it) => it.id), ...(askId ? [askId] : [])], shown,
     state.waiting ? null : landed)
@@ -735,22 +730,24 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
       toast(t('terminals.chat.view.phoneMenu', { command: msg.split(/\s/)[0] }))
       return
     }
-    const p = pends(msg) ? pend(msg, shownItems, pending, Date.now(), `pending-${newId()}`) : null
+    const p = pends(msg) ? pend(msg, shownItems, pending, Date.now(), `pending-${newId()}`, state) : null
     if (p) { setPending((ps) => [...ps, p]); setNow(p.at) }
     // not sent (a question or a menu is open): your text comes back to the box, never lost, and its copy goes
     const kept = pics, keptFiles = files
     const keep = (e: Error) => {
-      setDraft((d) => unsentInto(d, [{ text: text.trim() }]))  // after what you typed since, also when this view is gone
+      setDraft((d) => mine ? backInto(d, text.trim()) : d.trim() ? d : text.trim())  // also when this view is gone
       if (withPics) setPics((ps) => [...kept, ...ps])
       if (withOther) setFiles((fs) => [...keptFiles, ...fs])
       if (p) drop(p)
       fail(e)
     }
+    const back = gaveBack(state.events, given) || hookBlocked(state.events)
+    const place = mine ? takesPlaceOf(given, editing.current, msg, back) : ''
     if (needsTerminal(msg, agent.commands)) {
-      void during(send(msg).then(onTerminal).catch(keep))
+      void during(send(msg, place).then(onTerminal).catch(keep))
       toast(t('terminals.chat.view.commandMenu'))
     } else {
-      void during(send(msg).catch(keep))
+      void during(send(msg, place).catch(keep))
     }
     if (mine) {  // what went, and nothing that came in from another window meanwhile
       setDraft((d) => d === text ? '' : d)
@@ -861,8 +858,11 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   const otherList = agent.id === 'agy' ? agyList : cursorList
   const otherActive = otherList.find((x) => x.slug === otherModel) ?? otherList[0]
   const otherEfforts = agentEffortChoices(otherActive)
+  const otherMode = OTHER_MODES[screen?.mode ?? '']
   const modeGroup = (
     <div role="group" aria-label={t('terminals.chat.view.permissionMode')} className="flex shrink-0 rounded-lg border border-line-strong p-0.5">
+      {otherMode && <span role="status" title={otherMode.note(who)} className={`flex items-center rounded-md px-2.5 text-sm font-semibold ${
+        otherMode.warn ? 'bg-warn-bg text-warn' : 'bg-selected'}`}>{otherMode.label()}</span>}
       {MODES.map((m) => (
         <button key={m.value} title={wait ? t('terminals.chat.view.stillStarting', { who }) : m.note} aria-pressed={screen?.mode === m.value}
           disabled={wait || !!switching}
@@ -1060,7 +1060,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
         onTouchStart={clearPromptJump}
         onPointerDown={() => { gliding.current = false }}
         onKeyDown={() => { gliding.current = false; clearPromptJump() }}>
-        <div ref={content} className={`mx-auto flex w-full max-w-[820px] flex-col gap-3.5 ${phone ? 'px-3 pt-3' : 'px-6 pt-5'} pb-3`}>
+        <div ref={content} className={`mx-auto flex w-full max-w-[820px] flex-col gap-3.5 ${phone ? 'px-3 pt-3' : 'px-6 pt-5'} ${over ? phone ? 'pb-52' : 'pb-24' : 'pb-3'}`}>
           {state.unknown && phone && (
             <div className="rounded-xl border border-line bg-card p-4 text-sm">
               {t('terminals.chat.view.unknownPhone')}
@@ -1074,12 +1074,23 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
           )}
           {state.waiting && !state.unknown && !ask && !left.length && <div className="py-10 text-center text-sm text-dim">
             {screen?.box && agent.ready ? agent.ready : agent.waiting}</div>}
-          {!state.waiting && wait && (
+          {!state.waiting && wait && (screen?.lost ? (
+            <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-card p-3.5 text-sm">
+              <span className="min-w-0 flex-1">{t('terminals.chat.view.lost', { who })}</span>
+              {!phone && <button onClick={onTerminal} className={`${small} rounded-lg border border-line-strong hover:bg-hover`}>{t('terminals.chat.view.openTheTerminal')}</button>}
+            </div>
+          ) : (
             <div className="chat-fade flex justify-center py-4">
               <div className="inline-flex items-center gap-2.5 rounded-full border border-line bg-card px-4 py-1.5 text-sm shadow-[0_1px_2px_rgb(0_0_0/0.04)]">
                 <span className="dot-pulse size-2 rounded-full bg-[var(--color-orange)] text-[var(--color-orange)]" />
                 <span className="chat-shimmer">{t('terminals.chat.view.starting', { who })}</span>
               </div>
+            </div>
+          ))}
+          {screen?.ended && !over && (
+            <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-card p-3.5 text-sm">
+              <span className="min-w-0 flex-1">{t('terminals.chat.view.agentEnded', { who })}</span>
+              {offersRestart(tab, over) && <RestartButton tab={tab} who={who} phone={phone} label={t('common.continue')} />}
             </div>
           )}
           {state.trimmed && <div data-earlier className="text-center text-xs text-dim">
@@ -1088,31 +1099,29 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
           <Rows ref={rows} items={shownItems} shown={shown} follows={atEnd} gliding={gliding} more={state.trimmed}
             draw={(it, still) => <Row it={it} rise={still ? '' : rise(it.id)} />} onDrawn={markHit}
             onMoved={(by) => { lastTop.current += by }} />
+          {state.apart && (
+            <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-card p-3.5 text-sm">
+              <span className="min-w-0 flex-1">{t(state.apart === 'new' ? 'terminals.chat.view.apartNew' : 'terminals.chat.view.apartUnsure')}</span>
+              {state.apart === 'unsure' && !phone && <button onClick={onTerminal} className={`${small} rounded-lg border border-line-strong hover:bg-hover`}>{t('terminals.chat.view.openTheTerminal')}</button>}
+            </div>
+          )}
           {left.map((p) => (  // yours, on its way: dimmed until Claude's file has it, then that one stands here
             <div key={p.id} data-prompt={p.id} className={`chat-in flex ${phone ? 'max-w-[88%]' : 'max-w-[78%]'} flex-col items-end gap-1 rounded-2xl self-end`}>
               <Said text={p.text} className="rounded-2xl rounded-br-md border border-line/70 bg-control px-4 py-2.5 whitespace-pre-wrap opacity-60 [overflow-wrap:anywhere]" />
               <span className="flex items-center gap-1.5 text-xs text-dim">
-                {!over && <span className="size-1.5 animate-pulse rounded-full bg-[var(--color-orange)]" aria-hidden />}
-                <span className={!over ? 'chat-shimmer' : ''}>{pendingNote(p, !!screen?.busy, now, who, over)}</span>
-                {over && <CopyButton text={p.text} />}</span>
+                {(!p.fate || p.fate === 'checking') && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-[var(--color-orange)]" aria-hidden />}
+                <span className={!p.fate || p.fate === 'checking' ? 'chat-shimmer' : ''}>{pendingNote(p, !!screen?.busy, now, who, done)}</span>
+                {(p.fate === 'notSent' || p.fate === 'unsure') && <CopyButton text={p.text} beside />}
+                {p.fate === 'unsure' && (
+                  <button aria-label={t('terminals.view.dismiss')} title={t('terminals.view.dismiss')} onClick={() => drop(p)}
+                    className={`grid shrink-0 place-items-center rounded-md hover:bg-hover hover:text-text ${phone ? 'size-9' : 'size-6'}`}><X size={14} /></button>)}</span>
             </div>
           ))}
           {ask && (
             <div key={askId} className={`flex flex-col gap-2.5 rounded-xl border p-3.5 ${ask.permission ? 'border-warn/50 bg-warn-bg' : 'border-accent/40 bg-accent-soft'}${rise(askId)}`}>
               <div className="font-semibold">{ask.question}</div>
-              {ask.detail && <pre className={`m-0 max-h-40 overflow-auto rounded-lg bg-inset px-3 py-2 font-mono text-[12.5px]${phone ? ' whitespace-pre-wrap [overflow-wrap:anywhere]' : ''}`}>{ask.detail}</pre>}
-              {answered?.id === askId ? (
-                <div className={`flex items-center gap-2 text-sm text-dim${phone ? ' min-h-12' : ''}`} role="status">
-                  <span className="size-2 animate-pulse rounded-full bg-[var(--color-orange)]" />{t('terminals.chat.view.sent', { answer: answered.label })}
-                </div>
-              ) : <div className={`flex flex-col ${phone ? 'gap-2' : 'gap-1.5'}`}>
-                {ask.options.map((o) => (
-                  <button key={o.key} onClick={() => pick(o)}
-                    className={`rounded-lg border border-line-strong bg-window px-3 text-left hover:bg-hover ${phone
-                      ? 'min-h-12 py-2.5 active:bg-pressed' : 'py-2 text-sm'}`}>
-                    {/^\d$/.test(o.key) && <span className="mr-2 text-dim">{o.key}</span>}{o.label}</button>
-                ))}
-              </div>}
+              <AskDetail ask={ask} phone={phone} />
+              <AskAnswers ask={ask} tabKey={tab.key} who={who} phone={phone} looked={looked(tab.key, ask.id)} press={key} write={answer} fail={fail} />
               {ask.menu && phone ? (
                 <div className="flex flex-col gap-2">
                   <p className="m-0 text-sm text-dim">{t('terminals.chat.view.menuOpenPhone', { who })}</p>
@@ -1195,7 +1204,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
                 className={`shrink-0 rounded-md border border-line-strong bg-window hover:bg-hover ${phone ? 'h-9 px-3' : 'px-2 py-0.5 text-xs'}`}>
                 {t('terminals.chat.view.clear')}</button>
               {draft.trim() !== given.trim() && (
-                <button onClick={() => setDraft(given)}
+                <button onClick={() => { editing.current = given; setDraft(given) }}
                   className={`shrink-0 rounded-md border border-line-strong bg-window hover:bg-hover ${phone ? 'h-9 px-3' : 'px-2 py-0.5 text-xs'}`}>
                   {t('terminals.chat.view.editCopy', { who })}</button>
               )}

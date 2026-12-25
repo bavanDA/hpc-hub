@@ -7,6 +7,7 @@ import json
 import shlex
 from pathlib import Path
 
+from ..agents import shipped
 from ..core import applog, hub_dir
 from ..core.ssh import SshMaster
 from ..core.text import t, tn
@@ -17,7 +18,7 @@ SIZING = Path(__file__).parent / "sizing"
 SOURCES = ("hpchub_size.py", "size_advise.py", "size_measure.py")
 FOLDER = ".hpc-hub/size"
 BIN = ".local/bin/hpchub-size"
-LAUNCHER = f'#!/bin/sh\nexec python3 "$HOME/{FOLDER}/hpchub_size.py" "$@"\n'
+LAUNCHER = f'#!/bin/sh\nexec python3 -I "$HOME/{FOLDER}/hpchub_size.py" "$@"\n'
 
 
 def _put(path: str, text: str, mode: str = "") -> str:
@@ -32,8 +33,8 @@ def _put(path: str, text: str, mode: str = "") -> str:
 def install_line() -> str:
     """Puts hpchub-size (or a newer copy) on the cluster: its files in ~/.hpc-hub/size, the command in ~/.local/bin."""
     steps = [hub_dir.PRIVATE, f'mkdir -p "$HOME/{FOLDER}" "$HOME/.local/bin"']
-    steps += [_put(f"{FOLDER}/{name}", (SIZING / name).read_text()) for name in SOURCES]
-    steps.append(_put(BIN, LAUNCHER, "+x"))
+    steps += [_put(f"{FOLDER}/{name}", (SIZING / name).read_text(encoding="utf-8")) for name in SOURCES]
+    steps.append(shipped.put("size", LAUNCHER, "+x"))
     return " && ".join(steps)
 
 
@@ -47,7 +48,7 @@ def check_command(path: str, text: str = "") -> str:
     editor has it (maybe not saved yet)."""
     extra = f" --text-b64 {base64.b64encode(text.encode()).decode()}" if text else ""
     return (f'{install_line()} && f={_word(path)} && cd "$(dirname -- "$f")" && '
-            f'python3 "$HOME/{FOLDER}/hpchub_size.py" --json{extra} -- "$f"')
+            f'python3 -I "$HOME/{FOLDER}/hpchub_size.py" --json{extra} -- "$f"')
 
 
 def check(ssh: SshMaster, path: str, text: str = "") -> dict:

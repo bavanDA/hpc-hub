@@ -13,7 +13,7 @@ from ...core.text import t
 from ...files import remote_fs
 from ..hub import hub
 from ..server import method
-from .backup import _fetch, _fetch_json, _summary
+from .backup import _fetch, _fetch_json, _summary, unseen
 
 CHOICES = f'"$HOME"/{scan.ROOT}/choices.json'
 
@@ -97,6 +97,11 @@ def make_plan(cluster: str, id: str, horizon_days: int | None = None, scope: str
     out = plan.to_dict(p)
     out["will_replace"] = dry.get("will_replace", 0) if p.exact else 0
     out["busy"] = dry.get("busy", []) if p.exact else []
+    out["busy_count"] = max(dry.get("busy_count", 0), len(out["busy"])) if p.exact else 0
+    for key in ("gone_count", "unread_count"):
+        out[key] = dry.get(key, 0) if p.exact else 0
+    out["unseen"], out["scan_unread"] = unseen(data, scope), data.get("unread_count", 0)
+    out["first_time"] = dry.get("first_time", 0) if p.exact else 0
     return out
 
 

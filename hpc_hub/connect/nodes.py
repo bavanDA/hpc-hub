@@ -12,7 +12,7 @@ from ..core import config
 from ..core.config import ComputeProfile
 from ..core.ssh import SshError
 from ..core.text import message, t
-from .state import State
+from .state import GivenUp, State
 
 # HPC Hub's jobs that are never a node to work on: VS Code's is VS Code's, and a run on several clusters
 # (multirun) runs your script in its jobs and has its own watcher job
@@ -145,7 +145,7 @@ class NodesMixin:
             return
         self.pick_node = False
         self._cancel.clear()
-        self._thread = threading.Thread(target=self._allocate_guarded, args=(profile, fresh), daemon=True)
+        self._thread = self._part_thread(self._allocate_guarded, profile, fresh)
         self._thread.start()
 
     def release_node(self) -> None:
@@ -213,7 +213,7 @@ class NodesMixin:
         # the card is waiting for a node: that request is ours too. Read now, as Stop waiting may end it before run()
         waiting = self._thread if self.state == State.ALLOCATING else None
 
-        def run():
+        def get():
             try:
                 if waiting and waiting is not threading.current_thread():
                     waiting.join()
@@ -222,10 +222,18 @@ class NodesMixin:
                 else:
                     self.check_node()
                     if not self.allocation and self.state == State.CONNECTED:
-                        self._cancel.clear()
+                        with self._card():
+                            self._cancel.clear()
                         self._allocate_guarded(profile)
+            except GivenUp:
+                raise
             except Exception:  # noqa: BLE001 - on_done still runs, so whoever waits for the node isn't left hanging
                 self._log_traceback()
+
+        cancel = self._cancel
+
+        def run():
+            self._as_part(cancel, get)
             on_done(self.allocation)
 
         threading.Thread(target=run, daemon=True).start()
@@ -321,9 +329,12 @@ class NodesMixin:
         done = threading.Event()
 
         def on_pending(job: str) -> None:
-            self.waiting_job, self.waiting_start, self.waiting_reason = job, "", ""
-            self._set(State.ALLOCATING, t("backend.node.waiting", job=job))
-            threading.Thread(target=self._watch_pending, args=(job, done), daemon=True).start()
+            try:
+                self.waiting_job, self.waiting_start, self.waiting_reason = job, "", ""
+                self._set(State.ALLOCATING, t("backend.node.waiting", job=job))
+            except GivenUp:  # quiet: it is stopped too, so allocate cancels the job next, which this must not cut short
+                return
+            self._part_thread(self._watch_pending, job, done).start()
 
         try:
             self.allocation = salloc.allocate(
@@ -352,6 +363,8 @@ class NodesMixin:
         thread and leaving the card waiting for a node for good (2026-12-06)."""
         try:
             self._allocate_safely(profile, fresh)
+        except GivenUp:
+            raise
         except Exception as e:  # noqa: BLE001 - last resort: its traceback goes to the cluster's log
             self._log_traceback()
             if self.state in (State.ALLOCATING, State.CONNECTED):
@@ -377,7 +390,8 @@ class NodesMixin:
             return False
         if not waiting:
             return False
-        self._cancel.clear()
+        with self._card():
+            self._cancel.clear()
         self._follow_waiting(waiting.job_id, waiting.reason, waiting.start)
         if self.state == State.ALLOCATING:
             self._set(State.CONNECTED)

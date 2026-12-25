@@ -1,4 +1,5 @@
 import { t, tn } from '../../i18n'
+import { nextOf, upToLast } from '../../text'
 import type { BuildDone, Issue } from '../../types/latex'
 import { basename, rel } from './bits'
 
@@ -30,5 +31,17 @@ export function issueFile(i: Issue, files: string[], folder: string, main: strin
   return files.find(same)
 }
 
-export const bibKeys = (bib: string) => [...bib.matchAll(/@\w+\s*\{\s*([^,\s]+)\s*,/g)].map((m) => m[1])
-export const labels = (tex: string) => [...tex.matchAll(/\\label\{([^}]+)\}/g)].map((m) => m[1])
+/** The keys of a .bib file's entries: @article{key, … */
+export function bibKeys(bib: string): string[] {
+  const out: string[] = []
+  const entry = /@\w+\s*\{\s*/g, end = nextOf(bib, /[,\s]/), after = nextOf(bib, /\S/)
+  for (let m = entry.exec(bib); m; m = entry.exec(bib)) {
+    const from = entry.lastIndex, to = end(from), comma = to < 0 ? -1 : after(to)
+    if (to > from && bib[comma] === ',') {
+      out.push(bib.slice(from, to))
+      entry.lastIndex = comma + 1
+    } else entry.lastIndex = m.index + 1
+  }
+  return out
+}
+export const labels = (tex: string) => [...upToLast(tex, '}').matchAll(/\\label\{([^}]+)\}/g)].map((m) => m[1])
