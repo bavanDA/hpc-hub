@@ -2,6 +2,7 @@ name: Test
 
 on:
   push:
+    branches: [main]  # a pull request's commits have their own run below, on what main becomes with them
     paths-ignore: ["docs/**", "**.md"]
   pull_request:
     paths-ignore: ["docs/**", "**.md"]

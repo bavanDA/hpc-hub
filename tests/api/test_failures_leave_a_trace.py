@@ -116,7 +116,16 @@ def test_a_method_nobody_knows_is_not_named_in_the_log(capsys):
     """The log gets a method's name as it is registered: any other word is the window's own, and may be typed text."""
     Server(out=Gone())._call({"id": 7, "method": "hunter2-no-method"})
     err = capsys.readouterr().err
-    assert "rpc: the answer to an unknown method couldn't be sent" in err and "the window is gone" in err
+    assert err == "rpc: the window was gone before the answer to an unknown method\n"  # no traceback: no fault
+
+
+def test_an_answer_that_fails_while_the_window_is_there_keeps_its_traceback(capsys):
+    class Broken:
+        def write(self, s):
+            raise OSError("no room")
+    Server(out=Broken())._call({"id": 7, "method": "hunter2-no-method"})
+    err = capsys.readouterr().err
+    assert "rpc: the answer to an unknown method couldn't be sent" in err and "Traceback" in err and "no room" in err
     assert "hunter2" not in err
 
 

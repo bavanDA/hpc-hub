@@ -108,6 +108,11 @@ def _dumps(message: dict) -> str:
         return json.dumps(_finite(message), separators=(",", ":"), default=str, allow_nan=False)
 
 
+def _known(name) -> str:
+    """The method's name for the log: as it is registered, never a word of the window's line."""
+    return next((m for m in list(METHODS) if m == name), "an unknown method")
+
+
 class Server:
     def __init__(self, out, workers: int = 16, slow_workers: int = 16):
         self.out = out  # to the window only (server_output), never what the log gets
@@ -182,10 +187,10 @@ class Server:
         if rid is not None:  # no id: a notification, no answer wanted
             try:
                 self.send({"jsonrpc": "2.0", "id": rid, **reply})
+            except BrokenPipeError:  # it closed while this ran: nobody waits for the answer, and no fault of HPC Hub's
+                say(f"rpc: the window was gone before the answer to {_known(name)}\n")
             except Exception as e:  # noqa: BLE001 - 2026-12-06: on a pool's thread this went nowhere, the UI waited
-                # the log gets the method's name as it is registered, never a word of the window's line
-                known = next((m for m in list(METHODS) if m == name), "an unknown method")
-                say(f"rpc: the answer to {known} couldn't be sent:\n{traceback.format_exc()}")
+                say(f"rpc: the answer to {_known(name)} couldn't be sent:\n{traceback.format_exc()}")
                 try:  # an answer that can't be put in JSON: the UI gets an error instead of waiting for good
                     self.send({"jsonrpc": "2.0", "id": rid,
                                "error": {"code": -32603, "message": text.t("backend.app.answerNotSent", error=str(e))}})
