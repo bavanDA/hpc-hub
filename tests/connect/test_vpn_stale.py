@@ -32,7 +32,7 @@ def _only_this_runs(monkeypatch, request):
 @pytest.fixture
 def waiting(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
-    ps = [subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", MARK], start_new_session=True)
+    ps = [subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", MARK], start_new_session=True)
           for _ in range(2)]
     yield ps
     for p in ps:
@@ -125,7 +125,7 @@ def test_the_sign_in_of_another_cluster_goes_on_until_it_is_given_up(tmp_path, m
 
     def sign_in():
         try:
-            vpn.run_interactive([sys.executable, "-c", "import time; time.sleep(60)", MARK], lambda q: None, print,
+            vpn.run_interactive([sys.executable, "-c", "import time; time.sleep(120)", MARK], lambda q: None, print,
                                 cancelled=cancelled, with_window=True)
         except vpn.VpnError as e:
             result.append(e)
@@ -163,7 +163,7 @@ def unnoted(tmp_path, monkeypatch):
     """A sign-in without a note (an earlier HPC Hub's) whose app has gone. Only the test's own are looked at."""
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     program = tmp_path / "waits"
-    program.write_text("#!/bin/sh\nsleep 60\nexit 0\n")
+    program.write_text("#!/bin/sh\nsleep 120\nexit 0\n")
     program.chmod(0o755)
     pid = int(subprocess.run([sys.executable, "-c", STARTS, str(program), MARK], capture_output=True, text=True,
                              check=True).stdout)
@@ -259,7 +259,7 @@ def test_any_fault_ends_the_program_before_its_note_goes(tmp_path, monkeypatch):
     def answer(question):
         pids.extend(int(p.name[len(vpn.SIGN_IN):]) for p in runtime_dir().glob(f"{vpn.SIGN_IN}*"))
         raise RuntimeError("no window")
-    asks = "import sys, time; print('Password:', end='', file=sys.stderr, flush=True); time.sleep(60)"
+    asks = "import sys, time; print('Password:', end='', file=sys.stderr, flush=True); time.sleep(120)"
     with pytest.raises(RuntimeError, match="no window"):
         vpn.run_interactive([sys.executable, "-c", asks], answer, print, with_window=True)
     assert len(pids) == 1 and not _runs(pids[0]) and not list(runtime_dir().glob(f"{vpn.SIGN_IN}*"))

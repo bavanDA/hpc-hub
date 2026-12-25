@@ -469,6 +469,12 @@ def sessions_back(master, want: int, seconds: float = 30) -> bool:
     return free_sessions(master) == want
 
 
+@pytest.fixture(autouse=True)
+def streams_end_by_themselves(monkeypatch):
+    """A stream that is only closed after STREAM_ENDS (15 s) is seen: no test here waits that long."""
+    monkeypatch.setattr(ssh_async, "STREAM_ENDS", 120)
+
+
 def test_a_stream_holds_one_of_the_plain_sessions_until_it_ends(master, monkeypatch):
     monkeypatch.setattr(ssh, "STREAM_WAIT", 0.2, raising=False)
     for _ in range(ssh.PLAIN_SESSIONS - 1):

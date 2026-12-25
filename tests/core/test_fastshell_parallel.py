@@ -92,7 +92,7 @@ def test_stopping_many_programs_holds_nobody_up(looks, shell, tmp_path):
     """One look at the list of programs for all of them, not one for each: 200 took 24 seconds."""
     pids = tmp_path / "pids"
     with pytest.raises(subprocess.TimeoutExpired):
-        shell.run(f"for i in $(seq 150); do sleep 60 & echo $! >> {pids}; done; (sleep 61; echo no) | cat; wait", 8)
+        shell.run(f"for i in $(seq 150); do sleep 180 & echo $! >> {pids}; done; (sleep 181; echo no) | cat; wait", 8)
     assert shell.run("echo still here", 60).stdout == "still here\n"
     assert 0 < looks() <= 40  # 20 rounds at the most for each stop
     numbers = pids.read_text().split()
@@ -116,7 +116,7 @@ def test_a_stop_ends_whatever_the_list_of_programs_says(listed):
 
 def test_the_lock_is_free_after_a_timeout(shell):
     with pytest.raises(subprocess.TimeoutExpired):
-        shell.run("sleep 5", 0.2)
+        shell.run("sleep 120", 0.2)
     time.sleep(0.3)
     with ThreadPoolExecutor(3) as pool:
         assert list(pool.map(lambda i: shell.run(f"echo {i}", 30).stdout, range(3))) == ["0\n", "1\n", "2\n"]

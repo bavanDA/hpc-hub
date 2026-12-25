@@ -144,7 +144,7 @@ def closed_ones(idle: list, want: int, seconds: float) -> set:
 
 
 def test_connections_waiting_for_their_key_are_capped_closing_the_oldest(gate):
-    _, port = gate(seconds=60)
+    _, port = gate(seconds=120)
     idle = connect_one_by_one(port, desktop_job.GATE_WAITING + 8)
     try:
         assert closed_ones(idle, 8, 40) == set(idle[:8])
@@ -156,7 +156,7 @@ def test_connections_waiting_for_their_key_are_capped_closing_the_oldest(gate):
 
 
 def test_connections_that_send_nothing_never_keep_the_owner_out(gate):
-    _, port = gate(seconds=60)
+    _, port = gate(seconds=120)
     idle = connect_one_by_one(port, desktop_job.GATE_WAITING)
     try:
         assert through(port, KEY.encode()) == b"RFB 003.008\n"  # on its first try

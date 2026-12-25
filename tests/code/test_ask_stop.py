@@ -28,11 +28,12 @@ case $set in */check.json) : > "${set%/*}/check.ran"; exit ;; esac
 echo changed > "$ROOT/a.py"
 """
 READY = ': > "$HOME/ready"; '  # its trap is set
-WRITES_LATE = "trap 'sleep 2; echo late > \"$ROOT/a.py\"; exit' TERM; " + READY + "while :; do sleep 0.1; done\n"
+RUNS = "while [ $SECONDS -lt 300 ]; do sleep 0.1; done"  # not for ever, should a test end before it
+WRITES_LATE = "trap 'sleep 2; echo late > \"$ROOT/a.py\"; exit' TERM; " + READY + RUNS + "\n"
 OTHERS = ("b.py", "c.py", "d.py", "e.py")
-DEAF = """trap '' TERM; : > "$HOME/ready"
-while [ ! -e "$HOME/hear" ]; do sleep 0.1; done
-trap 'echo late > "$ROOT/a.py"; exit' TERM; : > "$HOME/hears"; while :; do sleep 0.1; done
+DEAF = f"""trap '' TERM; : > "$HOME/ready"
+while [ ! -e "$HOME/hear" ] && [ $SECONDS -lt 300 ]; do sleep 0.1; done
+trap 'echo late > "$ROOT/a.py"; exit' TERM; : > "$HOME/hears"; {RUNS}
 """
 EACH = pytest.mark.parametrize("agent", AGENTS, ids=lambda a: a.id)
 

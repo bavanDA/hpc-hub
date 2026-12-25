@@ -456,9 +456,12 @@ def test_a_copy_does_not_wait_forever_for_what_globus_left_out(agent_copy, monke
     assert got["status"] == "Done · 4 files" and got["finished"] is True
 
 
-def test_a_copy_not_waited_for_answers_before_what_globus_left_out(agent_copy):
+def test_a_copy_not_waited_for_answers_before_what_globus_left_out(agent_copy, monkeypatch):
     import threading
     import time
+
+    from hpc_hub.api.methods import globus as globus_methods
+    monkeypatch.setattr(globus_methods, "NOTE_SECONDS", 120)
     hold = threading.Event()
     agent_copy.world.work = _done_then(lambda: hold.wait(120) and "")
     began = time.monotonic()

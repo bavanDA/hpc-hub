@@ -175,7 +175,8 @@ def test_every_question_runs_at_once_and_the_answers_come_back_in_order(tmp_path
     }
     here = tmp_path / "here"
     here.mkdir()
-    all_here = f"touch {here}/$$; while [ $(ls {here} | wc -l) -lt {len(limits.QUESTIONS)} ]; do sleep 0.05; done"
+    all_here = (f"touch {here}/$$; while [ $(ls {here} | wc -l) -lt {len(limits.QUESTIONS)} ] && [ $SECONDS -lt 90 ]; "
+                "do sleep 0.05; done")
     for name, body in answers.items():
         (bin_ / name).write_text(f"#!/bin/bash\n{all_here}\n{body}\n")
         (bin_ / name).chmod(0o755)

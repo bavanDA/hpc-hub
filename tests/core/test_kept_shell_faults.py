@@ -81,12 +81,16 @@ def test_a_connection_that_drops_mid_command_says_so_at_once_and_that_it_may_hav
 
 def test_a_frozen_connection_gives_a_timeout_not_a_hang_and_the_shell_comes_back(shell):
     os.kill(shell.proc.pid, signal.SIGSTOP)
+    goes_on = threading.Timer(120, os.kill, (shell.proc.pid, signal.SIGCONT))
+    goes_on.daemon = True
+    goes_on.start()
     try:
         start = time.monotonic()
         with pytest.raises(subprocess.TimeoutExpired):
             shell.run("echo frozen", 1)
-        assert time.monotonic() - start < 40  # it would wait till the shell goes on: for ever
+        assert time.monotonic() - start < 40  # it would wait till the shell goes on
     finally:
+        goes_on.cancel()
         os.kill(shell.proc.pid, signal.SIGCONT)
     assert shell.run("echo back", 30).stdout == "back\n"
 
@@ -245,7 +249,7 @@ def test_a_command_still_running_when_the_shell_goes_leaves_nothing_behind(how):
 def test_a_given_up_command_is_stopped_only_as_noted(kept, stops):
     """What .p names is stopped while it has the start in it; emptied once the command was waited for."""
     word = f"HPCHUB_READY_{uuid.uuid4().hex}"
-    sh, p = _kept_shell(word), subprocess.Popen(["sleep", "60"])
+    sh, p = _kept_shell(word), subprocess.Popen(["sleep", "120"])
     try:
         sh.stdin.write(f'hh_began {p.pid}; echo "$T $hh_b"\n'.encode())
         sh.stdin.flush()

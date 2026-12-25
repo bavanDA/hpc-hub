@@ -779,7 +779,7 @@ def test_stop_ends_rsync_in_the_middle_of_its_line(two, tmp_path, monkeypatch, s
     start = time.monotonic()
     with pytest.raises(transfer.TransferError) as e:
         transfer.copy_here(LocalShell(), str(src), str(to), p, job=job, answer=answer)
-    assert str(e.value) == "Cancelled" and time.monotonic() - start < 60
+    assert str(e.value) == "Cancelled" and time.monotonic() - start < 40
     assert not list(to.rglob(".hpchub-new-*"))
 
 

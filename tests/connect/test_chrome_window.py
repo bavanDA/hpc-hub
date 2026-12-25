@@ -3,6 +3,7 @@ protocol over the pipe (Linux, macOS) and over the port's websocket (Windows). N
 
 import json
 import os
+import signal
 import sys
 import threading
 import time
@@ -79,9 +80,17 @@ def test_closing_the_window_or_cancel(fake):
 
 def test_a_chrome_that_will_not_close_is_killed(fake, monkeypatch):
     monkeypatch.setattr(cw, "CLOSE_WAIT", 0.3)
-    began = time.monotonic()
+    ended, wait = [], os.waitpid
+    if not cw.PORT:  # HPC Hub waits for the pipe's Chrome itself
+        monkeypatch.setattr(cw.os, "waitpid", lambda pid, how: ended.append(wait(pid, how)) or ended[-1])
+    links, start = [], cw._Port.__init__
+    monkeypatch.setattr(cw._Port, "__init__", lambda self, *a: (links.append(self), start(self, *a))[1])
     assert fake(after=2, stubborn=1)[0] == ("tok-new", "")
-    assert time.monotonic() - began < 40  # the fake never ends by itself
+    # by KILL: the fake ends by itself too, but only once its connection is closed
+    if not cw.PORT:
+        assert os.WTERMSIG(ended[-1][1]) == signal.SIGKILL
+    else:
+        assert links[0].proc.returncode == (1 if sys.platform == "win32" else -signal.SIGKILL)
 
 
 def test_protocol_errors_and_missing_chrome(command, tmp_path, monkeypatch):

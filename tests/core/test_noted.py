@@ -74,7 +74,7 @@ class Two:
 
     def start(self, *words, machine="n0001"):
         """A program of the test's own, whose command line has words, and its note."""
-        p = subprocess.Popen(["bash", "-c", "sleep 60; exit 0", *(words or ("x",))], stdin=subprocess.DEVNULL,
+        p = subprocess.Popen(["bash", "-c", "sleep 120; exit 0", *(words or ("x",))], stdin=subprocess.DEVNULL,
                              start_new_session=True)
         self.started.append(p)
         settled(p)
@@ -121,6 +121,11 @@ def another_start(note):
     return f"{host} {pid} {start[:-1]}{'1' if start[-1] != '1' else '2'}"
 
 
+def comes(path) -> str:
+    """A shell line that waits for a file, but not for ever, should the test end before it."""
+    return f"while [ ! -e {path} ] && [ $SECONDS -lt 120 ]; do sleep 0.05; done"
+
+
 def settled(p) -> None:
     """Its shell has set its traps and runs its first sleep: one that was only just started may still miss a stop."""
     def sleeps():
@@ -161,7 +166,7 @@ def test_the_same_program_is_stopped(two, shell):
 @pytest.mark.parametrize("shell", ["bash", "sh"])
 def test_all_of_the_group_is_asked_also_by_a_shell_that_is_strict_about_kill(program, shell, two):
     """dash, Ubuntu's sh, reads the -- after -TERM as a number and signals nobody."""
-    p, note = program("sleep 60 & sleep 60; :")
+    p, note = program("sleep 120 & sleep 120; :")
     strict = 'kill() { case "$1 ${2-}" in "-TERM --") return 2 ;; esac; command kill "$@"; }'
     res = subprocess.run([shell, "-uc", f"{strict}\n{end_line(note)}"], capture_output=True, text=True,
                          env=two.env("n0001"))
@@ -254,7 +259,7 @@ def left_in(group) -> bool:
 @pytest.mark.parametrize("looks,word", [("xx-x---", "running"), ("xx--", "stopped"), ("xx-?--", "stopped")])
 def test_stopped_is_said_only_after_two_looks_that_find_nobody(two, program, tmp_path, looks, word):
     """One that starts another and ends can be missed in a look. x: somebody, -: nobody, ?: no answer."""
-    p, note = program("trap '' TERM; sleep 60")
+    p, note = program("trap '' TERM; sleep 120")
     made = f"""hh_group() {{
   echo . >> {tmp_path}/looks; hh_c=$(printf %s {looks} | cut -c "$(grep -c . {tmp_path}/looks)")
   case $hh_c in -) echo read ;; x) echo read; echo "$hh_pid:$(grep -c . {tmp_path}/looks)" ;; esac
@@ -267,8 +272,8 @@ def test_stopped_is_said_only_after_two_looks_that_find_nobody(two, program, tmp
 def test_one_that_starts_just_after_it_was_asked_is_asked_again(two, program, tmp_path, proc):
     """An agent in a ( ) with a trap, whose first shell ends at once: the group is still there without it."""
     go, ready = tmp_path / "go", tmp_path / "ready"
-    p, _ = program(f"( trap ': > {go}' TERM; : > {ready}; while [ ! -e {go} ]; do sleep 0.05; done; trap - TERM; "
-                   "sleep 60 ); :", ready=ready)
+    p, _ = program(f"( trap ': > {go}' TERM; : > {ready}; {comes(go)}; trap - TERM; "
+                   "sleep 120 ); :", ready=ready)
     sh = shell_part(proc)
     note = two.on("n0001", f"{sh}\nhh_note {p.pid}").stdout.strip()
     res = two.on("n0001", f"{sh}\nhh_end '{note}'; echo hh=$hh_is")
@@ -280,12 +285,12 @@ def test_one_that_was_born_while_the_group_was_asked_is_waited_for(two, program,
     """A program stopped as soon as it runs: one that it starts between the first look and the signal was taken for
     somebody else's, and the stop was said to have failed while it was still on its way out."""
     go, born, ready = (tmp_path / name for name in ("go", "born", "ready"))
-    late = f"(trap 'sleep 1; exit' TERM; : > {born}; while :; do sleep 0.1; done)"
-    p, _ = program(f"(: > {ready}; while [ ! -e {go} ]; do sleep 0.05; done; {late}; :); :", ready=ready)
+    late = f"(trap 'sleep 1; exit' TERM; : > {born}; while [ $SECONDS -lt 120 ]; do sleep 0.1; done)"
+    p, _ = program(f"(: > {ready}; {comes(go)}; {late}; :); :", ready=ready)
     sh = shell_part(proc)
     note = two.on("n0001", f"{sh}\nhh_note {p.pid}").stdout.strip()
     assert "hh_group() {" in sh
-    then = f"[ -e {go} ] || {{ : > {go}; while [ ! -e {born} ]; do sleep 0.02; done; }}"  # after the first look
+    then = f"[ -e {go} ] || {{ : > {go}; {comes(born)}; }}"  # after the first look
     sh = sh.replace("hh_group() {", "hh_real_group() {") + f"hh_group() {{ hh_real_group; {then}; }}\n"
     res = two.on("n0001", f"{sh}\nhh_end '{note}'; echo hh=$hh_is")
     assert res.stdout == "hh=stopped\n" and ended(p) and not left_in(p.pid)
@@ -293,7 +298,7 @@ def test_one_that_was_born_while_the_group_was_asked_is_waited_for(two, program,
 
 @pytest.mark.usefixtures("gives_up_soon")
 def test_one_that_does_not_end_is_never_said_to_be_stopped(two, program):
-    p, note = program("trap '' TERM; sleep 60")
+    p, note = program("trap '' TERM; sleep 120")
     assert two.on("n0001", end_line(note)).stdout == "hh=running\n" and runs_on(p)
 
 
@@ -375,7 +380,7 @@ def test_cancel_stops_the_scan_on_its_machine(two):
 
 @pytest.mark.usefixtures("gives_up_soon")
 def test_a_scan_that_runs_on_is_not_marked_as_stopped(two, program):
-    p, note = program("trap '' TERM; : scan.sbatch; sleep 60; :")  # the last one alone: bash 5.2 becomes it
+    p, note = program("trap '' TERM; : scan.sbatch; sleep 120; :")  # the last one alone: bash 5.2 becomes it
     d = a_scan(two, note)
     with pytest.raises(RuntimeError, match="still runs"):
         backup_copy.cancel("wulver", SCAN)
@@ -490,7 +495,7 @@ def test_a_sign_ins_cancel_without_an_answer_says_so(two, monkeypatch):
 
 @pytest.mark.usefixtures("gives_up_soon")
 def test_a_sign_in_that_runs_on_says_so(two, program):
-    _, note = program("trap '' TERM; sleep 60")
+    _, note = program("trap '' TERM; sleep 120")
     a_sign_in(two, note.replace("n0001", "login01"))
     with pytest.raises(RuntimeError, match="still waits"):
         research.gh_login_cancel("wulver")
@@ -501,8 +506,8 @@ def test_a_second_cancel_of_a_sign_in_that_runs_on_asks_it_again(two, program, t
     """The first Cancel takes the note away."""
     monkeypatch.setattr(research, "_still", {})
     go = tmp_path / "go"
-    p, note = program(f"trap '' TERM; : > {go}.ready; while [ ! -e {go} ]; do sleep 0.1; done; trap - TERM; "
-                      f": > {go}.heard; exec sleep 60", ready=tmp_path / "go.ready")
+    p, note = program(f"trap '' TERM; : > {go}.ready; {comes(go)}; trap - TERM; "
+                      f": > {go}.heard; exec sleep 120", ready=tmp_path / "go.ready")
     path = a_sign_in(two, note.replace("n0001", "login01"))
     for _ in range(2):
         with pytest.raises(RuntimeError, match="still waits. Its code stops working after about 15 minutes"):
@@ -577,7 +582,7 @@ def test_an_ask_is_stopped_only_as_noted(two, monkeypatch, change, stops):
 
 @pytest.mark.usefixtures("gives_up_soon")
 def test_an_ask_that_runs_on_is_not_shown_as_stopped(two, program):
-    p, note = program("trap '' TERM; sleep 60")
+    p, note = program("trap '' TERM; sleep 120")
     d = an_ask(two, note, "n0001")
     with pytest.raises(RuntimeError, match="n0001 was asked to stop several times, but it still runs"):
         code_ask.ask_cancel("wulver", ASK)
@@ -683,7 +688,8 @@ def test_an_earlier_versions_ask_is_stopped_where_it_is_certain(two, runs):
     (d / "run.sh").write_text(
         ("" if runs else "export ") + f'OUT="$HOME"/{asks.ROOT}/{ASK}\n'
         "S=; command -v setsid >/dev/null && S=setsid\n"
-        '$S bash -c "exec sleep 60" & echo $! > "$OUT/pid"\n' + ('wait $!; echo "$?" > "$OUT/ended"\n' if runs else ""))
+        '$S bash -c "exec sleep 120" & echo $! > "$OUT/pid"\n'
+        + ('wait $!; echo "$?" > "$OUT/ended"\n' if runs else ""))
     run = subprocess.Popen(["bash", str(d / "run.sh")], env=two.env("n0002"), start_new_session=True)
     two.started.append(run)
     until(lambda: (d / "pid").exists() and (d / "pid").read_text().strip() and (runs or run.poll() is not None))
@@ -716,14 +722,14 @@ def test_a_cancel_while_the_agent_is_being_noted_still_stops_it(two, tmp_path):
     (two.home / "a.py").write_text("x\n")
     a = asks.Ask(id=ASK, agent="claude", agent_name="Claude", kind="explain", path="~/a.py")
     out = two.home / asks.ROOT / ASK
-    subprocess.run(["bash", "-c", asks.start_command(a, asks.run_line(a))], input=asks.script(a, "exec sleep 60"),
+    subprocess.run(["bash", "-c", asks.start_command(a, asks.run_line(a))], input=asks.script(a, "exec sleep 120"),
                    env={**two.env("n0001"), "CANCEL": str(out / "cancelled")}, text=True, timeout=30, check=True)
     assert (out / "state").read_text() == "cancelled"
 
 
 @pytest.mark.skipif(not shutil.which("timeout"), reason="run.sh uses GNU timeout, as the clusters have it")
 def test_a_cancel_while_the_writing_agent_is_being_noted_still_stops_it(two, tmp_path):
-    (tmp_path / "bin" / "claude").write_text("#!/bin/sh\nexec sleep 60\n")
+    (tmp_path / "bin" / "claude").write_text("#!/bin/sh\nexec sleep 120\n")
     (tmp_path / "bin" / "claude").chmod(0o755)
     d = two.home / assist.RUN_ROOT / "abc127"
     env = {**two.env("n0001"), "CANCEL": str(d / "cancelled")}
@@ -748,11 +754,11 @@ def test_a_copy_that_cant_be_stopped_is_not_called_cancelled(two, monkeypatch):
     for on_cluster in (True, False):
         if on_cluster:
             monkeypatch.setattr(files_copy, "_cp_command",
-                                lambda *a: f'{noted.SH}\necho "PID:$(hh_note $$)"; exec sleep 60')
+                                lambda *a: f'{noted.SH}\necho "PID:$(hh_note $$)"; exec sleep 120')
             work = partial(files_copy._on_cluster, ssh=two, src_path="a", dst_dir="b")
         else:
             monkeypatch.setattr(transfer, "rsync_command",
-                                lambda *a, **k: f'{noted.SH}\necho "PID:$(hh_note $$)"; exec sleep 60')
+                                lambda *a, **k: f'{noted.SH}\necho "PID:$(hh_note $$)"; exec sleep 120')
             two.argv = lambda command: ["env", "MACHINE=n0009", f"PATH={two.path}", "bash", "-c", command]
             work = partial(lambda t: transfer.copy_here(two, "a", "b", t.progress, total=1))
         t = files_copy.Transfer("1", "x", "cluster")

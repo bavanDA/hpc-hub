@@ -88,8 +88,8 @@ def test_copy_here_stops_while_rsync_is_silent(tmp_path, monkeypatch):
     assert until((tmp_path / "runs").exists)
     time.sleep(0.5)  # its number is read
     progress.cancelled.set()
-    t.join(60)
-    assert not t.is_alive() and time.monotonic() - started < 60 and out["error"] == "Cancelled"  # not the 120 s
+    t.join(40)
+    assert not t.is_alive() and time.monotonic() - started < 40 and out["error"] == "Cancelled"  # not the 120 s
 
 
 def test_stop_still_stops_when_the_cluster_cant_be_asked(tmp_path, monkeypatch):
@@ -121,7 +121,7 @@ def test_stop_still_stops_when_the_cluster_cant_be_asked(tmp_path, monkeypatch):
     assert until((tmp_path / "runs").exists)
     time.sleep(0.5)  # its number is read
     progress.cancelled.set()
-    t.join(60)
+    t.join(40)
     assert not t.is_alive() and "may still go on" in out["error"]  # nobody asked it, so nobody knows
     assert len(lines) == 2 and all(re.match(
         r"files: stopping the copy on the cluster \(ask \d, 0 of 0 done\) failed: TimeoutExpired", x) for x in lines)

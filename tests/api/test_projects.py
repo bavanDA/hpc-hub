@@ -250,7 +250,7 @@ def test_a_project_copied_with_globus_says_which_links_stayed(hub, tmp_path, mon
 
 def test_cancel_stops_a_running_copy(hub, monkeypatch):
     def slow(p, report):
-        p.cancelled.wait(60)
+        p.cancelled.wait(120)
         raise RuntimeError("stopped")
     tid = copies._start("t", slow)
     copies.cancel_copy(tid)

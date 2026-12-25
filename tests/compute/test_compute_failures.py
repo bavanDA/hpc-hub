@@ -74,7 +74,7 @@ class Waiting:
     @property
     def stdout(self):
         yield "salloc: Pending job allocation 79\n"
-        self.ended.wait(10)
+        self.ended.wait(120)
 
     def poll(self):
         return 0 if self.ended.is_set() else None

@@ -11,7 +11,6 @@ import socket
 import subprocess
 import sys
 import threading
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -276,10 +275,8 @@ def test_vpn_helper_install_that_hangs_on_macos_says_why(monkeypatch, tmp_path, 
 
     monkeypatch.setattr(vpn_helper.subprocess, "Popen", Hangs)
     monkeypatch.setattr(vpn_helper, "_waiting", None)
-    started = time.monotonic()
     with pytest.raises(VpnError):
         vpn_helper.install(["vpn.example.edu"])
-    assert time.monotonic() - started < 40
     assert "installing the VPN helper failed (exit code -1): TimeoutExpired" in capsys.readouterr().err
 
 

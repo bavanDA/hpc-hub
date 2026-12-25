@@ -638,7 +638,8 @@ def test_agents_are_asked_side_by_side_and_a_silent_one_says_so(tmp_path, monkey
     (tmp_path / ".claude.json").write_text(json.dumps({"cachedUsageUtilization": {
         "fetchedAtMs": 1_760_000_000_000, "utilization": {"seven_day": {"utilization": 40}}}}))
     # each waits until the other runs too, says so and then nothing more: one after the other, the first never does
-    met = ("import os, time\nopen({here!r}, 'w').close()\nwhile not os.path.exists({other!r}):\n    time.sleep(0.02)\n"
+    met = ("import os, time\nopen({here!r}, 'w').close()\nend = time.time() + 90\n"
+           "while not os.path.exists({other!r}):\n    time.sleep(0.02)\n    assert time.time() < end\n"
            "open({here!r} + '-met', 'w').close()\ntime.sleep(60)")
     claude, codex = str(tmp_path / "claude-runs"), str(tmp_path / "codex-runs")
     _fake_claude(tmp_path, met.format(here=claude, other=codex))

@@ -10,8 +10,10 @@
 import getpass
 import json
 import os
+import re
 import shutil
 import socket
+import stat
 import sys
 import tempfile
 import time
@@ -306,12 +308,61 @@ def _short_base() -> str | None:
         user = "unknown"
     if len(f"{temp}/pytest-of-{user}/pytest-999/popen-gw99") <= room:
         return None
-    _BASE.append(Path(tempfile.mkdtemp(prefix="hh", dir=temp if len(f"{temp}/hh12345678/popen-gw99") <= room
-                                       else "/tmp")))
+    where = temp if len(f"{temp}/hh12345678/popen-gw99") <= room else "/tmp"
+    if os.path.isdir("/proc/self/fd"):  # else nothing says which are in use
+        _clear_old(Path(where))
+    _BASE.append(Path(tempfile.mkdtemp(prefix="hh", dir=where)))
+    _HELD.append(os.open(_BASE[-1], os.O_RDONLY))  # open as long as this run goes on: in use (_in_use)
     return str(_BASE[-1])
 
 
 _BASE: list[Path] = []  # _short_base's: kept after a run with a failure, to look into (macOS clears its /tmp itself)
+_HELD: list[int] = []
+KEPT = 3  # of those: each can hold 25,000 files and more, and 2026-12-25 they had used up all that /tmp can have
+FRESH = 3600  # seconds: one that changed since may be a run's whose tests don't hold it open
+
+
+def _clear_old(where: Path) -> None:
+    """Removes your folders of earlier runs in where, but for the newest KEPT and those that a program uses."""
+    mine = []
+    for folder in where.glob("hh*"):
+        try:
+            its = folder.lstat()
+            if not (re.fullmatch(r"hh[a-z0-9_]{8}", folder.name) and stat.S_ISDIR(its.st_mode)
+                    and its.st_uid == os.getuid()):
+                continue
+            changed = max([its.st_mtime, *(e.stat(follow_symlinks=False).st_mtime for e in os.scandir(folder))])
+        except OSError:  # quiet: another run removes it just now
+            continue
+        mine.append((changed, folder))
+    old = [f for changed, f in sorted(mine, reverse=True)[KEPT:] if changed < time.time() - FRESH]
+    if old:
+        used = _in_use(where)
+        for folder in old:
+            if folder.name not in used:
+                shutil.rmtree(folder, ignore_errors=True)
+
+
+def _in_use(where: Path) -> set[str]:
+    """The names of the folders in where that your programs have open, run in, or were started with."""
+    said = []
+    for proc in Path("/proc").glob("[0-9]*"):
+        for name in ("cmdline", "environ"):
+            try:
+                said.append((proc / name).read_bytes())
+            except OSError:  # quiet: it has ended, or is another user's
+                pass
+        try:
+            links = [proc / "cwd", *(proc / "fd").iterdir()]
+        except OSError:  # quiet: the same
+            links = []
+        for link in links:
+            try:
+                said.append(os.fsencode(os.readlink(link)))
+            except OSError:  # quiet: closed meanwhile
+                pass
+    names = re.findall(re.escape(os.fsencode(where)) + rb"/(hh[a-z0-9_]{8})(?![a-z0-9_])", b"\0".join(said))
+    return {os.fsdecode(name) for name in names}
 
 
 _ALL: list[str] = []  # --part-record: the tests there are, and those that ran (skipped ones too)

@@ -259,7 +259,7 @@ def _bridge_copy(conn, eof=False, lines=None):
 def test_a_stalled_sftp_upload_stops_and_closes_its_channel():
     async def hangs(progress):
         progress(b"/home/jdoe/big.bin", b"/home/jdoe/in/big.bin", 4096, 10_000)
-        await asyncio.Event().wait()  # the connection died
+        await asyncio.sleep(120)  # the connection died
     conn, lines = FakeConn(hangs), []
     start = time.monotonic()
     rc, said = _bridge_copy(conn, lines=lines)

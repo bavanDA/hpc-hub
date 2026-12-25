@@ -259,7 +259,7 @@ def test_cancel_a_copy_through_laptop(h, tmp_path, monkeypatch):
 
     def slow(src, s, dst, d, progress, on_update, *rest):
         started.set()
-        progress.cancelled.wait(60)
+        progress.cancelled.wait(120)
         return real(src, s, dst, d, progress, on_update, *rest)
     monkeypatch.setattr(copies.transfer, "copy", slow)
     (tmp_path / "x.txt").write_text("x")

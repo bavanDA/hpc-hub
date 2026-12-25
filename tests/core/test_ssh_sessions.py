@@ -209,7 +209,7 @@ def test_the_last_quick_shell_stays_for_quick_commands(with_shells, tmp_path, mo
 
 def test_a_command_that_has_its_session_keeps_no_shell_from_opening(with_shells, tmp_path):
     m, ran = with_shells, tmp_path / "ran"
-    command = f"echo ran >> {ran}; while [ ! -e {tmp_path}/go ]; do sleep 0.1; done"
+    command = f"echo ran >> {ran}; while [ ! -e {tmp_path}/go ] && [ $SECONDS -lt 110 ]; do sleep 0.1; done"
     long = threading.Thread(target=m._run_plain, args=(command, 120))
     long.start()
     until(lambda: ran.exists() and ran.read_text() and not m._short)
@@ -267,6 +267,7 @@ def test_a_quick_command_that_gets_no_place_in_time_says_that_it_never_ran(with_
                                                                          plain_free):
     monkeypatch.setattr(ssh_async, "REFUSED_WAITS", (0.1, 0.1))
     monkeypatch.setattr(ssh, "PLACE_WAIT", 2.0)
+    monkeypatch.setattr(ssh, "NO_SHELL_WAIT", 120.0)  # the longer wait, which is for when no quick shell is open
     m = with_shells
     if not plain_free:
         for _ in range(ssh.PLAIN_SESSIONS):
@@ -289,7 +290,7 @@ def test_a_quick_command_has_its_whole_time_however_late_it_starts(with_shells, 
     m = with_shells
     taken = [m._take_shell() for _ in range(2 * ssh_async.SLOTS)]
     threading.Timer(9, m._return_shell, (taken.pop(),)).start()
-    assert quick_commands(m, tmp_path, 1, 0, timeout=6) == ["0"]
+    assert quick_commands(m, tmp_path, 1, 3, timeout=8) == ["0"]
     for shell in taken:
         m._return_shell(shell)
 
@@ -302,7 +303,7 @@ def test_it_has_its_whole_time_also_while_something_waits_for_a_session(with_she
         ssh_async.call(ssh_async._process(m._conn, "cat", encoding=None), 20)  # the session that got free
         taken = [m._take_shell() for _ in range(ssh_async.SLOTS)]
         threading.Timer(9, lambda: [m._return_shell(shell) for shell in taken]).start()
-        got = quick_commands(m, tmp_path, ssh_async.SLOTS, 0, timeout=6)
+        got = quick_commands(m, tmp_path, ssh_async.SLOTS, 3, timeout=8)
     assert sorted(got) == sorted(str(i) for i in range(ssh_async.SLOTS))
 
 
@@ -366,6 +367,8 @@ def test_a_connection_that_works_is_healthy_also_when_all_places_are_taken(with_
 @pytest.mark.parametrize("shells", ["busy", "idle", "none"])
 def test_a_dead_connection_is_noticed_as_soon_when_all_places_are_taken(with_shells, shells, monkeypatch):
     monkeypatch.setattr(ssh, "PLACE_WAIT", 120)
+    call = ssh_async.call  # it would end a check without a time of its own 10 s later: here only after 2 minutes
+    monkeypatch.setattr(ssh_async, "call", lambda what, timeout=None: call(what, timeout and timeout + 120))
     m = with_shells
     if shells == "busy":
         all_taken(m)
@@ -444,16 +447,27 @@ def test_the_app_waits_longer_than_a_command_may_take_with_its_wait(monkeypatch)
 def test_quick_commands_go_on_in_the_open_shell_while_something_waits_for_a_session(with_shells, monkeypatch):
     """However long that lasts: none asks for a session, and each has its turn."""
     m = with_shells
-    turns, wrong, start, plain = [], [], time.monotonic(), m._try_plain
+    order, wrong, start, plain = [], [], time.monotonic(), m._try_plain
     monkeypatch.setattr(m, "_try_plain", lambda *a: (wrong.append("asked for a session"), plain(*a))[1])
 
     def each_had_several():
-        return min(turns.count(i) for i in range(3 * ssh_async.SLOTS)) > 1
+        return min(order.count(("done", i)) for i in range(3 * ssh_async.SLOTS)) > 1
+
+    def overtaken(at):
+        """How many commands asked later than this one and were done before it."""
+        later, n = set(), 0
+        for what, i in order[at + 1:order.index(("done", order[at][1]), at)]:
+            if what == "asks":
+                later.add(i)
+            elif i in later:
+                n += 1
+        return n
 
     def page(i):
         while (took := time.monotonic() - start) < 12 or took < 60 and not each_had_several():
+            order.append(("asks", i))
             res = m.run(f"sleep 0.5; echo {i}")
-            turns.append(i)
+            order.append(("done", i))
             if res.stdout != f"{i}\n":
                 wrong.append(res.stderr)
     with m._wanting() as refused:
@@ -463,8 +477,9 @@ def test_quick_commands_go_on_in_the_open_shell_while_something_waits_for_a_sess
             t.start()
         for t in pages:
             t.join(100)
-    # each had several turns, and none waited for as long as the session was wanted
-    assert not wrong and each_had_several(), (wrong, turns)
+    # each had several turns, and none waited while the others had two and more: about 3 s, on any computer
+    assert not wrong and each_had_several(), (wrong, order)
+    assert max(overtaken(at) for at, (what, _) in enumerate(order) if what == "asks") <= 2 * len(pages), order
 
 
 def test_a_quick_command_takes_a_session_as_soon_as_nothing_waits_for_one(with_shells, monkeypatch):
@@ -496,14 +511,14 @@ def test_a_burst_while_no_quick_shell_opens_waits_longer(with_shells, tmp_path, 
 
 @pytest.mark.parametrize("late", [False, True])
 def test_a_long_command_waits_for_its_turn_and_then_has_its_whole_time(with_shells, tmp_path, monkeypatch, late):
-    """late: later than it waits for."""
+    """late: a place gets free only after the time it waits for one, so it gives up and never runs."""
     monkeypatch.setattr(ssh_async, "place_wait", lambda timeout: 3.0 if late else 60.0)
     m = with_shells
     for _ in range(ssh.PLAIN_SESSIONS):
         m._plain.acquire()
     free = threading.Timer(6 if late else 9, m._plain.release, (ssh.PLAIN_SESSIONS,))
     free.start()
-    res = m.run(f"echo ran >> {tmp_path}/ran; echo long", 6, fast=False)
+    res = m.run(f"echo ran >> {tmp_path}/ran; sleep 3; echo long", 8, fast=False)
     if late:
         assert res.returncode == 255 and "never ran" in res.stderr
     else:
@@ -524,7 +539,7 @@ def test_a_command_on_the_node_has_its_whole_time_once_a_place_there_is_free(wit
     for t in busy:
         t.start()
     assert until(lambda: len(list(tmp_path.glob("busy*"))) == ssh_async.SLOTS)
-    res = m.run(f"echo ran >> {tmp_path}/ran; echo node", 6)
+    res = m.run(f"echo ran >> {tmp_path}/ran; sleep 3; echo node", 8)
     monkeypatch.setattr(ssh_async, "place_wait", lambda timeout: 60.0)
     once = m.once_on_host("n1", "echo once", 30)
     for t in busy:

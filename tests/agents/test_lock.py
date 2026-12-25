@@ -86,7 +86,7 @@ def test_a_config_that_cant_be_copied_is_left_as_it_is_and_the_lock_stays_shut(t
 @pytest.mark.parametrize("same", [True, False])
 def test_only_the_claude_that_was_locked_is_ended(monkeypatch, same):
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
-    claude = subprocess.Popen(["sleep", "60"])
+    claude = subprocess.Popen(["sleep", "120"])
     real, ran = subprocess.Popen, []
     monkeypatch.setattr(lock.rl.subprocess, "Popen", lambda argv, **k: ran.append(argv))
     try:

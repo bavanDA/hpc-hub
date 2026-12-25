@@ -9,6 +9,7 @@ import socket
 import sys
 import threading
 import time
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
@@ -200,12 +201,14 @@ def test_the_key_page_proxy_goes_on_after_accept_failed(key_page_tunnel, monkeyp
                 self.failed += 1
                 raise OSError(errno.EMFILE, "Too many open files")
             return real.accept()
+    pauses, sleep = [], time.sleep
+    monkeypatch.setattr(key_page_proxy, "time", SimpleNamespace(
+        monotonic=time.monotonic, sleep=lambda s: (pauses.append(s), sleep(s))))
     real, full = proxy._sock, Full()
     proxy._sock = full
     through_proxy()  # the accept that was waiting already
-    began = time.monotonic()
     assert b"200 Connection Established" in through_proxy()
-    assert full.failed == 3 and time.monotonic() - began < 25
+    assert full.failed == 3 and pauses == [key_page_proxy.ACCEPT_PAUSE] * 3
 
 
 @pytest.fixture
@@ -239,7 +242,7 @@ def owners_wait(port: int, mine: set, limit: float = 60) -> float:
 def test_another_users_connections_that_keep_sending_take_no_places(key_page_tunnel, owner_by_port, monkeypatch):
     """More of them than may wait, each sending a byte now and then: they are closed at once, so you are answered."""
     monkeypatch.setattr(key_page_proxy, "MAX_WAITING", 4)
-    monkeypatch.setattr(key_page_proxy, "DRAIN_S", 30)  # held for that long each, 40 would take 5 minutes
+    monkeypatch.setattr(key_page_proxy, "DRAIN_S", 120)  # held for that long each, 40 would take 20 minutes
     port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
     stop, crowd = threading.Event(), []
 

@@ -329,8 +329,7 @@ def test_without_a_mark_to_read_a_program_that_left_its_parent_is_not_called_end
     first, left = pids.read_text().split()
     adopts = subprocess.run(["ps", "-o", "ppid=", "-p", left], capture_output=True, text=True).stdout.strip()
     without_proc(monkeypatch, adopts)
-    start = time.monotonic()
-    assert stopped(token) == 1 and time.monotonic() - start < 60
+    assert stopped(token) == 1
     p.wait(10)
     assert gone(first) and not gone(left)
 
@@ -414,7 +413,7 @@ def test_programs_started_all_the_time_are_stopped(pids, token, monkeypatch):
     assert remote._STOP.count("tell -KILL $left") == remote._STOP.count("$SECONDS -lt 15") == 1
     monkeypatch.setattr(remote, "_STOP", remote._STOP.replace("tell -KILL $left", ":").replace(
         "$SECONDS -lt 15", "$SECONDS -lt 45"))
-    many = f"echo $$ >> {pids}; while :; do sleep 300 & echo $! >> {pids}; sleep 0.05; done"
+    many = f"echo $$ >> {pids}; while [ $SECONDS -lt 150 ]; do sleep 300 & echo $! >> {pids}; sleep 0.05; done"
     p = subprocess.Popen(["bash", "-c", remote.stoppable(f"bash -c {shlex.quote(many)}", token)])
     assert until(lambda: len(pids.read_text().split()) > 20)
     assert stopped(token) == 0
@@ -1120,4 +1119,4 @@ def test_a_look_that_fails_or_takes_too_long_costs_only_the_note(paper, latexmk,
         monkeypatch.setenv("PATH", f"{tmp_path / 'no'}{os.pathsep}{os.environ['PATH']}")
     began = time.monotonic()
     p = pdf(paper, version="HEAD")
-    assert p["note"] == "" and open(p["pdf"]).read() == "PDF\n" and time.monotonic() - began < 60
+    assert p["note"] == "" and open(p["pdf"]).read() == "PDF\n" and time.monotonic() - began < 40

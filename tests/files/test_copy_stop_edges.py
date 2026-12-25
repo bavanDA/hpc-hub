@@ -13,7 +13,7 @@ from tests.helpers import LocalShell, on_linux_cluster, until
 def _run(tmp_path, monkeypatch, source: str):
     """Start a copy whose reading side runs `source`, press Stop after 0.5 s; (seconds until it ended or None,
     its error, the programs it started)."""
-    monkeypatch.setattr(stall, "STALL_LIMIT", 60.0)  # a copy that never notices Stop still ends, later
+    monkeypatch.setattr(stall, "STALL_LIMIT", 120.0)  # a copy that never notices Stop still ends, later
     monkeypatch.setattr(transfer, "pack_command", lambda src, skip=None: source)
     monkeypatch.setattr(transfer, "receive_command", lambda *a: "cat > /dev/null")  # takes any bytes
     started = []
@@ -34,7 +34,7 @@ def _run(tmp_path, monkeypatch, source: str):
     progress.cancelled.set()
     t.join(40)  # generous: a busy test machine
     took = None if t.is_alive() else time.monotonic() - began
-    t.join(60)
+    t.join(100)
     return took, out.get("error"), started
 
 
@@ -50,7 +50,8 @@ def _ends(p, within: float = 30) -> bool:
 @on_linux_cluster
 def test_stop_ends_a_copy_that_is_sending_and_both_sides_stop(tmp_path, monkeypatch):
     """A copy still sending ends at once with "Cancelled", and neither side's program is left running."""
-    took, error, started = _run(tmp_path, monkeypatch, "while :; do head -c 4096 /dev/zero; sleep 0.05; done")
+    took, error, started = _run(
+        tmp_path, monkeypatch, "while [ $SECONDS -lt 150 ]; do head -c 4096 /dev/zero; sleep 0.05; done")
     assert took is not None and took < 40 and error == "Cancelled"
     assert len(started) == 2 and all(_ends(p) for p in started)
 

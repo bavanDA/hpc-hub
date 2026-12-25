@@ -377,12 +377,14 @@ def test_others_who_drip_bytes_and_your_own_quiet_connections_dont_keep_a_viewer
         bridge.close()
 
 
-def test_another_users_connection_is_closed_at_once(own):
+def test_another_users_connection_is_closed_at_once(own, monkeypatch):
     """Nothing is read from it or said to it, so it can't stay by being slow."""
+    served = []
+    monkeypatch.setattr(vnc_bridge.Bridge, "_serve", lambda self, conn: served.append(conn))
     bridge = vnc_bridge.Bridge("127.0.0.1", 1)
     try:
         with socket.create_connection(("127.0.0.1", bridge.port), timeout=30) as s:
-            assert s.recv(100) == b""
+            assert s.recv(100) == b"" and not served
     finally:
         bridge.close()
 

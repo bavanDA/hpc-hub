@@ -79,7 +79,8 @@ def moving(monkeypatch, tmp_path):
             else:
                 over.touch()
             return sizes[n[0] - 1], f"t{n[0]}"
-        return stall.run(["bash", "-c", f"while [ ! -e {over} ]; do sleep 0.05; done"], measure, name, every=0.1)
+        runs = f"while [ ! -e {over} ] && [ $SECONDS -lt 120 ]; do sleep 0.05; done"
+        return stall.run(["bash", "-c", runs], measure, name, every=0.1)
     return run
 
 

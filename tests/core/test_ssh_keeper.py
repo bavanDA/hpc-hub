@@ -611,7 +611,7 @@ def test_a_slow_sign_in_keeps_a_fresh_keeper_up(sshd, tmp_path, monkeypatch):
 def test_a_draining_keeper_waits_for_a_sign_in_in_progress(sshd, tmp_path, monkeypatch):
     """An outdated keeper ends when its last login does, but not in the middle of the next one's sign-in."""
     monkeypatch.setattr(ssh_keeper, "_tokens", {})
-    server = ssh_keeper.KeeperServer(tmp_path / "ssh-keeper.json", secrets.token_hex(32), idle_exit=60.0)
+    server = ssh_keeper.KeeperServer(tmp_path / "ssh-keeper.json", secrets.token_hex(32), idle_exit=120.0)
     t = _serve(server)
     one = ssh_keeper.PersistentSshMaster(ClusterConfig(id="a", name="A", host="127.0.0.1", port=sshd.port), "u", {},
                                          lambda _: None, ask=answers([]), keeper_state=server.path)

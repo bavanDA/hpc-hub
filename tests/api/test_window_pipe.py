@@ -41,6 +41,7 @@ finally:
     with subprocess.Popen([sys.executable, "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                           cwd=ROOT) as p:
         late = threading.Timer(60, p.stdin.close)  # a read that waits for the window ends here, and says so
+        late.daemon = True  # a test that fails before it is cancelled is not held up by it
         late.start()
         assert p.stdout.readline() == "reads\n"
         if writes:

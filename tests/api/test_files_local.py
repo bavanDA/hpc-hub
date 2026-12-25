@@ -152,7 +152,7 @@ def test_download_a_folder(h, tmp_path):
 def test_a_cancelled_download_leaves_nothing_while_its_copy_is_still_ending(h, tmp_path, monkeypatch):
     late = """mkdir "$0"
 setsid bash -c 'for i in {1..40}; do echo x > "$0/$i"; sleep 0.02; done' "$0" > /dev/null 2>&1 &
-exec sleep 30"""  # goes on for a while after its program was stopped
+exec sleep 120"""  # goes on for a while after its program was stopped
     monkeypatch.setattr(h.s.ssh, "copy_argv", lambda a, b: ["bash", "-c", late, b], raising=False)
     (tmp_path / "d").mkdir()
     got = files_local.download("wulver", str(tmp_path / "d"), str(tmp_path / "here"))

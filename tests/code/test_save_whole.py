@@ -512,7 +512,7 @@ def test_a_long_save_keeps_its_copy(folder):
     f = folder / "main.tex"
     f.write_bytes(b"the old text\n")
     os.link(f, folder / "other.tex")
-    waits = ": > \"$HOME/writes\"; while [ ! -e \"$HOME/go\" ]; do sleep 0.05; done; return 1"
+    waits = ": > \"$HOME/writes\"; while [ ! -e \"$HOME/go\" ] && [ $SECONDS -lt 120 ]; do sleep 0.05; done; return 1"
     slow = KILLED.replace("kill -9 $$", waits)
     home = folder.parent / "home"
     p = subprocess.Popen(["bash", "-c", slow + edit.SAVE_SH, "_", str(f), sha(b"the old text\n"), "0", "5",
