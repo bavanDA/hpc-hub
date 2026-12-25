@@ -139,7 +139,8 @@ def test_its_private_folder_goes_whole_however_often_stop_asks(world, waits):
             p.poll()
             asked += folder.exists()
             time.sleep(0.01)
-    except (ProcessLookupError, FileNotFoundError):  # all of it ended, or the folder is gone
+    # all of it ended (macOS refuses a signal to programs that ended and weren't waited for yet), or the folder is gone
+    except (ProcessLookupError, PermissionError, FileNotFoundError):
         pass
     p.wait(timeout=30)
     for _ in range(300):

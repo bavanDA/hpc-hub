@@ -99,6 +99,8 @@ TREE = {
     "tests/test_rules.py": "",
 }
 ALWAYS = {"tests/e/test_reads.py", "tests/test_rules.py"}
+# they read git's list of the files, which the mutation job's copy of the tree doesn't have
+pytestmark = pytest.mark.source_scan
 
 
 @pytest.fixture

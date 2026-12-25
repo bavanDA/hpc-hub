@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from hpc_hub.core.fastshell import SLOTS, FastShell, FastShellError
+from hpc_hub.core.fastshell import SLOTS, START, FastShell, FastShellError
 from tests.helpers import when_all_are_here
 
 # FastShell waits on a local ssh's pipes with selectors, which Windows only has for sockets; Windows signs in with
@@ -71,6 +71,42 @@ def test_a_timeout_stops_only_that_command(shell, tmp_path):
     assert shell.alive and shell.run("echo still here", 15).stdout == "still here\n"
     time.sleep(max(0.5, end - time.monotonic()))
     assert not mark.exists()
+
+
+def test_a_command_that_is_stopped_never_gets_to_its_next_step(shell, tmp_path):
+    """Its children end one after another: when the one it waits for ended first, it went on until its own turn."""
+    mark = tmp_path / "ran"
+    with pytest.raises(subprocess.TimeoutExpired):
+        shell.run(f"sleep 30 & a=$!; for i in 1 2 3 4 5 6; do sleep 30 & done; wait $a; touch {mark}", 1)
+    assert shell.run("echo still here", 15).stdout == "still here\n"
+    time.sleep(1)
+    assert not mark.exists()
+
+
+def test_stopping_many_programs_holds_nobody_up(shell, tmp_path):
+    """One look at the list of programs for all of them, not one for each: 200 took 24 seconds."""
+    pids = tmp_path / "pids"
+    with pytest.raises(subprocess.TimeoutExpired):
+        shell.run(f"for i in $(seq 150); do sleep 60 & echo $! >> {pids}; done; (sleep 61; echo no) | cat; wait", 8)
+    start = time.monotonic()
+    assert shell.run("echo still here", 30).stdout == "still here\n" and time.monotonic() - start < 6
+    numbers = pids.read_text().split()
+    assert len(numbers) == 150
+    until = time.monotonic() + 10
+    while left := [s for s in subprocess.run(["ps", "-o", "stat=", "-p", ",".join(numbers)], capture_output=True,
+                                             text=True).stdout.split() if not s.startswith("Z")]:
+        assert time.monotonic() < until, left
+        time.sleep(0.1)
+
+
+@pytest.mark.parametrize("listed", ["$((900000 + hh_i)) 4242", "11 4242; echo 10 11; echo 11 10"],
+                         ids=["always a new one", "a circle"])
+def test_a_stop_ends_whatever_the_list_of_programs_says(listed):
+    """Root's programs (sudo) can't be held and start others for ever: the shell answered nothing meanwhile."""
+    fake = f"kill() {{ :; }}; ps() {{ echo {listed}; }}; "
+    got = subprocess.run(["bash", "-c", f"{fake}{START}stop 4242; echo $hh_i"], capture_output=True, text=True,
+                         timeout=20)
+    assert int(got.stdout.split()[-1]) == (21 if "hh_i" in listed else 2)
 
 
 def test_the_lock_is_free_after_a_timeout(shell):
