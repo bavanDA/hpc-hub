@@ -99,8 +99,6 @@ TREE = {
     "tests/test_rules.py": "",
 }
 ALWAYS = {"tests/e/test_reads.py", "tests/test_rules.py"}
-# they read git's list of the files, which the mutation job's copy of the tree doesn't have
-pytestmark = pytest.mark.source_scan
 
 
 @pytest.fixture
@@ -299,6 +297,8 @@ def test_a_name_can_not_write_into_the_report(tree):
         assert max(map(len, text.splitlines())) < 400
 
 
+# source_scan: these read git's list of the files, which the mutation job's copy of the tree doesn't have
+@pytest.mark.source_scan
 def test_the_real_imports_that_no_import_line_shows():
     """The app's own dynamic ones: the methods, the job handlers, and psl.py, which is loaded by its path."""
     graph = ct.Graph(ROOT, ct.tracked(ROOT))
@@ -339,6 +339,7 @@ READS = {
 }
 
 
+@pytest.mark.source_scan
 def test_files_read_by_a_name_made_as_the_app_runs():
     """A path below the file's own folder whose last part is no fixed text: what it can read has to be in the graph."""
     found = set()
@@ -369,6 +370,7 @@ def test_files_read_by_a_name_made_as_the_app_runs():
         assert shipped and shipped <= users
 
 
+@pytest.mark.source_scan
 def test_modules_started_with_python_m():
     """[sys.executable, "-m", ...]: the graph has the module, or its package's __main__.py. A name that is no fixed text
     is listed here, once it is clear that the graph has it by another way."""
