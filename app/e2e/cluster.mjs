@@ -45,8 +45,10 @@ function screen(s) {
     const e = await s.run(LAST_DRAWN, xpath)
     return e && Object.values(e)[0]
   }, ms)
-  const button = (name) => `//button[not(@disabled) and (normalize-space()=${quoted(name)} or @aria-label=${quoted(name)})]`
-  const field = (label) => `//label[.//span[normalize-space()=${quoted(label)}]]//input | //input[@aria-label=${quoted(label)}]`
+  const button = (name) =>
+    `//button[not(@disabled) and (normalize-space()=${quoted(name)} or @aria-label=${quoted(name)})]`
+  const field = (label) =>
+    `//label[.//span[normalize-space()=${quoted(label)}]]//input | //input[@aria-label=${quoted(label)}]`
   return {
     press: async (name, ms) => s.click(await one(`the button "${name}"`, button(name), ms)),
     fill: async (label, value) => s.type(await one(`the field "${label}"`, field(label)), value),
@@ -103,7 +105,7 @@ async function work(s) {
     await until('the answer on the cluster', () => there('cat ~/made-by-e2e/answer 2>/dev/null; true') === '42')
   })
   await step('Jobs shows a job of the cluster', async () => {
-    const id = there("sbatch --parsable -J e2e-job --mem=100M -t 5 --wrap='sleep 200'").split(';')[0]
+    const id = there("sbatch --parsable -J e2e-job --qos=low --mem=100M -t 5 --wrap='sleep 200'").split(';')[0]
     await page('jobs')
     await see('e2e-job', 60_000)
     there(`scancel ${id}`)
@@ -114,6 +116,7 @@ async function work(s) {
     await press('Get node')
     await press(text('clusters.card.releaseNode'), 120_000)
     assert.match(there(`squeue -h -u ${USER} -t RUNNING -o %N`), /^c[12]$/m)
+    await see(text('clusters.card.releaseStops'))  // the question, with a button of the same name
     await press(text('clusters.card.releaseNode'))
     await until('the job to end', () => there(`squeue -h -u ${USER} -t PENDING,RUNNING -o %i`) === '')
   })
