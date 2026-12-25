@@ -350,11 +350,15 @@ def pytest_unconfigure(config):
 
 def pytest_configure(config):
     if MACOS and not config.option.basetemp:  # Unix socket paths may not pass 104 characters
-        config.option.basetemp = f"/tmp/hpc-hub-tests-{os.getuid()}"
+        # a new one each time: a run that a test starts would empty the folder of the run that the test is in
+        _BASE.append(Path(tempfile.mkdtemp(prefix="hh", dir="/tmp")))
+        config.option.basetemp = str(_BASE[-1])
     if not WINDOWS and not config.option.basetemp:  # a worker of pytest-xdist has its own already
         config.option.basetemp = _short_base()
     config.addinivalue_line("markers", "posix: needs a POSIX system (bash, coreutils, Unix sockets)")
     config.addinivalue_line("markers", "gnu: the stand-in cluster needs GNU tools (macOS: Homebrew's, first in PATH)")
+    config.addinivalue_line("markers", "alone_on_macos: looks at every program of yours there, so no other test may "
+                                       "run at the same time")
     config.addinivalue_line("markers", "keyring_backends: may call credentials' real backend functions "
                                        "(the test stands in for the vault modules itself)")
     config.addinivalue_line("markers", "source_scan: reads the backend's source files rather than running them "
@@ -489,6 +493,24 @@ def _no_sign_ins_of_this_computer(monkeypatch):
     computer's own programs, which can be yours or another test's (test_vpn_stale.py looks at those it started)."""
     from hpc_hub.connect import vpn
     monkeypatch.setattr(vpn, "_sign_ins", lambda: [])
+
+
+@pytest.fixture(autouse=True)
+def _one_test_alone(request, tmp_path_factory):
+    """With pytest-xdist on macOS: a test marked alone_on_macos waits until those of the other workers are over, and
+    no new one starts before it ends. Stop says there that some may be left while any program without a parent began
+    since (core/remote.py), and other tests start such programs all the time."""
+    if not (MACOS and hasattr(request.config, "workerinput")):
+        yield
+        return
+    import fcntl
+    alone = request.node.get_closest_marker("alone_on_macos")
+    shared = tmp_path_factory.getbasetemp().parent  # the run's own folder, of all its workers
+    with open(shared / "door", "w") as door, open(shared / "room", "w") as room:
+        fcntl.flock(door, fcntl.LOCK_EX)  # the one that wants to be alone keeps the door shut while it waits
+        fcntl.flock(room, fcntl.LOCK_EX if alone else fcntl.LOCK_SH)
+        fcntl.flock(door, fcntl.LOCK_UN)
+        yield
 
 
 @pytest.fixture

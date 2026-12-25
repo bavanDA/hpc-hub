@@ -196,6 +196,7 @@ SLOW = {"asks once": "sleep 300 & echo $! $$ > pid; wait",
 @pytest.mark.parametrize("setup", ["", "true"])
 @pytest.mark.parametrize("kind", SLOW)
 @pytest.mark.usefixtures("kills_soon")
+@pytest.mark.alone_on_macos
 def test_stop_ends_the_build_on_the_cluster(paper, latexmk, monkeypatch, kind, setup):
     latexmk(SLOW[kind])
     pid = paper / "pid"  # in the paper: a build writes nowhere else
@@ -334,6 +335,7 @@ def test_without_a_mark_to_read_nothing_seen_is_not_called_ended(token, monkeypa
     assert stopped(token) == 1
 
 
+@pytest.mark.alone_on_macos
 def test_without_a_mark_to_read_hundreds_are_asked_at_once(pids, token, monkeypatch):
     without_proc(monkeypatch)
     many = f"echo $$ >> {pids}; for i in $(seq 300); do sleep 300 & echo $! >> {pids}; done; wait"
@@ -346,6 +348,7 @@ def test_without_a_mark_to_read_hundreds_are_asked_at_once(pids, token, monkeypa
 
 
 @pytest.mark.skipif(not os.path.exists("/proc/self/comm"), reason="a program's name is set through /proc")
+@pytest.mark.alone_on_macos
 def test_a_program_with_an_odd_name_is_stopped_with_what_it_started(pids, token):
     """The name is in the line that says its parent and start: with a line's end, brackets and numbers here."""
     odd = ("import os, subprocess, time; open('/proc/self/comm', 'w').write('a) S 1 \\n9 (b) Z')\n"
@@ -360,6 +363,7 @@ def test_a_program_with_an_odd_name_is_stopped_with_what_it_started(pids, token)
 
 
 @pytest.mark.skipif(not (shutil.which("setsid") and os.path.exists("/proc/self/environ")), reason="needs setsid, /proc")
+@pytest.mark.alone_on_macos
 def test_what_the_setup_leaves_running_is_not_the_builds(paper, latexmk, monkeypatch, tmp_path):
     """A tmux server, say, that the person's own setup began; the same from the build ends with it."""
     latexmk("(setsid sleep 300 >/dev/null 2>&1 & echo $! > left); echo > pid; sleep 300")
@@ -384,6 +388,7 @@ def test_what_the_setup_leaves_running_is_not_the_builds(paper, latexmk, monkeyp
 
 @pytest.mark.parametrize("proc", [True, False])
 @pytest.mark.usefixtures("kills_soon")
+@pytest.mark.alone_on_macos
 def test_all_that_a_run_started_in_turn_is_stopped(pids, token, monkeypatch, proc):
     if not proc:
         without_proc(monkeypatch)
@@ -397,6 +402,7 @@ def test_all_that_a_run_started_in_turn_is_stopped(pids, token, monkeypatch, pro
 
 
 @pytest.mark.skipif(not os.path.exists("/proc/self/environ"), reason="the mark is read from /proc (Linux clusters)")
+@pytest.mark.alone_on_macos
 def test_programs_started_all_the_time_are_stopped(pids, token, monkeypatch):
     """Each of them is asked to end, also one that began meanwhile: all are gone without a KILL, however long a busy
     computer takes."""

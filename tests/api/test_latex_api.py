@@ -217,6 +217,7 @@ def test_build_streams_the_log_and_ends_with_issues(h, paper, monkeypatch):
     assert build._builds == {}
 
 
+@pytest.mark.alone_on_macos
 def test_build_fails_or_stops(h, paper, monkeypatch):
     monkeypatch.setattr(build.latexmk, "build_script", lambda main, s, run="": "echo bad; exit 3")
     bid = build.build("wulver", str(paper / "main.tex"))["id"]

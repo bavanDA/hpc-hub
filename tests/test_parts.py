@@ -97,7 +97,7 @@ def test_pytest_runs_the_parts(tmp_path, workers):
         res = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *workers,
                               "--part", f"{part}/3",
                               "--part-record", str(out),
-                              # its own: on a Mac both runs have the same one (conftest.py), which pytest empties
+                              # its own, short enough for a Mac's sockets
                               "--basetemp", str(tmp_path / "in"), *files], cwd=ROOT, capture_output=True, text=True)
         assert res.returncode == 0, res.stdout + res.stderr
         ran.update(json.loads(out.read_text())["ran"])
