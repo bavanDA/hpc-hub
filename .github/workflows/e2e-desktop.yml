@@ -33,7 +33,7 @@ jobs:
   linux:
     name: Linux real app (WebKitGTK)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45  # room for apt-install.sh to try other mirrors
+    timeout-minutes: 60  # room for apt-install.sh to try other mirrors, and for the fake cluster's build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,7 +98,7 @@ jobs:
           path: ~/fake-cluster-image
           key: fake-cluster-image-${{ hashFiles('tests/cluster/image/**') }}
       - name: The fake cluster
-        timeout-minutes: 15
+        timeout-minutes: 25  # built when no image is kept: a slow mirror took 6 minutes
         env:
           SAVED: ${{ steps.image.outputs.cache-hit }}
         run: |
@@ -107,7 +107,8 @@ jobs:
             # Docker Hub refuses now and then: three tries, a minute apart
             for try in 1 2 3; do
               docker compose -f tests/cluster/compose.yml build && break
-              [ "$try" -lt 3 ] && sleep 60
+              if [ "$try" = 3 ]; then exit 1; fi
+              sleep 60
             done
           fi
           python -c 'from tests.cluster import fake; fake.start(2222); fake.ready(fake.Cluster(2222))'

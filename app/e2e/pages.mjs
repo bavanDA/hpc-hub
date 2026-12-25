@@ -11,12 +11,13 @@ import { sleep, until } from './webdriver.mjs'
 // each page of the sidebar with words that only the page itself draws, not the window around it. Papers is not here: it
 // is in the sidebar only after Settings turns it on (components/app/pages.ts)
 const PAGES = {
-  clusters: 'clusters.addServer.open', projects: 'app.projects.none.title', terminals: 'terminals.page.nothingOpen', code: 'code.start.title',
-  agents: 'terminals.agents.running.none', jobs: 'clusters.none.title', usage: 'clusters.none.title', files: 'clusters.none.title',
+  clusters: 'clusters.addServer.open', projects: 'app.projects.none.title', terminals: 'terminals.page.nothingOpen',
+  code: 'code.start.title', agents: 'terminals.agents.running.none', jobs: 'clusters.none.title',
+  usage: 'clusters.none.title', files: 'clusters.none.title',
 }
 const SETTINGS = {
-  general: 'app.settings.themes.charcoal', clusters: 'app.settings.clustersNote', terminals: 'app.settings.monoFont', phone: 'app.settings.phonePage.title',
-  updates: 'app.update.check', help: 'app.about.report', advanced: 'app.settings.advancedNote',
+  general: 'app.settings.themes.charcoal', clusters: 'app.settings.clustersNote', terminals: 'app.settings.monoFont',
+  phone: 'app.settings.phonePage.title', updates: 'app.update.check', help: 'app.about.report', advanced: 'app.settings.advancedNote',
 }
 
 async function pages(s) {
@@ -39,7 +40,9 @@ async function pages(s) {
   })
   for (const [id, own] of Object.entries(PAGES)) {
     await step(`the page ${id} opens`, async () => {
-      await press(text(`app.sidebar.pages.${id}`))
+      const name = text(`app.sidebar.pages.${id}`)
+      await press(name)
+      await one(`the title ${name}`, `//header//*[normalize-space()='${name}']`)  // three pages say the same words
       await see(text(own))
     })
   }

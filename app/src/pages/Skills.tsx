@@ -22,7 +22,7 @@ import type { CatalogSkill, Skill } from '../types/skills'
 
 export function Skills() {
   const toast = useToast()
-  const { clusters, cluster: active, session, connected } = useActiveCluster()
+  const { clusters, cluster: active, session, connected, error: clustersError } = useActiveCluster()
   const cluster = active?.id ?? ''
   const { list, error, loading, load } = useSkills(cluster, connected)
   const [adding, setAdding] = useState('')  // the catalog skill being added
@@ -46,7 +46,7 @@ export function Skills() {
   }
 
   let body
-  if (!active && !error) body = <ClustersWait clusters={clusters} className="h-64" />
+  if (!active && !error) body = <ClustersWait clusters={clusters} error={clustersError} className="h-64" />
   else if (active && (!connected || error.startsWith('Connect to'))) body = <div className="h-[60vh]"><NotConnected
     cluster={active} session={session} what={t('app.skillsPage.what')} /></div>
   else if (!list && !error) body = <div className="grid h-64 place-items-center"><Spinner size={24} /></div>

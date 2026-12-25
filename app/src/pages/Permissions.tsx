@@ -31,7 +31,7 @@ import type { ClaudePermissions } from '../types/permissions'
 
 export function Permissions() {
   const toast = useToast()
-  const { clusters, cluster: active, session, connected } = useActiveCluster()
+  const { clusters, cluster: active, session, connected, error: clustersError } = useActiveCluster()
   const cluster = active?.id ?? ''
   const [perm, setPerm] = useState<ClaudePermissions | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -88,7 +88,7 @@ export function Permissions() {
     .then(() => lockDone(message)).catch((e: Error) => lockDone(t('app.permissionsPage.couldNotDo', { error: e.message })))
 
   let body
-  if (!active) body = <ClustersWait clusters={clusters} className="h-64" />
+  if (!active) body = <ClustersWait clusters={clusters} error={clustersError} className="h-64" />
   else if (!connected || error.startsWith('Connect to')) body = <div className="h-[60vh]"><NotConnected
     cluster={active} session={session} what={t('app.permissionsPage.what')} /></div>
   else if (error) body = <EmptyState icon={CircleAlert} title={t('app.permissionsPage.couldNotRead')} text={error} report />

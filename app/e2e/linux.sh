@@ -1,7 +1,8 @@
 #!/bin/bash
 # linux.sh TEST: app/e2e/TEST.mjs on Linux in CI (.github/workflows/e2e-desktop.yml), on a desktop's session of its
 # own: a screen, a session bus and an unlocked keyring (the backend keeps logins there), and a home of its own, so
-# each test is a first start and has nothing of the runner's (cluster.mjs and pages.mjs refuse to run without). Its picture and steps go to e2e-out/TEST.
+# each test is a first start and has nothing of the runner's (cluster.mjs and pages.mjs refuse to run without). Its
+# picture and steps go to e2e-out/TEST.
 set -euo pipefail
 test=$1
 driver="$HOME/tauri-driver/bin/tauri-driver"

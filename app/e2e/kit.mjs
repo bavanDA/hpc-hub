@@ -105,7 +105,8 @@ function diagnose() {
  * inside) and be at its first start, so nobody's own settings or logins are touched. */
 export async function ownHome(s) {
   const home = process.env.E2E_HOME
-  for (const name of ['XDG_CONFIG_HOME', 'XDG_CACHE_HOME']) {
+  const linux = ['XDG_DATA_HOME', 'XDG_RUNTIME_DIR']  // the keyring's files and the session's sockets
+  for (const name of ['XDG_CONFIG_HOME', 'XDG_CACHE_HOME', ...(process.platform === 'linux' ? linux : [])]) {
     assert.ok(home && process.env[name]?.startsWith(home), `${name} must be inside E2E_HOME: run app/e2e/linux.sh`)
   }
   const { result } = await until('the setup', async () => {

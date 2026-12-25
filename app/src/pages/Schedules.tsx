@@ -28,7 +28,7 @@ type Open = { kind: 'edit'; st: ScheduleStatus | null } | { kind: 'log' | 'delet
 
 export function Schedules() {
   const toast = useToast()
-  const { clusters, cluster: active, session, connected } = useActiveCluster()
+  const { clusters, cluster: active, session, connected, error: clustersError } = useActiveCluster()
   const cluster = active?.id ?? ''
   const goPage = useGo()
   const bare = noSlurm(active, session)  // a server you added without Slurm: no schedules there
@@ -53,7 +53,7 @@ export function Schedules() {
   const saved = (l: ScheduleStatus[], n: string) => { setOpen(null); setList(l); toast(t('app.schedulesPage.saved', { name: n })) }
 
   let body
-  if (!active && !error) body = <ClustersWait clusters={clusters} className="h-64" />
+  if (!active && !error) body = <ClustersWait clusters={clusters} error={clustersError} className="h-64" />
   else if (active && bare) body = <div className="h-[60vh]"><NoSlurm cluster={active} /></div>
   else if (active && (!connected || error.startsWith('Connect to'))) body = <div className="h-[60vh]"><NotConnected
     cluster={active} session={session} what={t('app.schedulesPage.what')} /></div>
