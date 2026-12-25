@@ -3,8 +3,10 @@ server with a password and Duo (tests/fake_sshd.py) on 127.0.0.1."""
 
 import os
 import secrets
+import signal
 import socket
 import stat
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -15,7 +17,7 @@ if not sys.platform.startswith("linux"):
     pytest.skip("the engine is for Linux servers", allow_module_level=True)
 
 from tests import fake_sshd  # noqa: E402
-from tests.engine.helpers import Server  # noqa: E402
+from tests.engine.helpers import ROOT, Server  # noqa: E402
 
 PASSWORD = "horse-" + secrets.token_hex(8)  # of this run, so what is found with it is from this run
 
@@ -51,7 +53,8 @@ def test_sign_in_close_the_terminal_run_and_disconnect(server, sshd):
     assert server("disconnect", "wulver").returncode == 0
     assert not server.wulver()["connected"] and server("status", "wulver").returncode == 3
     late = server("run", "wulver", "true")
-    assert late.returncode == 255 and "hpc-hub-engine connect wulver" in late.stderr
+    assert late.returncode == 253 and "safe to run it again" in late.stderr
+    assert "hpc-hub-engine connect wulver" in late.stderr
     assert len(sshd.duo) == 1  # nothing but the person's connect ever sent a push
 
 
@@ -140,7 +143,7 @@ def test_remember_without_a_keyring_is_refused_before_anything_is_asked(server, 
 def test_a_command_that_takes_too_long(server):
     connected(server)
     got = server("run", "wulver", "--timeout", "1", "sleep 5")
-    assert got.returncode == 124 and "didn't end in 1 seconds" in got.stderr
+    assert got.returncode == 124 and "didn't end in 1 seconds" in got.stderr and "check before" in got.stderr
     assert server("run", "wulver", "echo on").stdout == "on\n"
 
 
@@ -148,13 +151,12 @@ def test_a_restart_means_not_connected(server, sshd):
     connected(server)
     assert server("stop").returncode == 0
     assert server.status()["engine"] == {"running": False}
-    server("forget", "yale")  # starts it again
+    server("forget", "sdsc")  # starts it again
     assert server.status()["engine"]["running"] and not server.wulver()["connected"]
     assert len(sshd.users) == 1
 
 
 def test_the_app_and_the_engine_never_hold_the_clusters_together(server):
-    import subprocess
     hold = "from hpc_hub.core import single; import time; print(single.take(), flush=True); time.sleep(60)"
     app = subprocess.Popen([sys.executable, "-c", hold], env=server.env, stdout=subprocess.PIPE, text=True)
     try:
@@ -181,3 +183,76 @@ def test_a_request_that_makes_no_sense_ends_nothing(server):
             s.settimeout(20)
             assert b"done" not in s.makefile("rb").read()
     assert server.status()["engine"]["running"]
+
+
+def test_a_connection_that_breaks_during_a_command_is_no_never_sent(server, sshd, tmp_path):
+    connected(server)
+    did = tmp_path / "did"
+    got = subprocess.Popen(server.command("run", "wulver", f"echo x >> {did}; sleep 30"), env=server.env, cwd=ROOT,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
+    end = time.monotonic() + 30
+    while not did.exists():
+        assert time.monotonic() < end
+        time.sleep(0.05)
+    sshd.drop()
+    _, err = got.communicate(timeout=60)
+    assert got.returncode == 254 and "hpc-hub-engine: " in err and "may have run" in err
+    assert did.read_text() == "x\n"
+
+
+def test_an_exit_code_of_the_commands_own_is_passed_on(server):
+    connected(server)
+    got = server("run", "wulver", "exit 255")
+    assert (got.returncode, got.stderr) == (255, "")
+
+
+def test_an_engine_that_ends_during_a_command_leaves_it_open_whether_it_ran(server):
+    connected(server)
+    pid = server.status()["engine"]["pid"]
+    got = subprocess.Popen(server.command("run", "wulver", "sleep 30"), env=server.env, cwd=ROOT,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
+    time.sleep(1.5)
+    os.kill(pid, signal.SIGKILL)
+    _, err = got.communicate(timeout=60)
+    assert got.returncode == 254 and "may have run" in err
+
+
+def test_two_commands_that_start_the_engine_start_one(server):
+    """2026-12-25 review: a second connect was told to close an app that wasn't there, or a second engine waited for
+    the lock and ran on after a stop."""
+    both = [subprocess.Popen(server.command("forget", "wulver"), env=server.env, cwd=ROOT, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL) for _ in range(4)]
+    for each in both:
+        _, err = each.communicate(timeout=90)
+        assert each.returncode == 0, err
+    log = server("log", "-n", "9999").stdout
+    assert log.count("engine: started") == 1
+    assert server("stop").returncode == 0
+    time.sleep(6)  # longer than a second engine waits for the lock
+    assert not server.status()["engine"]["running"]
+
+
+def test_output_into_a_program_that_stops_reading_ends_quietly(server):
+    connected(server)
+    line = " ".join(f"'{w}'" for w in server.command("run", "wulver", "seq 200000")) + " | head -1"
+    got = subprocess.run(["bash", "-c", line], env=server.env, cwd=ROOT, capture_output=True, text=True, timeout=60)
+    assert (got.stdout, got.stderr) == ("1\n", "")
+
+
+def test_a_cluster_that_takes_keys_only_is_left_out(server):
+    (Path(server.env["XDG_CONFIG_HOME"]) / "hpc-hub" / "app.toml").write_text('[app]\nclusters = "wulver,yale"\n')
+    who = server.person("connect", "yale")
+    who.sees("takes SSH keys only")
+    assert who.leaves() == 1
+    assert "yale" not in {c["id"] for c in server.status()["clusters"]}
+
+
+def test_the_terminal_that_gets_the_password_is_closed_to_others(server, sshd):
+    sshd.unanswered = 1
+    who = server.signs_in(PASSWORD)
+    who.sees("Approve the Duo push on your phone")
+    limits = Path(f"/proc/{who.proc.pid}/limits").read_text()
+    assert [x.split()[4] for x in limits.splitlines() if x.startswith("Max core file size")] == ["0"]
+    if os.getuid():
+        with pytest.raises(PermissionError):
+            Path(f"/proc/{who.proc.pid}/environ").read_bytes()

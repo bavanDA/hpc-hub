@@ -1,0 +1,238 @@
+"""The engine's hub, session and commands in this process, signed in to the stand-in SSH server (tests/fake_sshd.py):
+what it leaves alone on the cluster, how often a command goes out, and what is left of the password."""
+
+import gc
+import os
+import subprocess
+import sys
+import threading
+import time
+
+import pytest
+
+if not sys.platform.startswith("linux"):
+    pytest.skip("the engine is for Linux servers", allow_module_level=True)
+
+from hpc_hub.api import hub as app_hub  # noqa: E402
+from hpc_hub.api import reconnect  # noqa: E402
+from hpc_hub.connect.state import State  # noqa: E402
+from hpc_hub.core import credentials, ssh, ssh_async  # noqa: E402
+from hpc_hub.core.config import ClusterConfig  # noqa: E402
+from hpc_hub.core.credentials import Login  # noqa: E402
+from hpc_hub.engine import calls as engine_calls  # noqa: E402
+from hpc_hub.engine.hub import EngineHub  # noqa: E402
+from tests.fake_sshd import PASSWORD  # noqa: E402
+
+SQUEUE = """#!/bin/bash
+echo "squeue $*" >> "$SLURM_LOG"
+case "$*" in
+  *PENDING*) echo "4242|Priority|N/A" ;;
+  *RUNNING*) [ -z "$RUNNING" ] || echo "4141|hpc-hub|n0001|general" ;;
+esac
+"""
+NOTED = '#!/bin/bash\necho "${0##*/} $*" >> "$SLURM_LOG"\n'
+
+
+class Terminal:
+    """The command's end of the socket."""
+
+    def __init__(self):
+        self.said, self.answers = [], threading.Event()
+
+    def send(self, said: dict) -> bool:
+        self.said.append(said)
+        if ask := said.get("ask"):
+            self.reply = {"id": ask["id"], "answer": PASSWORD}
+            self.answers.set()
+        return True
+
+    def read(self) -> dict | None:
+        self.answers.wait()
+        self.answers.clear()
+        return self.reply
+
+
+class Engine:
+    def __init__(self, port: int, cfg: ClusterConfig):
+        self.hub = EngineHub()
+        self.hub.key_only = {}
+        cfg.host, cfg.port, cfg.vpn.enabled = "127.0.0.1", port, False  # never another address
+        self.hub.clusters = [cfg]
+        self.hub.askpass.start()
+        self.s = self.hub.Session(cfg, self.hub.askpass, self.hub)
+        self.hub.sessions = {cfg.id: self.s}
+        self.ended = threading.Event()
+        self.calls = engine_calls.Calls(self.hub, self.ended)
+
+    def connect(self) -> dict:
+        return self.calls.connect(Terminal(), {"cluster": self.s.cfg.id, "user": "jdoe"})
+
+    def run(self, command: str, timeout: float = 30) -> dict:
+        return self.calls.run(None, {"cluster": self.s.cfg.id, "command": command, "timeout": timeout})
+
+
+@pytest.fixture
+def slurm(tmp_path, monkeypatch):
+    """squeue, scancel, salloc and sbatch that write down how they were called."""
+    tools = tmp_path / "slurm"
+    tools.mkdir()
+    for name, text in (("squeue", SQUEUE), ("scancel", NOTED), ("salloc", NOTED), ("sbatch", NOTED)):
+        (tools / name).write_text(text)
+        (tools / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+    monkeypatch.setenv("SLURM_LOG", str(tmp_path / "slurm.log"))
+    (tmp_path / "slurm.log").touch()
+    return tmp_path / "slurm.log"
+
+
+@pytest.fixture
+def engine(sshd, slurm, monkeypatch):
+    monkeypatch.setenv("HPC_HUB_SSH_PERSIST", "0")
+    monkeypatch.setattr(ssh_async, "BRIDGE", False)
+    monkeypatch.setattr(credentials, "keyring_missing", lambda: True)
+    monkeypatch.setattr(credentials, "load", lambda _c, kind: Login("jdoe", "") if kind == credentials.SSH else None)
+    made = Engine(sshd.port, ClusterConfig(id="fake", name="Fake", host="127.0.0.1", port=sshd.port))
+    monkeypatch.setattr(app_hub, "_hub", made.hub)
+    yield made
+    engine_calls.let_go(made.s, 20)
+    made.hub.askpass.stop()
+
+
+# -- compute nodes ---------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("running", ["", "1"])
+def test_a_job_of_another_computer_is_neither_waited_for_nor_cancelled(engine, slurm, monkeypatch, running):
+    monkeypatch.setenv("RUNNING", running)
+    engine.connect()
+    assert engine.s.state == State.CONNECTED and not engine.s.waiting_job and engine.s.allocation is None
+    engine.calls.disconnect(None, {"cluster": "fake"})
+    assert engine.s.state == State.DISCONNECTED
+    assert not {line.split()[0] for line in slurm.read_text().splitlines()} & {"scancel", "salloc", "sbatch"}
+
+
+@pytest.mark.parametrize("ask", [True, False])
+def test_no_node_is_asked_for_whatever_the_settings_say(engine, slurm, monkeypatch, ask):
+    monkeypatch.setattr("tests.engine.test_session.SQUEUE", "")
+    engine.s.cfg.request_node_on_connect, engine.s.cfg.ask_node = True, ask
+    engine.connect()
+    time.sleep(0.5)
+    assert engine.s.state == State.CONNECTED and not engine.s.pick_node and engine.s.detail == ""
+    assert "salloc" not in slurm.read_text()
+
+
+# -- a command goes out once -----------------------------------------------------------------------------------
+def test_a_line_is_sent_once_when_slurm_is_found_only_later(engine, tmp_path, monkeypatch):
+    engine.connect()
+    master = engine.s.ssh
+    master.slurm_path, master._slurm_next = "", 0.0
+
+    def found(waits=()):
+        master.slurm_path = os.environ["PATH"]
+        return True
+    monkeypatch.setattr(master, "find_slurm", found)
+    line = f"echo x >> {tmp_path}/did; echo 'bash: sbatch: command not found' >&2; exit 127"
+    got = engine.run(line)
+    assert (got["ran"], got["exit"]) == ("yes", 127) and (tmp_path / "did").read_text() == "x\n"
+    assert master.slurm_path  # and the next command has it
+    # the control: HPC Hub's own commands are still sent again
+    master.slurm_path, master._slurm_next = "", 0.0
+    master.on_login(line, 30, fast=False)
+    assert (tmp_path / "did").read_text() == "x\n" * 3
+
+
+def test_what_is_known_of_a_command_without_an_exit_code(engine, sshd, monkeypatch, tmp_path):
+    engine.connect()
+    assert engine.run("exit 255")["exit"] == 255
+    master = engine.s.ssh
+    monkeypatch.setattr(master, "alive", lambda: False)
+    got = engine.run(f"touch {tmp_path}/never")
+    assert (got["ran"], got["exit"]) == ("no", None) and not (tmp_path / "never").exists()
+    monkeypatch.undo()
+
+
+def test_a_command_that_breaks_may_have_run_and_is_not_repeated_anywhere(engine, monkeypatch):
+    engine.connect()
+    lines = []
+    monkeypatch.setattr(engine_calls.applog, "note", lines.append)
+
+    def broke(command, *_a):
+        raise OSError(f"broke: {command}")
+    monkeypatch.setattr(engine.s.ssh, "once", broke)
+    got = engine.run("export TOKEN=secret")
+    assert got["ran"] == "maybe" and "secret" not in str(got) + str(lines) and "OSError" in str(lines)
+    monkeypatch.setattr(engine.s.ssh, "once", lambda c, *_a: (_ for _ in ()).throw(subprocess.TimeoutExpired(c, 1)))
+    got = engine.run("export TOKEN=secret")
+    assert got["late"] and got["ran"] == "maybe" and "secret" not in str(got)
+
+
+def test_long_output_is_cut_and_the_command_runs_to_its_end(engine, monkeypatch, tmp_path):
+    monkeypatch.setattr(engine_calls, "OUTPUT", 100_000)
+    engine.connect()
+    got = engine.run(f"head -c 3000000 /dev/zero | tr '\\0' a; echo done > {tmp_path}/end; exit 4")
+    assert got["cut"] and got["exit"] == 4 and (tmp_path / "end").read_text() == "done\n"
+    assert 99_000 < len(got["stdout"]) <= 100_000 and set(got["stdout"]) == {"a"}
+    got = engine.run("echo short; echo err >&2")
+    assert (got["cut"], got["stdout"], got["stderr"]) == (False, "short\n", "err\n")
+
+
+# -- the password ----------------------------------------------------------------------------------------------
+def test_no_object_holds_the_password_once_the_sign_in_ended(engine, sshd):
+    held = []  # every login the sign-in made, as they are when it has ended
+    for right in (True, False):
+        sshd.maintenance = not right
+        if right:
+            engine.connect()
+            assert engine.s.ssh.ask is None
+        else:
+            engine.calls.disconnect(None, {"cluster": "fake"})
+            with pytest.raises(RuntimeError):
+                engine.connect()
+        gc.collect()
+        held += [x for x in gc.get_objects() if isinstance(x, Login) and x.password]
+        assert held == [] and engine.hub.passwords == {}
+
+
+# -- a drop and the end ----------------------------------------------------------------------------------------
+def test_after_a_drop_no_push_goes_out_by_itself(engine, sshd, monkeypatch):
+    engine.connect()
+    assert len(sshd.duo) == 1
+    sshd.drop()
+    end = time.monotonic() + 20
+    while engine.s.ssh.alive():
+        assert time.monotonic() < end
+        time.sleep(0.05)
+    assert not engine.s.healthy()
+    engine.s.mark_lost()
+    end = time.monotonic() + 30
+    while engine.s.waiting or engine.s.state.busy or not engine.s.held:
+        assert time.monotonic() < end, (engine.s.state, engine.s.detail)
+        time.sleep(0.05)
+    assert engine.s.state == State.ERROR and len(sshd.duo) == 1 and len(sshd.users) == 1
+    assert "fake" not in reconnect._waiting
+    engine.connect()  # a person can
+    assert engine.s.connected and len(sshd.duo) == 2
+
+
+def test_no_sign_in_begins_once_the_engine_ends(engine, sshd):
+    engine.calls.stop(None, {})
+    with pytest.raises(RuntimeError, match="stopping"):
+        engine.connect()
+    engine.ended.clear()
+    began = []
+
+    class Late(Terminal):  # the stop comes while the user name is typed
+        def send(self, said):
+            engine.ended.set()
+            began.append(said)
+            return super().send(said)
+    real, credentials.load = credentials.load, lambda *_a: None
+    try:
+        with pytest.raises(RuntimeError, match="stopping"):
+            engine.calls.connect(Late(), {"cluster": "fake"})
+    finally:
+        credentials.load = real
+    assert began and sshd.users == []
+
+
+def test_the_openssh_login_has_no_way_to_send_a_line_once():
+    """The engine never signs in with it (serve.py takes HPC_HUB_SSH away): it couldn't promise that."""
+    assert not hasattr(ssh.SshMaster, "once")

@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import threading
+import time
 import traceback
 from collections.abc import Callable
 from pathlib import Path
@@ -15,6 +16,8 @@ from ..core import applog
 from ..core.text import message, t
 
 LINE = 1024 * 1024  # bytes of a request or an answer
+MOST = 64  # commands at once: far fewer than the files a process may have open
+AGAIN = 0.2  # seconds after a command couldn't be taken
 FIRST = 10.0  # seconds for the request to come
 
 
@@ -50,6 +53,7 @@ class Listener:
     def __init__(self, path: Path, calls: dict[str, Callable]):
         self.path, self.calls = path, calls
         self._sock: socket.socket | None = None
+        self._room = threading.Semaphore(MOST)
 
     def open(self) -> None:
         """Only after the lock is taken: a socket that is there then is a dead engine's."""
@@ -67,14 +71,31 @@ class Listener:
             self.path.unlink(missing_ok=True)
 
     def _accept(self) -> None:
+        said = False
         while sock := self._sock:
             try:
                 conn, _ = sock.accept()
             except OSError as e:
-                if self._sock:
-                    applog.note(f"engine: its socket stopped taking commands: {e}")
-                return
-            threading.Thread(target=self._serve, args=(conn,), name="engine-command", daemon=True).start()
+                if not self._sock:  # close()
+                    return
+                if not said:  # too many open files, say: it goes on once some are closed
+                    said = True
+                    applog.note(f"engine: its socket couldn't take a command: {e}")
+                time.sleep(AGAIN)
+                continue
+            said = False
+            if not self._room.acquire(blocking=False):
+                with conn:
+                    conn.settimeout(AGAIN)
+                    Conn(conn).send({"error": t("backend.engine.tooMany")})
+                continue
+            threading.Thread(target=self._take, args=(conn,), name="engine-command", daemon=True).start()
+
+    def _take(self, conn: socket.socket) -> None:
+        try:
+            self._serve(conn)
+        finally:
+            self._room.release()
 
     def _serve(self, sock: socket.socket) -> None:
         with sock:

@@ -41,7 +41,7 @@ def test_connect_run_close_the_terminal_run_again_disconnect(cluster, server):
 
     assert server("disconnect", "wulver").returncode == 0
     assert server("status", "wulver").returncode == 3
-    assert server("run", "wulver", "true").returncode == 255
+    assert server("run", "wulver", "true").returncode == 253
     assert len(answered(cluster)) == before + 1
 
 

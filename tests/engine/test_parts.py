@@ -3,11 +3,15 @@
 import getpass
 import json
 import os
+import signal
 import socket
 import stat
+import subprocess
 import sys
 import threading
+import time
 import types
+from contextlib import suppress
 
 import pytest
 
@@ -18,8 +22,17 @@ from hpc_hub.connect import vpn_local  # noqa: E402
 from hpc_hub.connect.askpass_server import AskpassServer  # noqa: E402
 from hpc_hub.connect.vpn import VpnError  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
+from hpc_hub.core.paths import ASKPASS_BIN, log_dir  # noqa: E402
 from hpc_hub.engine import cli, client, listen, place, terminal  # noqa: E402
 from hpc_hub.engine import hub as engine_hub  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def pipes():
+    """The command ends quietly when its reader goes (cli.to_pipe). This process must not."""
+    was = signal.getsignal(signal.SIGPIPE)
+    yield
+    signal.signal(signal.SIGPIPE, was)
 
 
 # -- the command line ------------------------------------------------------------------------------------------
@@ -32,10 +45,26 @@ def test_the_words_after_the_cluster_are_the_commands_own():
 @pytest.mark.parametrize("argv", [
     ["log", "../../etc/passwd"], ["log", "/etc/passwd"], ["connect"], ["connect", "a", "b"], ["run", "wulver"],
     ["connect", "wulver", "--password", "x"], ["connect", "wulver", "--user"], ["log", "-n", "x"], ["nothing"],
-    ["status", "--json=1"], ["log", "-n", "²"]])
+    ["status", "--json=1"], ["log", "-n", "²"],
+    ["run", "--timeout", "0", "wulver", "x"], ["run", "--timeout", "86401", "wulver", "x"]])
 def test_words_that_make_no_sense_are_refused(argv, capsys):
     assert cli.main(argv) == cli.USAGE
     assert "--help" in capsys.readouterr().err
+
+
+def test_a_log_of_more_lines_than_a_number_holds(capsys):
+    assert cli.main(["log", "nosuchcluster", "-n", "9" * 20]) == cli.FAILED  # no log, and no traceback
+    path = log_dir() / "wulver.log"
+    path.write_text("one\ntwo\n")
+    assert cli.main(["log", "wulver", "-n", "9" * 20]) == cli.OK
+    assert "one\ntwo\n" in capsys.readouterr().out
+
+
+def test_the_help_tells_the_exit_codes_apart(capsys):
+    cli.main(["--help"])
+    said = " ".join(capsys.readouterr().out.split())
+    assert "253: it was not sent, so it is safe" in said and "254: it may have run, so check" in said
+    assert (cli.NOT_SENT, cli.MAY_HAVE_RUN, cli.LATE) == (253, 254, 124)
 
 
 def test_the_help_names_each_command(capsys):
@@ -64,7 +93,8 @@ def test_what_may_be_a_secret_is_read_hidden(monkeypatch, kind):
     monkeypatch.setattr(terminal, "there", lambda: True)
     monkeypatch.setattr(terminal, "seen", lambda _p: pytest.fail("shown"))
     monkeypatch.setattr(terminal, "hidden", lambda _p: "secret")
-    assert terminal.ask({"kind": kind, "name": "X", "prompt": "Odd question?", "url": "https://x", "cookie": "c"}) \
+    assert terminal.ask({"kind": kind, "name": "X", "prompt": "Odd question?", "url": "https://x", "cookie": "c",
+                          "site": "x", "last": "y"}) \
         == "secret"
 
 
@@ -88,7 +118,8 @@ def said(path) -> bytes:
     with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(10)
         s.connect(str(path))
-        s.sendall(b'{"do": "hello"}\n')
+        with suppress(BrokenPipeError):  # refused before it was read: the answer is there all the same
+            s.sendall(b'{"do": "hello"}\n')
         try:
             return s.makefile("rb").read()
         except ConnectionResetError:
@@ -113,6 +144,97 @@ def test_a_command_says_nothing_to_another_users_engine(listener, monkeypatch):
     assert len(listener.got) == 1
 
 
+def test_too_many_commands_at_once_are_told_so_and_it_goes_on(listener, monkeypatch):
+    monkeypatch.setattr(listener, "_room", threading.Semaphore(1))
+    with socket.socket(socket.AF_UNIX) as first:
+        first.connect(str(listener.path))
+        end = time.monotonic() + 10
+        while b"too many" not in said(listener.path):
+            assert time.monotonic() < end
+    end = time.monotonic() + 10
+    while b"done" not in said(listener.path):
+        assert time.monotonic() < end
+
+
+def test_a_command_that_cannot_be_taken_does_not_end_the_socket(tmp_path):
+    """Too many open files, say: accept fails, and works again once some are closed."""
+    class Full:
+        fails = 3
+
+        def __init__(self, sock):
+            self.sock = sock
+
+        def accept(self):
+            conn = self.sock.accept()
+            if self.fails:
+                self.fails -= 1
+                conn[0].close()
+                raise OSError(24, "Too many open files")
+            return conn
+
+        def close(self):
+            self.sock.close()
+    for made, reach in ((listen.Listener(tmp_path / "e.sock", {"hello": lambda _c, _r: {}}), "engine"),
+                        (AskpassServer("full.sock"), "askpass")):
+        real = threading.Thread.start
+        threading.Thread.start = lambda t, made=made: (
+            setattr(made, "_sock", Full(made._sock)) if isinstance(made._sock, socket.socket) else None, real(t))
+        try:
+            made.open() if reach == "engine" else made.start()
+        finally:
+            threading.Thread.start = real
+        if reach == "askpass":
+            token = made.register(lambda _p: "yes")
+        for _ in range(3):
+            with socket.socket(socket.AF_UNIX) as s:
+                s.connect(str(made.path))
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(10)
+            s.connect(str(made.path))
+            s.sendall(b'{"do": "hello"}\n' if reach == "engine" else
+                      json.dumps({"token": token, "prompt": "x"}).encode() + b"\n")
+            assert s.makefile("rb").readline(), reach
+        made.close() if reach == "engine" else made.stop()
+
+
+def test_the_app_never_waits_for_an_engine_that_is_stuck(monkeypatch):
+    from hpc_hub.api import hub as app_hub
+    path = place.socket_path()
+    path.unlink(missing_ok=True)
+    assert not app_hub.engine_holds()
+    with socket.socket(socket.AF_UNIX) as stuck:
+        stuck.bind(str(path))
+        stuck.listen(0)
+        waiting = []
+        try:
+            while len(waiting) < 5:  # its queue is full
+                s = socket.socket(socket.AF_UNIX)
+                s.settimeout(0.2)
+                waiting.append(s)
+                try:
+                    s.connect(str(path))
+                except OSError:
+                    break
+            began = time.monotonic()
+            assert app_hub.engine_holds() and time.monotonic() - began < 5
+            monkeypatch.setattr(client, "REACH", 0.5)
+            with pytest.raises(client.EngineError, match="doesn't answer"):
+                client.call("status")
+        finally:
+            for s in waiting:
+                s.close()
+            path.unlink()
+
+
+def test_a_service_that_hangs_is_said(monkeypatch):
+    def hangs(argv, **_how):
+        raise subprocess.TimeoutExpired(argv, 30)
+    monkeypatch.setattr(place, "service", lambda: True)
+    monkeypatch.setattr(client.subprocess, "run", hangs)
+    with pytest.raises(client.EngineError, match="TimeoutExpired"):
+        client.start()
+
+
 # -- the sign-in's questions -----------------------------------------------------------------------------------
 @pytest.fixture
 def hub(monkeypatch):
@@ -122,7 +244,8 @@ def hub(monkeypatch):
 
 
 def web(hub, url="https://vpn.example.edu/login", typed="tok-123"):
-    start = types.SimpleNamespace(login_url=url, token_cookie="acSamlv2Token")
+    start = types.SimpleNamespace(login_url=url, token_cookie="acSamlv2Token", gateway_url="https://gw.example.edu/",
+                                  final_url="https://last.example.edu/done")
     out = []
     with hub.signing_in("x", False) as mine:
         worker = threading.Thread(target=lambda: out.append(hub.web_login(hub.session("x"), start, None)))
@@ -130,6 +253,7 @@ def web(hub, url="https://vpn.example.edu/login", typed="tok-123"):
         if url.startswith("https://"):
             kind, data = mine.events.get(timeout=10)
             assert kind == "ask" and data["url"] == url and data["cookie"] == "acSamlv2Token"
+            assert data["site"] == "vpn.example.edu" and data["last"] == "last.example.edu"
             hub.reply(mine, data, typed)
         worker.join(10)
     return out[0]
@@ -162,6 +286,28 @@ def test_one_sign_in_at_a_time_and_its_password_is_forgotten(hub):
         with pytest.raises(RuntimeError, match="going on already"), hub.signing_in("x", False):
             pass
     assert list(hub.passwords) == [("y", "ssh")]
+
+
+def test_openconnects_page_goes_to_the_terminal_and_is_never_a_question(hub):
+    """An address with the word password in it was once enough to look like a question for it."""
+    askpass = AskpassServer("page.sock")
+    askpass.start()
+    cfg = ClusterConfig(id="x", name="X", host="127.0.0.1", port=1)
+    s = engine_hub.EngineSession(cfg, askpass, hub)
+    token = s.askpass.register(lambda _p: pytest.fail("asked"))
+    url = "https://sso.example.edu/login?next=password:"
+
+    def opens(address):
+        return subprocess.run([ASKPASS_BIN, address], env=s.askpass.env(token), capture_output=True, timeout=30)
+    try:
+        with hub.signing_in("x", False) as mine:
+            assert opens(url).returncode == 0
+            kind, page = mine.events.get(timeout=5)
+            assert kind == "page" and (page["url"], page["site"], page["port"]) == (url, "sso.example.edu", 29786)
+            assert opens("http://sso.example.edu/").returncode == 1 and opens("Password:").returncode == 1
+        assert opens(url).returncode == 1  # nobody is signing in
+    finally:
+        askpass.stop()
 
 
 # -- the VPN ---------------------------------------------------------------------------------------------------
@@ -198,17 +344,3 @@ def test_only_old_unpacked_files_of_the_engines_own_are_removed(monkeypatch, tmp
         serve.tidy()
     assert not (tmp_path / "hpc-hub-engine/tmp/_MEI_old").exists()
     assert len(list(tmp_path.glob("*/tmp/*"))) == 7
-
-
-def test_a_command_that_breaks_is_not_in_what_is_said_or_logged(monkeypatch):
-    from hpc_hub.engine import calls
-
-    def on_login(command, **_k):
-        raise OSError(f"broke: {command}")
-    made = calls.Calls.__new__(calls.Calls)
-    s = types.SimpleNamespace(cfg=types.SimpleNamespace(id="x", name="X"), connected=True,
-                              ssh=types.SimpleNamespace(on_login=on_login))
-    made.hub = types.SimpleNamespace(sessions={"x": s})
-    with pytest.raises(RuntimeError) as e:
-        made.run(None, {"cluster": "x", "command": "export TOKEN=secret", "timeout": 5})
-    assert "secret" not in str(e.value) and "OSError" in str(e.value)

@@ -73,11 +73,14 @@ def main() -> int:
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: ended.set())
     signal.signal(signal.SIGHUP, signal.SIG_IGN)  # the terminal it was started from closed
-    listener = Listener(place.socket_path(), Calls(h, ended.set).table())
+    calls = Calls(h, ended)
+    listener = Listener(place.socket_path(), calls.table())
     listener.open()
     ended.wait()
 
     applog.note("engine: stopping")
+    with calls.gate:  # a sign-in that had just begun is among those that end now, and none begins any more
+        pass
     deadline = time.monotonic() + END
     closing = [threading.Thread(target=let_go, args=(s, END), daemon=True) for s in h.sessions.values()]
     for thread in closing:

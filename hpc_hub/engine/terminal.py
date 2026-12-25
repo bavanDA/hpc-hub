@@ -54,7 +54,8 @@ def ask(question: dict) -> str | None:
             show(f"{question.get('title', '')}\n{question.get('prompt', '')}")
             return "yes" if seen(t("backend.engine.askYes")).lower() in ("y", "yes") else None
         if kind == "web-login":
-            show(t("backend.engine.webSteps", name=question["name"], url=question["url"], cookie=question["cookie"]))
+            show(t("backend.engine.webSteps", name=question["name"], url=question["url"], site=question["site"],
+                   last=question["last"], cookie=question["cookie"]))
             return hidden(t("backend.engine.askToken", cookie=question["cookie"])) or None
         if kind == "code":
             if question.get("note"):

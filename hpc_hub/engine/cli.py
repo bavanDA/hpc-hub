@@ -3,6 +3,7 @@
 import json
 import re
 import shlex
+import signal
 import sys
 import textwrap
 from collections import deque
@@ -13,15 +14,21 @@ from ..core.text import t
 from . import client, place, terminal
 
 OK, FAILED, USAGE, NOT_CONNECTED = 0, 1, 2, 3
-NO_LOGIN = 255  # run: the command never ran, or its connection broke, as with ssh
+# run, for a command with no exit code of its own (255 is left to the command: ssh says it for both of these)
+LATE = 124  # it didn't end in time, as timeout says it: it may still run
+NOT_SENT = 253  # it never ran, so it is safe to run it again
+MAY_HAVE_RUN = 254  # look first
 STOPPED = 130  # Ctrl+C
 TIMEOUT = 600  # seconds run waits for a command
+LONGEST = 24 * 3600
+MOST_LINES = 1_000_000  # of a log
+STATUS_WAIT = 20.0  # seconds
 CLUSTER = re.compile(r"[a-z0-9][a-z0-9-]*")  # an id is part of its log file's name
 COMMANDS = {"connect": 1, "status": (0, 1), "run": 2, "disconnect": 1, "forget": 1, "log": (0, 1), "stop": 0,
             "serve": 0}
 VALUED = {"connect": {"--user", "--duo"}, "run": {"--timeout"}, "log": {"-n"}}
-FLAGS = {"connect": {"--remember"}, "status": {"--json"}}
-HELP = (("connect CLUSTER [--user NAME] [--duo push|phone|sms|passcode] [--remember]", "helpConnect"),
+FLAGS = {"connect": {"--remember", "--paste"}, "status": {"--json"}}
+HELP = (("connect CLUSTER [--user NAME] [--duo push|phone|sms|passcode] [--remember] [--paste]", "helpConnect"),
         ("run CLUSTER [--timeout SECONDS] 'COMMAND LINE'", "helpRun"),
         ("run CLUSTER [--timeout SECONDS] -- COMMAND ARGUMENT...", "helpRunWords"),
         ("status [CLUSTER] [--json]", "helpStatus"), ("log [CLUSTER] [-n LINES]", "helpLog"),
@@ -86,17 +93,23 @@ def number(options: dict, option: str, usual: int) -> int:
 def connect(options: dict, words: list[str]) -> int:
     if not terminal.there():  # an agent can't sign in, and must not wait for someone who isn't there
         raise terminal.NoTerminal(t("backend.engine.noTerminal"))
+    from .serve import closed_to_others
     client.start()
+    closed_to_others()  # the password is typed into this process
     last = ""
 
     def say(step: dict) -> None:
         nonlocal last
+        if page := step.get("page"):
+            terminal.show(t("backend.engine.webForward", **page))
+            return
         line = step["detail"] or step["state"]
         if line != last:
             last = line
             terminal.show(line)
     got = client.call("connect", {"cluster": words[0], "user": options.get("--user", ""),
-                                  "duo": options.get("--duo", ""), "remember": "--remember" in options},
+                                  "duo": options.get("--duo", ""), "remember": "--remember" in options,
+                                  "paste": "--paste" in options},
                       say, terminal.ask)
     print(t("backend.engine.already" if got["already"] else "backend.engine.connected", name=got["name"]))
     print(t("backend.engine.lingerOff") if place.ends_at_logout() else t("backend.engine.closeIt"))
@@ -105,13 +118,14 @@ def connect(options: dict, words: list[str]) -> int:
 
 def status(options: dict, words: list[str]) -> int:
     try:
-        got = client.call("status")
+        got = client.call("status", wait=STATUS_WAIT)
     except client.NotRunning:
         got = {"engine": {"running": False}, "clusters": []}
     if words and got["engine"]["running"]:
         got["clusters"] = [c for c in got["clusters"] if c["id"] == words[0]]
         if not got["clusters"]:
             raise client.EngineError(t("backend.engine.noSuch", word=words[0]))
+    to_pipe()
     if "--json" in options:
         print(json.dumps(got, indent=2))
     elif not got["engine"]["running"]:
@@ -126,20 +140,48 @@ def status(options: dict, words: list[str]) -> int:
 def run(options: dict, words: list[str]) -> int:
     cluster, *command = words
     timeout = number(options, "--timeout", TIMEOUT)
+    if not 1 <= timeout <= LONGEST:
+        raise Usage(t("backend.engine.badTimeout", most=LONGEST))
     try:
         # one word is a line for the cluster's shell; more are one command, each word kept as it was typed
         got = client.call("run", {"cluster": cluster, "timeout": timeout,
                                   "command": command[0] if len(command) == 1 else shlex.join(command)})
-    except client.EngineError as e:
-        terminal.show(str(e))
-        return NO_LOGIN
+    except KeyboardInterrupt:
+        ours(t("backend.engine.mayHaveRun"))
+        return STOPPED
+    except client.Unanswered as e:
+        ours(f"{e} {t('backend.engine.mayHaveRun')}")
+        return MAY_HAVE_RUN
+    except (client.EngineError, RuntimeError, OSError) as e:  # before anything went to the cluster
+        ours(f"{e} {t('backend.engine.neverRan')}")
+        return NOT_SENT
+    if got["ran"] == "no":
+        ours(f"{got['stderr'].strip()} {t('backend.engine.neverRan')}")
+        return NOT_SENT
+    to_pipe()
     for stream, text in ((sys.stdout, got["stdout"]), (sys.stderr, got["stderr"])):
         stream.reconfigure(errors="replace")  # a server whose language setting has fewer letters
         stream.write(text)
         stream.flush()
+    if got["cut"]:
+        ours(t("backend.engine.cut"))
     if got["late"]:
-        terminal.show(t("backend.engine.late", seconds=timeout))
+        ours(t("backend.engine.late", seconds=timeout))
+        return LATE
+    if got["ran"] == "maybe":
+        ours(f"{t('backend.engine.broke')} {t('backend.engine.mayHaveRun')}")
+        return MAY_HAVE_RUN
     return got["exit"]
+
+
+def ours(text: str) -> None:
+    """A line of the engine's own among a command's output: it says so, for the exit code may be the command's too."""
+    terminal.show(f"\nhpc-hub-engine: {text}" if sys.stderr.isatty() else f"hpc-hub-engine: {text}")
+
+
+def to_pipe() -> None:
+    """"| head" closes the pipe early: end quietly then, as other programs do."""
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 
 
 def disconnect(_options: dict, words: list[str]) -> int:
@@ -157,13 +199,14 @@ def forget(_options: dict, words: list[str]) -> int:
 def log(options: dict, words: list[str]) -> int:
     """From the file, so it is there when the engine isn't."""
     path = log_dir() / f"{words[0] if words else 'hpc-hub'}.log"
-    count = number(options, "-n", 100)
+    count = min(number(options, "-n", 100), MOST_LINES)
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             lines = deque(f, maxlen=count)
     except FileNotFoundError:
         terminal.show(t("backend.engine.noLog", path=str(path)))
         return FAILED
+    to_pipe()
     for line in lines:
         print(terminal.plain(line.rstrip("\n")))
     return OK

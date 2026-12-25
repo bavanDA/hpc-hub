@@ -2,18 +2,26 @@
 started it, and to no other."""
 
 import json
+import os
 import queue
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from urllib.parse import urlsplit
 
 from ..api.hub import Hub
 from ..connect import vpn_local
-from ..connect.session import ClusterSession
+from ..connect.askpass_server import AskpassServer
+from ..connect.session import ClusterSession, GivenUp
+from ..connect.state import State
 from ..connect.vpn import Vpn, VpnError
+from ..core.credentials import Login
+from ..core.paths import ASKPASS_BIN
 from ..core.text import t
 
 NO_BROWSER = "/nonexistent/hpc-hub-has-no-browser-here"
+PYTHON = "/usr/bin/python3"  # what ASKPASS_BIN runs with
+BACK = 29786  # openconnect's port on localhost, where the sign-in's last page sends the browser
 TOKEN_MAX = 4000  # a terminal cuts a line at 4095
 
 
@@ -28,18 +36,73 @@ class NoSystemVpn(Vpn):
         raise VpnError(t("backend.engine.noVpn", name=self.cfg.name, why=vpn_local.missing()))
 
 
+class PageLink:
+    """The askpass server as the session uses it. Here only openconnect's "browser" asks over it (ASKPASS_BIN), with the
+    address of the sign-in page: that goes to the terminal, and never to what answers passwords."""
+
+    def __init__(self, session: "EngineSession", askpass: AskpassServer):
+        self.session, self.server = session, askpass
+        self.unregister, self.env = askpass.unregister, askpass.env
+
+    def register(self, _answers) -> str:
+        return self.server.register(self._opened)
+
+    def _opened(self, url: str) -> str | None:
+        if self.session.listener.open_page(self.session, url):
+            return ""
+        self.session._log("The VPN's sign-in page could not be shown")
+        return None
+
+
 class EngineSession(ClusterSession):
+    paste = False  # connect --paste: the token is copied by hand, no port of this server is used
+
+    def __init__(self, cfg, askpass, listener):
+        super().__init__(cfg, askpass, listener)
+        self.askpass = PageLink(self, askpass)
+
     @property
     def vpn(self) -> Vpn:
         vpn = super().vpn
         if vpn_local.is_local(vpn):
-            # openconnect fails at once to start a browser that isn't there, and the session goes on with web_login.
+            # given a browser that isn't there, openconnect fails at once and the session goes on with web_login.
             # Given none, it would look for the server's own and wait minutes for it
-            vpn.external_browser = NO_BROWSER
+            by_hand = self.paste or not os.access(PYTHON, os.X_OK)
+            vpn.external_browser = NO_BROWSER if by_hand else str(ASKPASS_BIN)
         return vpn
 
     def _system_vpn(self) -> Vpn:
         return NoSystemVpn(self.cfg, self._log)
+
+    # -- compute nodes: the engine asks for none, whatever the settings say, and takes up none of another computer's --
+    def _after_login(self) -> None:
+        if self.ssh:
+            self.ssh.find_slurm()  # Slurm only on a login shell's PATH: commands get that one
+        self.allocation, self.pick_node = None, False
+        self._set(State.CONNECTED)
+
+    def _reuse_running_job(self, quiet: bool = False) -> bool:
+        return False
+
+    def _wait_for_earlier_request(self) -> bool:
+        return False
+
+    def _allocate_safely(self, profile=None, fresh: bool = False) -> None:
+        self._log("The engine asks for no compute node")
+
+    # -- the password ------------------------------------------------------------------------------------------------
+    def _connect(self, ssh_login: Login, vpn_login: Login | None) -> None:
+        """The sign-in, and then its password is let go: the open login keeps what answered its questions."""
+        try:
+            super()._connect(ssh_login, vpn_login)
+        finally:
+            for login in (ssh_login, vpn_login):
+                if login:
+                    login.password = ""
+            with suppress(GivenUp):  # then the open login is a newer sign-in's
+                self._go_on()
+                if self.ssh:
+                    self.ssh.ask = None
 
 
 class SignIn:
@@ -55,6 +118,9 @@ class EngineHub(Hub):
 
     def __init__(self, _emit=None):
         super().__init__(self._told)
+        # a cluster that takes SSH keys only, or a server you added, has no password for a terminal to ask
+        self.key_only = {c.id: c.name for c in self.clusters if c.is_server or c.key_page and not c.password_too}
+        self.clusters = [c for c in self.clusters if c.id not in self.key_only]
         self.passwords: dict = {}  # typed for the sign-in that runs (methods/logins.py), forgotten when it ends
         self._sign_ins: dict[str, SignIn] = {}
         self._turn = threading.Lock()
@@ -97,6 +163,14 @@ class EngineHub(Hub):
     def before_sleep(self) -> None:
         """No window to wait for."""
 
+    def open_page(self, s: ClusterSession, url: str) -> bool:
+        """openconnect wants this page opened, and waits on BACK for the browser to come back."""
+        to = self._sign_ins.get(s.cfg.id)
+        if not to or not url.startswith("https://") or not url.isprintable() or " " in url:
+            return False
+        to.events.put(("page", {"name": s.cfg.name, "url": url, "site": urlsplit(url).hostname or "", "port": BACK}))
+        return True
+
     def pick_browser(self, s: ClusterSession) -> str:
         return ""
 
@@ -106,6 +180,8 @@ class EngineHub(Hub):
         if not start.login_url.startswith("https://"):
             return "", t("backend.engine.webNotSafe")
         typed = self.question("web-login", {"cluster": s.cfg.id, "name": s.cfg.name, "url": start.login_url,
+                                            "site": urlsplit(start.login_url).hostname or "",
+                                            "last": urlsplit(start.final_url or start.gateway_url).hostname or "",
                                             "cookie": start.token_cookie})
         token = (typed or "").strip().removeprefix(f"{start.token_cookie}=")
         if not token:

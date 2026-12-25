@@ -8511,8 +8511,8 @@
     },
     "engine": {
       "usage": "HPC Hub's connection to your clusters, for a server without a screen.",
-      "helpConnect": "Sign in: the VPN, your password and Duo. The connection stays open when the terminal closes. --remember saves the password in this computer's keyring, if it has one.",
-      "helpRun": "Run a line in the cluster's shell. You get its output and its exit code. 255: it couldn't be sent.",
+      "helpConnect": "Sign in: the VPN, your password and Duo. The connection stays open when the terminal closes. --remember saves the password in this computer's keyring, if it has one. --paste is for a VPN that signs in on a web page: you copy its token by hand.",
+      "helpRun": "Run a line in the cluster's shell, once. You get its output and its exit code. With no exit code from the cluster, you get one of these and a line that starts with hpc-hub-engine: 253: it was not sent, so it is safe to run it again. 254: it may have run, so check before you run it again. 124: it didn't end in time and may still run, so check too.",
       "helpRunWords": "The same for one command, each word as you typed it.",
       "helpStatus": "What is connected. With a CLUSTER, the exit code is 0 when it is connected and 3 when it isn't.",
       "helpLog": "The end of the cluster's log, or of the engine's own.",
@@ -8546,9 +8546,8 @@
       "connectFirst": "{name} isn't connected. A person signs in with: hpc-hub-engine connect {cluster}",
       "stillDisconnecting": "{name} is still disconnecting.",
       "noCommand": "There is no command to run.",
-      "runBroke": "The command couldn't be run on {name} ({why}).",
       "badTimeout": "--timeout takes 1 to {most} seconds.",
-      "late": "The command didn't end in {seconds} seconds, so it was given up. It may still run on the cluster. --timeout gives it longer.",
+      "late": "The command didn't end in {seconds} seconds. It may still run on the cluster: check before you run it again. --timeout gives it longer.",
       "already": "{name} is connected already.",
       "connected": "Connected to {name}.",
       "closeIt": "You can close this terminal. The connection stays open on this server.",
@@ -8563,7 +8562,16 @@
       "askToken": "Value of {cookie} (not shown)",
       "webNotSafe": "The VPN's sign-in page has no secure address, so it wasn't opened.",
       "webNotToken": "That isn't the value of {cookie}. Connect again to get a new link.",
-      "webSteps": "{name}'s VPN signs in on a web page, and this server has no browser. Use the one on your own computer:\n\n1. Open this link. Check that the page is your university's, then sign in there:\n\n{url}\n\n2. On the last page, open the browser's developer tools (F12). Under Application or Storage, open Cookies.\n3. Copy the value of {cookie} and paste it here. It works once, for this sign-in. Show it to nobody."
+      "webSteps": "{name}'s VPN signs in on a web page, and this server has no browser. Use the one on your own computer:\n\n1. Open this link. It starts at {site} and leads to your university's sign-in page. Sign in there:\n\n{url}\n\n2. On the last page, at {last}, open the browser's developer tools (F12). Under Application or Storage, open Cookies, then https://{last}.\n3. Copy the value of {cookie} and paste it here. It works once, for this sign-in. Show it to nobody.",
+      "noAnswer": "The engine runs but doesn't answer. To end it: hpc-hub-engine stop",
+      "ending": "The engine is stopping. Connect again in a moment.",
+      "tooMany": "The engine has too many commands at once. Try again in a moment.",
+      "keyOnly": "{name} takes SSH keys only, and the engine signs in with a password. Use ssh with your key, or the HPC Hub app.",
+      "neverRan": "The command was not sent, so it is safe to run it again.",
+      "mayHaveRun": "The command may have run. Check on the cluster before you run it again.",
+      "broke": "The connection broke before the command's exit code came.",
+      "cut": "Only the first 8 MB of the output are here. The command ran to its end. For more, write to a file on the cluster.",
+      "webForward": "{name}'s VPN signs in on a web page, and this server has no browser. Use the one on your own computer, within 5 minutes:\n\n1. On your own computer, open another terminal and type this, with the name and address you use for this server:\n\nssh -N -L {port}:localhost:{port} YOU@THIS-SERVER\n\n2. Open this link there. It starts at {site} and leads to your university's sign-in page:\n\n{url}\n\n3. Sign in. The last page goes back to this server through that terminal, and the sign-in goes on here.\n\nIf you can't do that, press Ctrl+C and connect again with --paste."
     }
   }
 }

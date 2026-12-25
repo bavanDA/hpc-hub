@@ -1,10 +1,16 @@
-"""The server engine's VPN sign-in (hpc_hub/engine/hub.py): a server has no browser, so openconnect is given one that
-isn't there, and the sign-in goes on in a browser somewhere else, which brings back the token."""
+"""The server engine's VPN sign-in (hpc_hub/engine/hub.py). A server has no browser: the link goes to a browser
+somewhere else, whose last page comes back to openconnect's port through "ssh -L", or whose token is pasted."""
+
+import os
+import threading
+import urllib.parse
+import urllib.request
 
 import pytest
 
 from hpc_hub.connect.session import State
 
+from .browser import Browser
 from .helpers import Session
 
 
@@ -19,10 +25,32 @@ def engine_session(hub):
     return make
 
 
-def test_the_web_sign_in_is_done_in_a_browser_elsewhere(lab, hub, engine_session):
-    s = engine_session("vpn4.example.edu")
+def test_the_sign_in_comes_back_to_the_port_of_openconnect(lab, hub, engine_session):
+    """The tests run where openconnect does, so its port is the one that a person forwards."""
+    s, came = engine_session("vpn4.example.edu"), []
+
+    def elsewhere(url: str) -> None:
+        b = Browser(os.environ.get("LAB_CA", ""), "jdoe", lab.secrets.password, log=s.app.lines.append)
+        end = b.open(url, lambda u: urllib.parse.urlsplit(u).hostname in ("localhost", "127.0.0.1"))
+        came.append(urllib.parse.urlsplit(end).port)
+        with urllib.request.urlopen(end, timeout=30):
+            pass
+
+    def open_page(_session, url: str) -> bool:
+        threading.Thread(target=elsewhere, args=(url,), daemon=True).start()
+        return True
+    s.app.open_page = open_page
     assert s.connect(lab.secrets.password) == State.CONNECTED, f"{s.s.detail}\n{s.said(50)}"
-    assert len(s.app.web) == 1 and hub.browser_said() == []  # no window opened on the server
+    assert came == [29786] and s.app.web == [] and hub.browser_said() == []  # no window opened on the server
+    assert len(lab.users("gw-sso")) == 1
+    s.disconnect()
+
+
+def test_the_token_is_pasted_when_the_port_cant_be_forwarded(lab, hub, engine_session):
+    s = engine_session("vpn4.example.edu")
+    s.s.paste = True
+    assert s.connect(lab.secrets.password) == State.CONNECTED, f"{s.s.detail}\n{s.said(50)}"
+    assert len(s.app.web) == 1 and hub.browser_said() == []
     assert len(lab.users("gw-sso")) == 1
     s.disconnect()
 

@@ -28,6 +28,7 @@ import weakref
 from collections.abc import Awaitable, Callable
 from concurrent.futures import wait
 from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
+from dataclasses import dataclass
 from pathlib import Path
 
 import asyncssh
@@ -110,12 +111,42 @@ class AskerGone(ConnectionError):
 asker_gone: contextvars.ContextVar[Callable[[], bool]] = contextvars.ContextVar("asker_gone", default=lambda: False)
 
 
+class NeverRan(subprocess.CompletedProcess):
+    """An answer 255 for a command that was never sent: it is safe to send it again."""
+
+
+class NoEnd(subprocess.CompletedProcess):
+    """An answer 255 for a command whose exit code never came, or whose start got no yes: it may have run."""
+
+
+@dataclass
+class Kept:
+    """How much of each output to keep (bytes) and, once the command has ended, whether there was more."""
+    limit: int
+    more: bool = False
+
+
 def _nobody_asks(command: str) -> subprocess.CompletedProcess:
-    return subprocess.CompletedProcess(command, 255, "", "who asked for this has gone: it never ran")
+    return NeverRan(command, 255, "", "who asked for this has gone: it never ran")
 
 
 def _never_ran(command: str, why: str) -> subprocess.CompletedProcess:
-    return subprocess.CompletedProcess(command, 255, "", f"ssh: {REFUSED} ({why}), so the command never ran")
+    return NeverRan(command, 255, "", f"ssh: {REFUSED} ({why}), so the command never ran")
+
+
+async def _up_to(proc: "asyncssh.SSHClientProcess", kept: Kept) -> tuple[bytes, bytes]:
+    """communicate() that keeps kept.limit of each output. The rest is read and dropped, so the command goes on to its
+    end as it would have."""
+    async def read(stream) -> bytes:
+        held = bytearray()
+        while data := await stream.read(65536):
+            room = kept.limit - len(held)
+            held += data[:room]
+            kept.more = kept.more or len(data) > room
+        return bytes(held)
+    out, err = await asyncio.gather(read(proc.stdout), read(proc.stderr))
+    await proc.wait_closed()
+    return out, err
 
 
 async def _bridge_gone(writer: asyncio.StreamWriter) -> bool:
@@ -929,7 +960,16 @@ class AsyncSshMaster(SshMaster):
             rc, err = 255, NO_END
         return subprocess.CompletedProcess(CHECK, rc, "", err)
 
-    def _run_plain(self, command: str, timeout: float) -> subprocess.CompletedProcess:
+    def once(self, command: str, timeout: float, kept: Kept) -> subprocess.CompletedProcess:
+        """A command line of a person's or an agent's: sent once at most, whatever it answers. on_login sends a line
+        again when Slurm wasn't found, which is right only for HPC Hub's own single commands. NeverRan and NoEnd say
+        what is known of one that has no exit code."""
+        ran = self.wrap(command)
+        res = self._run_plain(command, timeout, kept)
+        self.slurm_found_late(ran, res)  # for the next command: this one isn't sent again
+        return res
+
+    def _run_plain(self, command: str, timeout: float, kept: Kept | None = None) -> subprocess.CompletedProcess:
         """In a session of its own, with its whole timeout once it starts. A burst waits here for place_wait's time
         instead of being refused by the server; one that can't start then says that it never ran. So does one that the
         server refuses for all of REFUSED_WAITS while none of ours has a session, or gets or gives back one."""
@@ -942,7 +982,7 @@ class AsyncSshMaster(SshMaster):
                     self._said_plain(res)
                     return res
                 try:
-                    res, refused = self._try_plain(command, timeout, wait.close)  # its own run is no wait
+                    res, refused = self._try_plain(command, timeout, wait.close, kept)  # its own run is no wait
                 finally:
                     self._plain.release()
                 if not refused:
@@ -1001,12 +1041,13 @@ class AsyncSshMaster(SshMaster):
                 return res
 
     def _try_plain(self, command: str, timeout: float,
-                   opened: Callable[[], None] = lambda: None) -> tuple[subprocess.CompletedProcess, bool]:
+                   opened: Callable[[], None] = lambda: None,
+                   kept: Kept | None = None) -> tuple[subprocess.CompletedProcess, bool]:
         """command in a session of its own (the caller has one of _plain), and whether the server refused that one: then
         nothing ran. opened: called once it has it."""
         conn = self._conn
         if conn is None or not self.alive():
-            return subprocess.CompletedProcess(command, 255, "", "Not connected to the cluster"), False
+            return NeverRan(command, 255, "", "Not connected to the cluster"), False
         if asker_gone.get()():
             return _nobody_asks(command), False
         has = []
@@ -1018,7 +1059,8 @@ class AsyncSshMaster(SshMaster):
                 self._plain_open += 1
                 self._plain_moves += 1
         try:
-            rc, out, err = call(self._exec(conn, self.wrap(command), timeout, has_it), timeout + 10)
+            less = {"kept": kept} if kept else {}
+            rc, out, err = call(self._exec(conn, self.wrap(command), timeout, has_it, **less), timeout + 10)
         except TimeoutError:
             raise subprocess.TimeoutExpired(command, timeout)
         except (OSError, asyncssh.Error) as e:
@@ -1026,7 +1068,7 @@ class AsyncSshMaster(SshMaster):
             # is fine, so it never says it broke (2026-12-21 report: a chat message failed that way)
             if _refused(e):
                 return _never_ran(command, _why(e)), True
-            res = subprocess.CompletedProcess(command, 255, "", f"connection to the cluster broke: {_why(e)}")
+            res = NoEnd(command, 255, "", f"connection to the cluster broke: {_why(e)}")
             self._said_plain(res)
             return res, False
         finally:
@@ -1035,7 +1077,7 @@ class AsyncSshMaster(SshMaster):
                 self._plain_moves += len(has)
         if rc is None:
             said = "\n".join(x for x in (err.decode(errors="replace").strip(), NO_END) if x)
-            res = subprocess.CompletedProcess(command, 255, out.decode(errors="replace"), said)
+            res = NoEnd(command, 255, out.decode(errors="replace"), said)
             self._said_plain(res)
             return res, False
         self._plain_said = ""
@@ -1044,14 +1086,15 @@ class AsyncSshMaster(SshMaster):
 
     @staticmethod
     async def _exec(conn, command: str, timeout: float,
-                    opened: Callable[[], None] = lambda: None) -> tuple[int | None, bytes, bytes]:
+                    opened: Callable[[], None] = lambda: None,
+                    kept: Kept | None = None) -> tuple[int | None, bytes, bytes]:
         """Its exit code is None when the connection ended before that came."""
         command.encode()  # as in _process
         mark = remote_shell.new_mark()
         proc = await conn.create_process(remote_shell.line(command, mark), encoding=None, stdin=asyncssh.DEVNULL)
         opened()
         try:
-            out, err = await asyncio.wait_for(proc.communicate(), timeout)
+            out, err = await asyncio.wait_for(_up_to(proc, kept) if kept else proc.communicate(), timeout)
         finally:
             proc.close()
         out, err = (remote_shell.Output(mark).whole(x) for x in (out, err))

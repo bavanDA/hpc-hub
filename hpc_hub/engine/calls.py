@@ -13,21 +13,24 @@ from ..connect.network import reachable, ssh_greets
 from ..connect.prompts import DUO_METHODS
 from ..connect.session import ClusterSession
 from ..connect.state import State
-from ..core import credentials
+from ..core import applog, credentials
 from ..core.quickfix import app_version
+from ..core.ssh_async import Kept, NeverRan, NoEnd
 from ..core.text import t
 from . import place
 from .hub import EngineHub, SignIn
 from .listen import Conn
 
 LONGEST = 24 * 3600  # seconds a command may ask for
+OUTPUT = 8 * 1024 * 1024  # bytes kept of each output of a command: it is held in memory until the command ends
 LET_GO = 60.0  # seconds a disconnect may take: the VPN logs out
 STOPPED = 10.0  # seconds for a sign-in whose terminal closed to end
 
 
 class Calls:
-    def __init__(self, hub: EngineHub, stop: Callable[[], None]):
-        self.hub, self._stop = hub, stop
+    def __init__(self, hub: EngineHub, ended: threading.Event):
+        self.hub, self.ended = hub, ended
+        self.gate = threading.Lock()  # a sign-in begins, or the engine ends: never the one in the other
         self.since = time.time()
         self._duo = {c.id: c.duo_answer for c in hub.clusters}  # as saved: --duo is for one sign-in
 
@@ -38,6 +41,8 @@ class Calls:
     def _session(self, req: dict) -> ClusterSession:
         cluster = req.get("cluster")
         found = self.hub.sessions.get(cluster) if isinstance(cluster, str) else None
+        if found is None and isinstance(cluster, str) and cluster in self.hub.key_only:
+            raise ValueError(t("backend.engine.keyOnly", name=self.hub.key_only[cluster]))
         if found is None:
             raise ValueError(t("backend.engine.noCluster", names=", ".join(self.hub.sessions)))
         return found
@@ -57,6 +62,7 @@ class Calls:
     def connect(self, conn: Conn, req: dict) -> dict:
         s = self._session(req)
         name, remember = s.cfg.name, req.get("remember") is True
+        self._goes_on()
         with self.hub.signing_in(s.cfg.id, remember) as mine:
             if s.connected:
                 return {"already": True, "name": name}
@@ -68,13 +74,22 @@ class Calls:
                 raise RuntimeError(t("backend.engine.noKeyring"))
             self._vpn_can_run(s)
             s.cfg.duo_answer = self._duo_choice(s, req)
+            s.paste = req.get("paste") is True
             threading.Thread(target=_listen, args=(conn, mine), name="engine-answers", daemon=True).start()
             self._username(s, conn, mine, req)
-            s.connect(*logins.for_connect(s.cfg))
+            with self.gate:
+                self._goes_on()
+                s.connect(*logins.for_connect(s.cfg))
             self._follow(s, conn, mine)
+            if s._thread:
+                s._thread.join(STOPPED)  # to its end, where it lets the password go
             if not s.connected:
                 raise RuntimeError(s.detail or t("backend.engine.notConnected", name=name))
             return {"already": False, "name": name}
+
+    def _goes_on(self) -> None:
+        if self.ended.is_set():  # its Duo push would be for a sign-in that is cut off
+            raise RuntimeError(t("backend.engine.ending"))
 
     def disconnect(self, _conn: Conn, req: dict) -> dict:
         s = self._session(req)
@@ -83,23 +98,30 @@ class Calls:
         return {"name": s.cfg.name}
 
     def run(self, _conn: Conn, req: dict) -> dict:
+        """ran: "yes", its exit code came. "no", it was never sent. "maybe", it may have run or still run. An error
+        raised here is a "no" as well."""
         s = self._session(req)
         command, timeout = req.get("command"), req.get("timeout")
         if not isinstance(command, str) or not command.strip() or "\0" in command:
             raise ValueError(t("backend.engine.noCommand"))
+        command.encode()  # what can't be sent is said before anything is
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 1 <= timeout <= LONGEST:
             raise ValueError(t("backend.engine.badTimeout", most=LONGEST))
         ssh = s.ssh
         if not s.connected or ssh is None:
             raise RuntimeError(t("backend.engine.connectFirst", name=s.cfg.name, cluster=s.cfg.id))
+        kept = Kept(OUTPUT)
+        out = {"ran": "maybe", "exit": None, "late": False, "cut": False, "stdout": "", "stderr": ""}
         try:
-            # a session of its own: what an agent runs can't disturb the shells HPC Hub keeps open for itself
-            res = ssh.on_login(command, timeout=timeout, fast=False)
+            res = ssh.once(command, timeout, kept)
         except subprocess.TimeoutExpired:  # its message would hold the command
-            return {"late": True, "exit": 124, "stdout": "", "stderr": ""}
-        except (OSError, subprocess.SubprocessError) as e:  # nor is it said in the log
-            raise RuntimeError(t("backend.engine.runBroke", name=s.cfg.name, why=type(e).__name__)) from None
-        return {"late": False, "exit": res.returncode, "stdout": res.stdout or "", "stderr": res.stderr or ""}
+            return {**out, "late": True}
+        except Exception as e:  # noqa: BLE001 - whatever broke, it may have run; and the command is never in the log
+            applog.note(f"engine: a command on {s.cfg.id} broke: {type(e).__name__}")
+            return {**out, "stderr": type(e).__name__}
+        ran = "no" if isinstance(res, NeverRan) else "maybe" if isinstance(res, NoEnd) else "yes"
+        return {**out, "ran": ran, "exit": res.returncode if ran == "yes" else None, "cut": kept.more,
+                "stdout": res.stdout or "", "stderr": res.stderr or ""}
 
     def forget(self, _conn: Conn, req: dict) -> dict:
         s = self._session(req)
@@ -107,7 +129,7 @@ class Calls:
         return {"name": s.cfg.name}
 
     def stop(self, _conn: Conn, _req: dict) -> dict:
-        self._stop()
+        self.ended.set()
         return {}
 
     # -- a sign-in -------------------------------------------------------------------------------------------
@@ -133,7 +155,7 @@ class Calls:
         if not typed:
             conn.send({"ask": {"id": "username", "kind": "username", "name": s.cfg.name,
                                "label": s.cfg.username_label or t("backend.connect.usernameWord")}})
-            while (event := mine.events.get())[0] == "state":
+            while (event := mine.events.get())[0] not in ("answer", "gone"):
                 pass
             typed = event[1].get("answer") if event[0] == "answer" else ""
         if not isinstance(typed, str) or not typed.strip():
@@ -155,6 +177,8 @@ class Calls:
                 continue
             if kind == "state":
                 conn.send({"say": data})
+            elif kind == "page":
+                conn.send({"say": {"page": data}})
             elif kind == "ask":
                 asked[data["id"]] = data
                 conn.send({"ask": data})
