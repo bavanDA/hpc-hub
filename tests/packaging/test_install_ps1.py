@@ -42,13 +42,14 @@ def install(tmp_path, temp, code=0, content=b"the setup"):
     env = {k: v for k, v in os.environ.items() if not k.startswith("HPCHUB_") and k.upper() != "PSMODULEPATH"}
     env.update(TEMP=str(temp), TMP=str(temp), HPCHUB_LOCALAPPDATA=str(tmp_path / "local"))
     res = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
-                         env=env, capture_output=True, text=True, timeout=120)
+                         env=env, cwd=tmp_path / "My PC folder", capture_output=True, text=True, timeout=120)
     return "".join((res.stdout + res.stderr).split())  # PowerShell breaks its errors anywhere
 
 
 @pytest.fixture
 def temp(tmp_path):
-    """A temporary folder as Windows names it for a user called "My PC": C:\\Users\\MYPC~1\\..."""
+    """A temporary folder as Windows names it for a user called "My PC": C:\\Users\\MYPC~1\\... PowerShell itself
+    starts in C:\\Users\\My PC, the same folder by its long name."""
     folder = tmp_path / "My PC folder" / "Temp"
     folder.mkdir(parents=True)
     short = short_path(folder)
