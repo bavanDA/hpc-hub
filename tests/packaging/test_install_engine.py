@@ -89,6 +89,35 @@ def test_a_download_is_checked_against_the_release(tmp_path):
     assert res.returncode == 0 and "Checked" in res.stdout, res.stderr
 
 
+@pytest.mark.parametrize("name", ["install.sh", "install-engine.sh"])
+def test_a_download_that_was_cut_off_does_nothing(tmp_path, name):
+    lines = SCRIPT.with_name(name).read_text().splitlines()
+    (tmp_path / "bin").mkdir()
+    for tool in ("curl", "uname", "mkdir", "mktemp", "id"):
+        (tmp_path / "bin" / tool).write_text(f"#!/bin/sh\necho {tool} >> {tmp_path}/ran\nexit 1\n")
+        (tmp_path / "bin" / tool).chmod(0o755)
+    env = {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "HOME": str(tmp_path / "home")}
+    for cut in (*range(1, len(lines), 7), len(lines) - 1):
+        subprocess.run(["sh"], input="\n".join(lines[:cut]), env=env, capture_output=True, text=True, timeout=20)
+        assert not (tmp_path / "ran").exists(), cut
+    subprocess.run(["sh"], input="\n".join(lines) + "\n", env=env, capture_output=True, text=True, timeout=20)
+    assert (tmp_path / "ran").exists()  # the control
+
+
+@pytest.mark.skipif(not os.path.isdir("/run/systemd/system"), reason="lingering is systemd's")
+def test_lingering_is_never_turned_on_without_a_word(tmp_path):
+    package = deb(tmp_path, '#!/bin/sh\necho "hpc-hub-engine 9.9"\n')
+    install(tmp_path)
+    (tmp_path / "tools" / "loginctl").write_text(f"#!/bin/sh\necho $* >> {tmp_path}/linger\n")
+    (tmp_path / "tools" / "id").write_text('#!/bin/sh\n[ "$1" = -un ] && echo nobody-here || echo 1234\n')
+    (tmp_path / "tools" / "id").chmod(0o755)
+    env = {"PATH": f"{tmp_path / 'tools'}:{os.environ['PATH']}", "HOME": str(tmp_path / "home"),
+           "TMPDIR": str(tmp_path), "HPCHUB_DEB": str(package)}
+    out = subprocess.run(["sh", str(INSTALLER)], capture_output=True, text=True, timeout=60, env=env).stdout
+    assert (tmp_path / "linger").read_text() == "enable-linger\n"
+    assert "Turned on lingering for nobody-here" in out and "disable-linger" in out
+
+
 def test_it_goes_into_each_release(tmp_path):
     release.collect(built(tmp_path / "in", EVERY_SYSTEM), tmp_path / "rel", "0.2.9", "", "2026-12-05T20:00:00Z")
     assert (tmp_path / "rel" / "install-engine.sh").read_text() == INSTALLER.read_text()

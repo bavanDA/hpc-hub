@@ -9,6 +9,8 @@
 set -eu
 umask 077
 
+# all of it is one function, called on the last line: a download that was cut off does nothing
+install_engine() {
 REPO=bavanDA/hpc-hub
 say() { printf '%s\n' "$*"; }
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -101,8 +103,13 @@ say "$version is installed: $bin/hpc-hub-engine"
 
 if [ -d /run/systemd/system ]; then
   systemctl --user daemon-reload >/dev/null 2>&1 || true  # no login session here: the next one reads it
-  if [ ! -e "/var/lib/systemd/linger/$(id -un)" ] && ! loginctl enable-linger >/dev/null 2>&1; then
+  if [ -e "/var/lib/systemd/linger/$(id -un)" ]; then :
+  elif loginctl enable-linger >/dev/null 2>&1; then
+    say "Turned on lingering for $(id -un), so that the connection stays when you log out. Your other user services"
+    say "now go on without a login too. To turn it off: loginctl disable-linger"
+  else
     say "So that the connection stays when you log out, type once: sudo loginctl enable-linger $(id -un)"
+    say "Your other user services then go on without a login too."
   fi
 fi
 if ! command -v openconnect >/dev/null 2>&1 && [ ! -x /usr/sbin/openconnect ]; then
@@ -114,3 +121,6 @@ case ":$PATH:" in
 esac
 say "To update an engine that runs: hpc-hub-engine stop, then connect again."
 say "To begin: hpc-hub-engine connect CLUSTER"
+}
+
+install_engine
