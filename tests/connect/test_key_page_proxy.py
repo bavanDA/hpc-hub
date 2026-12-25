@@ -537,6 +537,7 @@ def test_a_download_at_work_is_never_cut_for_a_new_connection(places):
     assert _until(lambda: min(r.quiet() for r in relays) >= key_page_proxy.AT_WORK)
     fars[0].sendall(b"some")
     assert download.recv(16) == b"some"
+    assert _until(lambda: not relays[0].writing)  # the relay notes the time after its write: not over the next line
     relays[0].last = time.monotonic() + 60  # at work, however slow this machine is
     assert b" 200 " in new()
     assert idle.recv(16) == b""

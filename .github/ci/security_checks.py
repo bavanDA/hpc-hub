@@ -20,6 +20,8 @@ JOBS = [("python", "Linux"), ("python-windows", "Windows"), ("python-macos", "ma
             ("python-fedora", "Fedora", 4)) for n in range(1, parts + 1)),
         ("app", "App"), ("mobile", "Mobile"), ("rust (windows-latest)", "Rust on Windows"),
         ("rust (macos-15)", "Rust on macOS")]
+# a job that only reports, and passes whatever it found: the comment says where to read it, never how it ended
+REPORTS = {"test-choice": "Which tests the change needs, a report: on the run's page"}
 WORDS = {"success": "passed", "failure": "failed", "cancelled": "cancelled", "skipped": "skipped",
          "timed_out": "timed out", "action_required": "waiting for approval", "neutral": "finished",
          "startup_failure": "failed to start", "stale": "stale"}
@@ -102,6 +104,7 @@ def render(sha: str, codeql: dict | None, alerts: list[dict] | None, deps: dict 
         by_name = {j.get("name"): j for j in jobs}
         parts = [f"{label} {state(by_name[name])}" for name, label in JOBS if name in by_name]
         out.append(f"- Tests: {state(test)}" + (f" ({', '.join(parts)})" if parts else ""))
+        out += [f"- {text}" for name, text in REPORTS.items() if name in by_name]
     out += ["", MARKER, ""]
     return "\n".join(out)
 
