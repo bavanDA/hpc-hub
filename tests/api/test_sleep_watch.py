@@ -123,9 +123,9 @@ def test_a_mistake_before_sleeping_never_keeps_the_laptop_awake(bus):
 
 def test_the_hub_waits_for_the_window_but_not_long(monkeypatch):
     events: list = []
-    h = Hub(lambda name, data: events.append(name))
+    answers = [threading.Timer(0.05, lambda: h.ready_to_sleep())]  # once, after it was asked
+    h = Hub(lambda name, data: (events.append(name), answers and answers.pop().start()))
     monkeypatch.setattr(sleep_watch, "HOLD", 120)
-    threading.Timer(0.05, h.ready_to_sleep).start()
     began = time.monotonic()
     h.before_sleep()
     assert events == ["sleeping"] and time.monotonic() - began < 40  # the window said it was ready
