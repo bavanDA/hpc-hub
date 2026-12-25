@@ -20,7 +20,7 @@ On the server, signed in as yourself:
 curl -fsSL https://github.com/bavanDA/hpc-hub/releases/latest/download/install-engine.sh | sh
 ```
 
-If it asks you to, turn on lingering once. Without it, the server ends your programs when you log out:
+The installer turns on lingering, so that the server doesn't end your programs when you log out. Your other user services then also go on without a login. The installer tells you when it did this. If it wasn't allowed to, it asks you to type this once:
 
 ```sh
 sudo loginctl enable-linger $USER
@@ -30,22 +30,32 @@ Run the install command again to update. Then type `hpc-hub-engine stop` and con
 
 ## Connect
 
-1. Type `hpc-hub-engine connect wulver`. The other clusters are `yale`, `sdsc` and `delta`.
+1. Type `hpc-hub-engine connect wulver`. The other clusters are `sdsc` and `delta`. A cluster that takes SSH keys only, such as Yale's, doesn't work with the engine.
 2. Type your user name and password. The password isn't shown.
 3. Approve Duo on your phone.
 4. When it says **Connected**, you can close the terminal and your laptop.
 
 To type a Duo code instead, add `--duo passcode`.
 
-The password is forgotten after the sign-in. `--remember` saves it in the server's keyring. Most servers have none, and then the engine says so.
+The engine lets go of the password after the sign-in. `--remember` saves it in the server's keyring. Most servers have none, and then the engine says so.
 
 ## If the VPN signs in on a web page
 
-Some VPNs, such as NJIT's and Yale's, sign in on a web page. The server has no browser, so you use the one on your own computer:
+Some VPNs, such as NJIT's, sign in on a web page. The server has no browser, so you use the one on your own computer. The engine shows the steps for your VPN. There are two ways.
+
+**If the engine shows an `ssh` command**, the page can come back by itself:
+
+1. On your own computer, open another terminal and type that command, with the name and address you use for the server. It looks like `ssh -N -L 29786:localhost:29786 you@your-server`.
+2. Open the link that the engine shows. Check that the page is your university's, and sign in within 5 minutes.
+3. The sign-in goes on in the first terminal. You can stop the `ssh` command then.
+
+If you can't forward a port, press Ctrl+C and connect again with `--paste`.
+
+**If the engine asks for a cookie**, you copy it:
 
 1. Open the link that the engine shows. Check that the page is your university's, and sign in.
 2. On the last page, open the browser's developer tools with F12.
-3. Under **Application** or **Storage**, open **Cookies**, and copy the value of the cookie that the engine names.
+3. Under **Application** or **Storage**, open **Cookies** and then the site that the engine names. Copy the value of the cookie that it names.
 4. Paste it in the terminal. It isn't shown.
 
 !!! warning
@@ -64,13 +74,22 @@ hpc-hub-engine disconnect wulver
 
 - In quotes, the text runs as a line in the cluster's shell. After `--`, each word arrives as you typed it.
 - `run` gives the command's output when it ends, and its exit code. It waits 10 minutes, or as long as `--timeout SECONDS` says.
+- `run` gives at most the first 8 MB of the output. For more, write to a file on the cluster.
 - Commands run on the login node. For real work, submit a job with `sbatch`.
+
+`run` sends your command once and never repeats it. When there is no exit code from the cluster, you get one of these, and a line that starts with `hpc-hub-engine:`
+
+| Exit code | Meaning | What to do |
+| --- | --- | --- |
+| 253 | The command was not sent | It is safe to run it again |
+| 254 | The connection broke, so it may have run | Check on the cluster first |
+| 124 | It didn't end in time, and may still run | Check on the cluster first |
 
 ## Let an AI agent use it
 
 An agent on the server uses the same commands. Tell it:
 
-> Use `hpc-hub-engine run wulver 'COMMAND'` to run commands on the cluster. `hpc-hub-engine status wulver --json` tells whether it is connected. If it isn't, ask me to connect.
+> Use `hpc-hub-engine run wulver 'COMMAND'` to run commands on the cluster. `hpc-hub-engine status wulver --json` tells whether it is connected. If it isn't, ask me to connect. Exit code 253 means that the command was not sent, so it is safe to run it again. Exit code 254 or 124 means that it may have run: check first, for example with `squeue`, before you run it again.
 
 An agent can't sign in for you. It can run any command on the cluster as you while the connection is open, so run only agents you trust there.
 
