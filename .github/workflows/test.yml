@@ -257,7 +257,6 @@ jobs:
   # Fedora (newer Python, OpenSSL and glib than Ubuntu's)
   # in parts at once (tests/parts.py), and with the rust job at most five Macs, GitHub's limit
   python-macos-part:
-    if: ${{ false }}  # on purpose, for one run
     strategy:
       fail-fast: false
       matrix:
@@ -432,7 +431,6 @@ jobs:
   # the window shell and the VPN helper on the systems they ship on: their Windows and macOS code is only compiled
   # there (the helper ships only on Windows and macOS)
   rust:
-    if: ${{ false }}  # on purpose, for one run
     strategy:
       fail-fast: false
       matrix:
