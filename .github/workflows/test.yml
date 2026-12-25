@@ -57,8 +57,12 @@ jobs:
           cache-dependency-path: packaging/test-locks/test-linux.txt
       # by hash: the backend's libraries at the versions the build ships, pytest and ruff (packaging/lock_deps.py)
       - run: pip install --require-hashes --only-binary ':all:' -r packaging/test-locks/test-linux.txt
-      # --durations: names what takes long there, for SECONDS in tests/parts.py
-      - run: python -m pytest -q --durations=40 --part "$PART/3" --part-record "$RUNNER_TEMP/part-$PART.json"
+      # -n auto: one test at a time on each core (pytest-xdist); a worker that is done takes tests from the others.
+      # usage.py writes the cores and the memory they used on the run's page. --durations: names what takes long there
+      - run: >-
+          python .github/ci/usage.py --name "Backend tests, part $PART of 3" --
+          python -m pytest -q -n auto --dist worksteal --durations=40
+          --part "$PART/3" --part-record "$RUNNER_TEMP/part-$PART.json"
         env:
           PART: ${{ matrix.part }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -134,7 +138,7 @@ jobs:
           cache: pip
           cache-dependency-path: packaging/test-locks/test-windows.txt
       - run: pip install --require-hashes --only-binary ':all:' -r packaging/test-locks/test-windows.txt
-      - run: python -m pytest -q -rsx
+      - run: python -m pytest -q -rsx -n auto --dist worksteal --durations=40
 
   app:
     runs-on: ubuntu-24.04
@@ -150,7 +154,10 @@ jobs:
           cache-dependency-path: app/package-lock.json
       # --ignore-scripts: no package's install script runs (tests/test_workflow_install_scripts.py); `npx --no --` runs
       # only the locked copy, never one fetched from npm
-      - run: npm ci --ignore-scripts && npx --no -- tsc -b && npm run lint && npm test && npm run build
+      - run: npm ci --ignore-scripts && npx --no -- tsc -b && npm run lint
+        working-directory: app
+      - run: python .github/ci/usage.py --name "Screen tests" -- npm test --prefix app
+      - run: npm run build
         working-directory: app
       # all of each package (the cached copy left out glib's pkg-config files, which every build script of the GTK
       # crates asks for); apt-install.sh moves to another mirror when one is slow, and first tries the whole .deb
@@ -220,7 +227,9 @@ jobs:
           cache-dependency-path: packaging/test-locks/test-macos.txt
       - run: pip install --require-hashes --only-binary ':all:' -r packaging/test-locks/test-macos.txt
       # --durations: names what takes long there, for SECONDS in tests/parts.py
-      - run: python -m pytest -q -rsx --durations=40 --part "$PART/3" --part-record "$RUNNER_TEMP/part-$PART.json"
+      - run: >-
+          python -m pytest -q -rsx -n auto --dist worksteal --durations=40
+          --part "$PART/3" --part-record "$RUNNER_TEMP/part-$PART.json"
         env:
           PART: ${{ matrix.part }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -287,7 +296,9 @@ jobs:
       # the record in /tmp: tester may not write to the runner's own temp folder, and runner.temp is its path outside
       # the container
       - run: >-
-          runuser -u tester -- /tmp/venv/bin/python -m pytest -q -rsx -p no:cacheprovider --durations=40
+          python3 .github/ci/usage.py --name "Backend tests on Fedora, part $PART of 3" --
+          runuser -u tester -- /tmp/venv/bin/python -m pytest -q -rsx -p no:cacheprovider
+          -n auto --dist worksteal --durations=40
           --part "$PART/3" --part-record "/tmp/part-$PART.json"
         env:
           PART: ${{ matrix.part }}

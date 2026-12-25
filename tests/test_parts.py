@@ -85,14 +85,17 @@ def test_a_test_that_no_part_ran_or_two_did_is_said(tmp_path, records, said):
     assert (res.returncode == 0) == (not said) and said in res.stdout, res.stdout + res.stderr
 
 
-def test_pytest_runs_the_parts(tmp_path):
-    """On a few files with quick tests: each part runs its own, and what they wrote down passes the check."""
+@pytest.mark.parametrize("workers", [[], ["-n", "2"]], ids=["alone", "two workers"])
+def test_pytest_runs_the_parts(tmp_path, workers):
+    """On a few files with quick tests: each part runs its own, and what they wrote down passes the check. With
+    pytest-xdist too, where the workers find the tests and the run that started them writes them down."""
     files = ["tests/test_file_names.py", "tests/test_desktop_copy.py", "tests/test_report_window.py",
              "tests/test_no_console_windows.py"]
     ran = Counter()
     for part in (1, 2, 3):
         out = tmp_path / f"part-{part}.json"
-        res = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--part", f"{part}/3",
+        res = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *workers,
+                              "--part", f"{part}/3",
                               "--part-record", str(out),
                               # its own: on a Mac both runs have the same one (conftest.py), which pytest empties
                               "--basetemp", str(tmp_path / "in"), *files], cwd=ROOT, capture_output=True, text=True)

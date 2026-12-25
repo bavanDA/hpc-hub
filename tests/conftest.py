@@ -14,6 +14,7 @@ import shutil
 import sys
 import tempfile
 import weakref
+from collections import Counter
 from pathlib import Path
 
 # Before anything imports hpc_hub: its settings, caches and data go to a folder of the test run's own, never the
@@ -327,9 +328,18 @@ def pytest_runtest_logfinish(nodeid, location):
 def pytest_sessionfinish(session, exitstatus):
     if exitstatus == 0:
         _OURS.extend(_BASE)
-    if file := session.config.option.part_record:
+    if hasattr(session.config, "workeroutput"):  # a worker of pytest-xdist (-n): the run that started it writes
+        session.config.workeroutput["all"] = _ALL
+    elif file := session.config.option.part_record:
         part, _ = session.config.option.part or (1, 1)
         Path(file).write_text(json.dumps({"part": part, "all": _ALL, "ran": _RAN}), encoding="utf-8")
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    """With -n only the workers look for the tests. One that found others than the rest has them counted too, so they
+    show up as tests that didn't run."""
+    _ALL[:] = (Counter(_ALL) | Counter(getattr(node, "workeroutput", {}).get("all", []))).elements()
 
 
 def pytest_unconfigure(config):
