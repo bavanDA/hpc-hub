@@ -10,7 +10,7 @@ import backend from '../../../../../hpc_hub/core/people.py?raw'
 import card from '../../ClusterCard.tsx?raw'
 import dialog from './PeopleDialog.tsx?raw'
 import { AddPerson } from './AddPerson'
-import { firstName, formCheck, isKeyLine, keyProblem, nameProblem, personState, showPeople, suggestUser, SYSTEM_NAMES,
+import { firstName, formCheck, isKeyLine, keyProblem, lastText, nameProblem, personState, showPeople, suggestUser, SYSTEM_NAMES,
   userProblem } from './people'
 import { PeopleTable } from './PeopleTable'
 import { RemoveDialog, RemoveHome } from './RemoveDialog'
@@ -110,7 +110,11 @@ describe('People in the menu', () => {
     expect(showPeople(server, on({ admin: true, state: 'Disconnected', connected: false }))).toBe(false)
     expect(showPeople({ kind: undefined } as Pick<Cluster, 'kind'>, on({ admin: true }))).toBe(false)  // a cluster
   })
-  it('is in the card menu by that rule', () => {
+  it('is first in the card menu by that rule, and Remove server is last, after Disconnect', () => {
+    const menu = card.slice(card.indexOf('const more'), card.indexOf('const agents'))
+    const at = ["t('clusters.people.menu')", "t('clusters.card.disconnect')", "t('clusters.server.remove')"]
+      .map((w) => menu.indexOf(w))
+    expect(at).toEqual([...at].sort((a, b) => a - b))
     expect(card).toContain("...(showPeople(c, s) ? [[{ label: t('clusters.people.menu'), icon: UserCog, onClick: () => openPeople(c.id) }]] : [])")
   })
 })
@@ -120,11 +124,13 @@ describe('the list', () => {
     onSudo={() => {}} onLock={() => {}} onRemove={() => {}} />)
   const rows = (out: string) => out.split('<tr').slice(2)  // the head row first
 
-  it("can't change your own row: its sudo box and buttons are off", () => {
+  it("can't change your own row: its sudo box is off and it has no buttons", () => {
     const [you, other] = rows(table())
     expect(you).toContain('You')
-    expect(you.match(/disabled=""/g)).toHaveLength(3)
+    expect(you.match(/disabled=""/g)).toHaveLength(1)
     expect(you).toContain(`title="${P.notYou}"`)
+    expect(you).not.toContain('<button')
+    expect(other.match(/<button/g)).toHaveLength(2)
     expect(other).not.toContain('disabled=""')
   })
   it('says each state: Active, Locked, Waiting for their key', () => {
@@ -135,7 +141,25 @@ describe('the list', () => {
     expect(rows(table())[2]).toContain(P.unlock)
   })
   it('changes nothing when your account there can not use sudo', () => {
-    for (const row of rows(table(false))) expect(row.match(/disabled=""/g)).toHaveLength(3)
+    expect(rows(table(false)).map((row) => row.match(/disabled=""/g)?.length)).toEqual([1, 3, 3])
+  })
+  it('says when they last signed in, or when they were locked', () => {
+    const now = Date.now() / 1000
+    const dec1 = new Date(new Date().getFullYear(), 11, 1, 12).getTime() / 1000
+    const last = (more: Partial<Person>) => lastText(person('ab12', more))
+    expect(last({ last_at: now - 2 * 3600 - 5 })).toBe('Signed in 2 h ago')
+    expect(last({ last_at: now - 400 * 86400 })).toMatch(/^Signed in on [A-Z][a-z]{2} \d+, 20\d\d$/)
+    expect(last({ last_at: 0, last: 'Never logged in' })).toBe(P.never)
+    expect(last({ locked: true, last_at: now, locked_at: dec1 })).toBe('Locked on Dec 1')
+    expect(last({ locked: true, last_at: 0 })).toBe(P.never)  // locked by an older HPC Hub: the day isn't known
+    expect(last({ last_at: null, last: 'Dec 13 09:30' })).toBe('Dec 13 09:30')
+    expect(last({})).toBe(P.lastUnknown)
+    expect(last({ you: true, last_at: now })).toBe(P.you)
+  })
+  it('has Add key under the rows, in the same box', () => {
+    const out = html(<PeopleTable people={PEOPLE} admin busy="" onSudo={() => {}} onLock={() => {}}
+      onRemove={() => {}}><p>key form</p></PeopleTable>)
+    expect(out).toMatch(/<\/table><\/div><p>key form<\/p><\/div>$/)
   })
   it('the name for a line to tell them', () => {
     expect(firstName({ name: 'Kim Park', user: 'kpark' })).toBe('Kim')
@@ -201,9 +225,15 @@ describe('a change that needs your sudo password', () => {
     answer = { done: true, text: 'kpark added.' }
     const pages: string[] = []
     expect(await change('people.lock', { cluster: 'srv-lab-server', user: 'kpark' }, (p) => pages.push(p)))
-      .toBe('kpark added.')
+      .toEqual({ said: 'kpark added.', note: false })
     expect(opened).toEqual([])
     expect(pages).toEqual([])
     expect(calls).toEqual([['people.lock', { cluster: 'srv-lab-server', user: 'kpark' }]])
+  })
+  it('done with something to know: said as a note', async () => {
+    answer = { done: true, text: 'kpark is signed in now.', note: true }
+    expect(await change('people.lock', { cluster: 'srv-lab-server', user: 'kpark' }, () => {}))
+      .toEqual({ said: 'kpark is signed in now.', note: true })
+    expect(dialog).toContain('{w.note ? <TriangleAlert')
   })
 })
