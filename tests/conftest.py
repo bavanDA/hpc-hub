@@ -317,6 +317,7 @@ _BASE: list[Path] = []  # _short_base's: kept after a run with a failure, to loo
 _ALL: list[str] = []  # --part-record: the tests there are, and those that ran (skipped ones too)
 _RAN: list[str] = []
 _SECONDS: Counter[str] = Counter()  # and how long each file's took, for tests/parts.py
+_FAILED: list[str] = []  # for .github/ci/choose_tests.py
 
 
 def pytest_addoption(parser):
@@ -330,6 +331,8 @@ def pytest_runtest_logfinish(nodeid, location):
 
 def pytest_runtest_logreport(report):
     _SECONDS[parts.file_of(report.nodeid)] += report.duration
+    if report.failed and report.nodeid not in _FAILED:
+        _FAILED.append(report.nodeid)
 
 
 def pytest_sessionfinish(session, exitstatus):
@@ -340,8 +343,8 @@ def pytest_sessionfinish(session, exitstatus):
     elif file := session.config.option.part_record:
         part, _ = session.config.option.part or (1, 1)
         seconds = {f: round(s, 1) for f, s in _SECONDS.items()}
-        Path(file).write_text(json.dumps({"part": part, "all": _ALL, "ran": _RAN, "seconds": seconds}),
-                              encoding="utf-8")
+        Path(file).write_text(json.dumps({"part": part, "all": _ALL, "ran": _RAN, "seconds": seconds,
+                                          "failed": _FAILED}), encoding="utf-8")
 
 
 @pytest.hookimpl(optionalhook=True)

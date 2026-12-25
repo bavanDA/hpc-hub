@@ -19,7 +19,7 @@ JOBS = [("python", "Linux"), ("python-windows", "Windows"), ("python-macos", "ma
             ("python", "Linux", 4), ("python-windows", "Windows", 3), ("python-macos", "macOS", 4),
             ("python-fedora", "Fedora", 4)) for n in range(1, parts + 1)),
         ("app", "App"), ("mobile", "Mobile"), ("rust (windows-latest)", "Rust on Windows"),
-        ("rust (macos-15)", "Rust on macOS")]
+        ("rust (macos-15)", "Rust on macOS"), ("test-choice", "Report: tests the change needs")]
 WORDS = {"success": "passed", "failure": "failed", "cancelled": "cancelled", "skipped": "skipped",
          "timed_out": "timed out", "action_required": "waiting for approval", "neutral": "finished",
          "startup_failure": "failed to start", "stale": "stale"}
