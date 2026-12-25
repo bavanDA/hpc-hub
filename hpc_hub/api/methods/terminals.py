@@ -40,6 +40,9 @@ def _target(session: str, node: str = "", kind: str = "tmux") -> tmux.Session:
     return tmux.Session(session, kind=kind, node=node)
 
 
+_login_of: dict[tuple[str, str], str] = {}  # (cluster, session) -> the login node it was last listed on
+
+
 @method("terminals.list")
 def sessions(cluster: str, node: str = "") -> dict:
     """tmux (and screen) sessions on the cluster and on your running jobs' nodes; node: look there too (a tab whose
@@ -47,6 +50,7 @@ def sessions(cluster: str, node: str = "") -> dict:
     session on a node not in it may still run."""
     s = hub().connected(cluster)
     listing = tmux.list_sessions(s.ssh, s.allocation.node if s.allocation else "", node)
+    _login_of.update({(cluster, x.name): listing.host for x in listing.sessions if not x.node and listing.host})
     return {"host": listing.host, "has_tmux": listing.has_tmux, "nodes": listing.nodes, "read": listing.read,
             "homes": listing.homes, "sessions": [_session_json(x) for x in listing.sessions]}
 
@@ -96,8 +100,10 @@ def rename(cluster: str, session: str, label: str, node: str = "", kind: str = "
 
 @method("terminals.stop")
 def stop(cluster: str, session: str, node: str = "", kind: str = "tmux") -> None:
-    """Ends the session and everything running in it."""
-    tmux.run(hub().connected(cluster).ssh, tmux.kill(_target(session, node, kind)))
+    """Ends the session and everything running in it. One that has ended already is what you wanted: no error."""
+    x = _target(session, node, kind)
+    tmux.stop(hub().connected(cluster).ssh, x, "" if node else _login_of.get((cluster, session), ""))
+    _login_of.pop((cluster, session), None)
 
 
 @method("terminals.send")
