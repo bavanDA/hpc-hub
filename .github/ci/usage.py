@@ -63,8 +63,11 @@ def main(argv: list[str]) -> int:
     text = report(name, wall, cpu, os.cpu_count() or 1, before, max(peak, memory_used()[0]), total)
     print(text, flush=True)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(summary, "a", encoding="utf-8") as f:
-            f.write(text + "\n")
+        try:
+            with open(summary, "a", encoding="utf-8") as f:
+                f.write(text + "\n")
+        except OSError as e:  # the command's own result counts, not whether its numbers could be shown
+            print(f"the summary could not be written: {e}", file=sys.stderr)
     return code
 
 

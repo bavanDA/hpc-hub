@@ -26,6 +26,16 @@ def run(*args, **env):
     return subprocess.run([sys.executable, str(TOOL), *args], capture_output=True, text=True, timeout=60, **env)
 
 
+@pytest.fixture(autouse=True)
+def _not_the_summary_of_this_run(monkeypatch):
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+
+
+def test_a_summary_that_can_not_be_written_changes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "none" / "summary.md"))
+    assert run("--", sys.executable, "-c", "raise SystemExit(3)").returncode == 3
+
+
 def test_the_exit_code_and_the_output_of_the_command_are_passed_on():
     r = run("--", sys.executable, "-c", "print('hello'); raise SystemExit(3)")
     assert r.returncode == 3

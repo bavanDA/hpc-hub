@@ -11,6 +11,7 @@ import getpass
 import json
 import os
 import shutil
+import socket
 import sys
 import tempfile
 import weakref
@@ -488,6 +489,24 @@ def _no_sign_ins_of_this_computer(monkeypatch):
     computer's own programs, which can be yours or another test's (test_vpn_stale.py looks at those it started)."""
     from hpc_hub.connect import vpn
     monkeypatch.setattr(vpn, "_sign_ins", lambda: [])
+
+
+@pytest.fixture
+def gives_up_soon(monkeypatch):
+    """For a program that doesn't end: a stop (core/noted.py) asks it as often as always and gives up after 3 seconds
+    instead of 8. tests/core/test_noted.py has one with the real times."""
+    from hpc_hub.core import noted
+    assert noted.SH.count("else sleep 0.5; fi") == 1
+    monkeypatch.setattr(noted, "SH", noted.SH.replace("else sleep 0.5; fi", "else sleep 0.15; fi"))
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_name_lookups_for_test_servers():
+    """HTTPServer asks DNS for the name of 127.0.0.1 (socket.getfqdn): 35 seconds for each one on GitHub's Macs. The
+    app's own servers don't ask (pdf/readaloud/stream.py)."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(socket, "getfqdn", lambda name="": name or "localhost")
+        yield
 
 
 @pytest.fixture(autouse=True)

@@ -45,7 +45,8 @@ class Two:
         bin_dir = tmp_path / "bin"
         self.home.mkdir()
         bin_dir.mkdir()
-        for name, text in (("uname", UNAME), ("scancel", SCANCEL), ("squeue", SQUEUE)):
+        # gh: signed in nowhere, never the one of whoever runs the tests, which finds their login in the keyring
+        for name, text in (("uname", UNAME), ("scancel", SCANCEL), ("squeue", SQUEUE), ("gh", "#!/bin/sh\nexit 1\n")):
             (bin_dir / name).write_text(text)
             (bin_dir / name).chmod(0o755)
         self.path = f"{bin_dir}:{os.environ['PATH']}"
@@ -260,12 +261,14 @@ def test_one_that_starts_just_after_it_was_asked_is_asked_again(two, program, tm
     assert res.stdout == "hh=stopped\n" and res.stderr == "" and go.exists() and ended(p) and not left_in(p.pid)
 
 
+@pytest.mark.usefixtures("gives_up_soon")
 def test_one_that_does_not_end_is_never_said_to_be_stopped(two, program):
     p, note = program("trap '' TERM; sleep 60")
     time.sleep(0.3)
     assert two.on("n0001", end_line(note)).stdout == "hh=running\n" and runs_on(p)
 
 
+@pytest.mark.usefixtures("gives_up_soon")
 def test_when_the_programs_can_not_be_listed_it_is_not_said_to_be_stopped(two):
     p, note = two.start()
     res = two.on("n0001", f"{noted.SH}\nawk() {{ return 1; }}\nhh_end '{note}'; echo hh=$hh_is")
@@ -345,6 +348,7 @@ def test_cancel_stops_the_scan_on_its_machine(two):
     assert ended(p) and (d / "state").read_text() == "cancelled\n"
 
 
+@pytest.mark.usefixtures("gives_up_soon")
 def test_a_scan_that_runs_on_is_not_marked_as_stopped(two, program):
     p, note = program("trap '' TERM; : scan.sbatch; sleep 60; :")  # the last one alone: bash 5.2 becomes it
     d = a_scan(two, note)
@@ -460,6 +464,7 @@ def test_a_sign_ins_cancel_without_an_answer_says_so(two, monkeypatch):
     assert runs_on(p)
 
 
+@pytest.mark.usefixtures("gives_up_soon")
 def test_a_sign_in_that_runs_on_says_so(two, program):
     _, note = program("trap '' TERM; sleep 60")
     a_sign_in(two, note.replace("n0001", "login01"))
@@ -468,6 +473,7 @@ def test_a_sign_in_that_runs_on_says_so(two, program):
         research.gh_login_cancel("wulver")
 
 
+@pytest.mark.usefixtures("gives_up_soon")
 def test_a_second_cancel_of_a_sign_in_that_runs_on_asks_it_again(two, program, tmp_path, monkeypatch):
     """The first Cancel takes the note away."""
     monkeypatch.setattr(research, "_still", {})
@@ -546,6 +552,7 @@ def test_an_ask_is_stopped_only_as_noted(two, monkeypatch, change, stops):
     assert (d / "cancelled").exists() and (ended(p) if stops else runs_on(p))
 
 
+@pytest.mark.usefixtures("gives_up_soon")
 def test_an_ask_that_runs_on_is_not_shown_as_stopped(two, program):
     p, note = program("trap '' TERM; sleep 60")
     d = an_ask(two, note, "n0001")
