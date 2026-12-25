@@ -45,11 +45,11 @@ Some VPNs, such as NJIT's, sign in on a web page. The server has no browser, so 
 
 **If the engine shows an `ssh` command**, the page can come back by itself:
 
-1. On your own computer, open another terminal and type that command, with the name and address you use for the server. It looks like `ssh -N -L "29786:[::1]:29786" you@your-server`.
+1. On your own computer, open another terminal and type that command, with the name and address you use for the server. It looks like `ssh -N -o ExitOnForwardFailure=yes -L "29786:[::1]:29786" you@your-server`.
 2. Open the link that the engine shows. Check that the page is your university's, and sign in within 5 minutes.
 3. The sign-in goes on in the first terminal. You can stop the `ssh` command then.
 
-If you can't forward a port, press Ctrl+C and connect again with `--paste`.
+If you can't forward a port, press Ctrl+C and connect again with `--paste`. If the sign-in fails, close the page and stop the `ssh` command before you try again.
 
 **If the engine asks for a cookie**, you copy it:
 
@@ -57,6 +57,8 @@ If you can't forward a port, press Ctrl+C and connect again with `--paste`.
 2. On the last page, open the browser's developer tools with F12.
 3. Under **Application** or **Storage**, open **Cookies** and then the site that the engine names. Copy the value of the cookie that it names.
 4. Paste it in the terminal. It isn't shown.
+
+**On a server that other people use**, choose the cookie. While the page is open, others on the server can disturb the way with the `ssh` command: they can make the sign-in fail, or finish it with an account of their own. Nobody can read your token or your password that way. When the engine finds other people's accounts on the server, it takes the cookie by itself and says so. It doesn't find every account, so add `--paste` to be sure. If you trust everyone there, or the other account is your own, add `--forward`.
 
 !!! warning
 

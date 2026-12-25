@@ -86,16 +86,20 @@ university's own checks. What is left is the browser of the computer you sit at.
 the browser to port 29786 on `localhost`, where openconnect 9 waits for it. You forward that port from your laptop:
 
 1. openconnect starts the "browser" it was given, which here is HPC Hub's askpass helper. The link goes over the
-   engine's own socket to the terminal that is signing in, with the `ssh -N -L "29786:[::1]:29786"` line to type.
-   The address is `[::1]` because openconnect listens there only, and `localhost` can mean 127.0.0.1 on a server.
+   engine's own socket to the terminal that is signing in, with the line to type on the laptop:
+   `ssh -N -o ExitOnForwardFailure=yes -L "29786:[::1]:29786" YOU@THIS-SERVER`. The address is `[::1]` because
+   openconnect listens there only, and `localhost` can mean 127.0.0.1 on a server.
 2. You open the link on your laptop and sign in, within 5 minutes.
 3. The last page reaches openconnect through your SSH login. Nothing is copied.
 
 The VPN server decides whether this works: it must offer the external browser for your group. A Cisco ASA needs a
 version and a setting for it. Many offer the embedded browser only.
 
-**You copy the token.** This is what happens when the VPN server offers only the embedded browser, or with
-`connect --paste`:
+**You copy the token.** This is what happens when the VPN server offers only the embedded browser, when the port can't
+be had (someone else signs in just then, or IPv6 is off), or with `connect --paste`. It is also the usual way when
+other people have accounts on the server, unless you say `--forward`. The engine counts an account when `/etc/passwd`
+gives it a number from 1000 and a shell to sign in with. Accounts that come over the network aren't all in that file.
+When yours isn't, the engine takes it that there are others. Each time the engine picks this way, it says why:
 
 1. The engine asks the VPN server for the sign-in page, as the app does (`connect/vpn_sso.py`), and prints its link.
 2. You open it on your laptop, check the address, and sign in with Duo.
@@ -114,8 +118,17 @@ address that opened the page. On a network that reaches the cluster without the 
   start), and each side checks the other's user id (`SO_PEERCRED`) before it says anything. The engine opens no
   network port. The VPN's tunnel program listens on 127.0.0.1 and refuses connections of other users, as in the app.
 - **openconnect's port during a web sign-in.** While you sign in on the page, openconnect listens on port 29786 of
-  the server itself, and anyone on the server can reach it. The token that comes there is encrypted for that
-  openconnect, so they can't read it. They can make the sign-in fail. `--paste` uses no port.
+  the server itself, and anyone on the server can reach it. The sign-in's link is an argument of the program that
+  openconnect starts as its browser, so for a moment they can see it in the list of processes. The token that comes to
+  the port is encrypted for that openconnect, so they can't read it. But they can:
+  - make the sign-in fail or wait, because openconnect ends at a bad request and serves one connection at a time;
+  - use the link to finish the sign-in with an account of their own, if the VPN server allows that. The VPN is then
+    open under their account. The SSH login that follows still checks the cluster's host key and your password;
+  - take the port after a sign-in that failed, and answer your browser through your `ssh` command.
+
+  openconnect has no option that changes this. So when other people have accounts on the server, the engine takes the
+  way of `--paste`, which shows no link in the list of processes and waits on no port. When a sign-in fails, the engine
+  tells you to close the page and stop the `ssh` command.
 - **Root on the server** can read anything there, also a password as it is typed. Use a server you trust.
 - **Programs running as you** can use the connection: that is what the engine is for. Any of them can run commands on
   the cluster as you while it is connected. Run on the server only what you would run on the cluster. They can't get
