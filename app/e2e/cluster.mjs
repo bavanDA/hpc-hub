@@ -105,9 +105,13 @@ async function work(s) {
     await until('the answer on the cluster', () => there('cat ~/made-by-e2e/answer 2>/dev/null; true') === '42')
   })
   await step('Jobs shows a job of the cluster', async () => {
-    const id = there("sbatch --parsable -J e2e-job --qos=low --mem=100M -t 5 --wrap='sleep 200'").split(';')[0]
+    // from the home folder: the job's output file goes where it was submitted
+    const id = there("cd ~ && sbatch --parsable -J e2e-job --qos=low --mem=100M -t 5 --wrap='sleep 200'").split(';')[0]
+    const state = () => there(`squeue -h -t all -j ${id} -o %T`)
+    await until('the job to run', () => state() === 'RUNNING')
     await page('jobs')
     await see('e2e-job', 60_000)
+    assert.equal(state(), 'RUNNING')
     there(`scancel ${id}`)
   })
   await step('a compute node is asked for, runs, and is released', async () => {
