@@ -218,7 +218,9 @@ def test_a_part_that_was_renamed_is_not_said_to_be_there(h, tmp_path, monkeypatc
 def test_many_downloads_take_turns(h, tmp_path, monkeypatch):
     log, src = tmp_path / "log", tmp_path / "src"
     src.mkdir()
-    run = 'echo + >> "$1"; sleep 0.3; echo - >> "$1"; echo x > "$0"'
+    # the first ones go on once as many run as may
+    met = f'while [ "$(grep -c + "$1")" -lt {files_local.AT_ONCE} ]; do sleep 0.05; done'
+    run = f'echo + >> "$1"; {met}; sleep 0.3; echo - >> "$1"; echo x > "$0"'
     monkeypatch.setattr(h.s.ssh, "get_argv", lambda a, b: ["bash", "-c", run, b, str(log)], raising=False)
     got = []
     for i in range(12):
@@ -226,7 +228,7 @@ def test_many_downloads_take_turns(h, tmp_path, monkeypatch):
         got.append(files_local.download("wulver", str(src / str(i)), str(tmp_path / "here")))
     assert any(d["status"] == "Waiting for other downloads" for n, d in h.events if n == "transfer")
     files_copy.cancel_transfer(got[-1]["id"])
-    ends = [_wait(h, x["id"], 30)["error"] for x in got]
+    ends = [_wait(h, x["id"], 60)["error"] for x in got]
     assert ends[:-1] == [""] * 11 and ends[-1] in ("", "Cancelled")
     now = most = 0
     for line in log.read_text().split():
