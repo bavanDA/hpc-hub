@@ -3,6 +3,7 @@
 import errno
 import itertools
 import os
+import random
 import shlex
 import socket
 import sys
@@ -32,14 +33,18 @@ def tmux_socket() -> str:
     return f"/tmp/hk-{os.getpid()}-{next(_sockets)}.sock"
 
 
-_held: list[socket.socket] = []
-
-
 def closed_port() -> int:
-    """A port of 127.0.0.1 that refuses. Its socket is kept, so no other test's server can get the port."""
-    _held.append(socket.socket())
-    _held[-1].bind(("127.0.0.1", 0))
-    return _held[-1].getsockname()[1]
+    """A port of 127.0.0.1 that refuses. It is below the ones that systems give to port 0 (from 32768 on Linux, 49152 on
+    macOS and Windows), so no other test's server gets it. Keeping its socket bound instead would not do: macOS then
+    answers nothing."""
+    while True:
+        port = random.randrange(20000, 32000)
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:  # quiet: a program of this computer has it
+                continue
+        return port
 
 
 def until(true, seconds: float = 20):
