@@ -69,7 +69,7 @@ Installers on this machine: `cd app && npm run tauri:release` (add `-- --bundles
 
 GitHub Actions:
 
-- `test.yml`, on every push and pull request: pytest and ruff, the web build, `cargo check`.
+- `test.yml`, on every pull request and on main (`gh workflow run test.yml --ref BRANCH` for another branch): pytest and ruff, the web build, `cargo check`.
 - `build.yml`, by hand only (Actions, Build, Run workflow, or `gh workflow run build.yml`): installers for Linux
   (`.AppImage`, `.deb`, `.rpm`, built on Ubuntu 22.04), macOS on Apple Silicon (`.dmg`) and Windows (`.msi`,
   `.exe`). The **Linux**, **Windows** and **macOS** checkboxes pick the systems (`-f linux=true -f windows=false`; Linux alone is the default). Download them

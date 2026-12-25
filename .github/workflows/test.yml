@@ -2,6 +2,7 @@ name: Test
 
 on:
   push:
+    branches: [main]  # a pull request's commits have their own run below, on what main becomes with them
     paths-ignore: ["docs/**", "**.md"]
   pull_request:
     paths-ignore: ["docs/**", "**.md"]
@@ -137,7 +138,7 @@ jobs:
       fail-fast: false
       matrix:
         part: [1, 2, 3]
-    # on every push too: the repository is public, so GitHub's Windows runners cost nothing
+    # on every pull request too: the repository is public, so GitHub's Windows runners cost nothing
     runs-on: windows-latest
     timeout-minutes: 45
     steps:

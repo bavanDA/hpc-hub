@@ -10,6 +10,8 @@ import threading
 import time
 from types import SimpleNamespace
 
+import pytest
+
 from hpc_hub.api import health
 from hpc_hub.api import hub as hub_module
 from hpc_hub.api.hub import Hub
@@ -116,7 +118,26 @@ def test_a_method_nobody_knows_is_not_named_in_the_log(capsys):
     """The log gets a method's name as it is registered: any other word is the window's own, and may be typed text."""
     Server(out=Gone())._call({"id": 7, "method": "hunter2-no-method"})
     err = capsys.readouterr().err
-    assert "rpc: the answer to an unknown method couldn't be sent" in err and "the window is gone" in err
+    assert err == "rpc: the window no longer reads: no answer to an unknown method\n"  # no traceback: no fault
+
+
+@pytest.mark.parametrize("system, quiet", [("win32", True), ("linux", False)])
+def test_windows_says_invalid_argument_for_a_window_that_closed(capsys, monkeypatch, system, quiet):
+    class Closed:
+        def write(self, s):
+            raise OSError(22, "Invalid argument")
+    monkeypatch.setattr("hpc_hub.api.server.sys.platform", system)
+    Server(out=Closed())._call({"id": 7, "method": "hunter2-no-method"})
+    assert ("Traceback" not in capsys.readouterr().err) == quiet
+
+
+def test_an_answer_that_fails_while_the_window_is_there_keeps_its_traceback(capsys):
+    class Broken:
+        def write(self, s):
+            raise OSError("no room")
+    Server(out=Broken())._call({"id": 7, "method": "hunter2-no-method"})
+    err = capsys.readouterr().err
+    assert "rpc: the answer to an unknown method couldn't be sent" in err and "Traceback" in err and "no room" in err
     assert "hunter2" not in err
 
 
