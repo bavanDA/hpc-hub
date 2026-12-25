@@ -27,8 +27,9 @@ CLUSTER = re.compile(r"[a-z0-9][a-z0-9-]*")  # an id is part of its log file's n
 COMMANDS = {"connect": 1, "status": (0, 1), "run": 2, "disconnect": 1, "forget": 1, "log": (0, 1), "stop": 0,
             "serve": 0}
 VALUED = {"connect": {"--user", "--duo"}, "run": {"--timeout"}, "log": {"-n"}}
-FLAGS = {"connect": {"--remember", "--paste"}, "status": {"--json"}}
-HELP = (("connect CLUSTER [--user NAME] [--duo push|phone|sms|passcode] [--remember] [--paste]", "helpConnect"),
+FLAGS = {"connect": {"--remember", "--paste", "--forward"}, "status": {"--json"}}
+HELP = (("connect CLUSTER [--user NAME] [--duo push|phone|sms|passcode] [--remember] [--paste|--forward]",
+         "helpConnect"),
         ("run CLUSTER [--timeout SECONDS] 'COMMAND LINE'", "helpRun"),
         ("run CLUSTER [--timeout SECONDS] -- COMMAND ARGUMENT...", "helpRunWords"),
         ("status [CLUSTER] [--json]", "helpStatus"), ("log [CLUSTER] [-n LINES]", "helpLog"),
@@ -91,26 +92,34 @@ def number(options: dict, option: str, usual: int) -> int:
 
 # -- the commands --------------------------------------------------------------------------------------------
 def connect(options: dict, words: list[str]) -> int:
+    if "--paste" in options and "--forward" in options:
+        raise Usage(t("backend.engine.wrongWords", word="connect"))
     if not terminal.there():  # an agent can't sign in, and must not wait for someone who isn't there
         raise terminal.NoTerminal(t("backend.engine.noTerminal"))
     from .serve import closed_to_others
     client.start()
     closed_to_others()  # the password is typed into this process
-    last = ""
+    last, page = "", None
 
     def say(step: dict) -> None:
-        nonlocal last
-        if page := step.get("page"):
+        nonlocal last, page
+        if "page" in step:
+            page = step["page"]
             terminal.show(t("backend.engine.webForward", **page))
             return
         line = step["detail"] or step["state"]
         if line != last:
             last = line
             terminal.show(line)
-    got = client.call("connect", {"cluster": words[0], "user": options.get("--user", ""),
-                                  "duo": options.get("--duo", ""), "remember": "--remember" in options,
-                                  "paste": "--paste" in options},
-                      say, terminal.ask)
+    try:
+        got = client.call("connect", {"cluster": words[0], "user": options.get("--user", ""),
+                                      "duo": options.get("--duo", ""), "remember": "--remember" in options,
+                                      "web": "paste" if "--paste" in options else "forward" if "--forward" in options
+                                      else ""}, say, terminal.ask)
+    except (client.EngineError, KeyboardInterrupt):
+        if page:  # its port is anyone's now, and the ssh command still leads there
+            terminal.show(t("backend.engine.webClose"))
+        raise
     print(t("backend.engine.already" if got["already"] else "backend.engine.connected", name=got["name"]))
     print(t("backend.engine.lingerOff") if place.ends_at_logout() else t("backend.engine.closeIt"))
     return OK
@@ -156,7 +165,7 @@ def run(options: dict, words: list[str]) -> int:
         ours(f"{e} {t('backend.engine.neverRan')}")
         return NOT_SENT
     if got["ran"] == "no":
-        ours(f"{got['stderr'].strip()} {t('backend.engine.neverRan')}")
+        ours(f"{sentence(got['stderr'])} {t('backend.engine.neverRan')}")
         return NOT_SENT
     to_pipe()
     for stream, text in ((sys.stdout, got["stdout"]), (sys.stderr, got["stderr"])):
@@ -164,19 +173,26 @@ def run(options: dict, words: list[str]) -> int:
         stream.write(text)
         stream.flush()
     if got["cut"]:
-        ours(t("backend.engine.cut"))
+        ours(t("backend.engine.cut"), got["stderr"])
     if got["late"]:
-        ours(t("backend.engine.late", seconds=timeout))
+        ours(t("backend.engine.late", seconds=timeout), got["stderr"])
         return LATE
     if got["ran"] == "maybe":
-        ours(f"{t('backend.engine.broke')} {t('backend.engine.mayHaveRun')}")
+        ours(f"{t('backend.engine.broke')} {t('backend.engine.mayHaveRun')}", got["stderr"])
         return MAY_HAVE_RUN
     return got["exit"]
 
 
-def ours(text: str) -> None:
-    """A line of the engine's own among a command's output: it says so, for the exit code may be the command's too."""
-    terminal.show(f"\nhpc-hub-engine: {text}" if sys.stderr.isatty() else f"hpc-hub-engine: {text}")
+def ours(text: str, after: str = "") -> None:
+    """A line of the engine's own among a command's output: it says so, for the exit code may be the command's too.
+    after: what stands before it on stderr."""
+    apart = sys.stderr.isatty() or after and not after.endswith("\n")
+    terminal.show(("\n" if apart else "") + f"hpc-hub-engine: {text}")
+
+
+def sentence(text: str) -> str:
+    text = text.strip()
+    return text if not text or text[-1] in ".!?" else f"{text}."
 
 
 def to_pipe() -> None:

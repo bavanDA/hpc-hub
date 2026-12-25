@@ -144,6 +144,7 @@ def test_what_is_known_of_a_command_without_an_exit_code(engine, sshd, monkeypat
     engine.connect()
     assert engine.run("exit 255")["exit"] == 255
     master = engine.s.ssh
+    monkeypatch.setattr(engine_calls, "_look", lambda _s: None)  # it ends just after the look
     monkeypatch.setattr(master, "alive", lambda: False)
     got = engine.run(f"touch {tmp_path}/never")
     assert (got["ran"], got["exit"]) == ("no", None) and not (tmp_path / "never").exists()
@@ -213,6 +214,23 @@ def test_after_a_drop_no_push_goes_out_by_itself(engine, sshd, monkeypatch):
     assert "fake" not in reconnect._waiting
     engine.connect()  # a person can
     assert engine.s.connected and len(sshd.duo) == 2
+
+
+@pytest.mark.parametrize("first", ["status", "run"])
+def test_status_and_run_find_out_together_that_the_login_ended(engine, sshd, first):
+    engine.connect()
+    assert engine.calls.status(None, {})["clusters"][0]["connected"]
+    sshd.drop()
+    end = time.monotonic() + 20
+    while engine.s.ssh.alive():
+        assert time.monotonic() < end
+        time.sleep(0.02)
+    if first == "run":
+        with pytest.raises(RuntimeError, match="isn't connected"):
+            engine.run("true")
+    assert not engine.s.connected if first == "run" else engine.s.connected
+    now = engine.calls.status(None, {})["clusters"][0]
+    assert not now["connected"] and now["state"] == State.ERROR.value and len(sshd.duo) == 1
 
 
 def test_no_sign_in_begins_once_the_engine_ends(engine, sshd):

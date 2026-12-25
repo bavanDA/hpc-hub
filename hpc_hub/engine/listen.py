@@ -17,6 +17,7 @@ from ..core.text import message, t
 
 LINE = 1024 * 1024  # bytes of a request or an answer
 MOST = 64  # commands at once: far fewer than the files a process may have open
+ALWAYS = ("stop", "status", "disconnect")  # taken also when there are that many: they end them, or say what goes on
 AGAIN = 0.2  # seconds after a command couldn't be taken
 FIRST = 10.0  # seconds for the request to come
 
@@ -54,6 +55,7 @@ class Listener:
         self.path, self.calls = path, calls
         self._sock: socket.socket | None = None
         self._room = threading.Semaphore(MOST)
+        self._unread = threading.Semaphore(MOST)  # callers whose request hasn't come: each has FIRST seconds
 
     def open(self) -> None:
         """Only after the lock is taken: a socket that is there then is a dead engine's."""
@@ -84,34 +86,35 @@ class Listener:
                 time.sleep(AGAIN)
                 continue
             said = False
-            if not self._room.acquire(blocking=False):
-                with conn:
-                    conn.settimeout(AGAIN)
-                    Conn(conn).send({"error": t("backend.engine.tooMany")})
-                continue
-            threading.Thread(target=self._take, args=(conn,), name="engine-command", daemon=True).start()
+            self._unread.acquire()
+            threading.Thread(target=self._serve, args=(conn,), name="engine-command", daemon=True).start()
 
-    def _take(self, conn: socket.socket) -> None:
+    def _first(self, sock: socket.socket) -> tuple[Conn, dict | None] | None:
+        """The request, of the same user only."""
         try:
-            self._serve(conn)
+            if peer_uid(sock) != os.getuid():
+                applog.note("engine: refused a command from a program of another user")
+                return None
+            sock.settimeout(FIRST)
+            conn = Conn(sock)
+            return conn, conn.read()
         finally:
-            self._room.release()
+            self._unread.release()
 
     def _serve(self, sock: socket.socket) -> None:
         with sock:
-            if peer_uid(sock) != os.getuid():
-                applog.note("engine: refused a command from a program of another user")
-                return
-            sock.settimeout(FIRST)
-            conn = Conn(sock)
-            req = conn.read()
-            if req is None:
+            conn, req = self._first(sock) or (None, None)
+            if conn is None or req is None:
                 return
             sock.settimeout(None)
             name = req.pop("do", "")
             call = self.calls.get(name) if isinstance(name, str) else None
             if call is None:  # a command from a newer version than the engine that runs
                 conn.send({"error": t("backend.engine.unknownCall")})
+                return
+            counts = name not in ALWAYS
+            if counts and not self._room.acquire(blocking=False):
+                conn.send({"error": t("backend.engine.tooMany")})
                 return
             try:
                 conn.send({"done": call(conn, req)})
@@ -120,3 +123,6 @@ class Listener:
             except Exception as e:  # noqa: BLE001 - one command that breaks never ends the engine
                 applog.note(f"engine: {name} failed:\n{traceback.format_exc().rstrip()}")
                 conn.send({"error": message(e)})
+            finally:
+                if counts:
+                    self._room.release()

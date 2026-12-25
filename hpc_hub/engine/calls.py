@@ -49,6 +49,8 @@ class Calls:
 
     # -- the commands ----------------------------------------------------------------------------------------
     def status(self, _conn: Conn, _req: dict) -> dict:
+        for s in self.hub.sessions.values():
+            _look(s)
         return {"engine": {"running": True, "version": app_version(), "pid": os.getpid(), "since": int(self.since),
                            "stays_after_logout": not place.ends_at_logout()},
                 "clusters": [self._told(s) for s in self.hub.sessions.values()]}
@@ -74,7 +76,7 @@ class Calls:
                 raise RuntimeError(t("backend.engine.noKeyring"))
             self._vpn_can_run(s)
             s.cfg.duo_answer = self._duo_choice(s, req)
-            s.paste = req.get("paste") is True
+            s.paste, s.paste_why = self._web_way(req)
             threading.Thread(target=_listen, args=(conn, mine), name="engine-answers", daemon=True).start()
             self._username(s, conn, mine, req)
             with self.gate:
@@ -107,6 +109,7 @@ class Calls:
         command.encode()  # what can't be sent is said before anything is
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 1 <= timeout <= LONGEST:
             raise ValueError(t("backend.engine.badTimeout", most=LONGEST))
+        _look(s)
         ssh = s.ssh
         if not s.connected or ssh is None:
             raise RuntimeError(t("backend.engine.connectFirst", name=s.cfg.name, cluster=s.cfg.id))
@@ -145,6 +148,13 @@ class Calls:
         if req.get("duo") and duo not in DUO_METHODS:
             raise ValueError(t("backend.engine.badDuo", ways=", ".join(DUO_METHODS)))
         return duo
+
+    @staticmethod
+    def _web_way(req: dict) -> tuple[bool, str]:
+        """How a VPN's sign-in on a web page comes back: is the token pasted, and why if nobody asked for that."""
+        if req.get("web") in ("paste", "forward"):
+            return req["web"] == "paste", ""
+        return (True, t("backend.engine.pasteShared")) if place.others() else (False, "")
 
     def _username(self, s: ClusterSession, conn: Conn, mine: SignIn, req: dict) -> None:
         """The one given, else the saved one, else asked now. A VPN with a login of its own asks on its page."""
@@ -199,6 +209,13 @@ def _listen(conn: Conn, mine: SignIn) -> None:
     while (got := conn.read()) is not None:
         mine.events.put(("answer", got))
     mine.events.put(("gone", {}))
+
+
+def _look(s: ClusterSession) -> None:
+    """A login that has ended is lost now, not at the next connection check: status and run say the same."""
+    ssh = s.ssh
+    if s.connected and ssh and not ssh.alive() and not s.healthy():
+        s.mark_lost()
 
 
 def let_go(s: ClusterSession, wait: float) -> bool:

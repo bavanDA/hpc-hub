@@ -24,7 +24,7 @@ from hpc_hub.connect.vpn import VpnError  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from hpc_hub.core.paths import ASKPASS_BIN, log_dir  # noqa: E402
 from hpc_hub.core.text import t  # noqa: E402
-from hpc_hub.engine import cli, client, listen, place, terminal  # noqa: E402
+from hpc_hub.engine import calls, cli, client, listen, place, serve, terminal  # noqa: E402
 from hpc_hub.engine import hub as engine_hub  # noqa: E402
 
 
@@ -45,7 +45,8 @@ def test_the_words_after_the_cluster_are_the_commands_own():
 
 @pytest.mark.parametrize("argv", [
     ["log", "../../etc/passwd"], ["log", "/etc/passwd"], ["connect"], ["connect", "a", "b"], ["run", "wulver"],
-    ["connect", "wulver", "--password", "x"], ["connect", "wulver", "--user"], ["log", "-n", "x"], ["nothing"],
+    ["connect", "wulver", "--paste", "--forward"], ["connect", "wulver", "--password", "x"],
+    ["connect", "wulver", "--user"], ["log", "-n", "x"], ["nothing"],
     ["status", "--json=1"], ["log", "-n", "²"],
     ["run", "--timeout", "0", "wulver", "x"], ["run", "--timeout", "86401", "wulver", "x"]])
 def test_words_that_make_no_sense_are_refused(argv, capsys):
@@ -102,7 +103,72 @@ def test_what_may_be_a_secret_is_read_hidden(monkeypatch, kind):
 def test_the_port_is_forwarded_to_where_openconnect_listens():
     """Only on IPv6's loopback, and quoted for shells that read [ ] as a pattern."""
     said = t("backend.engine.webForward", name="X", url="https://x", site="x", port=engine_hub.BACK)
-    assert 'ssh -N -L "29786:[::1]:29786" YOU@' in said
+    assert 'ssh -N -o ExitOnForwardFailure=yes -L "29786:[::1]:29786" YOU@' in said
+
+
+ME = f"me:x:{os.getuid()}:1::/home/me:/bin/bash\n"
+SYSTEM = "root:x:0:0::/root:/bin/bash\nnobody:x:65534:65534::/:/bin/sh\nold:x:4000:1::/:/usr/sbin/nologin\n"
+
+
+@pytest.mark.parametrize("accounts,shared", [
+    (SYSTEM + ME, False), (SYSTEM + ME + "ann:x:4001:1::/home/ann:/bin/bash\n", True),
+    (SYSTEM, True),  # yours comes over the network, and so may others
+    (None, True)])
+def test_who_else_has_an_account_decides_how_a_web_sign_in_comes_back(tmp_path, monkeypatch, accounts, shared):
+    path = tmp_path / "passwd"
+    if accounts is not None:
+        path.write_text(accounts)
+    monkeypatch.setattr(place, "ACCOUNTS", path)
+    assert place.others() is shared
+    paste, why = calls.Calls._web_way({"web": ""})
+    assert paste is shared and ("--forward" in why) is shared
+    assert calls.Calls._web_way({"web": "paste"}) == (True, "")
+    assert calls.Calls._web_way({"web": "forward"}) == (False, "")
+
+
+@pytest.mark.parametrize("why,said", [("Address already in use", "in use"), ("Permission denied", "Permission denied"),
+                                      ("Cannot assign requested address", "IPv6 is off")])
+def test_a_sign_in_without_its_port_goes_on_by_pasting_and_says_why(hub, monkeypatch, why, said):
+    cfg = ClusterConfig(id="x", name="X", host="127.0.0.1", port=1)
+    s = engine_hub.EngineSession(cfg, AskpassServer("no.sock"), hub)
+    monkeypatch.setattr(engine_hub.ClusterSession, "vpn", types.SimpleNamespace())
+    monkeypatch.setattr(vpn_local, "is_local", lambda _v: True)
+    s.vpn.without_port(why)
+    assert said in s.paste_why and "--paste" in s.paste_why
+    s.paste, s.paste_why = True, ""
+    s.vpn.without_port(why)
+    assert s.paste_why == ""  # it was asked for
+
+
+def test_why_the_token_is_pasted_is_shown_before_the_steps(monkeypatch):
+    lines = []
+    monkeypatch.setattr(terminal, "there", lambda: True)
+    monkeypatch.setattr(terminal, "show", lines.append)
+    monkeypatch.setattr(terminal, "hidden", lambda _p: "x")
+    terminal.ask({"kind": "web-login", "name": "X", "url": "https://x", "cookie": "c", "site": "x", "last": "y",
+                  "why": "the reason"})
+    assert lines[0] == "the reason" and "https://x" in lines[1]
+
+
+@pytest.mark.parametrize("shown", [True, False])
+def test_a_web_sign_in_that_failed_says_to_close_what_leads_there(monkeypatch, capsys, shown):
+    def call(_do, _req, say, _ask):
+        if shown:
+            say({"page": {"name": "X", "url": "https://x", "site": "x", "port": 1}})
+        raise client.EngineError("it failed")
+    monkeypatch.setattr(terminal, "there", lambda: True)
+    monkeypatch.setattr(client, "start", lambda: None)
+    monkeypatch.setattr(client, "call", call)
+    monkeypatch.setattr(serve, "closed_to_others", lambda: None)
+    assert cli.main(["connect", "wulver"]) == cli.FAILED
+    assert ("stop the ssh command" in capsys.readouterr().err) is shown
+
+
+def test_the_engines_line_stands_on_its_own(capsys):
+    cli.ours("text", "Connection lost")
+    cli.ours("text", "Connection lost\n")
+    assert capsys.readouterr().err == "\nhpc-hub-engine: text\nhpc-hub-engine: text\n"
+    assert cli.sentence(" Not connected \n") == "Not connected." and cli.sentence("Is it?") == "Is it?"
 
 
 def test_an_unknown_question_gets_no_answer(monkeypatch):
@@ -121,12 +187,12 @@ def listener(tmp_path):
     made.close()
 
 
-def said(path) -> bytes:
+def said(path, do="hello") -> bytes:
     with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(10)
         s.connect(str(path))
         with suppress(BrokenPipeError):  # refused before it was read: the answer is there all the same
-            s.sendall(b'{"do": "hello"}\n')
+            s.sendall(json.dumps({"do": do}).encode() + b"\n")
         try:
             return s.makefile("rb").read()
         except ConnectionResetError:
@@ -152,15 +218,27 @@ def test_a_command_says_nothing_to_another_users_engine(listener, monkeypatch):
 
 
 def test_too_many_commands_at_once_are_told_so_and_it_goes_on(listener, monkeypatch):
+    over = threading.Event()
     monkeypatch.setattr(listener, "_room", threading.Semaphore(1))
-    with socket.socket(socket.AF_UNIX) as first:
-        first.connect(str(listener.path))
-        end = time.monotonic() + 10
-        while b"too many" not in said(listener.path):
-            assert time.monotonic() < end
+    monkeypatch.setitem(listener.calls, "slow", lambda _c, _r: {"ok": over.wait(20)})
+    first = threading.Thread(target=said, args=(listener.path, "slow"))
+    first.start()
+    end = time.monotonic() + 10
+    while b"too many" not in said(listener.path):
+        assert time.monotonic() < end
+    over.set()
+    first.join()
     end = time.monotonic() + 10
     while b"done" not in said(listener.path):
         assert time.monotonic() < end
+
+
+def test_stop_gets_through_when_no_other_command_does(listener, monkeypatch):
+    monkeypatch.setattr(listener, "_room", threading.Semaphore(0))
+    monkeypatch.setattr(listener, "calls", {do: lambda _c, _r: {} for do in ("hello", *listen.ALWAYS)})
+    assert "stop" in listen.ALWAYS and b"too many" in said(listener.path)
+    for do in listen.ALWAYS:
+        assert b"done" in said(listener.path, do)
 
 
 def test_a_command_that_cannot_be_taken_does_not_end_the_socket(tmp_path):

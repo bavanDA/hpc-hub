@@ -196,7 +196,8 @@ def test_a_connection_that_breaks_during_a_command_is_no_never_sent(server, sshd
         time.sleep(0.05)
     sshd.drop()
     _, err = got.communicate(timeout=60)
-    assert got.returncode == 254 and "hpc-hub-engine: " in err and "may have run" in err
+    assert got.returncode == 254 and "may have run" in err
+    assert any(line.startswith("hpc-hub-engine: ") for line in err.splitlines()), err
     assert did.read_text() == "x\n"
 
 

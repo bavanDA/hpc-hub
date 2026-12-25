@@ -6887,6 +6887,8 @@
       "noProfile": "Could not set up NetworkManager VPN profile",
       "needsUsername": "{name}'s VPN asks for a username first: add your VPN login in the cluster's settings",
       "otherSignIn": "Another VPN sign-in still waits on this computer (program {number}), and only one can wait at a time. Finish or cancel it in the HPC Hub that started it, or end that program, then connect again.",
+      "portTaken": "The VPN signs in on a web page and needs port 29786 on this computer, and another program uses it. Maybe another person signs in to a VPN here. Wait until that is done, then connect again.",
+      "portNoIpv6": "The VPN signs in on a web page and needs this computer's own IPv6 address (::1), but IPv6 is off here. Turn it on, then connect again.",
       "tunnelDown": "VPN tunnel did not come up",
       "tunnelDownWhy": "VPN tunnel did not come up: {why}",
       "tunnelLate": "VPN tunnel did not come up in time",
@@ -8511,7 +8513,7 @@
     },
     "engine": {
       "usage": "HPC Hub's connection to your clusters, for a server without a screen.",
-      "helpConnect": "Sign in: the VPN, your password and Duo. The connection stays open when the terminal closes. --remember saves the password in this computer's keyring, if it has one. --paste is for a VPN that signs in on a web page: you copy its token by hand.",
+      "helpConnect": "Sign in: the VPN, your password and Duo. The connection stays open when the terminal closes. --remember saves the password in this computer's keyring, if it has one. For a VPN that signs in on a web page: with --forward the page comes back by itself through an ssh command on your own computer. With --paste you copy its token by hand, which is safer when other people use this server, and usual when they have accounts on it.",
       "helpRun": "Run a line in the cluster's shell, once. You get its output and its exit code. With no exit code from the cluster, you get one of these and a line that starts with hpc-hub-engine: 253: it was not sent, so it is safe to run it again. 254: it may have run, so check before you run it again. 124: it didn't end in time and may still run, so check too.",
       "helpRunWords": "The same for one command, each word as you typed it.",
       "helpStatus": "What is connected. With a CLUSTER, the exit code is 0 when it is connected and 3 when it isn't.",
@@ -8571,7 +8573,12 @@
       "mayHaveRun": "The command may have run. Check on the cluster before you run it again.",
       "broke": "The connection broke before the command's exit code came.",
       "cut": "Only the first 8 MB of the output are here. The command ran to its end. For more, write to a file on the cluster.",
-      "webForward": "{name}'s VPN signs in on a web page, and this server has no browser. Use the one on your own computer, within 5 minutes:\n\n1. On your own computer, open another terminal and type this, with the name and address you use for this server:\n\nssh -N -L \"{port}:[::1]:{port}\" YOU@THIS-SERVER\n\n2. Open this link there. It starts at {site} and leads to your university's sign-in page:\n\n{url}\n\n3. Sign in. The last page goes back to this server through that terminal, and the sign-in goes on here.\n\nIf you can't do that, press Ctrl+C and connect again with --paste."
+      "webForward": "{name}'s VPN signs in on a web page, and this server has no browser. Use the one on your own computer, within 5 minutes:\n\n1. On your own computer, open another terminal and type this, with the name and address you use for this server:\n\nssh -N -o ExitOnForwardFailure=yes -L \"{port}:[::1]:{port}\" YOU@THIS-SERVER\n\n2. Open this link there. It starts at {site} and leads to your university's sign-in page:\n\n{url}\n\n3. Sign in. The last page goes back to this server through that terminal, and the sign-in goes on here.\n\nIf you can't do that, press Ctrl+C and connect again with --paste. If the sign-in fails, close the page and stop that ssh command.",
+      "webClose": "The web sign-in has ended. Close its page, and stop the ssh command on your own computer.",
+      "pasteShared": "Other people may have accounts on this server, so you copy the token of the web sign-in by hand, which is safer. If you trust them all, connect with --forward, and the page comes back by itself.",
+      "portTaken": "Port {port} on this server is in use, maybe by another person's sign-in, and the web page needs it to come back. So the sign-in goes on as with --paste.",
+      "portNoIpv6": "IPv6 is off on this server, and the web page needs it to come back. So the sign-in goes on as with --paste.",
+      "portFailed": "The web page can't come back to port {port} on this server ({why}). So the sign-in goes on as with --paste."
     }
   }
 }

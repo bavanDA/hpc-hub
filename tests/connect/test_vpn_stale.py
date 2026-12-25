@@ -227,12 +227,88 @@ def vpn_parent(pid) -> int:
     ("openconnect --authenticate --protocol anyconnect --external-browser /x/hpc-hub-sso vpn.example.edu", True),
     ("/usr/sbin/openconnect --authenticate --external-browser /x/hpc-hub-sso v", True),
     ("/bin/sh /usr/local/bin/openconnect --authenticate --external-browser /x/hpc-hub-sso v", True),
+    ("/usr/sbin/openconnect --authenticate --external-browser /x/bin/hpc-hub-askpass v", True),  # the server engine's
     ("openconnect --authenticate vpn.example.edu", False),  # one you started yourself
     ("openconnect --cookie-on-stdin v", False),
     ("vim notes about openconnect --authenticate and hpc-hub-sso", False),
 ])
 def test_which_command_lines_are_sign_ins(line, ours):
     assert bool(vpn.SIGN_IN_LINE.match(line)) == ours
+
+
+@pytest.mark.parametrize("more,found", [(0, True), (1, False)])
+def test_a_sign_in_of_another_person_is_never_looked_at(monkeypatch, more, found):
+    line = f"{os.getpid()} 1 {os.getuid() + more} S openconnect --authenticate {MARK}\n"
+    monkeypatch.setattr(vpn.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, line, ""))
+    assert bool(LOOK()) is found
+
+
+@pytest.mark.parametrize("helper", ["SSO_BIN", "ASKPASS_BIN"])
+def test_a_sign_in_of_a_killed_program_is_ended_whichever_helper_it_used(tmp_path, monkeypatch, helper):
+    """The app's window, or the engine's link: a kill leaves openconnect waiting, and its port taken."""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    program = tmp_path / "openconnect"
+    program.write_text(f"#!/bin/sh\necho $$ > {tmp_path}/pid\nexec sleep 60\n")
+    program.chmod(0o755)
+    signs_in = f"""if True:
+        from hpc_hub.connect import vpn
+        from hpc_hub.core.config import ClusterConfig
+        vpn.end_stale_sign_ins = lambda: []
+        v = vpn.Vpn(ClusterConfig(id="c", name="C", host="127.0.0.1"), print)
+        v.cfg.vpn.gateway = "127.0.0.1"
+        v.openconnect, v.external_browser = {str(program)!r}, str(vpn.{helper})
+        v.authenticate("jdoe", "x", lambda q: None, lambda: None)"""
+    app = subprocess.Popen([sys.executable, "-c", signs_in], start_new_session=True)
+    pid = 0
+    try:
+        for _ in range(200):
+            if list(runtime_dir().glob(f"{vpn.SIGN_IN}*")) and (tmp_path / "pid").exists():
+                break
+            time.sleep(0.05)
+        app.kill()
+        app.wait()
+        pid = int((tmp_path / "pid").read_text())
+        assert _runs(pid)
+        assert vpn.end_stale_sign_ins() == []
+        for _ in range(100):
+            if not _runs(pid):
+                break
+            time.sleep(0.05)
+        assert not _runs(pid)
+    finally:
+        app.kill()
+        if pid and _runs(pid):
+            os.kill(pid, signal.SIGKILL)
+
+
+def says(tmp_path, line: str) -> vpn.Vpn:
+    """A VPN whose openconnect says this and fails."""
+    program = tmp_path / "openconnect"
+    program.write_text(f"#!/bin/sh\necho '{line}' >&2\necho 'Failed to complete authentication' >&2\nexit 1\n")
+    program.chmod(0o755)
+    v = vpn.Vpn(ClusterConfig(id="c", name="C", host="127.0.0.1"), print)
+    v.cfg.vpn.gateway = "127.0.0.1"
+    v.openconnect, v.external_browser = str(program), "/x/window"
+    return v
+
+
+PORT = "Failed to listen on local port 29786: "
+
+
+@pytest.mark.parametrize("why,said", [("Address already in use", "another program uses it"),
+                                      ("Cannot assign requested address", "IPv6 is off here"),
+                                      ("Address family not supported by protocol", "IPv6 is off here"),
+                                      ("Permission denied", "port 29786: Permission denied")])
+def test_a_port_that_cant_be_had_is_told_with_its_reason(monkeypatch, tmp_path, why, said):
+    monkeypatch.setattr(vpn, "end_stale_sign_ins", lambda: [])
+    v = says(tmp_path, PORT + why)
+    with pytest.raises(vpn.VpnError, match=said):
+        v.authenticate("jdoe", "x", lambda q: None, lambda: None)
+    told = []
+    v.without_port = told.append  # the engine goes on without it
+    with pytest.raises(vpn.NeedsWebLogin):
+        v.authenticate("jdoe", "x", lambda q: None, lambda: None)
+    assert told == [why]
 
 
 def test_what_adopts_a_program():

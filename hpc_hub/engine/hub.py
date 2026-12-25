@@ -14,7 +14,7 @@ from ..connect import vpn_local
 from ..connect.askpass_server import AskpassServer
 from ..connect.session import ClusterSession, GivenUp
 from ..connect.state import State
-from ..connect.vpn import Vpn, VpnError
+from ..connect.vpn import NO_IPV6, Vpn, VpnError
 from ..core.credentials import Login
 from ..core.paths import ASKPASS_BIN
 from ..core.text import t
@@ -42,7 +42,11 @@ class PageLink:
 
     def __init__(self, session: "EngineSession", askpass: AskpassServer):
         self.session, self.server = session, askpass
-        self.unregister, self.env = askpass.unregister, askpass.env
+        self.unregister = askpass.unregister
+
+    def env(self, token: str) -> dict:
+        """openconnect's messages are read (vpn.NO_PORT), so it says them in English on any server."""
+        return {**self.server.env(token), "LC_ALL": "C.UTF-8", "LANGUAGE": ""}
 
     def register(self, _answers) -> str:
         return self.server.register(self._opened)
@@ -55,7 +59,8 @@ class PageLink:
 
 
 class EngineSession(ClusterSession):
-    paste = False  # connect --paste: the token is copied by hand, no port of this server is used
+    paste = False  # the token is copied by hand: openconnect waits for no page on a port of this server
+    paste_why = ""  # said to the person when they didn't ask for it
 
     def __init__(self, cfg, askpass, listener):
         super().__init__(cfg, askpass, listener)
@@ -69,7 +74,14 @@ class EngineSession(ClusterSession):
             # Given none, it would look for the server's own and wait minutes for it
             by_hand = self.paste or not os.access(PYTHON, os.X_OK)
             vpn.external_browser = NO_BROWSER if by_hand else str(ASKPASS_BIN)
+            vpn.without_port = self._without_port
         return vpn
+
+    def _without_port(self, why: str) -> None:
+        """openconnect couldn't wait on BACK, which it finds out before it shows a link: on to web_login."""
+        if not self.paste:
+            key = "portTaken" if "in use" in why else "portNoIpv6" if NO_IPV6.search(why) else "portFailed"
+            self.paste_why = t(f"backend.engine.{key}", port=BACK, why=why)
 
     def _system_vpn(self) -> Vpn:
         return NoSystemVpn(self.cfg, self._log)
@@ -180,6 +192,7 @@ class EngineHub(Hub):
         if not start.login_url.startswith("https://"):
             return "", t("backend.engine.webNotSafe")
         typed = self.question("web-login", {"cluster": s.cfg.id, "name": s.cfg.name, "url": start.login_url,
+                                            "why": getattr(s, "paste_why", ""),
                                             "site": urlsplit(start.login_url).hostname or "",
                                             "last": urlsplit(start.final_url or start.gateway_url).hostname or "",
                                             "cookie": start.token_cookie})

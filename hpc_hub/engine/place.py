@@ -10,6 +10,21 @@ NAME = "engine.sock"
 LINGER = Path("/var/lib/systemd/linger")  # a file for each user whose programs go on without a login
 SYSTEMD = Path("/run/systemd/system")  # there when systemd runs this computer
 UNIT = "hpc-hub-engine.service"
+ACCOUNTS = Path("/etc/passwd")
+NO_LOGIN = ("nologin", "false")  # shells of accounts that nobody signs in with
+
+
+def others() -> bool:
+    """Do other people have accounts on this server? As its own list of accounts says: numbers from 1000 with a
+    shell. Yes too when that can't tell: you aren't in it, so your account, and maybe more, come over the network."""
+    try:
+        lines = [line.split(":") for line in ACCOUNTS.read_text(errors="replace").splitlines()]
+    except OSError:  # quiet: it can't tell
+        return True
+    people = {int(x[2]) for x in lines if len(x) == 7 and x[2].isdigit() and 1000 <= int(x[2]) != 65534
+              and Path(x[6]).name not in NO_LOGIN}
+    mine = {int(x[2]) for x in lines if len(x) == 7 and x[2].isdigit()} & {os.getuid()}
+    return not mine or bool(people - mine)
 
 
 def settle() -> None:
