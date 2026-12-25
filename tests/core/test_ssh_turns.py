@@ -159,13 +159,25 @@ def test_a_check_and_a_small_command_get_through_a_big_push(slow, ask):
     assert m.alive()
 
 
-def test_a_push_waits_in_its_own_program_not_in_ours(slow):
+def test_a_push_does_not_gather_in_our_memory(slow, monkeypatch):
+    """What HPC Hub holds itself; the system's own buffers between two programs differ from computer to computer."""
     m, link = slow
+    readers, real = [], ssh_async.read_request
+
+    async def noted(reader, token):
+        readers.append(reader)
+        return await real(reader, token)
+    monkeypatch.setattr(ssh_async, "read_request", noted)
+
+    def held() -> int:
+        conn = m._conn
+        return (sum(len(r._buffer) for r in readers) + conn._transport.get_write_buffer_size()
+                + sum(c._send_buf_len for c in list(conn._channels.values())))
     before = link.passed
     link.let(2 * MB)
     push = Push(m, "wc -c", os.urandom(MB) * (BIG // MB))
     assert piled_up(m, link, before, lambda: push.taken)
-    assert push.taken < FEW, f"{push.taken / MB:.0f} MB were taken from the program while 2 MB passed"
+    assert len(readers) == 1 and 0 < held() < 2 * MB, f"{held() / MB:.0f} MB are held while 2 MB passed"
     link.let(None)
     assert str(BIG) in push.end().decode()
 
