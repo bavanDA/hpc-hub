@@ -1,4 +1,4 @@
-"""python -m hpc_hub.engine: the hpc-hub-engine command."""
+"""The hpc-hub-engine command, run from the repository."""
 
 import sys
 
