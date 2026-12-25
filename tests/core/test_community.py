@@ -3,7 +3,6 @@ token lives only in the (test's in-memory) keyring, never in an error or the log
 forgotten here too. Made-up people only."""
 
 import json
-import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -12,6 +11,7 @@ import pytest
 
 from hpc_hub.api.server import METHODS
 from hpc_hub.core import applog, community, credentials
+from tests.helpers import closed_port
 
 TOKEN = "tok-jdoe-0123456789abcdef"  # made up
 CODE = "246810"
@@ -177,10 +177,7 @@ def test_the_sites_failures_are_said_plainly(site, answer, said):
 
 
 def test_offline_and_too_slow(site, monkeypatch):
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        closed = s.getsockname()[1]
-    monkeypatch.setattr(community, "SITE", f"http://127.0.0.1:{closed}/community")
+    monkeypatch.setattr(community, "SITE", f"http://127.0.0.1:{closed_port()}/community")
     with pytest.raises(community.SiteError, match="Could not reach the community site"):
         community.join("jdoe@example.edu")
 
