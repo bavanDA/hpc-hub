@@ -86,7 +86,7 @@ def call(do: str, req: dict | None = None, say: Callable[[dict], None] = lambda 
 
 def myself() -> list[str]:
     """This program again: the backend the release ships, or this Python with the package."""
-    return [sys.executable, "--engine"] if getattr(sys, "frozen", False) else [sys.executable, "-m", __package__]
+    return [sys.executable, "--engine"] if getattr(sys, "frozen", False) else [sys.executable, "-m", "hpc_hub.engine"]
 
 
 @contextmanager

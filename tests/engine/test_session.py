@@ -26,6 +26,7 @@ from tests.fake_sshd import PASSWORD  # noqa: E402
 SQUEUE = """#!/bin/bash
 echo "squeue $*" >> "$SLURM_LOG"
 case "$*" in
+  *"-j 4242"*) echo "PENDING|Priority|N/A" ;;
   *PENDING*) echo "4242|Priority|N/A" ;;
   *RUNNING*) [ -z "$RUNNING" ] || echo "4141|hpc-hub|n0001|general" ;;
 esac
@@ -175,8 +176,9 @@ def test_long_output_is_cut_and_the_command_runs_to_its_end(engine, monkeypatch,
 
 
 # -- the password ----------------------------------------------------------------------------------------------
-def test_no_object_holds_the_password_once_the_sign_in_ended(engine, sshd):
-    held = []  # every login the sign-in made, as they are when it has ended
+def test_no_object_holds_the_password_once_the_sign_in_ended(engine, sshd, monkeypatch):
+    held, given, connect = [], [], engine.s.connect
+    monkeypatch.setattr(engine.s, "connect", lambda *logins: (given.extend(x for x in logins if x), connect(*logins)))
     for right in (True, False):
         sshd.maintenance = not right
         if right:
@@ -188,6 +190,7 @@ def test_no_object_holds_the_password_once_the_sign_in_ended(engine, sshd):
                 engine.connect()
         gc.collect()
         held += [x for x in gc.get_objects() if isinstance(x, Login) and x.password]
+        assert given and not any(x.password for x in given)  # also while something else still refers to one
         assert held == [] and engine.hub.passwords == {}
 
 

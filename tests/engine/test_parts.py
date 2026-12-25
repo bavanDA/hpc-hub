@@ -23,6 +23,7 @@ from hpc_hub.connect.askpass_server import AskpassServer  # noqa: E402
 from hpc_hub.connect.vpn import VpnError  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from hpc_hub.core.paths import ASKPASS_BIN, log_dir  # noqa: E402
+from hpc_hub.core.text import t  # noqa: E402
 from hpc_hub.engine import cli, client, listen, place, terminal  # noqa: E402
 from hpc_hub.engine import hub as engine_hub  # noqa: E402
 
@@ -96,6 +97,12 @@ def test_what_may_be_a_secret_is_read_hidden(monkeypatch, kind):
     assert terminal.ask({"kind": kind, "name": "X", "prompt": "Odd question?", "url": "https://x", "cookie": "c",
                           "site": "x", "last": "y"}) \
         == "secret"
+
+
+def test_the_port_is_forwarded_to_where_openconnect_listens():
+    """Only on IPv6's loopback, and quoted for shells that read [ ] as a pattern."""
+    said = t("backend.engine.webForward", name="X", url="https://x", site="x", port=engine_hub.BACK)
+    assert 'ssh -N -L "29786:[::1]:29786" YOU@' in said
 
 
 def test_an_unknown_question_gets_no_answer(monkeypatch):

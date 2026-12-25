@@ -8571,7 +8571,7 @@
       "mayHaveRun": "The command may have run. Check on the cluster before you run it again.",
       "broke": "The connection broke before the command's exit code came.",
       "cut": "Only the first 8 MB of the output are here. The command ran to its end. For more, write to a file on the cluster.",
-      "webForward": "{name}'s VPN signs in on a web page, and this server has no browser. Use the one on your own computer, within 5 minutes:\n\n1. On your own computer, open another terminal and type this, with the name and address you use for this server:\n\nssh -N -L {port}:localhost:{port} YOU@THIS-SERVER\n\n2. Open this link there. It starts at {site} and leads to your university's sign-in page:\n\n{url}\n\n3. Sign in. The last page goes back to this server through that terminal, and the sign-in goes on here.\n\nIf you can't do that, press Ctrl+C and connect again with --paste."
+      "webForward": "{name}'s VPN signs in on a web page, and this server has no browser. Use the one on your own computer, within 5 minutes:\n\n1. On your own computer, open another terminal and type this, with the name and address you use for this server:\n\nssh -N -L \"{port}:[::1]:{port}\" YOU@THIS-SERVER\n\n2. Open this link there. It starts at {site} and leads to your university's sign-in page:\n\n{url}\n\n3. Sign in. The last page goes back to this server through that terminal, and the sign-in goes on here.\n\nIf you can't do that, press Ctrl+C and connect again with --paste."
     }
   }
 }

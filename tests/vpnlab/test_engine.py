@@ -33,7 +33,8 @@ def test_the_sign_in_comes_back_to_the_port_of_openconnect(lab, hub, engine_sess
         b = Browser(os.environ.get("LAB_CA", ""), "jdoe", lab.secrets.password, log=s.app.lines.append)
         end = b.open(url, lambda u: urllib.parse.urlsplit(u).hostname in ("localhost", "127.0.0.1"))
         came.append(urllib.parse.urlsplit(end).port)
-        with urllib.request.urlopen(end, timeout=30):
+        # the address that the engine tells to forward to: openconnect listens on no other
+        with urllib.request.urlopen(end.replace("localhost", "[::1]", 1), timeout=30):
             pass
 
     def open_page(_session, url: str) -> bool:
