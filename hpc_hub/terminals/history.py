@@ -8,7 +8,7 @@ import shlex
 
 from ..core.ssh import SshMaster
 from ..core.text import t
-from .tmux import FIND, _opt, on
+from .tmux import _opt, found, on
 
 WINDOW = 200  # lines answered at once, by default
 WINDOW_MAX = 500
@@ -46,7 +46,7 @@ END {
 
 def read(ssh: SshMaster, node: str, line: str, timeout: float = TIMEOUT):
     """On the session's node through the shell kept open there, or ssh from the login node. Read only."""
-    line = FIND + line
+    line = found(line)
     if node:
         res = ssh.run_on_host(node, line, timeout=timeout)
         if res is not None:

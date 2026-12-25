@@ -28,9 +28,9 @@ READ_MARK = "@@READ"  # after a node's sessions: the node answered (none listed 
 # as from Windows) tmux 3.2a prints "_" for the separator and 3.4 the text \037, and nothing reads as a session
 _LS = f"tmux -u list-sessions -F {shlex.quote(SEP.join('#{' + f + '}' for f in FIELDS))}"
 # hh_servers: the pids of your tmux servers here (no terminal of their own, as a client has); fails when ps can't say
-SERVERS = ('hh_servers() { hh_ps=$(ps -u "$(id -u)" -o pid= -o tty= -o comm= 2>/dev/null) && [ -n "$hh_ps" ] || '
-           'return 1; '
-           "printf '%s\\n' \"$hh_ps\" | awk '$2 ~ /^[?-]/ && $3 ~ /^(.*\\/)?tmux/ && !/defunct/ {print $1}'; }; "
+SERVERS = ('hh_servers() { hh_ps=$(ps -u "$(id -u)" -o pid= -o tty= -o stat= -o comm= 2>/dev/null) && '
+           '[ -n "$hh_ps" ] || return 1; '
+           "printf '%s\\n' \"$hh_ps\" | awk '$2 ~ /^[?-]/ && $3 !~ /^Z/ && $4 ~ /^(.*\\/)?tmux/ {print $1}'; }; "
            # hh_env PID: where that server has its socket, and the libraries it needs
            'hh_env() { [ -r "/proc/$1/environ" ] || return 1; unset TMUX_TMPDIR; while IFS= read -r -d "" hh_v; do '
            'case $hh_v in TMUX_TMPDIR=*|LD_LIBRARY_PATH=*) export "$hh_v";; esac; done '
@@ -42,6 +42,13 @@ FIND = SERVERS + ('command -v tmux >/dev/null 2>&1 || { for hh_p in $(hh_servers
                   '{ PATH=$PATH:${hh_x%/*}; hh_env "$hh_p"; break; }; done; command -v tmux >/dev/null 2>&1 || '
                   'for hh_d in "$HOME/.local/bin" "$HOME/bin" /usr/local/bin /opt/homebrew/bin /opt/local/bin; do '
                   '[ -x "$hh_d/tmux" ] && { PATH=$PATH:$hh_d; break; }; done; }; ')
+
+
+def found(line: str) -> str:
+    """A line that uses tmux, with FIND before it; any other as it is."""
+    return FIND + line if "tmux" in line else line
+
+
 # hh_none TEXT: tmux's words for "no server runs, so no session does" (3.x, 2.x, 1.x). Not for one it may not reach
 NONE = ('hh_none() { case $1 in *"ermission denied"*) return 1;; *"no server running"*|*"No such file or directory"*|'
         '*"Connection refused"*|*"failed to connect to server"*|*"no sessions"*|*"no current session"*) return 0;; '
@@ -199,7 +206,7 @@ def read_on(ssh: SshMaster, node: str, line: str, timeout: float = 20):
     """A read-only line on node ("": the login node). On a node, through the shell kept open there: about 15 ms on
     Wulver, where an ssh hop from the login node for each took about 0.5 s (the Chat view reads the screen every
     1.5 s). The hop when no shell is kept there; a read may run twice, so that fallback is safe."""
-    line = FIND + line
+    line = found(line)
     if node:
         res = ssh.run_on_host(node, line, timeout)
         if res is not None:
@@ -325,7 +332,7 @@ hh_say gone
 _STOP_SCREEN = r"""
 hh_say() { echo "hpchub-stop $1 $(hostname)"; exit 0; }
 hh_runs() {
-  case $(ps -p "${1%%.*}" -o comm= 2>/dev/null) in *defunct*) ;; *[sS][cC][rR][eE][eE][nN]*) return 0;; esac; return 1
+  case $(ps -p "${1%%.*}" -o stat= -o comm= 2>/dev/null) in Z*) ;; *[sS][cC][rR][eE][eE][nN]*) return 0;; esac; return 1
 }
 ps -p $$ >/dev/null 2>&1 || hh_say unsure
 hh_runs "$1" || hh_say gone

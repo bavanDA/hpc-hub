@@ -2,7 +2,6 @@
 that may still run is never called stopped."""
 
 import os
-import pty
 import shutil
 import signal
 import subprocess
@@ -16,6 +15,8 @@ import pytest
 pytest.importorskip("asyncssh")
 if not sys.platform.startswith("linux") or not shutil.which("tmux"):
     pytest.skip("needs tmux and /proc", allow_module_level=True)
+
+import pty  # noqa: E402 - Windows has none
 
 from hpc_hub.api.methods import terminals  # noqa: E402
 from hpc_hub.compute.slurm import Allocation  # noqa: E402
