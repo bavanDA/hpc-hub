@@ -113,7 +113,7 @@ case "$*" in
   "auth setup-git"*) echo "$*" >> {home}/gh-ran;;
   "auth login"*) echo "! First copy your one-time code: 8F3A-2C1D"
     echo "Open this URL to continue in your web browser: https://github.com/login/device"
-    while [ ! -f {home}/gh-approve ] && [ $SECONDS -lt 120 ]; do sleep 0.2; done
+    i=0; while [ ! -f {home}/gh-approve ] && [ $i -lt 600 ]; do sleep 0.2; i=$((i+1)); done
     touch {home}/gh-in; echo "Logged in as jdoe";;
 esac
 """, 0o755)
