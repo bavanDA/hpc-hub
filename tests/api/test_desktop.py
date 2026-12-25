@@ -10,6 +10,7 @@ from hpc_hub.compute.slurm import Allocation, StopFailed
 from hpc_hub.core.ssh import REFUSED, SshError
 from hpc_hub.core.text import t
 from tests.compute.test_vnc_bridge import upgrade
+from tests.helpers import closed_port
 
 from .test_tools import FakeHub, FakeSession, FakeSsh
 from .test_vscode import BusySlurm
@@ -328,8 +329,7 @@ def test_a_desktop_stopped_while_it_opens_leaves_no_bridge(env):
 def test_the_gates_port_is_forwarded_again_when_the_first_one_ended(env):
     ready(env)
     gate = gate_at(env)
-    with socket.create_server(("127.0.0.1", 0)) as srv:
-        ended = srv.getsockname()[1]
+    ended = closed_port()
     ports = [ended, gate.port]
     env.s.ssh.forward = lambda host, port: ports.pop(0)
     env.s.ssh.stream = ENDS
@@ -340,8 +340,7 @@ def test_the_gates_port_is_forwarded_again_when_the_first_one_ended(env):
 @pytest.mark.parametrize("way", [VNC, ENDS])  # ENDS: the gate's port was forwarded, and ended with the login
 def test_a_viewer_that_comes_while_the_login_is_gone_is_told_and_the_log_says_why(env, monkeypatch, way):
     ready(env)
-    with socket.create_server(("127.0.0.1", 0)) as srv:
-        ended = srv.getsockname()[1]
+    ended = closed_port()
     env.s.ssh.forward = lambda host, port: ended
     env.s.ssh.stream = way
     desktop.open_("wulver", "790")

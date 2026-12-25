@@ -99,6 +99,9 @@ def test_the_python_lock_pins_every_library_with_its_hashes_and_follows_its_inpu
     source = (mutation.TOOLS / "requirements.in").read_text()
     assert "-r ../../../packaging/requirements-test.txt" in source  # the test jobs' libraries,
     assert "-c ../../../packaging/test-locks/test-linux.txt" in source  # at their versions
+    wanted = (mutation.ROOT / "packaging" / "requirements-test.txt").read_text()
+    names = {n.lower() for n in re.findall(r"^([A-Za-z][\w.-]*)", wanted, re.M)}
+    assert "pytest" in names and names <= {n for n, _ in pinned}, "run python .github/ci/mutation.py lock"
 
 
 def test_the_stryker_lock_holds_stryker_only_from_the_registry_with_no_install_scripts():

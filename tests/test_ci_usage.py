@@ -50,5 +50,7 @@ def test_the_report_goes_to_the_summary_too(tmp_path, monkeypatch):
     assert "### Part 1" in summary.read_text(encoding="utf-8")
 
 
-def test_no_command_is_an_error():
-    assert run("--").returncode != 0
+@pytest.mark.parametrize("args", [["--"], ["--name"], ["--name", "Part 1"]])
+def test_no_command_is_an_error(args):
+    r = run(*args)
+    assert r.returncode != 0 and "usage: usage.py" in r.stderr

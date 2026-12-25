@@ -10,6 +10,7 @@ import time
 import pytest
 
 from hpc_hub.connect import network, vpn_sso
+from tests.helpers import closed_port
 
 from .local_servers import Authority, Server
 
@@ -32,13 +33,6 @@ def ca(tmp_path, monkeypatch):
     authority = Authority(tmp_path / "ca")
     monkeypatch.setenv("SSL_CERT_FILE", str(authority.file()))
     return authority
-
-
-def closed_port() -> int:
-    s = socket.create_server(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
 
 
 # -- does anything come back ------------------------------------------------------------------------------------------
