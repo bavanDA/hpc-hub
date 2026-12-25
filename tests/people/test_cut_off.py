@@ -160,7 +160,7 @@ def test_ctrl_c_in_the_terminal_stops_a_removal_that_only_looks(server, connect)
 # -- Add that fails on the way --------------------------------------------------------------------------------------
 
 def test_an_account_made_without_its_home_folder_is_said_to_be_there(server, lab):
-    server.root("useradd -D -b /proc/nowhere")
+    instead(server, "useradd", '"$real" "$@" && [ "$1" != -D ] || exit 0; rm -r /home/kpark; exit 12')
     got = people.add(lab, "kpark", "Kim Park", "", False)
     assert server.user("kpark") and got["note"] and "is on this server now" in got["text"], got
     assert row(lab, "kpark")["key"] is False
@@ -173,23 +173,14 @@ def test_the_home_folder_is_closed_even_when_the_state_cant_be_written(server, l
     assert got["note"] and server.out("stat -c %a /home/kpark") == "700"
 
 
-# -- the home folder while it is looked at, and a key file that never answers ---------------------------------------
-
-def test_a_home_is_closed_while_it_is_searched_and_opened_again(server, lab):
-    lee(server)
-    server.root("chmod 2775 /home/lee && touch /home/lee/other")
-    instead(server, "find", 'stat -c %a /home/lee > /root/mode; exec "$real" "$@"')
-    assert people.remove(lab, "lee", True)["keep_home"]
-    assert server.out("cat /root/mode") in ("700", "2700")  # chmod 700 keeps a folder's setgid
-    assert server.out("stat -c %a /home/lee") == "2775"
-
+# -- a key file that never answers ----------------------------------------------------------------------------------
 
 def test_a_key_step_that_hangs_ends(server, lab, keys, monkeypatch):
     real = people_scripts.helpers
-    monkeypatch.setattr(people_scripts, "helpers", lambda body: [x.replace("timeout 20", "timeout 2")
+    monkeypatch.setattr(people_scripts, "helpers", lambda body: [x.replace("timeout -k 5 20", "timeout -k 1 2")
                                                                  for x in real(body)])
     monkeypatch.setattr(people, "SCRIPT_TIMEOUT", 15)
-    instead(server, "tail", "exec sleep 60")  # as reading a pipe would
+    instead(server, "tail", "trap '' TERM; sleep 60")  # as reading a pipe would, and it won't end when asked
     with pytest.raises(ValueError, match="no answer"):
         people.add_key(lab, "ndoe", public(keys("kpark")))
     assert not server.has("pgrep -x sleep")

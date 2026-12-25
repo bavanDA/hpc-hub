@@ -90,9 +90,16 @@ def _change(cluster: str, user: str, action: str, script) -> dict:
     return _answer(res, user.strip(), action)
 
 
+def _refused(code: int, text: str) -> dict:
+    """Not done, with why: {done: False, text, keep_home: True} when the window can offer to remove the person and keep
+    their home folder, else a ValueError."""
+    if code in scripts.KEEP_HOME:
+        return {"done": False, "text": text, "keep_home": True}
+    raise ValueError(text)
+
+
 def _answer(res, user: str, action: str) -> dict:
-    """The script's exit code in words: done, or a ValueError that says why not. Files of others in the home folder:
-    {done: False, text, keep_home: True}, so the window can offer to remove the person and keep the folder."""
+    """The script's exit code in words: done, or why not (_refused)."""
     if res.returncode == 0:
         return {"done": True, "text": t(f"backend.people.done.{scripts.DONE[action]}", user=user)}
     if res.returncode == scripts.ALREADY and action == "addKey":
@@ -105,12 +112,11 @@ def _answer(res, user: str, action: str) -> dict:
         said = scripts.found(res.returncode, user, res.stdout or "")
         if said is not None:
             text = t(f"backend.people.{scripts.FOUND[res.returncode][0]}", user=user, **said)
-            if res.returncode == scripts.HOME_OTHERS:
-                return {"done": False, "text": text, "keep_home": True}
-            raise ValueError(text)
+            return _refused(res.returncode, text)
     if res.returncode in scripts.REFUSALS:
         key = scripts.REFUSALS[res.returncode]
-        raise ValueError(t(f"backend.people.{key}", user=user) if key != "noSudoGroup" else t(f"backend.people.{key}"))
+        return _refused(res.returncode, t(f"backend.people.{key}", user=user) if key != "noSudoGroup"
+                        else t(f"backend.people.{key}"))
     why = _why(res, skip=t("backend.people.terminalFailed", user=user))
     if why:
         raise ValueError(t("backend.people.failed", why=why))

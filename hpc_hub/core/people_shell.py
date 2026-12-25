@@ -40,7 +40,8 @@ COMMON = [
 
 # What the scripts call, each in a script only when it calls it (by the name on the left), in this order.
 HELPERS = [
-    ("files", f'd={STATE_DIR}; f="$d/people.tsv"'),
+    ("$d", f"d={STATE_DIR}"),
+    ("$f", 'f="$d/people.tsv"'),
     ("say", "say() { printf '%s\\n' \"$1\"; }"),
     ("fail", 'fail() { say "$2"; exit "$1"; }'),
     # every tool of the list there, else $tool is the one that is missing: a check that can't run is no check
@@ -53,12 +54,12 @@ HELPERS = [
               "{ if [ \"$1\" = - ] && [ \"$2\" = 0 ]; then :; else "
               "printf '%s\\t%s\\t%s\\n' \"$u\" \"$1\" \"$2\"; fi; } "
               '>> "$n" && chmod 644 "$n" && mv -f "$n" "$f"; then return 0; fi; rm -f "$n"; return 1; }'),
-    # write, one run at a time: flock, else a lock folder (one a run left behind is taken after 30 seconds)
-    ("keep", 'keep() { mkdir -p "$d" && chmod 755 "$d" || return 1; '
-             'if command -v flock >/dev/null 2>&1; then ( flock 9 && write "$@" ) 9>"$d/people.lock"; return; fi; '
-             'i=0; until mkdir "$d/people.lock.d" 2>/dev/null; do i=$((i + 1)); '
-             'if [ "$i" -ge 30 ]; then rmdir "$d/people.lock.d" 2>/dev/null; i=0; fi; sleep 1; done; '
-             'write "$@"; r=$?; rmdir "$d/people.lock.d"; return "$r"; }'),
+    # write, one run at a time
+    ("keep", 'keep() { ( flock 9 && write "$@" ) 9>"$d/locks/.list"; }'),
+    # one change of $u at a time: the lock is held on descriptor 8 until this script ends, however it ends, so what runs
+    # long closes 8 for itself. In a folder of root's own: anyone who can open a file can lock it. 2: another holds it
+    ("alone_on", 'alone_on() { mkdir -p "$d/locks" && chmod 755 "$d" && chmod 700 "$d/locks" || return 1; '
+                 'exec 8>"$d/locks/$u"; flock -n 8 || return 2; }'),
     # what HPC Hub's line for $u says in column $1, "" when there is none
     ("was", "was() { awk -F'\\t' -v u=\"$u\" -v n=\"$1\" '$1 == u {print $n}' \"$f\" 2>/dev/null | tail -n 1; }"),
     # whether a sudoers file sudo reads has an active "%$1 ..." line (not one commented out)
@@ -85,10 +86,8 @@ HELPERS = [
               "if ! mkdir -p \"$d/locked\" || ! ( umask 077; printf '%s\\n' \"$x\" > \"$at\" ); then return 1; fi; fi; "
               'if ! keep "$k" 1; then if [ -n "$made" ]; then rm -f "$at"; fi; return 1; fi; '
               'if ! usermod --expiredate 1 "$u"; then forget; return 1; fi; }'),
-    # as it was before close, and the home folder's $mode too; when the end date can't be put back it still shows as
-    # Locked, which it is
-    ("reopen", 'reopen() { if [ -n "$mode" ]; then chmod "$mode" "$home"; fi; '
-               'usermod --expiredate "$old" "$u" && forget; }'),
+    # as it was before close; when the end date can't be put back it still shows as Locked, which it is
+    ("reopen", 'reopen() { usermod --expiredate "$old" "$u" && forget; }'),
     # what sudo itself says $u may do; "" where they may do nothing
     ("may", 'may() { LC_ALL=C sudo -n -l -U "$u" 2>/dev/null | grep "$1"; }'),
     # whether sudo asks $u for a password they don't have: an account made for a key only has none
@@ -128,14 +127,22 @@ HELPERS = [
                'for x in "$low" "$high" "$new"; do case "$x" in ""|*[!0-9]*) return 1;; esac; done; '
                'pick; x=$?; if [ "$x" -eq 1 ]; then new=$low; pick; x=$?; fi; '
                '[ "$x" -eq 0 ] && [ "$new" -ge "$low" ] && [ "$new" -le "$high" ]; }'),
+    # whether only root can put something else in the place of folder $1: it (or the first one above that is there) and
+    # all above it are root's, and others can't write there, or only with the sticky bit; a link on the way is root's
+    # and leads to such a folder. Asked before root changes or deletes a home folder by its path
+    ("rooted", 'rooted() { ( x=$1; case "$x" in /*) ;; *) exit 1;; esac; '
+               'until [ -e "$x" ]; do if [ -L "$x" ]; then exit 1; fi; x=${x%/*}; x=${x:-/}; done; '
+               'while :; do case "$(stat -c \'%u %A\' -- "$x")" in '
+               '"0 d"????-??-?|"0 d"????????[tT]) ;; '
+               '"0 l"*) y=$(readlink -- "$x"); case "$y" in /*) ;; *) y="${x%/*}/$y";; esac; rooted "$y" || exit 1;; '
+               '*) exit 1;; esac; if [ "$x" = / ]; then exit 0; fi; x=${x%/*}; x=${x:-/}; done ); }'),
     # whether $home is theirs alone, so userdel -r may delete it: a folder (not a link) $uid owns, two levels down
     # at least; no other account's home is it or inside it, whatever path that one is written with; and no other disk
     # is mounted inside it. What can't be told counts as no
     ("alone", 'alone() { case "$home" in /*/?*) ;; *) return 1;; esac; '
               'case "$home" in *//*|*/./*|*/../*|*/.|*/..|*/|*[[:space:]]*) return 1;; esac; '
               'if [ -L "$home" ] || [ ! -d "$home" ]; then return 1; fi; '
-              'if [ "$(stat -c %u -- "$home" 2>/dev/null)" != "$uid" ] || '
-              '[ "$(stat -c %u -- "${home%/*}")" = "$uid" ]; then return 1; fi; '  # theirs, it could be swapped
+              'if [ "$(stat -c %u -- "$home" 2>/dev/null)" != "$uid" ]; then return 1; fi; '
               'real=$(readlink -f -- "$home") && [ -n "$real" ] || return 1; '
               "H=\"$real/\" awk 'index($5, ENVIRON[\"H\"]) == 1 {o = 1} END {exit o ? 1 : 3}' /proc/self/mountinfo; "
               'if [ $? -ne 3 ]; then return 1; fi; '
@@ -146,18 +153,20 @@ HELPERS = [
               'case "$(readlink -f -- "$h")/" in "$real"/*) exit 1;; esac; done; exit 0; }; }'),
     # files in $home that belong to another number: $count of them, and one's $path (plain characters only: a name can
     # hold a terminal's codes). 0 there are, 1 none, 2 it can't be told
-    ("others", "others() { x=$({ find \"$home\" ! -uid \"$uid\" -print0 && printf 'ok\\0'; } | "
+    ("others", "others() { x=$(exec 8>&-; { find \"$home\" ! -uid \"$uid\" -print0 && printf 'ok\\0'; } | "
                "LC_ALL=C tr '\\n\\0' '?\\n' | LC_ALL=C awk 'NR == 1 {a = $0} {z = $0} "
                'END {if (z != "ok") exit 1; print NR - 1 " " a}\') || return 2; '
                'count=${x%% *}; if [ "$count" = 0 ]; then return 1; fi; '
                "path=$(printf '%s' \"${x#* }\" | LC_ALL=C tr -c '[:print:]' '?' | cut -c1-200); }"),
-    # the key into their ~/.ssh as them (PUT_KEY): runuser, else su. For 20 seconds at most where timeout is there:
-    # they can put a pipe in the file's place, and reading that never ends
-    ("putkey", 'putkey() { if command -v timeout >/dev/null 2>&1; then set -- timeout 20; else set --; fi; '
+    # the key into their ~/.ssh as them (PUT_KEY): runuser, else su. For 20 seconds at most where timeout can do
+    # that: they can put a pipe in the file's place, and reading that never ends
+    ("putkey", 'putkey() { if timeout -k 5 5 true 2>/dev/null; then set -- timeout -k 5 20; else set --; fi; '
                'if command -v runuser >/dev/null 2>&1; then '
-               'HPCHUB_HOME="$home" HPCHUB_KEY="$key" HPCHUB_BODY="$body" "$@" runuser -u "$u" -- sh -c "$put"; '
-               'else HPCHUB_HOME="$home" HPCHUB_KEY="$key" HPCHUB_BODY="$body" "$@" su -s /bin/sh -c "$put" "$u"; fi; '
-               'set -- $?; if [ "$1" -eq 124 ]; then echo "no answer from their authorized_keys file" >&2; fi; '
+               'HPCHUB_HOME="$home" HPCHUB_KEY="$key" HPCHUB_BODY="$body" "$@" runuser -u "$u" -- sh -c "$put" 8>&-; '
+               'else HPCHUB_HOME="$home" HPCHUB_KEY="$key" HPCHUB_BODY="$body" "$@" su -s /bin/sh -c "$put" "$u" 8>&-; '
+               'fi; '
+               'set -- $?; if [ "$1" -eq 124 ] || [ "$1" -eq 137 ]; then '
+               'echo "no answer from their authorized_keys file" >&2; fi; '
                'return "$1"; }'),
 ]
 
@@ -167,8 +176,8 @@ def helpers(body: list[str]) -> list[str]:
     text, used = "; ".join(body), set()
     for i in range(len(HELPERS) - 1, -1, -1):
         name, helper = HELPERS[i]
-        if name == "files":
-            called = '"$d' in text or '"$f' in text
+        if name[0] == "$":
+            called = f'"{name}' in text
         else:
             called = re.search(rf"(?:^|[;&|{{()!]|\b(?:if|then|do|else|while|until))\s*{name}\b", text)
         if called:

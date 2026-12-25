@@ -41,7 +41,7 @@ export function usePeople(): PeopleWindow {
   return useSyncExternalStore((fn) => { subs.add(fn); return () => { subs.delete(fn) } }, () => state)
 }
 
-/** Not removed, as their home folder holds files of others: the window offers to remove them and keep the folder. */
+/** Not removed, as deleting their home folder is not safe (files of others, say): the window offers to remove them and keep the folder. */
 export class KeepHome extends Error {}
 
 const tabs = () => import('../../terminals/tabs')

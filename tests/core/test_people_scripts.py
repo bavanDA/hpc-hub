@@ -14,7 +14,7 @@ from hpc_hub.core import people
 from hpc_hub.core import people_scripts as p
 from hpc_hub.core.people_shell import PUT_KEY
 
-from .people_server import FAKES, FLOCK, KEY, _passwd, _running, posix
+from .people_server import FAKES, KEY, _passwd, _running, posix
 
 BODY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyAKeyForTheTests"
 SHELLCHECK = os.environ.get("SHELLCHECK") or shutil.which("shellcheck")
@@ -355,19 +355,11 @@ def _many(server, n=16):
 
 
 @posix
-@pytest.mark.skipif(not FLOCK, reason="no flock here")
-def test_people_tsv_loses_no_line_when_runs_overlap_flock(server):
+def test_people_tsv_loses_no_line_when_runs_overlap(server):
     users = _many(server)
     assert sorted(server.state.read_text().splitlines()) == [f"{u}\t-\t1" for u in users]
     assert [x.name for x in server.state.parent.iterdir() if ".new" in x.name] == []
 
-
-@posix
-def test_people_tsv_loses_no_line_when_runs_overlap_lock_folder(server):
-    (server.tools / "flock").unlink(missing_ok=True)  # a server without flock: the lock folder
-    users = _many(server)
-    assert sorted(server.state.read_text().splitlines()) == [f"{u}\t-\t1" for u in users]
-    assert not (server.state.parent / "people.lock.d").exists()
 
 
 # -- done, with something to know -----------------------------------------------------------------------------------

@@ -19,10 +19,12 @@ EXISTS, NO_ACCOUNT, SYSTEM, YOURSELF, NO_GROUP, ALREADY = 3, 4, 5, 6, 7, 10
 HOME_THERE, HOME_SHARED, MAIN_GROUP, BUSY, STILL_SUDO = 11, 12, 13, 16, 18
 STILL_OPEN, NO_PASSWORD, HOME_PART = 14, 15, 17  # done, with something you should know (NOTES)
 HALF, ENDED = 19, 23  # these too
-KEY_LIMITS, NO_TOOL, HOME_OTHERS, OLD_SUDO = 20, 21, 22, 24
+KEY_LIMITS, NO_TOOL, HOME_OTHERS, OLD_SUDO, RUNNING, HOME_OPEN, BASE_OPEN = 20, 21, 22, 24, 25, 26, 27
 REFUSALS = {EXISTS: "exists", NO_ACCOUNT: "noAccount", SYSTEM: "systemAccount", YOURSELF: "yourself",
             NO_GROUP: "noSudoGroup", HOME_THERE: "homeThere", HOME_SHARED: "homeShared", MAIN_GROUP: "mainGroup",
-            BUSY: "busy", STILL_SUDO: "stillSudo", KEY_LIMITS: "keyLimits"}
+            BUSY: "busy", STILL_SUDO: "stillSudo", KEY_LIMITS: "keyLimits", RUNNING: "running",
+            HOME_OPEN: "homeOpen", BASE_OPEN: "baseOpen"}
+KEEP_HOME = {HOME_OTHERS, HOME_OPEN}  # the window offers to remove them and keep the folder
 # refusals whose words hold what the script found: {name in the words: the script's variable}
 FOUND = {NO_TOOL: ("noTool", {"tool": "tool"}), HOME_OTHERS: ("homeOthers", {"n": "count", "path": "path"}),
          OLD_SUDO: ("oldSudo", {"file": "rule"})}
@@ -37,8 +39,9 @@ NOTES = {(STILL_OPEN, "lock"): "lockedOpen", (STILL_OPEN, "sudoOff"): "sudoOffOp
 
 
 # every tool the script's checks need, before anything is changed
-_TOOLS = "need awk cat cut date getent grep head mkdir mv rm sed stat tail touch tr"
-_NEED = [f'{_TOOLS} || fail 21 "$w_notool"']
+_TOOLS = "need awk cat chmod cut date flock getent grep head mkdir mv rm sed stat tail touch tr"
+_NEED = [f'{_TOOLS} || fail 21 "$w_notool"',
+         'alone_on; case $? in 0) ;; 2) fail 25 "$w_running";; *) fail 1 "$w_failed";; esac']
 # an account that is there: a person's (uid 1000 to 59999), never the one running sudo
 _HOME = "home=$(printf '%s\\n' \"$line\" | cut -d: -f6)"
 _GID = "gid=$(printf '%s\\n' \"$line\" | cut -d: -f4)"
@@ -57,6 +60,7 @@ _BODIES = {
         # the folder useradd makes (its HOME base, /home by default): never one that is there already
         'base=$(useradd -D 2>/dev/null | sed -n "s/^HOME=//p" | head -n 1)',
         'if [ -z "$base" ]; then base=/home; fi',
+        'if ! rooted "$base"; then fail 27 "$w_baseopen"; fi',
         'if [ -e "$base/$u" ] || [ -L "$base/$u" ]; then fail 11 "$w_homethere"; fi',
         'group',
         'if [ "$sudo" = 1 ] && [ -z "$g" ]; then fail 7 "$w_nogroup"; fi',
@@ -69,14 +73,15 @@ _BODIES = {
         'useradd -m -U -u "$new" -s "$shell" -c "$name" "$u"',
         'r=$?',
         'line=$(getent passwd "$u") || fail 1 "$w_failed"',
-        # useradd can fail (no home folder, say) and leave the account. Someone else's of that name has another number
+        # useradd can fail (no home folder, say) and leave the account
         'if [ "$r" -ne 0 ]; then case "$line" in "$u:"*":$new:$new:"*) keep 0 0; fail 19 "$w_half";; '
         '*) fail 3 "$w_exists";; esac; fi',
         # another group took the number in the same moment
         'case "$line" in "$u:"*":$new:$new:"*) ;; *) userdel -r "$u"; fail 1 "$w_failed";; esac',
         _HOME,
-        # the account is there from here on; its home folder is closed before anything else can fail
-        'r=0; if [ -z "$home" ] || [ "$home" = / ] || ! chmod 700 "$home"; then r=1; fi',
+        # the account is there from here on; its home folder is closed before anything else can fail. In a folder with
+        # the sticky bit someone can have put a link or a folder there first: that one isn't the new account's
+        'r=0; if [ "$(stat -c %u -- "$home")" != "$new" ] || ! chmod 700 "$home"; then r=1; fi',
         'if ! keep 0 0 || [ "$r" -ne 0 ]; then fail 19 "$w_half"; fi',
         'if [ -n "$key" ]; then putkey; r=$?; if [ "$r" -ne 0 ] && [ "$r" -ne 10 ]; then fail 19 "$w_half"; fi; '
         'keep 1 0 || fail 19 "$w_half"; fi',
@@ -142,27 +147,26 @@ _BODIES = {
     # The end of the connection (the app stops waiting, the Terminal tab is closed) changes nothing: HUP and PIPE are
     # ignored, and userdel writes to this script only. So a home folder that takes long is still removed. Ctrl+C stops
     # it while it looks, and no signal but KILL once userdel runs: it deletes the folder before the account.
-    # Left open: someone else can still put a file in an open subfolder between others and userdel
+    # Left open: someone else can still put a file in the folder between others and userdel
     "remove": [
         *_ACCOUNT,
         'if [ "$wipe" = 1 ]; then need find readlink || fail 21 "$w_notool"; fi',
         _HOME,
         'if [ "$wipe" = 1 ] && ! alone; then fail 12 "$w_shared"; fi',
+        'if [ "$wipe" = 1 ] && ! rooted "${home%/*}"; then fail 26 "$w_homeopen"; fi',
         # both numbers are never given to anyone again
         _GID,
         'if ! mkdir -p "$d/gone" || ! touch "$d/gone/$uid" "$d/gone/$gid"; then fail 1 "$w_failed"; fi',
-        'mode=""',
         "trap '' HUP PIPE INT TERM",
         'close || fail 1 "$w_failed"',
         "trap 'reopen; exit 1' INT TERM",
         'if busy; then reopen || fail 1 "$w_failed"; fail 16 "$w_busy"; fi',
-        # closed to everyone else while it is searched
-        'if [ "$wipe" = 1 ]; then mode=$(stat -c %a -- "$home"); r=2; '
-        'if [ -n "$mode" ] && chmod 700 "$home"; then others; r=$?; fi; '
+        # alone again: until busy they could swap it themselves, in a folder with the sticky bit
+        'if [ "$wipe" = 1 ]; then r=2; if ( alone ); then others; r=$?; fi; '
         'if [ "$r" -ne 1 ]; then reopen || fail 1 "$w_failed"; '
         'if [ "$r" -eq 0 ]; then fail 22 "$w_others"; fi; fail 1 "$w_failed"; fi; fi',
         "trap '' INT TERM",
-        'if [ "$wipe" = 1 ]; then x=$(userdel -r "$u" 2>&1); else x=$(userdel "$u" 2>&1); fi',
+        'if [ "$wipe" = 1 ]; then x=$(exec 8>&-; userdel -r "$u" 2>&1); else x=$(exec 8>&-; userdel "$u" 2>&1); fi',
         'r=$?',
         'if [ -n "$x" ]; then say "$x" >&2; fi',
         # userdel -r can fail after the account is gone already; 8: a program of theirs runs after all
@@ -210,6 +214,8 @@ def _words(action: str, user: str) -> dict[str, str]:
             "w_homethere": t("backend.people.homeThere", user=user),
             "w_shared": t("backend.people.homeShared", user=user),
             "w_main": t("backend.people.mainGroup", user=user),
+            "w_running": t("backend.people.running", user=user), "w_homeopen": t("backend.people.homeOpen", user=user),
+            "w_baseopen": t("backend.people.baseOpen", user=user),
             "w_half": t("backend.people.terminalHalf", user=user), "w_oldrule": note(STILL_SUDO),
             "w_ended": note(ENDED), "w_limits": t("backend.people.keyLimits", user=user),
             "w_busy": t("backend.people.busy", user=user),

@@ -135,6 +135,12 @@ def test_the_new_refusals_in_words(h):
     login.script = (p.HOME_SHARED, "", "")
     with pytest.raises(ValueError, match="kpark wasn't removed: their home folder isn't only theirs"):
         people.remove("srv-lab", "kpark", True)
+    login.script = (p.HOME_OPEN, "", "")
+    got = people.remove("srv-lab", "kpark", True)
+    assert got["keep_home"] is True and got["done"] is False and "in a folder that others can change" in got["text"]
+    login.script = (p.RUNNING, "", "")
+    with pytest.raises(ValueError, match="A change for kpark is still running on the server. Refresh in a while."):
+        people.unlock("srv-lab", "kpark")
     login.script = (p.HOME_THERE, "", "")
     with pytest.raises(ValueError, match="A folder named kpark is already where their home folder would go"):
         people.add("srv-lab", "kpark", "", "", False)

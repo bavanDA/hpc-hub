@@ -235,7 +235,7 @@ export type People = { you: string; admin: boolean; group: string; people: Perso
 /** What a change on a server answered: done over HPC Hub's ssh (note: done, but its text says something to act on), or a Terminal tab to run where you type your sudo
  *  password. */
 export type PeopleResult = { done: true; text: string; note?: boolean }
-  | { done: false; text: string; keep_home: true }  // not removed: their home folder holds files of others
+  | { done: false; text: string; keep_home: true }  // not removed: deleting their home folder is not safe
   | { needs_password: true; argv: string[]; title: string }
 
 /** Check on a server (servers.check): a key test, and once signed in what it read there. */

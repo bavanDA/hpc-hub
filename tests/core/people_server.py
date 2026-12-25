@@ -35,6 +35,8 @@ fi""",
 for a; do f=$a; done
 case "$*" in *"%u %g"*) F="$f" awk '$2 == ENVIRON["F"] {o = $1; g = $3 == "" ? $1 : $3} END {print o + 0, g + 0}' \
 "$FAKE/owners"; exit;; esac
+case "$*" in *"%u %A"*) F="$f" awk '$2 == ENVIRON["F"] {o = $1} END {printf "%d ", o}' "$FAKE/owners"
+exec realstat -c %A -- "$f";; esac
 if [ $# -gt 3 ] && [ "$3" != -- ]; then shift 2; for f; do F="$f" awk '$2 == ENVIRON["F"] {o = $1} END {print o + 0}' \
 "$FAKE/owners"; done; exit; fi
 [ -e "$f" ] || [ -L "$f" ] || { echo "stat: cannot stat '$f': No such file or directory" >&2; exit 1; }
@@ -61,8 +63,7 @@ echo "sudo $1" >> "$FAKE/calls"
 SUDO_USER=jdoe; export SUDO_USER; exec "$@\"""",
 }
 TOOLS = ("sh", "bash", "awk", "sed", "cut", "tr", "grep", "head", "tail", "cat", "mkdir", "chmod", "mv", "touch", "rm",
-         "rmdir", "sleep", "cp", "readlink", "date")
-FLOCK = shutil.which("flock")
+         "rmdir", "sleep", "cp", "readlink", "date", "flock")
 
 
 @pytest.fixture
@@ -75,7 +76,7 @@ def server(tmp_path):
         (bin_ / name).write_text("#!/bin/sh\n" + body + "\n")
         (bin_ / name).chmod(0o755)
     (tools / "realstat").symlink_to(shutil.which("stat"))
-    for tool in TOOLS + (("flock",) if FLOCK else ()):
+    for tool in TOOLS:
         found = shutil.which(tool)
         assert found, tool
         (tools / tool).symlink_to(found)
@@ -86,6 +87,8 @@ def server(tmp_path):
     (fake / "group").write_text("sudo:x:27:jdoe\nwheel:x:10:\nab12:x:1001:\n")
     (fake / "shadow").write_text("jdoe:$y$made$up:20000::::::\nab12:$y$made$up:20000::::::\n")
     (fake / "proc" / "1").mkdir()
+    for d in (fake, fake / "home"):
+        d.chmod(0o755)  # whatever the umask of who runs the tests
     (fake / "home" / "ab12").mkdir()
     (fake / "owners").write_text(f"1001 {fake}/home/ab12\n")
     (fake / "sudoers.d").mkdir()

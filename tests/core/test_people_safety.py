@@ -76,7 +76,31 @@ def test_remove_never_deletes_a_home_whose_parent_folder_is_theirs(server):
     with (server.fake / "owners").open("a") as f:
         f.write(f"1001 {server.fake}/home\n")
     res, calls = server(p.remove_script("ab12", True))
-    assert res.returncode == p.HOME_SHARED and calls == [], res.stdout + res.stderr
+    assert res.returncode == p.HOME_OPEN and calls == [], res.stdout + res.stderr
+
+
+@posix
+@pytest.mark.parametrize("mode,safe", [(0o777, False), (0o775, False), (0o1777, True), (0o755, True)])
+def test_a_folder_that_others_can_write_in_holds_no_home_we_make_or_delete(server, mode, safe):
+    (server.fake / "home").chmod(mode)
+    assert server(p.remove_script("ab12", True))[0].returncode == (0 if safe else p.HOME_OPEN)
+    res, calls = server(p.add_script("kpark", "", KEY, False))
+    assert res.returncode == (0 if safe else p.BASE_OPEN) and bool(calls) is safe, res.stdout + res.stderr
+
+
+@posix
+def test_one_change_of_a_person_at_a_time(server):
+    import fcntl  # not on Windows
+    (server.state.parent / "locks").mkdir(parents=True)
+    with (server.state.parent / "locks" / "ab12").open("w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        for script in (p.remove_script("ab12", True), p.lock_script("ab12", True), p.lock_script("ab12", False),
+                       p.add_key_script("ab12", KEY), p.sudo_script("ab12", True), p.sudo_script("ab12", False),
+                       p.add_script("ab12", "", KEY, False)):
+            res, calls = server(script)
+            assert res.returncode == p.RUNNING and calls == [], res.stdout + res.stderr
+        assert server(p.add_script("kpark", "", KEY, False))[0].returncode == 0
+    assert server(p.lock_script("ab12", True))[0].returncode == 0
 
 
 # -- a check that can't be made is not passed -----------------------------------------------------------------------
@@ -250,6 +274,6 @@ def test_every_helper_a_script_calls_is_in_it():
                    p.lock_script("kpark", False), p.sudo_script("kpark", True), p.sudo_script("kpark", False),
                    p.remove_script("kpark", True)):
         text = script.split("; umask 022;")[1]
-        for name, _ in HELPERS[1:]:
+        for name, _ in HELPERS[2:]:
             if re.search(rf"(?:^|[;|&{{!'] ?|then |do |else |if |while ){name}(?: |;|$)", text):
                 assert f"{name}() {{" in text, name
