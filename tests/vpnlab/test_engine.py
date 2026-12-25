@@ -15,8 +15,16 @@ from .helpers import Session
 
 
 @pytest.fixture
-def engine_session(hub):
+def engine_session(hub, tmp_path, monkeypatch):
+    """With the engine's own SSH login (serve.py), and no keys, agent, config or known_hosts of anyone's."""
+    from hpc_hub.core import ssh_async
     from hpc_hub.engine.hub import EngineSession
+    monkeypatch.setenv("HPC_HUB_SSH", "asyncssh")
+    monkeypatch.setenv("HPC_HUB_SSH_PERSIST", "0")
+    monkeypatch.setattr(ssh_async, "BRIDGE", False)
+    monkeypatch.setattr(ssh_async, "KNOWN_HOSTS", tmp_path / "ssh" / "known_hosts")
+    monkeypatch.setattr(ssh_async, "SYSTEM_KNOWN_HOSTS", tmp_path / "etc" / "ssh_known_hosts")
+    monkeypatch.setattr(ssh_async, "OPTIONS", {"client_keys": None, "agent_path": None, "config": []})
 
     def make(gateway):
         s = Session(hub, hub.cluster(gateway))
