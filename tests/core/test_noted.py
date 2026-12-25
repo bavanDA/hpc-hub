@@ -296,6 +296,35 @@ def test_one_that_was_born_while_the_group_was_asked_is_waited_for(two, program,
     assert res.stdout == "hh=stopped\n" and ended(p) and not left_in(p.pid)
 
 
+@PROC
+def test_one_that_is_born_after_the_looks_is_asked_too(two, program, tmp_path, proc):
+    """Its parent, the last one seen, starts it and ends before the next look: it was taken for somebody else's."""
+    listed, born, ready = (tmp_path / name for name in ("listed", "born", "ready"))
+    p, _ = program(f"(trap '{comes(listed)}; (: > {born}; exec sleep 120) & exit' TERM; : > {ready}; "
+                   "while [ $SECONDS -lt 120 ]; do sleep 0.1; done; :); :", ready=ready)
+    sh = shell_part(proc)
+    note = two.on("n0001", f"{sh}\nhh_note {p.pid}").stdout.strip()
+    then = (f"echo >> {tmp_path}/looks; "  # after the second one
+            f'[ "$(grep -c "" {tmp_path}/looks)" -ne 2 ] || {{ : > {listed}; {comes(born)}; }}')
+    sh = sh.replace("hh_group() {", "hh_real_group() {") + f"hh_group() {{ hh_real_group; {then}; }}\n"
+    res = two.on("n0001", f"{sh}\nhh_end '{note}'; echo hh=$hh_is")
+    assert res.stdout == "hh=stopped\n" and ended(p) and not left_in(p.pid)
+
+
+@pytest.mark.parametrize("looks,asked", [("88-9", 1), ("88?c", 1), ("88cccccc-", 2)])
+def test_a_group_is_only_followed_from_one_look_to_the_next(two, looks, asked):
+    """8: the program, 9: a new one with its number, c: another one, ?: no answer, -: nobody."""
+    p, note = two.start()
+    made = f"""hh_group() {{
+  echo >> "$HOME/looked"; hh_c=$(printf %s '{looks}--------' | cut -c "$(grep -c "" "$HOME/looked")")
+  case $hh_c in [?]) return ;; esac
+  echo read; case $hh_c in [89]) echo "$hh_pid:$hh_c" ;; c) echo "${{hh_pid}}1:5" ;; esac
+}}"""
+    res = two.on("n0001", f"{noted.SH}\n{SAYS}\n{made}\nhh_end '{note}'; echo hh=$hh_is")
+    said = "running" if asked == 1 else "stopped"
+    assert res.stdout == f"KILL -s TERM -- -{p.pid}\n" * asked + f"hh={said}\n" and runs_on(p)
+
+
 @pytest.mark.usefixtures("gives_up_soon")
 def test_one_that_does_not_end_is_never_said_to_be_stopped(two, program):
     p, note = program("trap '' TERM; sleep 120")

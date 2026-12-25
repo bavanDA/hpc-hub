@@ -29,7 +29,9 @@ UNREACHABLE = "unreachable"
 # not have its own command line yet, so that is looked at a few times. 1 is never a program of HPC Hub's, and to kill,
 # -1 is all you run.
 # hh_group: "number:start" of all in the group, and "read" when the programs could be listed. The one that was noted
-# may end before those it started. The group is still the same one as long as a program seen in it before is in it.
+# may end before those it started. The group is still the same one as long as a program seen in it before is in it, and
+# also when the look just before found one: a new group gets that number only with a new program of that number, so
+# without one in it, these were started by the ones seen before, after that look.
 # hh_look: hh_now=hh_group, and where nobody is in it a second look: one that starts another and ends can be missed.
 SH = r'''hh_at() {
   case ${1:-} in ''|0*|1|*[!0-9]*) return 0 ;; esac
@@ -83,7 +85,7 @@ hh_look() {
   case $hh_now in *:*) ;; *read*) sleep 0.1; hh_now=$(hh_group) ;; esac
 }
 hh_ask() {
-  hh_seen=$(hh_group); hh_n=0
+  hh_seen=$(hh_group); hh_n=0; hh_last=0
   while :; do
     case $hh_n in 0|5|9|13|17)
       if kill -s TERM -- "-$hh_pid" 2>/dev/null; then  # -s: dash takes no -- after -TERM
@@ -101,8 +103,10 @@ hh_ask() {
         case $hh_a in *:*) case " $hh_now " in *[!0-9]"$hh_a"[!0-9]*) hh_left=1 ;; esac ;; esac
       done
       case $hh_now in *:*) ;; *) hh_is=stopped; return 0 ;; esac
-      [ -n "$hh_left" ] || { hh_is=running; return 1; }  # only others: they aren't asked
-      hh_seen=$hh_now ;;
+      [ -n "$hh_left" ] || case "$((hh_n - hh_last)) $hh_now " in
+        1*[!0-9]"$hh_pid":*|[!1]*|1[0-9]*) hh_is=running; return 1 ;;  # they can be others: they aren't asked
+      esac
+      hh_seen=$hh_now; hh_last=$hh_n ;;
     esac
     [ "$hh_n" -lt 20 ] || { hh_is=running; return 1; }
   done
