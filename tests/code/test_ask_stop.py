@@ -120,6 +120,7 @@ def test_a_file_is_put_back_after_the_agents_last_write(start, agent):
 
 
 @EACH
+@pytest.mark.usefixtures("gives_up_soon")
 def test_an_agent_that_does_not_listen_is_said_to_run_and_a_later_stop_ends_it(start, agent):
     r = start(agent, DEAF)
     for _ in range(2):
@@ -140,6 +141,7 @@ def ended_ask(r) -> asks.Result:
 
 
 @pytest.mark.parametrize("noted_how", ["whole", "empty"])
+@pytest.mark.usefixtures("gives_up_soon")
 def test_what_changes_after_stop_said_it_still_runs_stays(start, noted_how):
     """The person goes on working, and the agent writes late too: whose change it is can't be told."""
     r = start(AGENTS[0], "echo its > \"$ROOT/b.py\"; echo its > \"$ROOT/c.py\"; echo its > \"$ROOT/its.py\"\n"
@@ -169,6 +171,7 @@ def test_what_changes_after_stop_said_it_still_runs_stays(start, noted_how):
 
 
 @pytest.mark.parametrize("how", ["written in place", "another file in its place"])
+@pytest.mark.usefixtures("gives_up_soon")
 def test_an_edit_that_keeps_size_and_time_counts_as_one(start, how):
     """As cp -p, a checkout or an editor that sets the time again leaves it."""
     r = start(AGENTS[0], DEAF.replace("echo late >", ": >>"))
@@ -186,6 +189,7 @@ def test_an_edit_that_keeps_size_and_time_counts_as_one(start, how):
     assert r.file.read_text() == "CHANGED\n" and ended_ask(r).left == ["a.py"]
 
 
+@pytest.mark.usefixtures("gives_up_soon")
 def test_a_late_write_of_the_agent_alone_stays_and_is_said(start):
     r = start(AGENTS[0], DEAF)
     assert r.stop() == r.stop() == noted.RUNNING
@@ -195,8 +199,9 @@ def test_a_late_write_of_the_agent_alone_stays_and_is_said(start):
     assert r.file.read_text() == "late\n" and ended_ask(r).left == ["a.py"] and ended_ask(r).put_back == []
 
 
+@pytest.mark.usefixtures("gives_up_soon")
 def test_an_agent_that_ends_by_itself_later_has_its_files_put_back_then(start):
-    r = start(AGENTS[0], "trap '' TERM; sleep 14\n")
+    r = start(AGENTS[0], "trap '' TERM; sleep 9\n")
     assert r.stop() == noted.RUNNING and r.file.read_text() == "changed\n"
     r.over()
 
@@ -209,6 +214,7 @@ def test_two_stops_at_once_both_say_what_is_so(start):
     r.over()
 
 
+@pytest.mark.usefixtures("gives_up_soon")
 def test_the_list_says_who_is_left_and_another_program_with_the_number_is_not_asked(start):
     r = start(AGENTS[0], DEAF)
     assert r.stop() == noted.RUNNING

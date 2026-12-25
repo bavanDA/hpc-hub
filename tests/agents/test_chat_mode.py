@@ -8,6 +8,7 @@ import sys
 import pytest
 
 from hpc_hub.agents import chat_mode, chat_view
+from tests.helpers import tmux_socket
 
 RULE = "─" * 100
 FOOT = {"ask": "  ⏸ manual mode on · ? for shortcuts",
@@ -65,7 +66,7 @@ def test_how_the_claude_in_the_pane_was_started(tmp_path, args, settings, said):
     (tmp_path / "plain.json").write_text('{"model": "opus"}')
     (tmp_path / "home/.claude").mkdir(parents=True)
     (tmp_path / "home/.claude/settings.json").write_text(settings)
-    sock = f"/tmp/hkm-{os.getpid()}.sock"
+    sock = tmux_socket()
     (tmp_path / "tmux").write_text(f'#!/bin/sh\nexec {shutil.which("tmux")} -S {sock} -f /dev/null "$@"\n')
     (tmp_path / "tmux").chmod(0o755)
     keep = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE", "CLAUDE_CONFIG_DIR")}

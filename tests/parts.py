@@ -1,4 +1,4 @@
-"""The tests in parts that run at the same time (test.yml's python-part, python-macos-part and python-fedora-part):
+"""The tests in parts that run at the same time (test.yml's python-part and the same for Windows, macOS and Fedora):
 python -m pytest --part 2/3 runs the second of three. Files stay whole, and each goes to one part by the time it takes,
 so a new file needs no line here. With --part-record <file> a part writes down what there is and what it ran; python
 tests/parts.py <folder> 3 then fails unless the three together ran every test exactly once."""
@@ -8,35 +8,62 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-# seconds a file takes, for those that take long; EACH for every test of the others. On GitHub's macOS (2026-12-23,
-# partly worked out from what a whole part took)
+# seconds a file takes, for those that take LONG; EACH for every test of the others. From what the parts wrote down on
+# GitHub (2026-12-25): python tests/parts.py --times <folder> prints them
+LONG = 30
 MACOS = {
-    "tests/api/test_chat_apart.py": 750, "tests/multirun/test_watch_rules.py": 534,
-    "tests/files/test_whole_or_not.py": 252, "tests/connect/test_connection_scenarios.py": 218,
-    "tests/multirun/test_watch.py": 190, "tests/core/test_noted.py": 180, "tests/agents/test_chat_follows.py": 120,
-    "tests/latex/test_latex_results.py": 67, "tests/files/test_left_out_names.py": 60, "tests/agents/test_trash.py": 52,
-    "tests/core/test_ssh_keys.py": 50, "tests/api/test_report.py": 45, "tests/core/test_community.py": 45,
-    "tests/latex/test_papers_save.py": 42, "tests/core/test_ssh_async.py": 39, "tests/api/test_report_edges.py": 38,
-    "tests/packaging/test_build_backend.py": 35, "tests/agents/test_headless_settings.py": 34,
-    "tests/connect/test_psl.py": 31, "tests/connect/test_session.py": 30, "tests/connect/test_session_asyncssh.py": 28,
-    "tests/multirun/test_claim.py": 28, "tests/latex/test_latex_edges.py": 26, "tests/multirun/test_handlers.py": 26,
-    "tests/multirun/test_su_cap_app.py": 26, "tests/connect/test_failures_leave_a_trace.py": 24,
-    "tests/multirun/test_visits.py": 22,
+    "tests/multirun/test_watch_rules.py": 819,
+    "tests/api/test_chat_apart.py": 558,
+    "tests/latex/test_latex_results.py": 500,
+    "tests/files/test_whole_or_not.py": 428,
+    "tests/connect/test_connection_scenarios.py": 284,
+    "tests/multirun/test_watch.py": 280,
+    "tests/agents/test_chat_follows.py": 210,
+    "tests/core/test_noted.py": 132,
+    "tests/backup/test_flow.py": 131,
+    "tests/api/test_backup.py": 88,
+    "tests/multirun/test_claim.py": 73,
+    "tests/agents/test_headless_settings.py": 68,
+    "tests/core/test_ssh_keys.py": 65,
+    "tests/files/test_left_out_names.py": 64,
+    "tests/agents/test_trash.py": 62,
+    "tests/multirun/test_tidy.py": 53,
+    "tests/connect/test_session.py": 51,
+    "tests/core/test_ssh_async.py": 46,
+    "tests/agents/test_shipped.py": 41,
+    "tests/agents/test_headless_home.py": 39,
+    "tests/multirun/test_ops.py": 38,
+    "tests/latex/test_git_names.py": 34,
 }
-# and on Linux, where other files are the slow ones (2026-12-23, on four cores)
 LINUX = {
-    "tests/latex/test_latex_results.py": 471, "tests/api/test_chat_apart.py": 450,
-    "tests/connect/test_connection_scenarios.py": 266, "tests/files/test_whole_or_not.py": 256,
-    "tests/code/test_ask_stop.py": 210, "tests/multirun/test_watch_rules.py": 210, "tests/core/test_noted.py": 180,
-    "tests/core/test_ssh_sessions.py": 180, "tests/agents/test_chat_follows.py": 146, "tests/backup/test_flow.py": 107,
-    "tests/multirun/test_watch.py": 77, "tests/api/test_backup.py": 71, "tests/code/test_save_whole.py": 50,
-    "tests/core/test_ssh_keys.py": 49, "tests/files/test_left_out_names.py": 44, "tests/connect/test_session.py": 43,
-    "tests/files/test_upload_stall.py": 39, "tests/agents/test_shipped.py": 35, "tests/core/test_ssh_async.py": 35,
-    "tests/globus/test_personal.py": 31, "tests/latex/test_history.py": 26, "tests/multirun/test_claim.py": 25,
-    "tests/api/test_chat_bound.py": 22, "tests/latex/test_latex_build_rc.py": 22,
-    "tests/agents/test_chat_scrolled_up.py": 21, "tests/core/test_ssh_keeper.py": 20,
+    "tests/api/test_chat_apart.py": 335,
+    "tests/connect/test_connection_scenarios.py": 268,
+    "tests/core/test_ssh_sessions.py": 250,
+    "tests/latex/test_latex_results.py": 187,
+    "tests/files/test_whole_or_not.py": 138,
+    "tests/agents/test_chat_follows.py": 136,
+    "tests/multirun/test_watch_rules.py": 123,
+    "tests/core/test_noted.py": 103,
+    "tests/code/test_ask_stop.py": 102,
+    "tests/backup/test_flow.py": 84,
+    "tests/api/test_backup.py": 48,
+    "tests/core/test_ssh_keys.py": 47,
+    "tests/multirun/test_watch.py": 42,
+    "tests/connect/test_session.py": 40,
+    "tests/code/test_save_whole.py": 39,
+    "tests/files/test_left_out_names.py": 38,
+    "tests/core/test_ssh_async.py": 31,
+    "tests/globus/test_personal.py": 30,
 }
-SECONDS, EACH = (MACOS, 0.16) if sys.platform == "darwin" else (LINUX, 0.12)
+WINDOWS = {
+    "tests/connect/test_connection_scenarios.py": 388,
+    "tests/multirun/test_tidy.py": 228,
+    "tests/multirun/test_su_cap.py": 76,
+    "tests/core/test_ssh_async.py": 44,
+    "tests/api/test_report_edges.py": 33,
+    "tests/projects/test_store.py": 31,
+}
+SECONDS, EACH = {"darwin": (MACOS, 0.10), "win32": (WINDOWS, 0.04)}.get(sys.platform, (LINUX, 0.07))
 
 
 def file_of(test: str) -> str:
@@ -76,7 +103,21 @@ def missed(records: list[dict], parts: int) -> list[str]:
     return wrong + [f"ran {ran[t]} times, not {there[t]}: {t}" for t in sorted(there | ran) if ran[t] != there[t]]
 
 
+def times(records: list[dict]) -> str:
+    """A table for this file, and EACH, from what the parts of one system wrote down."""
+    took = Counter()
+    for r in records:
+        took.update(r["seconds"])
+    long = {f: round(s) for f, s in took.most_common() if s >= LONG}
+    others = [t for r in records for t in r["ran"] if file_of(t) not in long]
+    each = sum(s for f, s in took.items() if f not in long) / max(len(others), 1)
+    return "".join(f'    "{f}": {s},\n' for f, s in long.items()) + f"EACH {each:.2f}"
+
+
 def main(folder: str, parts: str) -> int:
+    if folder == "--times":
+        print(times([json.loads(f.read_text(encoding="utf-8")) for f in Path(parts).rglob("part-*.json")]))
+        return 0
     records = [json.loads(f.read_text(encoding="utf-8")) for f in sorted(Path(folder).rglob("part-*.json"))]
     wrong = missed(records, int(parts))
     for line in wrong[:50]:

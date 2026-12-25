@@ -1,7 +1,6 @@
 """Compute's failures leave a trace and take nothing down (2026-12-06): a scancel that fails, a cluster that gives no
 answer, a full disk, a desktop whose VNC port is gone, sacct missing on the cluster."""
 
-import socket
 import subprocess
 import threading
 import time
@@ -13,6 +12,7 @@ from hpc_hub.compute.sizing import size_measure
 from hpc_hub.compute.usage import accounts
 from hpc_hub.core.config import ComputeProfile
 from tests.compute.test_guide import EXPANSE
+from tests.helpers import closed_port
 
 
 class Said:
@@ -167,9 +167,7 @@ def test_getusage_saying_something_else_is_logged(capsys):
 
 
 def test_the_desktop_whose_vnc_port_is_gone_is_said(capsys):
-    with socket.socket() as probe:  # a port nothing listens on
-        probe.bind(("127.0.0.1", 0))
-        dead = probe.getsockname()[1]
+    dead = closed_port()
     bridge = vnc_bridge.Bridge("127.0.0.1", dead)
     try:
         from tests.compute.test_vnc_bridge import upgrade

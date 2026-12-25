@@ -1,6 +1,5 @@
 import io
 import json
-import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,6 +11,7 @@ from hpc_hub.api.methods import report
 from hpc_hub.api.server import Server, method
 from hpc_hub.core import config, credentials
 from hpc_hub.core.credentials import Login
+from tests.helpers import closed_port
 
 
 @method("test.report_fail")
@@ -188,10 +188,7 @@ def test_send_says_plainly_what_went_wrong(stand_in, answer, said):
 
 
 def test_send_offline_and_too_slow(stand_in, monkeypatch):
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        closed = s.getsockname()[1]
-    monkeypatch.setattr(report, "URL", f"http://127.0.0.1:{closed}/report")
+    monkeypatch.setattr(report, "URL", f"http://127.0.0.1:{closed_port()}/report")
     with pytest.raises(RuntimeError, match="Could not reach the report server"):
         report.send({"kind": "user", "text": "hi"})
     monkeypatch.setattr(report, "URL", stand_in.url)

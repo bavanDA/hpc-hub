@@ -12,7 +12,7 @@ import pytest
 from hpc_hub.agents import chat_ask, chat_live, chat_view
 from hpc_hub.api.methods import chat
 from hpc_hub.core import remote
-from tests.helpers import QUIET_BASH, python_named
+from tests.helpers import QUIET_BASH, python_named, tmux_socket
 
 NAME = "hpchub-claude-1700001-ab12cd34"
 
@@ -84,7 +84,7 @@ class Claude:
         self.log, self.before_keys = tmp / "log", None
         self.log.touch()
         (tmp / "bin").mkdir()
-        self.socket = f"/tmp/hkb-{os.getpid()}.sock"
+        self.socket = tmux_socket()
         (tmp / "bin/tmux").write_text(f'#!/bin/sh\nexec {shutil.which("tmux")} -S {self.socket} -f /dev/null "$@"\n')
         (tmp / "bin/tmux").chmod(0o755)
         (tmp / "agent.py").write_text(AGENT)

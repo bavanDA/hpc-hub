@@ -183,11 +183,13 @@ def test_a_slow_project_upload_finishes(tmp_path):
 
 
 @bash_only
-def test_a_copy_between_clusters_that_stalls_stops(tmp_path, notes):
-    progress = transfer.Progress()
+def test_a_copy_between_clusters_that_stalls_stops(monkeypatch, notes):
+    monkeypatch.setattr(transfer, "kind", lambda ssh, path: "d")  # asked before: src's line would take 30 s for it too
+    progress, start = transfer.Progress(), time.monotonic()
     src = FixedShell("printf abc; exec sleep 30")  # the source's connection died after 3 bytes
     with pytest.raises(transfer.TransferError):
         transfer.copy(src, "/home/jdoe/data", FixedShell("cat > /dev/null"), "/home/jdoe/in", progress, total=3)
+    assert time.monotonic() - start < 15
     assert str(progress.error).startswith("The copy stopped: no data moved for 1 minute.")
     assert progress.finished and progress.done == 3
     assert any("data" in n and "3 bytes" in n for n in notes)

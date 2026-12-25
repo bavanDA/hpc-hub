@@ -11,9 +11,12 @@ import getpass
 import json
 import os
 import shutil
+import socket
 import sys
 import tempfile
+import time
 import weakref
+from collections import Counter
 from pathlib import Path
 
 # Before anything imports hpc_hub: its settings, caches and data go to a folder of the test run's own, never the
@@ -308,11 +311,12 @@ def _short_base() -> str | None:
     return str(_BASE[-1])
 
 
-_BASE: list[Path] = []  # _short_base's: kept after a run with a failure, to look into
+_BASE: list[Path] = []  # _short_base's: kept after a run with a failure, to look into (macOS clears its /tmp itself)
 
 
 _ALL: list[str] = []  # --part-record: the tests there are, and those that ran (skipped ones too)
 _RAN: list[str] = []
+_SECONDS: Counter[str] = Counter()  # and how long each file's took, for tests/parts.py
 
 
 def pytest_addoption(parser):
@@ -324,12 +328,27 @@ def pytest_runtest_logfinish(nodeid, location):
     _RAN.append(nodeid)
 
 
+def pytest_runtest_logreport(report):
+    _SECONDS[parts.file_of(report.nodeid)] += report.duration
+
+
 def pytest_sessionfinish(session, exitstatus):
     if exitstatus == 0:
         _OURS.extend(_BASE)
-    if file := session.config.option.part_record:
+    if hasattr(session.config, "workeroutput"):  # a worker of pytest-xdist (-n): the run that started it writes
+        session.config.workeroutput["all"] = _ALL
+    elif file := session.config.option.part_record:
         part, _ = session.config.option.part or (1, 1)
-        Path(file).write_text(json.dumps({"part": part, "all": _ALL, "ran": _RAN}), encoding="utf-8")
+        seconds = {f: round(s, 1) for f, s in _SECONDS.items()}
+        Path(file).write_text(json.dumps({"part": part, "all": _ALL, "ran": _RAN, "seconds": seconds}),
+                              encoding="utf-8")
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    """With -n only the workers look for the tests. One that found others than the rest has them counted too, so they
+    show up as tests that didn't run."""
+    _ALL[:] = (Counter(_ALL) | Counter(getattr(node, "workeroutput", {}).get("all", []))).elements()
 
 
 def pytest_unconfigure(config):
@@ -339,11 +358,15 @@ def pytest_unconfigure(config):
 
 def pytest_configure(config):
     if MACOS and not config.option.basetemp:  # Unix socket paths may not pass 104 characters
-        config.option.basetemp = f"/tmp/hpc-hub-tests-{os.getuid()}"
+        # a new one each time: a run that a test starts would empty the folder of the run that the test is in
+        _BASE.append(Path(tempfile.mkdtemp(prefix="hh", dir="/tmp")))
+        config.option.basetemp = str(_BASE[-1])
     if not WINDOWS and not config.option.basetemp:  # a worker of pytest-xdist has its own already
         config.option.basetemp = _short_base()
     config.addinivalue_line("markers", "posix: needs a POSIX system (bash, coreutils, Unix sockets)")
     config.addinivalue_line("markers", "gnu: the stand-in cluster needs GNU tools (macOS: Homebrew's, first in PATH)")
+    config.addinivalue_line("markers", "alone_on_macos: looks at every program of yours there, so no other test may "
+                                       "run at the same time")
     config.addinivalue_line("markers", "keyring_backends: may call credentials' real backend functions "
                                        "(the test stands in for the vault modules itself)")
     config.addinivalue_line("markers", "source_scan: reads the backend's source files rather than running them "
@@ -478,6 +501,45 @@ def _no_sign_ins_of_this_computer(monkeypatch):
     computer's own programs, which can be yours or another test's (test_vpn_stale.py looks at those it started)."""
     from hpc_hub.connect import vpn
     monkeypatch.setattr(vpn, "_sign_ins", lambda: [])
+
+
+@pytest.fixture(autouse=True)
+def _one_test_alone(request, tmp_path_factory):
+    """With pytest-xdist on macOS: a test marked alone_on_macos waits until those of the other workers are over, and
+    no new one starts before it ends. Stop says there that some may be left while any program without a parent began
+    since (core/remote.py), and other tests start such programs all the time."""
+    if not (MACOS and hasattr(request.config, "workerinput")):
+        yield
+        return
+    import fcntl
+    alone = request.node.get_closest_marker("alone_on_macos")
+    shared = tmp_path_factory.getbasetemp().parent  # the run's own folder, of all its workers
+    with open(shared / "door", "w") as door, open(shared / "room", "w") as room:
+        fcntl.flock(door, fcntl.LOCK_EX)  # the one that wants to be alone keeps the door shut while it waits
+        fcntl.flock(room, fcntl.LOCK_EX if alone else fcntl.LOCK_SH)
+        fcntl.flock(door, fcntl.LOCK_UN)
+        if alone:  # ps says whole seconds, and Stop allows for one more: what the others started last must be older
+            time.sleep(2.5)
+        yield
+
+
+@pytest.fixture
+def gives_up_soon(monkeypatch):
+    """For a program that doesn't end: a stop (core/noted.py) asks it as often as always and gives up after 3 seconds
+    instead of 8. tests/core/test_noted.py has one with the real times."""
+    from hpc_hub.core import noted
+    assert noted.SH.count("else sleep 0.5; fi") == 1
+    monkeypatch.setattr(noted, "SH", noted.SH.replace("else sleep 0.5; fi", "else sleep 0.15; fi"))
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_name_lookups_for_test_servers():
+    """HTTPServer asks DNS for the name of 127.0.0.1 (socket.getfqdn): 35 seconds for each one on GitHub's Macs. The
+    app's own servers don't ask (pdf/readaloud/stream.py). Only there: elsewhere one that did would still be seen."""
+    with pytest.MonkeyPatch.context() as mp:
+        if MACOS:
+            mp.setattr(socket, "getfqdn", lambda name="": name or "localhost")
+        yield
 
 
 @pytest.fixture(autouse=True)

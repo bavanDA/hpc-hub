@@ -195,6 +195,8 @@ SLOW = {"asks once": "sleep 300 & echo $! $$ > pid; wait",
 
 @pytest.mark.parametrize("setup", ["", "true"])
 @pytest.mark.parametrize("kind", SLOW)
+@pytest.mark.usefixtures("kills_soon")
+@pytest.mark.alone_on_macos
 def test_stop_ends_the_build_on_the_cluster(paper, latexmk, monkeypatch, kind, setup):
     latexmk(SLOW[kind])
     pid = paper / "pid"  # in the paper: a build writes nowhere else
@@ -256,6 +258,24 @@ def stopped(token):
     return subprocess.run(["bash", "-c", remote.stop_script(token)], timeout=60).returncode
 
 
+def stop_waits(monkeypatch, kill, most):
+    """Stop ends what doesn't listen after kill seconds, not 10, and gives up after most, not 15."""
+    script = remote._STOP
+    assert script.count("$SECONDS -lt 10 ") == script.count("$SECONDS -lt 15 ") == 1
+    monkeypatch.setattr(remote, "_STOP", script.replace("$SECONDS -lt 10 ", f"$SECONDS -lt {kill} ").replace(
+        "$SECONDS -lt 15 ", f"$SECONDS -lt {most} "))
+
+
+@pytest.fixture
+def kills_soon(monkeypatch):
+    stop_waits(monkeypatch, 3, 15)
+
+
+@pytest.fixture
+def gives_up_early(monkeypatch):
+    stop_waits(monkeypatch, 3, 5)
+
+
 @pytest.fixture
 def token():
     """New for each test: they run at the same time, also those of others on this computer."""
@@ -315,6 +335,7 @@ def test_without_a_mark_to_read_nothing_seen_is_not_called_ended(token, monkeypa
     assert stopped(token) == 1
 
 
+@pytest.mark.alone_on_macos
 def test_without_a_mark_to_read_hundreds_are_asked_at_once(pids, token, monkeypatch):
     without_proc(monkeypatch)
     many = f"echo $$ >> {pids}; for i in $(seq 300); do sleep 300 & echo $! >> {pids}; done; wait"
@@ -327,6 +348,7 @@ def test_without_a_mark_to_read_hundreds_are_asked_at_once(pids, token, monkeypa
 
 
 @pytest.mark.skipif(not os.path.exists("/proc/self/comm"), reason="a program's name is set through /proc")
+@pytest.mark.alone_on_macos
 def test_a_program_with_an_odd_name_is_stopped_with_what_it_started(pids, token):
     """The name is in the line that says its parent and start: with a line's end, brackets and numbers here."""
     odd = ("import os, subprocess, time; open('/proc/self/comm', 'w').write('a) S 1 \\n9 (b) Z')\n"
@@ -341,6 +363,7 @@ def test_a_program_with_an_odd_name_is_stopped_with_what_it_started(pids, token)
 
 
 @pytest.mark.skipif(not (shutil.which("setsid") and os.path.exists("/proc/self/environ")), reason="needs setsid, /proc")
+@pytest.mark.alone_on_macos
 def test_what_the_setup_leaves_running_is_not_the_builds(paper, latexmk, monkeypatch, tmp_path):
     """A tmux server, say, that the person's own setup began; the same from the build ends with it."""
     latexmk("(setsid sleep 300 >/dev/null 2>&1 & echo $! > left); echo > pid; sleep 300")
@@ -364,8 +387,10 @@ def test_what_the_setup_leaves_running_is_not_the_builds(paper, latexmk, monkeyp
 
 
 @pytest.mark.parametrize("proc", [True, False])
+@pytest.mark.alone_on_macos
 def test_all_that_a_run_started_in_turn_is_stopped(pids, token, monkeypatch, proc):
-    if not proc:
+    if not proc:  # with /proc, as on a cluster, Stop keeps its real times: the 10 seconds until KILL too
+        stop_waits(monkeypatch, 3, 15)
         without_proc(monkeypatch)
     tree = (f"echo $$ >> {pids}; (trap '' TERM; sleep 300 & echo $! >> {pids}; wait) & "
             f"sleep 300 & echo $! >> {pids}; wait")
@@ -377,6 +402,7 @@ def test_all_that_a_run_started_in_turn_is_stopped(pids, token, monkeypatch, pro
 
 
 @pytest.mark.skipif(not os.path.exists("/proc/self/environ"), reason="the mark is read from /proc (Linux clusters)")
+@pytest.mark.alone_on_macos
 def test_programs_started_all_the_time_are_stopped(pids, token, monkeypatch):
     """Each of them is asked to end, also one that began meanwhile: all are gone without a KILL, however long a busy
     computer takes."""
@@ -392,6 +418,7 @@ def test_programs_started_all_the_time_are_stopped(pids, token, monkeypatch):
 
 
 @pytest.mark.parametrize("proc", [True, False])
+@pytest.mark.usefixtures("gives_up_early")
 def test_a_number_given_again_while_it_is_looked_at_is_left_alone(pids, token, monkeypatch, proc):
     """The programs with the mark are listed, and one of the numbers is another program's than in the table."""
     other = subprocess.Popen(["sleep", "300"])
@@ -452,6 +479,7 @@ def orphans_go_to():
 @pytest.mark.parametrize("proc,fails", [
     (True, "awk"), (True, "cat"), (True, "grep"), (True, "sed"), (False, "awk"), (False, "ps"), (False, "id"),
     (False, "date")])
+@pytest.mark.usefixtures("gives_up_early")
 def test_without_a_list_of_programs_none_is_called_ended(pids, token, tmp_path, monkeypatch, proc, fails):
     if proc and not os.path.exists("/proc/self/stat"):
         pytest.skip("the list is read from /proc (Linux clusters)")
@@ -476,6 +504,7 @@ def test_without_a_list_of_programs_none_is_called_ended(pids, token, tmp_path, 
 
 
 @pytest.mark.parametrize("ends", ["TERM", "KILL"])
+@pytest.mark.usefixtures("kills_soon")
 def test_a_version_that_takes_too_long_leaves_nothing(paper, latexmk, monkeypatch, ends):
     latexmk("trap '' TERM; echo $$ > pid; sleep 300; sleep 300" if ends == "KILL" else "echo $$ > pid; sleep 300")
     (paper / "main.tex").write_text("x")

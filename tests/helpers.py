@@ -1,8 +1,11 @@
 """Shared test helpers."""
 
 import errno
+import itertools
 import os
+import random
 import shlex
+import socket
 import sys
 import time
 from pathlib import Path
@@ -19,6 +22,29 @@ GNU_PATH = [d for prefix in ("/opt/homebrew", "/usr/local") for d in (
     f"{prefix}/opt/gnu-sed/libexec/gnubin", f"{prefix}/opt/grep/libexec/gnubin",
     f"{prefix}/opt/gnu-tar/libexec/gnubin", f"{prefix}/opt/util-linux/bin", f"{prefix}/opt/rsync/bin")
     if os.path.isdir(d)] if sys.platform == "darwin" else []
+
+
+_sockets = itertools.count()
+
+
+def tmux_socket() -> str:
+    """A new one for each test, short enough for a Mac: tmux on the last test's could still reach its server, which was
+    just told to end ("server exited unexpectedly")."""
+    return f"/tmp/hk-{os.getpid()}-{next(_sockets)}.sock"
+
+
+def closed_port() -> int:
+    """A port of 127.0.0.1 that refuses. It is below the ones that systems give to port 0 (from 32768 on Linux, 49152 on
+    macOS and Windows), so no other test's server gets it. Keeping its socket bound instead would not do: macOS then
+    answers nothing."""
+    while True:
+        port = random.randrange(20000, 32000)
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:  # quiet: a program of this computer has it
+                continue
+        return port
 
 
 def until(true, seconds: float = 20):

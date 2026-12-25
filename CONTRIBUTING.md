@@ -45,7 +45,7 @@ Nothing else in the code names a cluster, so that's all.
 ## Development
 
     python3 -m venv .venv
-    .venv/bin/pip install pytest ruff -r packaging/requirements-backend.txt
+    .venv/bin/pip install -r packaging/requirements-test.txt
     .venv/bin/python -m pytest -q
     .venv/bin/ruff check hpc_hub tests packaging
 
