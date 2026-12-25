@@ -118,8 +118,10 @@ async function work(s) {
     await page('clusters')
     await press(text('clusters.card.getOne'))
     await press('Get node')
-    await press(text('clusters.card.releaseNode'), 120_000)
+    await see('On node c', 120_000)
     assert.match(there(`squeue -h -u ${USER} -t RUNNING -o %N`), /^c[12]$/m)
+    await press(text('clusters.card.moreLabel').replace('{name}', 'Wulver'))
+    await press(text('clusters.card.releaseNode'))
     await see(text('clusters.card.releaseStops'))  // the question, with a button of the same name
     await press(text('clusters.card.releaseNode'))
     await until('the job to end', () => there(`squeue -h -u ${USER} -t PENDING,RUNNING -o %i`) === '')
