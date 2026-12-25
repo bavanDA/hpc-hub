@@ -255,7 +255,12 @@ def test_a_program_that_got_the_number_of_another_is_left_alone(monkeypatch, sam
 
 
 def stopped(token):
-    return subprocess.run(["bash", "-c", remote.stop_script(token)], timeout=60).returncode
+    code = subprocess.run(["bash", "-c", remote.stop_script(token)], timeout=60).returncode
+    if code and not os.path.exists("/proc/self/stat"):  # Stop can't tell whose these are: a failed test names them
+        rows = subprocess.run(["ps", "-A", "-o", "ppid=,uid=,pid=,etime=,comm="], capture_output=True, text=True).stdout
+        print("yours without a parent:", *(r for r in rows.splitlines() if r.split()[:2] == ["1", str(os.getuid())]),
+              sep="\n")
+    return code
 
 
 def stop_waits(monkeypatch, kill, most):
