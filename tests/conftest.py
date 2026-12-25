@@ -14,6 +14,7 @@ import shutil
 import socket
 import sys
 import tempfile
+import time
 import weakref
 from collections import Counter
 from pathlib import Path
@@ -315,6 +316,7 @@ _BASE: list[Path] = []  # _short_base's: kept after a run with a failure, to loo
 
 _ALL: list[str] = []  # --part-record: the tests there are, and those that ran (skipped ones too)
 _RAN: list[str] = []
+_SECONDS: Counter[str] = Counter()  # and how long each file's took, for tests/parts.py
 
 
 def pytest_addoption(parser):
@@ -326,6 +328,10 @@ def pytest_runtest_logfinish(nodeid, location):
     _RAN.append(nodeid)
 
 
+def pytest_runtest_logreport(report):
+    _SECONDS[parts.file_of(report.nodeid)] += report.duration
+
+
 def pytest_sessionfinish(session, exitstatus):
     if exitstatus == 0:
         _OURS.extend(_BASE)
@@ -333,7 +339,9 @@ def pytest_sessionfinish(session, exitstatus):
         session.config.workeroutput["all"] = _ALL
     elif file := session.config.option.part_record:
         part, _ = session.config.option.part or (1, 1)
-        Path(file).write_text(json.dumps({"part": part, "all": _ALL, "ran": _RAN}), encoding="utf-8")
+        seconds = {f: round(s, 1) for f, s in _SECONDS.items()}
+        Path(file).write_text(json.dumps({"part": part, "all": _ALL, "ran": _RAN, "seconds": seconds}),
+                              encoding="utf-8")
 
 
 @pytest.hookimpl(optionalhook=True)
@@ -510,6 +518,8 @@ def _one_test_alone(request, tmp_path_factory):
         fcntl.flock(door, fcntl.LOCK_EX)  # the one that wants to be alone keeps the door shut while it waits
         fcntl.flock(room, fcntl.LOCK_EX if alone else fcntl.LOCK_SH)
         fcntl.flock(door, fcntl.LOCK_UN)
+        if alone:  # ps says whole seconds, and Stop allows for one more: what the others started last must be older
+            time.sleep(2.5)
         yield
 
 

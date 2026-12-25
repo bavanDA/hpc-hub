@@ -1,4 +1,4 @@
-"""CI's tests on Linux, macOS and Fedora run in three parts (tests/parts.py): together they hold every test exactly
+"""CI's tests run in parts at the same time (tests/parts.py): together they hold every test exactly
 once, and the check at the end says so when they don't."""
 
 import json
@@ -21,7 +21,7 @@ def job(name: str) -> str:
     return re.search(rf"\n  {name}:\n(.*?)(?=\n  [\w-]+:\n|\Z)", test, re.S)[1]
 
 
-@pytest.mark.parametrize("name", ["python", "python-macos", "python-fedora"])
+@pytest.mark.parametrize("name", ["python", "python-windows", "python-macos", "python-fedora"])
 def test_the_workflow_runs_every_part_once_and_checks_them(name):
     text = job(f"{name}-part")
     numbers = [int(n) for n in re.search(r"\n +part: \[([\d, ]+)\]\n", text)[1].split(",")]

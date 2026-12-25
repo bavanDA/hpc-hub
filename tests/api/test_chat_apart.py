@@ -16,7 +16,7 @@ from hpc_hub.agents import chat_ask, chat_live, chat_lock, chat_view
 from hpc_hub.api.methods import chat, terminals
 from hpc_hub.core import remote
 from hpc_hub.core.text import t
-from tests.helpers import QUIET_BASH, macs_python_and_bash, python_named
+from tests.helpers import QUIET_BASH, macs_python_and_bash, python_named, tmux_socket
 
 NAME = "hpchub-claude-1700001-ab12cd34"
 ROWS = "\n".join(f"row, {n}" for n in range(5))
@@ -137,7 +137,7 @@ class Tab:
         self.marks = 0  # settled's keys so far
         self.log.touch()
         (tmp / "bin").mkdir()
-        socket = f"/tmp/hka-{os.getpid()}.sock"
+        socket = tmux_socket()
         self.last = tmp / "last"  # what is run right before tmux types a message, once
         (tmp / "bin/tmux").write_text(
             f'#!/bin/sh\n[ "$1" = if-shell ] && [ -e {self.last} ] && . {self.last} && unlink {self.last}\n'

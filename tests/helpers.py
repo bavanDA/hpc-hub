@@ -1,6 +1,7 @@
 """Shared test helpers."""
 
 import errno
+import itertools
 import os
 import shlex
 import sys
@@ -19,6 +20,15 @@ GNU_PATH = [d for prefix in ("/opt/homebrew", "/usr/local") for d in (
     f"{prefix}/opt/gnu-sed/libexec/gnubin", f"{prefix}/opt/grep/libexec/gnubin",
     f"{prefix}/opt/gnu-tar/libexec/gnubin", f"{prefix}/opt/util-linux/bin", f"{prefix}/opt/rsync/bin")
     if os.path.isdir(d)] if sys.platform == "darwin" else []
+
+
+_sockets = itertools.count()
+
+
+def tmux_socket() -> str:
+    """A new one for each test, short enough for a Mac: tmux on the last test's could still reach its server, which was
+    just told to end ("server exited unexpectedly")."""
+    return f"/tmp/hk-{os.getpid()}-{next(_sockets)}.sock"
 
 
 def until(true, seconds: float = 20):
