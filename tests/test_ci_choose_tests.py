@@ -237,6 +237,17 @@ def test_a_failure_is_kept_when_the_part_is_run_again():
     assert "in all attempts: 2. **Not chosen, so missed: 1.**" in text and "- `tests/b.py::test` (attempt 1, 2)" in text
 
 
+def test_an_earlier_attempt_that_stopped_early_leaves_open_what_failed():
+    records = all_parts(python_part_2={"failed": ["tests/a.py::u"], "exit": 1})
+    stopped = {**GOOD, "exit": 3}
+    text = said(records, tried={(1, "python-part-1"): stopped}, attempt="2")
+    assert f"{NOTHING}1 of the parts" in text and "python-part-1 in attempt 1 ended with exit status 3" in text
+    assert "Look at the earlier attempts too" in text and "earlier attempts" not in said(records)
+    # the last attempt's own record is there twice, and is named once
+    records["python-part-1"] = stopped
+    assert said(records, tried={(1, "python-part-1"): stopped}).count("exit status 3") == 1
+
+
 def test_a_test_file_that_can_not_be_imported_is_a_missed_one():
     text = said(all_parts(python_part_1={"failed": ["tests/b.py"], "exit": 1}))
     assert "missed: 1.**" in text and "\n- `tests/b.py`\n" in text
@@ -254,12 +265,12 @@ def test_a_run_whose_failures_are_not_all_known_teaches_nothing(record, why):
     if record is None:
         del records["python-part-1"]
     text = said(records)
-    assert f"{NOTHING}1 of the {len(ct.PARTS)} parts" in text and why in text and "missed: 0" in text
+    assert f"{NOTHING}1 of the parts" in text and why in text and "missed: 0" in text
 
 
 def test_a_run_without_any_record_teaches_nothing():
     n = len(ct.PARTS)
-    assert f"{NOTHING}{n} of the {n} parts" in said({})
+    assert f"{NOTHING}{n} of the parts" in said({})
 
 
 def test_a_damaged_record_is_a_missing_one(tmp_path):

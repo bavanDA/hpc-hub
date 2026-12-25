@@ -309,8 +309,20 @@ def changes(root: Path, old: str, new: str) -> list[tuple[str, str]]:
     return [(how[:1], file) for how, file in zip(out[::2], out[1::2])]
 
 
-def unknown(records: dict[str, dict]) -> list[str]:
-    """The parts whose failed tests are not all known, and why."""
+def left_open(part: str, record: dict) -> str:
+    """Why this record doesn't name all that failed, or ""."""
+    code, failed = record["exit"], record["failed"]
+    # 0: all passed, 1: tests failed. Others: pytest stopped before the end, or never ran a test
+    if code != 0 and not (code == 1 and failed):
+        return f"{part} ended with exit status {code} and names " + (
+            "not all that failed" if failed else "no failed test")
+    if other := [t for t in failed if not t.startswith("tests/")]:  # a worker, when they found other tests
+        return f"{part} names {other[0]} as failed, which is no test"
+    return ""
+
+
+def unknown(records: dict[str, dict], tried: dict[tuple[int, str], dict]) -> list[str]:
+    """The parts whose failed tests are not all known, in the last attempt and in those before, and why."""
     out = []
     systems: dict[str, list[str]] = {}
     for part in PARTS:
@@ -320,17 +332,13 @@ def unknown(records: dict[str, dict]) -> list[str]:
         for part in mine:
             if part not in records:
                 out.append(f"{part} left no record")
-                continue
-            code, failed = records[part]["exit"], records[part]["failed"]
-            # 0: all passed, 1: tests failed. Others: pytest stopped before the end, or never ran a test
-            if code != 0 and not (code == 1 and failed):
-                out.append(f"{part} ended with exit status {code} and names " + (
-                    "not all that failed" if failed else "no failed test"))
-            elif other := [t for t in failed if not t.startswith("tests/")]:  # a worker, when they found other tests
-                out.append(f"{part} names {other[0]} as failed, which is no test")
+            elif why := left_open(part, records[part]):
+                out.append(why)
         if len(out) == before and (wrong := parts.missed([records[p] for p in mine], len(mine))):
             out.append(f"{system}: the parts did not run each test once: {wrong[0]}")
-    return out
+    # a part's newest record is there under both names: said once
+    return out + [why for (n, part), r in sorted(tried.items()) if r != records.get(part)
+                  and (why := left_open(f"{part} in attempt {n}", r))]
 
 
 def report(chosen: set[str], why: str, files: int, records: dict[str, dict], tried: dict[tuple[int, str], dict],
@@ -358,13 +366,15 @@ def report(chosen: set[str], why: str, files: int, records: dict[str, dict], tri
         for t in r["failed"]:
             failed.setdefault(t, set()).add(n)
     failed = {t: n for t, n in failed.items() if t.startswith("tests/")}
-    gaps = unknown(records)
-    nothing = [*([f"{len(gaps)} of the {len(PARTS)} parts or their checks leave open what failed"] if gaps else []),
+    gaps = unknown(records, tried)
+    nothing = [*([f"{len(gaps)} of the parts or their checks leave open what failed"] if gaps else []),
                *(["all tests were chosen, so none could be missed"] if why else []),
                *(["no test is known to have failed, so nothing was compared"] if not failed else [])]
     lines += ["", f"**Nothing to learn from this run: {'; '.join(nothing)}.**" if nothing else
               "**This run counts for the trial: not all tests were chosen, and at least one failed.**"]
     lines += [f"- {shown(g)}" for g in gaps]
+    if attempt != "1":
+        lines += ["", "Look at the earlier attempts too: a part that left no record there is not named here."]
     missed = [] if why else sorted(t for t in failed if t.split("::")[0] not in chosen)
     lines += ["", f"Failed tests that are known, in all attempts: {len(failed)}. "
               f"**Not chosen, so missed: {len(missed)}.**"]
