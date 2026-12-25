@@ -86,7 +86,8 @@ university's own checks. What is left is the browser of the computer you sit at.
 the browser to port 29786 on `localhost`, where openconnect 9 waits for it. You forward that port from your laptop:
 
 1. openconnect starts the "browser" it was given, which here is HPC Hub's askpass helper. The link goes over the
-   engine's own socket to the terminal that is signing in, with the `ssh -N -L 29786:localhost:29786` line to type.
+   engine's own socket to the terminal that is signing in, with the `ssh -N -L "29786:[::1]:29786"` line to type.
+   The address is `[::1]` because openconnect listens there only, and `localhost` can mean 127.0.0.1 on a server.
 2. You open the link on your laptop and sign in, within 5 minutes.
 3. The last page reaches openconnect through your SSH login. Nothing is copied.
 

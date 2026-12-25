@@ -45,7 +45,7 @@ Some VPNs, such as NJIT's, sign in on a web page. The server has no browser, so 
 
 **If the engine shows an `ssh` command**, the page can come back by itself:
 
-1. On your own computer, open another terminal and type that command, with the name and address you use for the server. It looks like `ssh -N -L 29786:localhost:29786 you@your-server`.
+1. On your own computer, open another terminal and type that command, with the name and address you use for the server. It looks like `ssh -N -L "29786:[::1]:29786" you@your-server`.
 2. Open the link that the engine shows. Check that the page is your university's, and sign in within 5 minutes.
 3. The sign-in goes on in the first terminal. You can stop the `ssh` command then.
 
