@@ -1000,6 +1000,10 @@
       "list": "Clusters",
       "connectedCount": "{on} of {total} connected"
     },
+    "none": {
+      "title": "No clusters yet",
+      "text": "Turn on a cluster in Settings, or add a server on the Clusters page."
+    },
     "notConnected": {
       "openClusters": "Open Clusters",
       "connectingTo": "Connecting to {name}…",
