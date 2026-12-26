@@ -125,13 +125,14 @@ def test_sessions_on_compute_nodes():
     t = next(t for t in got.sessions if t.node)
     for line in (tmux.attach(t), tmux.kill(t), tmux.set_label(t, "x")):
         assert "n0076" in line and subprocess.run(["bash", "-n", "-c", line]).returncode == 0
-    assert tmux.kill(next(t for t in got.sessions if not t.node)) == "tmux kill-session -t =hpchub-claude-1431766-0900"
+    stop = tmux.kill(next(t for t in got.sessions if not t.node))
+    assert not stop.startswith("ssh") and "set -- hpchub-claude-1431766-0900;" in stop
     assert "NODE_LIST" in tmux.LIST and subprocess.run(["bash", "-n", "-c", tmux.LIST]).returncode == 0
 
 
 def test_attach_says_when_the_terminal_is_gone():
     line = tmux.attach(tmux.Session("hpchub-term-1", "tmux"))
-    assert line.startswith("tmux has-session -t =hpchub-term-1") and "has ended" in line
+    assert "tmux has-session -t =hpchub-term-1" in line and "has ended" in line
 
 
 def test_only_our_jobs_nodes_are_looked_at(tmp_path):
@@ -305,19 +306,19 @@ def test_a_read_on_a_node_uses_the_shell_kept_there():
     """An ssh hop from the login node for each read took about 0.5 s on Wulver; the kept shell about 15 ms."""
     ssh = ScreenSsh()
     assert tmux.read_on(ssh, "n0042", "tmux ls").stdout == "❯ \n"
-    assert ssh.kept_reads == [("n0042", "tmux ls")] and ssh.hops == []
+    assert ssh.kept_reads == [("n0042", tmux.FIND + "tmux ls")] and ssh.hops == []
 
 
 def test_a_read_hops_from_the_login_node_when_no_shell_is_kept_there():
     ssh = ScreenSsh(kept=False)
     tmux.read_on(ssh, "n0042", "tmux ls")
-    assert ssh.hops == [tmux.on("n0042", "tmux ls")]
+    assert ssh.hops == [tmux.on("n0042", tmux.FIND + "tmux ls")]
 
 
 def test_a_read_on_the_login_node_stays_there():
     ssh = ScreenSsh()
     tmux.read_on(ssh, "", "tmux ls")
-    assert ssh.hops == ["tmux ls"] and ssh.kept_reads == []
+    assert ssh.hops == [tmux.FIND + "tmux ls"] and ssh.kept_reads == []
 
 
 @pytest.mark.parametrize("agent", ["chat_view", "chat_codex", "chat_cursor", "chat_agy"])
@@ -360,13 +361,13 @@ def test_keys_for_a_node_go_through_its_kept_shell():
     line = "tmux send-keys -t 'hpchub-claude-1700001-ab12cd34:' 1"
     ssh = KeysSsh(subprocess.CompletedProcess("", 0, "", ""))
     tmux.run(ssh, tmux.on("n0042", line))
-    assert ssh.kept == [("n0042", line)] and ssh.hops == []
+    assert ssh.kept == [("n0042", tmux.FIND + line)] and ssh.hops == []
 
 
 def test_keys_that_never_reached_the_node_take_the_hop():
     ssh = KeysSsh(None)
     tmux.run(ssh, tmux.on("n0042", "tmux send-keys -t 's:' Enter"))
-    assert ssh.hops == [(f"{tmux.NODE_SSH} n0042 bash -s", "tmux send-keys -t 's:' Enter\n")]
+    assert ssh.hops == [(f"{tmux.NODE_SSH} n0042 bash -s", f"{tmux.FIND}tmux send-keys -t 's:' Enter\n")]
 
 
 @pytest.mark.parametrize("node", ["n0042", ""])
