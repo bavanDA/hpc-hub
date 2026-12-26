@@ -14,11 +14,12 @@ name: Mutation
 # as a whole is red when a job is.
 #
 # Python's mutants are split between 10 jobs (shards, by each mutant's number) so a big module finishes within the
-# job's time, and each job's mutmut run has its own time limit, so its summary always says how many of its mutants
-# were tested; a shard that tested none fails, and one with no mutant of its own tests them all. mutmut runs with process_isolation=forkserver: its default, fork, runs
-# the stats and clean runs in mutmut's own process and forks each mutant from it, so a mutant inherits what those
-# runs left in memory. With fork, a test that keeps state between runs could fail the clean run, and a mutant could
-# be counted as caught for what an earlier run did: forkserver catches somewhat fewer mutants, and those are real.
+# job's time (one job before them finds each function's tests), and each job's mutmut run has its own time limit, so
+# its summary always says how many of its mutants were tested; a shard that tested none fails, and one with no mutant
+# of its own tests them all. mutmut runs with process_isolation=forkserver: its default, fork, runs the stats and
+# clean runs in mutmut's own process and forks each mutant from it, so a mutant inherits what those runs left in
+# memory. With fork, a test that keeps state between runs could fail the clean run, and a mutant could be counted as
+# caught for what an earlier run did: forkserver catches somewhat fewer mutants, and those are real.
 #
 # TypeScript's are split between 8 jobs the same way, by what each mutant is (its file, kind and place): Stryker makes
 # every mutant in each job, and a checker (.github/ci/mutation/shard.mjs) leaves the other shards' ones out. The
@@ -69,10 +70,62 @@ jobs:
             python3 .github/ci/mutation.py portion | tee -a "$GITHUB_OUTPUT"
           fi
 
-  python:
-    name: mutation-python (shard ${{ matrix.shard }})
+  # mutmut's first run of the tests, which finds the tests of each function: once for all shards, as it takes most of an
+  # hour. One test after the other: some go by the clock, and beside three others they were too slow. A name that is no
+  # mutant's makes mutmut stop right after it, with an error, so the file it wrote says whether the run worked.
+  python-tests:
+    name: mutation-python-tests
     needs: targets
     if: needs.targets.outputs.python != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    continue-on-error: ${{ github.event_name == 'pull_request' }}  # a failed weekly run is red
+    outputs:
+      ready: ${{ steps.first.outputs.ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash .github/apt-install.sh tmux
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: .github/ci/mutation/locks/mutmut-linux.txt
+      # the backend's libraries, pytest and mutmut: exact versions, checked by hash, wheels only (made by
+      # python .github/ci/mutation.py lock)
+      - run: |
+          pip install --require-hashes --only-binary :all: -r .github/ci/mutation/locks/mutmut-linux.txt
+      - name: The tests of each function
+        id: first
+        env:
+          FILES: ${{ needs.targets.outputs.python }}
+          FUNCTIONS: ${{ needs.targets.outputs.python_functions }}
+          TESTS: ${{ needs.targets.outputs.python_tests }}
+          ABOUT: ${{ needs.targets.outputs.python_about }}
+          GIT_CEILING_DIRECTORIES: ${{ github.workspace }}
+        run: |
+          python .github/ci/mutation.py mutmut-config > setup.cfg
+          limit=$((SECONDS + 130 * 60))
+          for try in 1 2; do  # a second time when a test failed: without this run nothing at all is tested
+            if [ ! -f mutants/mutmut-stats.json ] && [ "$SECONDS" -lt "$limit" ]; then
+              echo "Run $try of the tests"
+              env -u FILES -u FUNCTIONS -u TESTS -u ABOUT timeout --signal=INT --kill-after=2m \
+                "$((limit - SECONDS))s" mutmut run --max-children 4 no-such-mutant || true
+            fi
+          done
+          python .github/ci/mutation.py first mutants "$GITHUB_STEP_SUMMARY" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.first.outputs.ready == 'true'
+        with:
+          name: mutation-python-tests
+          path: mutants/mutmut-stats.json
+          retention-days: 7
+
+  python:
+    name: mutation-python (shard ${{ matrix.shard }})
+    needs: [targets, python-tests]
+    if: needs.python-tests.outputs.ready == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     continue-on-error: ${{ github.event_name == 'pull_request' }}  # a failed weekly run is red
@@ -94,6 +147,10 @@ jobs:
       # python .github/ci/mutation.py lock)
       - run: |
           pip install --require-hashes --only-binary :all: -r .github/ci/mutation/locks/mutmut-linux.txt
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mutation-python-tests
+          path: mutants
       # A mutant can send git anywhere: GIT_CEILING_DIRECTORIES keeps git in mutants/ from finding the checkout,
       # and the summary runs a copy of mutation.py made before any mutant ran
       - name: Mutants of the changed functions

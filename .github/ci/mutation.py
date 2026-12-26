@@ -9,6 +9,10 @@ TypeScript, cargo-mutants --in-diff for Rust, on changed code only, reporting an
                                                     and rust. The choice, file by file, is added to the file SUMMARY
     python .github/ci/mutation.py portion           the same lines for the weekly run: this week's whole files
     python .github/ci/mutation.py mutmut-config     setup.cfg for mutmut, from $FILES and $TESTS
+    python .github/ci/mutation.py first MUTANTS SUMMARY
+                                                    "ready=true" for $GITHUB_OUTPUT when mutmut's first run of the
+                                                    tests worked and there are mutants of $FUNCTIONS to test. Exits 1
+                                                    when it failed. Without a mutant, or on failure, SUMMARY says so
     python .github/ci/mutation.py shard-globs       mutmut run's globs for the python job's shard, $SHARD (k/n), of
                                                     the functions in $FUNCTIONS (none given: of every function)
     python .github/ci/mutation.py shard-empty MUTANTS
@@ -449,10 +453,6 @@ def mutmut_config(files: list[str], tests: list[str], also: list[str] | None = N
             + block("pytest_add_cli_args_test_selection", tests)
             + block("also_copy", copied(tracked()) if also is None else also)
             + block("pytest_add_cli_args", ["-q", "-p", "no:cacheprovider", "-m", "not source_scan"])
-            # the first run of the tests, which finds the tests of each function, on every core as in test.yml: one
-            # test after the other took most of an hour. Not the clean run after it: it must run the tests as the
-            # mutants' runs do, one after the other, or a test that fails that way would count as a catch
-            + block("pytest_add_cli_args_stats_run", ["-n", "4", "--dist", "worksteal"])
             # mutmut's default (fork) runs the stats and clean runs in its own process and forks each mutant from
             # it, so a mutant run inherits what those left in memory (a module's "said once" set, a thread): a test
             # could fail, or a mutant be caught, for the run before it. forkserver forks every run, stats and clean
@@ -607,6 +607,18 @@ def mutmut_made(mutants: Path, files: list[str], part: tuple[int, int] | None = 
     planted = {NUMBERED.sub("", k) for k in made}
     return Made(sum(in_shard(k, part, chosen) for k in made), len(made), tuple(unread),
                 tuple(n for n in chosen or () if n not in planted), tuple(unknown))
+
+
+def first_run(mutants: Path, made: Made, said: str) -> tuple[bool, bool, str]:
+    """After mutmut's first run of the tests: can the shards start, did it work, and what to say if they don't."""
+    title = f"### {TITLES['mutmut']}, the tests of each function\n\n{said}\n\n"
+    if not (made.all or made.unread or made.unknown):
+        names = f" mutmut plants no bug in: {_some([f'`{n}`' for n in made.bare])}." if made.bare else ""
+        return False, True, f"{title}Nothing to mutate: the changed code holds no mutant.{names}\n"
+    if (mutants / "mutmut-stats.json").is_file():
+        return True, True, ""
+    return False, False, (f"{title}No mutant was tested: the tests failed without one, didn't end in time, or none "
+                          f"of them reaches the changed files. See the job's log.\n{FAILS}")
 
 
 def shard_empty(made: Made) -> bool:
@@ -886,6 +898,13 @@ def main(argv: list[str]) -> int:
                 f.write(text)
     elif argv == ["portion"]:
         sys.stdout.write(weekly(time.time()))
+    elif argv[:1] == ["first"] and len(argv) == 3:
+        made = mutmut_made(Path(argv[1]), os.environ.get("FILES", "").split(), None, chosen)
+        ready, ok, text = first_run(Path(argv[1]), made, os.environ.get("ABOUT", ""))
+        sys.stdout.write(f"ready={str(ready).lower()}\n")
+        with open(argv[2], "a", encoding="utf-8") as f:
+            f.write(text)
+        return 0 if ok else 1
     elif argv == ["mutmut-config"]:
         sys.stdout.write(mutmut_config(os.environ.get("FILES", "").split(), os.environ.get("TESTS", "").split()))
     elif argv == ["lock"]:

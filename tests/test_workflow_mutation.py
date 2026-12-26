@@ -54,7 +54,7 @@ def test_it_runs_on_pull_requests_and_weekly_with_a_read_only_token_and_no_secre
     assert "\npermissions:\n  contents: read\n" in WORKFLOW
     body = code(WORKFLOW)
     assert "secrets." not in body and ": write" not in body and "id-token" not in body
-    assert body.count("uses: actions/checkout@") == body.count("persist-credentials: false") == 4
+    assert body.count("uses: actions/checkout@") == body.count("persist-credentials: false") == 5
     assert "${{ github.event.pull_request.title" not in body and "${{ github.head_ref" not in body
     for line in body.splitlines():  # values from the event reach the shell through env, never pasted into a script
         if line.strip().startswith("run:"):
@@ -66,9 +66,12 @@ def test_each_tool_reports_without_failing_the_pull_request(name):
     j = job(name)
     # the weekly run (python only) fails as a whole when a shard does: a job allowed to fail hides that from everybody
     allowed = "${{ github.event_name == 'pull_request' }}" if name == "python" else "true"
-    assert "    needs: targets\n" in j and f"    continue-on-error: {allowed}" in j
+    needs = "[targets, python-tests]" if name == "python" else "targets"
+    assert f"    needs: {needs}\n" in j and f"    continue-on-error: {allowed}" in j
     assert re.search(r"\n    timeout-minutes: \d+\n", j)
-    assert f"if: needs.targets.outputs.{'ts' if name == 'typescript' else name} != ''" in j
+    condition = {"python": "python-tests.outputs.ready == 'true'", "typescript": "targets.outputs.ts != ''",
+                 "rust": "targets.outputs.rust != ''"}[name]
+    assert f"if: needs.{condition}" in j
     summary = [s for s in j.split("\n      - ") if re.search(r'mutation\.py"? summary', s)]
     assert len(summary) == 1 and summary[0].startswith("if: always()") and '>> "$GITHUB_STEP_SUMMARY"' in summary[0]
 
@@ -716,7 +719,7 @@ def test_no_other_workflow_has_a_check_named_like_a_required_one():
         names = check_names(wf.read_text(encoding="utf-8"))
         same = {n for n in names if n in REQUIRED or n.split(" (")[0] in {r.split(" (")[0] for r in REQUIRED}}
         assert not same, f"{wf.name}: {same} share a required check's name"
-    assert {"mutation-targets", "mutation-python", "mutation-typescript", "mutation-rust"} == {
+    assert {"mutation-targets", "mutation-python-tests", "mutation-python", "mutation-typescript", "mutation-rust"} == {
         n.split(" (")[0] for n in check_names(WORKFLOW)}  # a job's shards: "mutation-python (shard 0)"
 
 
@@ -860,10 +863,9 @@ def test_each_mutant_runs_in_a_fresh_process_of_a_fork_server(repository):
     m = configparser.ConfigParser()
     m.read_string(mutation.mutmut_config(["hpc_hub/core/stall.py"], ["tests/core/"]))
     assert m["mutmut"]["process_isolation"] == "forkserver"
-    assert m["mutmut"]["pytest_add_cli_args_stats_run"].split() == ["-n", "4", "--dist", "worksteal"]
-    # the clean run is as the mutants' runs, one test after the other: a test that fails only so stops the job there,
-    # and is not counted as catching every mutant
-    assert "pytest_add_cli_args_clean_run" not in m["mutmut"]
+    # the runs before the mutants are as the mutants' runs, one test after the other: a test that fails only so stops
+    # the job there, and is not counted as catching every mutant; and beside others, tests that go by the clock failed
+    assert not {"pytest_add_cli_args_clean_run", "pytest_add_cli_args_stats_run"} & set(m["mutmut"])
 
 
 def _py(root: Path, path: str, text: str = "") -> None:
@@ -1125,6 +1127,48 @@ def test_chosen_functions_without_a_mutant_pass_and_are_named(tmp_path, monkeypa
     (tmp_path / "mutants" / "hpc_hub" / "a.py.meta").unlink()
     code, text = run_summary(capsys, *mutmut_run(tmp_path, monkeypatch, None, {}, 1, "3/10"))
     assert code != 0 and "Nothing to mutate" not in text, text  # no record: it stopped before
+
+
+def test_the_shards_start_only_after_a_first_run_that_worked(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FUNCTIONS", "hpc_hub.a.x_f")
+    summary, mutants = tmp_path / "summary", tmp_path / "mutants"
+
+    def first(keys):
+        mutmut_run(tmp_path, monkeypatch, keys, {}, 1)
+        summary.write_text("")
+        code = mutation.main(["first", str(mutants), str(summary)])
+        return code, capsys.readouterr().out, summary.read_text("utf-8")
+    code, out, text = first(["hpc_hub.a.x_f__mutmut_1"])
+    assert code == 1 and out == "ready=false\n" and "No mutant was tested" in text  # mutmut kept no stats: it failed
+    (mutants / "mutmut-stats.json").write_text("{}")
+    assert first(["hpc_hub.a.x_f__mutmut_1"]) == (0, "ready=true\n", "")
+    code, out, text = first([])
+    assert code == 0 and out == "ready=false\n" and "Nothing to mutate" in text and "`hpc_hub.a.x_f`" in text
+    (mutants / "hpc_hub" / "a.py.meta").unlink()
+    (mutants / "mutmut-stats.json").unlink()
+    assert first(None)[0] == 1  # it stopped before it made any
+
+
+@pytest.mark.skipif(shutil.which("setsid") is None, reason="the mutation job runs on Linux")
+@pytest.mark.parametrize("works_at,runs", [(1, 1), (2, 2), (9, 2)])
+def test_the_first_run_of_the_tests_is_tried_twice(tmp_path, works_at, runs):
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "mutmut").write_text('#!/bin/sh\necho x >> runs\nmkdir -p mutants\n'
+                                 f'[ "$(wc -l < runs)" -ge {works_at} ] && echo {{}} > mutants/mutmut-stats.json\n'
+                                 'exit 1\n')
+    (bin_ / "python").write_text("#!/bin/sh\nexit 0\n")
+    for tool in bin_.iterdir():
+        tool.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}", "GITHUB_OUTPUT": str(tmp_path / "out"),
+           "GITHUB_STEP_SUMMARY": str(tmp_path / "summary")}
+    res = subprocess.run(["bash", "-e", "-c", run_block(job("python-tests"), "The tests of each function")],
+                         cwd=tmp_path, capture_output=True, text=True, timeout=60, env=env)
+    assert res.returncode == 0, res.stderr
+    assert len((tmp_path / "runs").read_text().split()) == runs
+    first, shards = job("python-tests"), job("python")
+    assert "path: mutants/mutmut-stats.json" in first
+    assert "name: mutation-python-tests\n          path: mutants\n" in shards
 
 
 def test_mutants_of_a_function_that_the_choice_does_not_know_fail(tmp_path, monkeypatch, capsys):
