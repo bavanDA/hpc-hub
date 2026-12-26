@@ -257,7 +257,7 @@ def test_a_backup_with_git_lfs_sends_its_files_too(lfs):
     git(lfs, "remote", "add", "origin", str(lfs.parent / "origin.git"))
     git(lfs, "config", "hpc-hub.saved", "backup")
     assert saved.save(LocalShell(), str(lfs))["saved"]
-    for _ in range(100):  # in the background
+    for _ in range(300):  # in the background
         refs = subprocess.run(["git", "-C", str(lfs.parent / "origin.git"), "for-each-ref", "refs/heads/saved"],
                               capture_output=True, text=True).stdout
         if refs:

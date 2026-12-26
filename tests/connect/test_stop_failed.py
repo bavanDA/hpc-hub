@@ -11,6 +11,7 @@ from hpc_hub.compute.slurm import Allocation, StopFailed
 from hpc_hub.connect import nodes
 from hpc_hub.connect.session import ClusterSession, State
 from hpc_hub.core.config import ClusterConfig
+from tests.helpers import until
 
 TIMED_OUT = "scancel: error: Kill job error on job id 12345: Socket timed out on send/recv operation\n"
 WORDS = "Couldn't stop job 12345. It may still be running."
@@ -111,10 +112,7 @@ def waiting_session(monkeypatch):
     monkeypatch.setattr(s, "_reuse_running_job", lambda quiet=False: False)
     monkeypatch.setattr(nodes.slurm, "waiting_job", lambda ssh: None)  # no earlier request in the queue
     s.request_node()
-    for _ in range(100):  # until Slurm named the job
-        if s.state == State.ALLOCATING and "12345" in str(s.detail):
-            break
-        threading.Event().wait(0.05)
+    until(lambda: s.state == State.ALLOCATING and "12345" in str(s.detail))  # Slurm named the job
     assert s.state == State.ALLOCATING
     return s
 
@@ -170,10 +168,7 @@ def test_stop_waiting_for_an_earlier_request_that_fails_says_so(monkeypatch):
     monkeypatch.setattr(s, "_reuse_running_job", lambda quiet=False: False)
     monkeypatch.setattr(nodes.slurm, "waiting_job", lambda ssh: nodes.slurm.Waiting("12345", "Priority"))
     s.request_node()
-    for _ in range(100):
-        if s.state == State.ALLOCATING:
-            break
-        threading.Event().wait(0.05)
+    until(lambda: s.state == State.ALLOCATING)
     s.cancel()
     with pytest.raises(StopFailed, match=WORDS):
         s.stopped_waiting(seconds=10)

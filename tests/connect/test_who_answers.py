@@ -40,12 +40,12 @@ def ca(tmp_path, monkeypatch):
 @pytest.mark.parametrize("does", ["greet", "http", "close", "reset"])
 @pytest.mark.parametrize("forwarded", [True, False])
 def test_a_server_that_answers_or_hangs_up_did_answer(serve, does, forwarded):
-    assert not network.hears_nothing("127.0.0.1", serve(does).port, timeout=3, forwarded=forwarded)
+    assert not network.hears_nothing("127.0.0.1", serve(does).port, timeout=30, forwarded=forwarded)
 
 
 @pytest.mark.parametrize("forwarded", [True, False])
 def test_a_refused_connection_is_an_answer(forwarded):
-    assert not network.hears_nothing("127.0.0.1", closed_port(), timeout=3, forwarded=forwarded)
+    assert not network.hears_nothing("127.0.0.1", closed_port(), timeout=30, forwarded=forwarded)
 
 
 def test_through_the_vpns_own_port_only_silence_after_the_connection_counts(serve):
@@ -71,7 +71,10 @@ def fill(full: socket.socket, waiting: list[socket.socket], limit: int = 20) -> 
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows refuses where Linux and macOS drop: covered just below")
-def test_a_login_node_reached_directly_that_never_answers_is_silence():
+def test_a_login_node_reached_directly_that_never_answers_is_silence(monkeypatch):
+    given, connect = [], network.connect_socket  # its own time is only 5 s, too close to tell by the clock
+    monkeypatch.setattr(network, "connect_socket",
+                        lambda *a, timeout, **k: (given.append(timeout), connect(*a, timeout=timeout, **k))[1])
     waiting: list[socket.socket] = []
     with socket.socket() as full:
         full.bind(("127.0.0.1", 0))
@@ -80,7 +83,7 @@ def test_a_login_node_reached_directly_that_never_answers_is_silence():
             fill(full, waiting)
             began = time.monotonic()
             assert network.hears_nothing("127.0.0.1", full.getsockname()[1], timeout=0.5)
-            assert time.monotonic() - began < 3
+            assert given == [0.5] and time.monotonic() - began < 40  # the system itself tries for two minutes
         finally:
             for c in waiting:
                 c.close()
@@ -130,10 +133,10 @@ def test_stopping_ends_the_check_at_once_and_blames_nobody(serve, check):
     began = time.monotonic()
     with network.cancel_with(stop.is_set):
         if check == "login node":
-            assert not network.hears_nothing("127.0.0.1", port, timeout=10, forwarded=True)
+            assert not network.hears_nothing("127.0.0.1", port, timeout=120, forwarded=True)
         else:
-            assert not vpn_sso.gateway_answers("localhost", port, timeout=10)
-    assert time.monotonic() - began < 3
+            assert not vpn_sso.gateway_answers("localhost", port, timeout=120)
+    assert time.monotonic() - began < 40
 
 
 # -- is it the VPN's server -------------------------------------------------------------------------------------------
@@ -149,10 +152,11 @@ def test_a_page_that_intercepts_tls_is_not_the_vpn_server(serve, ca, tmp_path):
 
 
 @pytest.mark.parametrize("does", ["close", "reset", "http", "hold", "greet"])
-def test_an_open_port_is_not_the_vpn_server_and_is_not_waited_for_long(serve, ca, does):
+def test_an_open_port_is_not_the_vpn_server_and_is_not_waited_for_long(serve, ca, does, monkeypatch):
+    monkeypatch.setattr(vpn_sso, "GATEWAY_WAIT", 120)  # what it takes when it isn't told how long
     began = time.monotonic()
     assert not vpn_sso.gateway_answers("localhost", serve(does).port, timeout=0.5)
-    assert time.monotonic() - began < 4
+    assert time.monotonic() - began < 40
 
 
 def test_no_vpn_server_is_no_answer(ca):

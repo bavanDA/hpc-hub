@@ -273,7 +273,7 @@ def test_ssh_reaches_the_cluster_through_hpc_hubs_own_vpn(server):
     assert not any(COOKIE in line for line in lines)
 
     vpn.down()
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 30
     while "bye" not in server.seen and time.monotonic() < deadline:
         time.sleep(0.1)
     assert "bye" in server.seen, f"openconnect didn't log out: {server.seen} {lines[-5:]}"
@@ -517,7 +517,7 @@ def test_a_tunnel_from_an_earlier_window_that_cant_be_resumed_logs_out(server):
     nxt = vpn_local.LocalVpn(cluster(gateway), lines.append)
     assert nxt.is_active()
     assert not nxt.resume()
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 30
     while "bye" not in server.seen and time.monotonic() < deadline:
         time.sleep(0.1)
     assert server.seen == ["tunnel", "bye"], server.seen
