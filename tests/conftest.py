@@ -7,6 +7,7 @@
   PATH (brew install coreutils findutils gnu-sed grep gnu-tar util-linux rsync), and are skipped without them.
 """
 
+import contextlib
 import getpass
 import json
 import os
@@ -311,7 +312,8 @@ def _short_base() -> str | None:
     return str(_BASE[-1])
 
 
-_BASE: list[Path] = []  # _short_base's: kept after a run with a failure, to look into (macOS clears its /tmp itself)
+_BASE: list[Path] = []  # this run's own one, where it made one: it goes at the end of every run (pytest_unconfigure).
+# 2026-12-25: those of failed runs were kept, 25,000 files and more each, and used up all that /tmp can have
 
 
 _ALL: list[str] = []  # --part-record: the tests there are, and those that ran (skipped ones too)
@@ -343,8 +345,6 @@ def pytest_collectreport(report):
 
 
 def pytest_sessionfinish(session, exitstatus):
-    if exitstatus == 0:
-        _OURS.extend(_BASE)
     if hasattr(session.config, "workeroutput"):  # a worker of pytest-xdist (-n): the run that started it writes
         session.config.workeroutput["all"] = _ALL
     elif file := session.config.option.part_record:
@@ -361,9 +361,30 @@ def pytest_testnodedown(node, error):
     _ALL[:] = (Counter(_ALL) | Counter(getattr(node, "workeroutput", {}).get("all", []))).elements()
 
 
+def pytest_terminal_summary(terminalreporter):
+    if _FAILED and _BASE:
+        terminalreporter.write_line("The tests' own folders are removed now. To look into them, run the failed test "
+                                    "with --basetemp=/tmp/hh-kept (pytest empties that folder first).")
+
+
 def pytest_unconfigure(config):
-    for folder in _OURS:
-        shutil.rmtree(folder, ignore_errors=True)
+    """With -n the workers have ended by now, and they have nothing in _BASE."""
+    for folder in [*_OURS, *_BASE]:
+        try:
+            _remove(folder)
+        except Exception as e:  # whatever it is, the tests' result stays
+            print(f"{folder} is still there: {type(e).__name__}: {e}", file=sys.stderr)
+
+
+def _remove(folder: Path) -> None:
+    for at, folders, _ in os.walk(folder):
+        for path in (Path(at, name) for name in folders):
+            if not path.is_symlink():
+                with contextlib.suppress(OSError):  # another user's: the rest goes
+                    path.chmod(0o700)  # a test may have left it without write access
+    shutil.rmtree(folder, ignore_errors=True)
+    if folder.exists():
+        raise OSError("not all of it can be removed")
 
 
 def pytest_configure(config):
