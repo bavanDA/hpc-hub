@@ -12,7 +12,7 @@ import pytest
 from hpc_hub.agents.ask_all import pointer
 from hpc_hub.agents.catalog import AGY, CLAUDE, CODEX, CURSOR
 from hpc_hub.latex import assist
-from tests.helpers import GNU_PATH, on_linux_cluster
+from tests.helpers import GNU_PATH, on_linux_cluster, until
 
 CHANGES = {"files": [
     {"path": "sections/sketch.tex", "old_path": "sections/sketch.tex", "status": "M", "binary": False,
@@ -226,17 +226,14 @@ def test_run_script_failure_and_cancel(tmp_path):
     env = _fake(tmp_path, 'echo "Not logged in" >&2; exit 3\n')
     res = _run(env, "abc125", "x")
     assert res.returncode == 3 and "Not logged in" in res.stderr
-    env = _fake(tmp_path, "sleep 30\n")
+    env = _fake(tmp_path, "sleep 120\n")
     run_sh = assist.run_script("abc126", CLAUDE, "claude", assist.Choice(), timeout=60)
     subprocess.run(["bash", "-c", assist.prepare_script("abc126")], input=assist.prepare_input(run_sh, "x"),
                    env=env, check=True)
     p = subprocess.Popen(["bash", "-c", assist.start_line("abc126")], env=env, stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, text=True)
     pid = tmp_path / assist.RUN_ROOT / "abc126" / "pid"
-    for _ in range(100):
-        if pid.exists() and pid.read_text().strip():
-            break
-        subprocess.run(["sleep", "0.05"])
+    assert until(lambda: pid.exists() and pid.read_text().strip())
     subprocess.run(["bash", "-c", assist.cancel_line("abc126")], env=env, check=True)
     assert p.wait(timeout=20) != 0
     assert not (tmp_path / assist.RUN_ROOT / "abc126").exists()

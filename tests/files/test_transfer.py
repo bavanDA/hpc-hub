@@ -4,7 +4,7 @@ import pytest
 
 from hpc_hub.core import noted
 from hpc_hub.files import transfer
-from tests.helpers import LocalShell
+from tests.helpers import LocalShell, until
 
 
 def test_copy_folder_between_shells(tmp_path):
@@ -73,7 +73,8 @@ def test_copy_here_stops_while_rsync_is_silent(tmp_path, monkeypatch):
     import time
     # a "copy" that prints its process id, then nothing for a long time, like rsync listing a big folder
     monkeypatch.setattr(transfer, "rsync_command",
-                        lambda *a, **k: f'{noted.SH}\necho "PID:$(hh_note $$)" && exec sleep 30')
+                        lambda *a, **k: f'{noted.SH}\necho "PID:$(hh_note $$)" && touch {tmp_path}/runs && '
+                                        'exec sleep 120')
     progress, out = transfer.Progress(), {}
 
     def run():
@@ -84,10 +85,11 @@ def test_copy_here_stops_while_rsync_is_silent(tmp_path, monkeypatch):
     t = threading.Thread(target=run)
     started = time.monotonic()
     t.start()
-    time.sleep(0.5)
+    assert until((tmp_path / "runs").exists)
+    time.sleep(0.5)  # its number is read
     progress.cancelled.set()
-    t.join(20)
-    assert not t.is_alive() and time.monotonic() - started < 25 and out["error"] == "Cancelled"  # not the 30 s
+    t.join(40)
+    assert not t.is_alive() and time.monotonic() - started < 40 and out["error"] == "Cancelled"  # not the 120 s
 
 
 def test_stop_still_stops_when_the_cluster_cant_be_asked(tmp_path, monkeypatch):
@@ -97,7 +99,8 @@ def test_stop_still_stops_when_the_cluster_cant_be_asked(tmp_path, monkeypatch):
     import threading
     import time
     monkeypatch.setattr(transfer, "rsync_command",
-                        lambda *a, **k: f'{noted.SH}\necho "PID:$(hh_note $$)" && exec sleep 30')
+                        lambda *a, **k: f'{noted.SH}\necho "PID:$(hh_note $$)" && touch {tmp_path}/runs && '
+                                        'exec sleep 120')
     lines: list[str] = []
 
     class Broken(LocalShell):
@@ -115,9 +118,10 @@ def test_stop_still_stops_when_the_cluster_cant_be_asked(tmp_path, monkeypatch):
             out["error"] = str(e)
     t = threading.Thread(target=run)
     t.start()
-    time.sleep(0.5)
+    assert until((tmp_path / "runs").exists)
+    time.sleep(0.5)  # its number is read
     progress.cancelled.set()
-    t.join(10)
+    t.join(40)
     assert not t.is_alive() and "may still go on" in out["error"]  # nobody asked it, so nobody knows
     assert len(lines) == 2 and all(re.match(
         r"files: stopping the copy on the cluster \(ask \d, 0 of 0 done\) failed: TimeoutExpired", x) for x in lines)

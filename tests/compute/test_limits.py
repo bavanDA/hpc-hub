@@ -153,13 +153,12 @@ def test_the_job_counts_are_questions_of_their_own():
 
 
 def test_every_question_runs_at_once_and_the_answers_come_back_in_order(tmp_path):
-    """Run for real in bash with stand-in Slurm programs that each wait: together they take one wait, not nine, and
-    parse reads the same as from the questions one after another."""
+    """Run for real in bash with stand-in Slurm programs that each end only once all nine run: one after another,
+    the first would wait for good. parse reads the same as from the questions one after another."""
     import os
     import shutil
     import subprocess
     import sys
-    import time
     if not shutil.which("bash") or sys.platform == "win32":
         import pytest
         # the command runs in the cluster's bash; Windows' bash (WSL, Git) can't take this PATH or these programs
@@ -174,20 +173,21 @@ def test_every_question_runs_at_once_and_the_answers_come_back_in_order(tmp_path
         "scontrol": 'case "$*" in *partition*) echo "PartitionName=shared MaxNodes=1";;'
                     ' *) echo "PriorityFlags = MAX_TRES";; esac',
     }
+    here = tmp_path / "here"
+    here.mkdir()
+    all_here = (f"touch {here}/$$; while [ $(ls {here} | wc -l) -lt {len(limits.QUESTIONS)} ] && [ $SECONDS -lt 90 ]; "
+                "do sleep 0.05; done")
     for name, body in answers.items():
-        (bin_ / name).write_text(f"#!/bin/bash\nsleep 0.5\n{body}\n")
+        (bin_ / name).write_text(f"#!/bin/bash\n{all_here}\n{body}\n")
         (bin_ / name).chmod(0o755)
     env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "USER": "jdoe", "TMPDIR": str(tmp_path)}
-    start = time.monotonic()
-    out = subprocess.run(["bash", "-c", limits.FETCH], capture_output=True, text=True, env=env, timeout=30).stdout
-    took = time.monotonic() - start
-    assert took < 3, took  # nine questions of half a second each, one after another, would take 4.5 s
+    out = subprocess.run(["bash", "-c", limits.FETCH], capture_output=True, text=True, env=env, timeout=60).stdout
     lim = limits.parse(out)
     assert lim.default_partition == "shared" and lim.default_qos == "normal" and lim.default_account == "ab12"
     assert lim.qos_jobs == {"normal": {"running": 32, "submitted": 64}}
     assert lim.account_jobs == {"ab12": {"running": 4, "submitted": 50}} and lim.billing_max == "all"
     assert lim.rules["shared"] == {"MaxNodes": "1"} and lim.gres
-    assert not [p for p in tmp_path.iterdir() if p.name != "bin"]  # its folder of answers is gone
+    assert not [p for p in tmp_path.iterdir() if p.name not in ("bin", "here")]  # its folder of answers is gone
 
 
 def test_the_answers_never_go_in_a_folder_of_a_known_name(tmp_path):

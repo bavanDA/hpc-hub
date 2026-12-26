@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from hpc_hub.core import loopback
+from tests.helpers import until
 
 
 @pytest.fixture(params=["127.0.0.1", "::1"])
@@ -22,7 +23,7 @@ def pair(request):
     except OSError:
         pytest.skip(f"no {request.param} here")
     srv.listen(1)
-    cli = socket.create_connection(srv.getsockname()[:2], timeout=5)
+    cli = socket.create_connection(srv.getsockname()[:2], timeout=30)
     conn, _ = srv.accept()
     yield conn
     for s in (conn, cli, srv):
@@ -62,19 +63,18 @@ def test_a_lookup_that_breaks_in_any_way_finds_no_one(pair, monkeypatch):
 def test_a_crowd_of_connections_shares_its_lookups(monkeypatch):
     """Anyone on this computer can open many connections. One look at the system's table answers for every
     connection waiting, so yours waits for two at most (one under way, then its own), never for a queue."""
-    looks = []
+    looks, asked = [], []
 
-    def slow(ends):
+    def slow(ends):  # the first look goes on until everyone has come
         looks.append(len(ends))
+        assert until(lambda: len(asked) == 40)
         time.sleep(0.2)
         return [int(peer[1]) for peer, _ in ends]
     monkeypatch.setattr(loopback, "owners", slow)
-    began = time.monotonic()
     with ThreadPoolExecutor(40) as pool:
-        got = list(pool.map(lambda n: loopback.owner(("127.0.0.1", n), ("127.0.0.1", 1)), range(40)))
+        got = list(pool.map(lambda n: asked.append(n) or loopback.owner(("127.0.0.1", n), ("127.0.0.1", 1)), range(40)))
     assert got == list(range(40))  # each its own answer
     assert sum(looks) == 40 and len(looks) <= 4, looks
-    assert time.monotonic() - began < 3
 
 
 def test_waiting_for_a_lookup_takes_no_thread_of_the_event_loops(monkeypatch):
@@ -121,7 +121,7 @@ def test_a_look_that_fails_refuses_its_connections_and_the_next_one_works(monkey
 
 def test_one_look_tells_each_connection_its_owner():
     with socket.create_server(("127.0.0.1", 0)) as srv:
-        clients = [socket.create_connection(srv.getsockname(), timeout=5) for _ in range(5)]
+        clients = [socket.create_connection(srv.getsockname(), timeout=30) for _ in range(5)]
         taken = [srv.accept()[0] for _ in clients]
         ends = [(c.getpeername()[:2], c.getsockname()[:2]) for c in taken]
         ends.insert(2, (("127.0.0.1", 1), srv.getsockname()[:2]))  # one that isn't there

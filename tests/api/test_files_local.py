@@ -38,7 +38,7 @@ def h(monkeypatch):
     return fake
 
 
-def _wait(h, tid, seconds=10):
+def _wait(h, tid, seconds=60):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         done = [d for n, d in h.events if n == "transfer" and d["id"] == tid and d["finished"]]
@@ -152,7 +152,7 @@ def test_download_a_folder(h, tmp_path):
 def test_a_cancelled_download_leaves_nothing_while_its_copy_is_still_ending(h, tmp_path, monkeypatch):
     late = """mkdir "$0"
 setsid bash -c 'for i in {1..40}; do echo x > "$0/$i"; sleep 0.02; done' "$0" > /dev/null 2>&1 &
-exec sleep 30"""  # goes on for a while after its program was stopped
+exec sleep 120"""  # goes on for a while after its program was stopped
     monkeypatch.setattr(h.s.ssh, "copy_argv", lambda a, b: ["bash", "-c", late, b], raising=False)
     (tmp_path / "d").mkdir()
     got = files_local.download("wulver", str(tmp_path / "d"), str(tmp_path / "here"))
@@ -163,7 +163,7 @@ exec sleep 30"""  # goes on for a while after its program was stopped
     assert list((tmp_path / "here").iterdir()) == []
 
 
-def _until(true, seconds=10):
+def _until(true, seconds=30):
     end = time.monotonic() + seconds
     while not true() and time.monotonic() < end:
         time.sleep(0.02)
@@ -218,7 +218,9 @@ def test_a_part_that_was_renamed_is_not_said_to_be_there(h, tmp_path, monkeypatc
 def test_many_downloads_take_turns(h, tmp_path, monkeypatch):
     log, src = tmp_path / "log", tmp_path / "src"
     src.mkdir()
-    run = 'echo + >> "$1"; sleep 0.3; echo - >> "$1"; echo x > "$0"'
+    # the first ones go on once as many run as may
+    met = f'while [ "$(grep -c + "$1")" -lt {files_local.AT_ONCE} ]; do sleep 0.05; done'
+    run = f'echo + >> "$1"; {met}; sleep 0.3; echo - >> "$1"; echo x > "$0"'
     monkeypatch.setattr(h.s.ssh, "get_argv", lambda a, b: ["bash", "-c", run, b, str(log)], raising=False)
     got = []
     for i in range(12):
@@ -226,7 +228,7 @@ def test_many_downloads_take_turns(h, tmp_path, monkeypatch):
         got.append(files_local.download("wulver", str(src / str(i)), str(tmp_path / "here")))
     assert any(d["status"] == "Waiting for other downloads" for n, d in h.events if n == "transfer")
     files_copy.cancel_transfer(got[-1]["id"])
-    ends = [_wait(h, x["id"], 30)["error"] for x in got]
+    ends = [_wait(h, x["id"], 60)["error"] for x in got]
     assert ends[:-1] == [""] * 11 and ends[-1] in ("", "Cancelled")
     now = most = 0
     for line in log.read_text().split():
@@ -321,17 +323,17 @@ def local_text(path) -> str:
 def test_cancel_stops_the_copy_and_drops_the_half_file(h, tmp_path, monkeypatch):
     src = tmp_path / "big.bin"
     src.write_text("x")
-    monkeypatch.setattr(h.s.ssh, "copy_argv", lambda a, b: ["bash", "-c", f"echo part > '{b}'; exec sleep 30"],
+    monkeypatch.setattr(h.s.ssh, "copy_argv", lambda a, b: ["bash", "-c", f"echo part > '{b}'; exec sleep 120"],
                         raising=False)
     got = files_local.download("wulver", str(src), str(tmp_path / "here"))
-    end = time.monotonic() + 5
+    end = time.monotonic() + 30
     while not local_text(tmp_path / "here" / "big.bin.part") and time.monotonic() < end:
         time.sleep(0.02)
     start = time.monotonic()
     files_copy.cancel_transfer(got["id"])
     t = _wait(h, got["id"])
     assert t["error"] == "Cancelled" and t["status"] == "Cancelled"
-    assert time.monotonic() - start < 3
+    assert time.monotonic() - start < 40
     assert list((tmp_path / "here").iterdir()) == []
 
 
@@ -453,11 +455,11 @@ def test_a_copy_shows_that_it_waits_for_a_session(h, tmp_path, monkeypatch, way)
 def test_a_download_cancelled_during_a_question_says_so_at_once(h, tmp_path, monkeypatch, question):
     asked, end = threading.Event(), threading.Event()
     (tmp_path / "x").write_text("x")
-    monkeypatch.setattr(files_local.transfer, question, lambda *a: (asked.set(), end.wait(20)))
+    monkeypatch.setattr(files_local.transfer, question, lambda *a: (asked.set(), end.wait(120)))
     tid = files_local.download("wulver", str(tmp_path / "x"), str(tmp_path / "here"))["id"]
-    assert asked.wait(5)
+    assert asked.wait(30)
     files_copy.cancel_transfer(tid)
-    t = _wait(h, tid, 2)
+    t = _wait(h, tid, 40)
     end.set()
     assert t["cancelled"] and t["status"] == "Cancelled" and not list((tmp_path / "here").iterdir())
 

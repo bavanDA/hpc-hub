@@ -16,6 +16,7 @@ from hpc_hub.api.methods import code_ask
 from hpc_hub.code import asks
 from hpc_hub.core import noted
 from hpc_hub.core.config import AgentSettings
+from tests.helpers import until
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32" or not shutil.which("git") or not shutil.which("setsid"),
                                 reason="posix: run.sh is bash with git, as on the cluster")
@@ -26,11 +27,13 @@ set=; for a in "$@"; do [ "$next" != 1 ] || set=$a; next=; [ "$a" != --settings 
 case $set in */check.json) : > "${set%/*}/check.ran"; exit ;; esac
 echo changed > "$ROOT/a.py"
 """
-WRITES_LATE = "trap 'sleep 2; echo late > \"$ROOT/a.py\"; exit' TERM; while :; do sleep 0.1; done\n"
+READY = ': > "$HOME/ready"; '  # its trap is set
+RUNS = "while [ $SECONDS -lt 300 ]; do sleep 0.1; done"  # not for ever, should a test end before it
+WRITES_LATE = "trap 'sleep 2; echo late > \"$ROOT/a.py\"; exit' TERM; " + READY + RUNS + "\n"
 OTHERS = ("b.py", "c.py", "d.py", "e.py")
-DEAF = """trap '' TERM
-while [ ! -e "$HOME/hear" ]; do sleep 0.1; done
-trap 'echo late > "$ROOT/a.py"; exit' TERM; while :; do sleep 0.1; done
+DEAF = f"""trap '' TERM; : > "$HOME/ready"
+while [ ! -e "$HOME/hear" ] && [ $SECONDS -lt 300 ]; do sleep 0.1; done
+trap 'echo late > "$ROOT/a.py"; exit' TERM; : > "$HOME/hears"; {RUNS}
 """
 EACH = pytest.mark.parametrize("agent", AGENTS, ids=lambda a: a.id)
 
@@ -61,7 +64,7 @@ class Run:
         self.run.stdin.close()
         self.until(lambda: self.file.read_text() == "changed\n" and (self.folder / "pid").read_text().strip())
         self.group = int((self.folder / "pid").read_text().split()[1])
-        time.sleep(0.3)
+        self.until((self.home / "ready").exists)  # its trap is set
 
     def until(self, what, seconds=30):
         end = time.monotonic() + seconds
@@ -69,12 +72,17 @@ class Run:
             assert time.monotonic() < end and (self.run.poll() is None or what()), self.said()
             time.sleep(0.05)
 
+    def hears(self):
+        """From now on the agent listens to a stop."""
+        (self.home / "hear").touch()
+        assert until((self.home / "hears").exists)
+
     def said(self):
         return {p.name: p.read_text()[-500:] for p in self.folder.iterdir() if p.is_file() and p.name != "run.sh"}
 
     def stop(self) -> str:
         res = subprocess.run(["bash", "-c", asks.cancel_command(self.ask.id, there=True)], env=self.env, text=True,
-                             capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+                             capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
         assert res.stderr == ""
         return noted.WORD.findall(res.stdout)[-1]
 
@@ -89,7 +97,7 @@ class Run:
 
     def over(self):
         """All of it ended, and your file is as it was."""
-        assert self.run.wait(timeout=20) == 0, self.said()
+        assert self.run.wait(timeout=60) == 0, self.said()
         assert not self.left() and self.file.read_text() == "yours\n"
         assert self.status().state == "cancelled" and self.status().detail == "Stopped"
 
@@ -129,9 +137,8 @@ def test_an_agent_that_does_not_listen_is_said_to_run_and_a_later_stop_ends_it(s
         assert r.left() and r.file.read_text() == "changed\n" and st.state == "running"
         assert "was asked to stop, but it still runs" in st.detail and "changed after you stopped it" in st.detail
         assert r.run.poll() is None and not (r.folder / "put_back").exists()
-    (r.home / "hear").touch()
-    time.sleep(0.5)
-    assert r.stop() == noted.STOPPED and r.run.wait(timeout=20) == 0
+    r.hears()
+    assert r.stop() == noted.STOPPED and r.run.wait(timeout=60) == 0
     assert not r.left() and r.status().state == "cancelled" and r.status().detail == "Stopped"
 
 
@@ -154,9 +161,8 @@ def test_what_changes_after_stop_said_it_still_runs_stays(start, noted_how):
     (p / "b.py").write_text("mine\n")
     (p / "mine.py").write_text("mine\n")
     (p / "d.py").unlink()
-    (r.home / "hear").touch()
-    time.sleep(0.5)
-    assert r.stop() == noted.STOPPED and r.run.wait(timeout=20) == 0
+    r.hears()
+    assert r.stop() == noted.STOPPED and r.run.wait(timeout=60) == 0
     texts = {f.name: f.read_text() for f in p.iterdir() if f.is_file()}
     want = {"a.py": "mine\nlate\n", "b.py": "mine\n", "c.py": "yours\n", "e.py": "late\n", "mine.py": "mine\n"}
     got = ended_ask(r)
@@ -183,9 +189,8 @@ def test_an_edit_that_keeps_size_and_time_counts_as_one(start, how):
     os.replace(to, r.file)
     now = r.file.stat()
     assert (now.st_size, now.st_mtime_ns) == (was.st_size, was.st_mtime_ns)
-    (r.home / "hear").touch()
-    time.sleep(0.5)
-    assert r.stop() == noted.STOPPED and r.run.wait(timeout=20) == 0
+    r.hears()
+    assert r.stop() == noted.STOPPED and r.run.wait(timeout=60) == 0
     assert r.file.read_text() == "CHANGED\n" and ended_ask(r).left == ["a.py"]
 
 
@@ -193,15 +198,14 @@ def test_an_edit_that_keeps_size_and_time_counts_as_one(start, how):
 def test_a_late_write_of_the_agent_alone_stays_and_is_said(start):
     r = start(AGENTS[0], DEAF)
     assert r.stop() == r.stop() == noted.RUNNING
-    (r.home / "hear").touch()
-    time.sleep(0.5)
-    assert r.stop() == noted.STOPPED and r.run.wait(timeout=20) == 0
+    r.hears()
+    assert r.stop() == noted.STOPPED and r.run.wait(timeout=60) == 0
     assert r.file.read_text() == "late\n" and ended_ask(r).left == ["a.py"] and ended_ask(r).put_back == []
 
 
 @pytest.mark.usefixtures("gives_up_soon")
 def test_an_agent_that_ends_by_itself_later_has_its_files_put_back_then(start):
-    r = start(AGENTS[0], "trap '' TERM; sleep 9\n")
+    r = start(AGENTS[0], "trap '' TERM; : > \"$HOME/ready\"; sleep 9\n")
     assert r.stop() == noted.RUNNING and r.file.read_text() == "changed\n"
     r.over()
 
@@ -223,8 +227,7 @@ def test_the_list_says_who_is_left_and_another_program_with_the_number_is_not_as
     assert re.search(r"^\d+:\d+$", group, re.M)
     os.killpg(r.run.pid, signal.SIGKILL)  # run.sh: nobody keeps the list any more
     r.run.wait()
-    (r.home / "hear").touch()
-    time.sleep(0.5)
+    r.hears()
     (r.folder / "group").write_text(re.sub(r":(\d+)", r":1\1", group))
     assert r.stop() == noted.GONE and r.left()
     (r.folder / "group").write_text(group)
@@ -245,7 +248,7 @@ def test_an_agent_without_setsid_has_a_group_of_its_own_too(start, tmp_path):
 
 
 def test_an_ask_that_runs_says_what_it_does_until_it_is_stopped(start):
-    r = start(AGENTS[0], "sleep 60\n")
+    r = start(AGENTS[0], ": > \"$HOME/ready\"; sleep 60\n")
     assert r.status().detail == f"{AGENTS[0].name} is reading a.py"
     assert r.stop() == noted.STOPPED
     r.over()

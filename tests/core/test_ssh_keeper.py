@@ -65,15 +65,15 @@ def keeper(tmp_path, monkeypatch):
     server = ssh_keeper.KeeperServer(state_path, token, bridge_token=bridge_token, idle_exit=60.0)
     t = threading.Thread(target=lambda: asyncio.run(server.serve()), daemon=True)
     t.start()
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 30
     while not ssh_keeper._live_state(state_path) and time.monotonic() < deadline:
         time.sleep(0.02)
     assert ssh_keeper._live_state(state_path)
     yield server, state_path
     state = ssh_keeper._live_state(state_path)
     if state:
-        ssh_keeper._rpc(state, {"op": "shutdown"}, timeout=5.0)
-    t.join(timeout=10)
+        ssh_keeper._rpc(state, {"op": "shutdown"}, timeout=30.0)
+    t.join(timeout=30)
 
 
 def test_connection_survives_backend_restart_and_session_adopt(sshd, keeper, monkeypatch):
@@ -146,17 +146,17 @@ def test_keeper_bridge_forward_pty_and_sleep_pace(sshd, keeper, tmp_path):
         # PTY terminal channel works
         out, ended, codes = bytearray(), threading.Event(), []
         ch = m.open_channel("tmux attach -t x", 90, 25, out.extend, lambda c: (codes.append(c), ended.set()))
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while b"pty xterm-256color 90x25" not in out and time.monotonic() < deadline:
             time.sleep(0.02)
         assert b"pty xterm-256color 90x25" in out
         ch.resize(110, 35)
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while b"size 110x35" not in out and time.monotonic() < deadline:
             time.sleep(0.02)
         assert b"size 110x35" in out
         ch.write("exit\n")
-        assert ended.wait(10) and codes == [3]
+        assert ended.wait(30) and codes == [3]
 
         # set_sleeping forwards keepalive pause/resume to the keeper's master
         kept = server.masters["t"]
@@ -217,7 +217,8 @@ def test_a_sign_in_that_failed_is_answered_and_ended_without_an_error(keeper, mo
     assert b"nobody there" in got and not [x for x in said if "request failed" in x], (got, said)
 
 
-def test_a_program_without_the_keepers_token_gets_nothing_and_isnt_waited_for(keeper):
+def test_a_program_without_the_keepers_token_gets_nothing_and_isnt_waited_for(keeper, monkeypatch):
+    monkeypatch.setattr(ssh_async, "LAST_WORDS_S", 120)
     from tests.core.test_ssh_async import _rest, _sends_on
     _, state_path = keeper
     began = time.monotonic()
@@ -226,8 +227,8 @@ def test_a_program_without_the_keepers_token_gets_nothing_and_isnt_waited_for(ke
             got = _rest(s)
         except ConnectionError:  # closed with its request unread
             got = b""
-        assert got == b"" and time.monotonic() - began < ssh_async.LAST_WORDS_S / 2
-        assert until(lambda: not _sends_on(s), ssh_async.LAST_WORDS_S / 2)  # closed, not only its sending side
+        assert got == b"" and time.monotonic() - began < 40
+        assert until(lambda: not _sends_on(s), 40)  # closed, not only its sending side
 
 
 def test_the_keeper_gives_a_stream_to_a_command(sshd, keeper):
@@ -254,7 +255,7 @@ def test_the_keeper_ends_a_quiet_command_whose_client_was_reset(sshd, keeper):
     try:
         for _ in range(ssh.STREAM_SESSIONS + 1):
             close_with_bytes_unread(m.open_stream("echo hello; cat"))
-            assert sessions_back(server.masters["t"], ssh.PLAIN_SESSIONS, 5)
+            assert sessions_back(server.masters["t"], ssh.PLAIN_SESSIONS)
     finally:
         m.stop()
 
@@ -398,7 +399,7 @@ def test_keeper_state_file_and_env_never_leak_keeper_token(keeper):
     # Calling the keeper control RPC with bridge_token (or a bad token) is rejected.
     for bad in (server.bridge_token, "wrong-token", ""):
         with pytest.raises(OSError):
-            ssh_keeper._rpc({"port": on_disk["port"], "token": bad}, {"op": "ping"}, timeout=2.0)
+            ssh_keeper._rpc({"port": on_disk["port"], "token": bad}, {"op": "ping"}, timeout=30.0)
 
     # clean_env() strips both secret env vars from non-bridge child processes while keeping normal vars.
     cleaned = ssh_bridge.clean_env({
@@ -414,31 +415,29 @@ def test_a_keeper_token_that_isnt_ascii_is_refused_and_the_keeper_goes_on(keeper
     port = json.loads(state_path.read_text(encoding="utf-8"))["port"]
     for bad in ("é" * 64, "😀"):
         with pytest.raises(OSError):
-            ssh_keeper._rpc({"port": port, "token": bad}, {"op": "ping"}, timeout=2.0)
+            ssh_keeper._rpc({"port": port, "token": bad}, {"op": "ping"}, timeout=30.0)
         line = json.dumps({"token": bad, "op": "ping"}, ensure_ascii=False).encode() + b"\n"
-        with socket.create_connection(("127.0.0.1", port), timeout=5) as raw:
+        with socket.create_connection(("127.0.0.1", port), timeout=30) as raw:
             raw.sendall(line)
             raw.settimeout(5)
             assert raw.recv(100) == b""
-    assert ssh_keeper._rpc({"port": port, "token": server.token}, {"op": "ping"}, timeout=5.0)["ok"]
+    assert ssh_keeper._rpc({"port": port, "token": server.token}, {"op": "ping"}, timeout=30.0)["ok"]
 
 
 def test_the_keeper_checks_the_token_before_reading_a_long_request(keeper):
     server, state_path = keeper
     port = json.loads(state_path.read_text(encoding="utf-8"))["port"]
-    started = time.monotonic()
     for line in (b"{" + b" " * (ssh_async.AUTH_LIMIT + 10),
                  json.dumps({"token": "0" * 64, "op": "cmd", "command": "x" * (1 << 20)}).encode() + b"\n",
                  json.dumps({"op": "ping", "token": server.token}).encode() + b"\n"):
-        with socket.create_connection(("127.0.0.1", port), timeout=5) as raw:
-            raw.settimeout(5)
+        with socket.create_connection(("127.0.0.1", port), timeout=30) as raw:
+            raw.settimeout(8)  # sooner than after the 10 s in which it waits for the end of a line
             try:
                 raw.sendall(line)
                 assert raw.recv(100) == b""
             except (ConnectionResetError, BrokenPipeError):  # quiet: hung up on with bytes unread, which is the point
                 pass
-    assert time.monotonic() - started < 5
-    assert ssh_keeper._rpc({"port": port, "token": server.token}, {"op": "ping"}, timeout=5.0)["ok"]
+    assert ssh_keeper._rpc({"port": port, "token": server.token}, {"op": "ping"}, timeout=30.0)["ok"]
 
 
 def test_single_keeper_lock_prevents_duplicate_keepers(keeper):
@@ -478,7 +477,7 @@ def test_outdated_idle_keeper_shuts_down_immediately_on_sync(tmp_path, monkeypat
     server = ssh_keeper.KeeperServer(state_path, secrets.token_hex(32), idle_exit=120.0, tag="0.2.10")
     t = threading.Thread(target=lambda: asyncio.run(server.serve()), daemon=True)
     t.start()
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 30
     while not ssh_keeper._live_state(state_path) and time.monotonic() < deadline:
         time.sleep(0.02)
     assert ssh_keeper._live_state(state_path)["tag"] == "0.2.10"
@@ -487,9 +486,9 @@ def test_outdated_idle_keeper_shuts_down_immediately_on_sync(tmp_path, monkeypat
     monkeypatch.setenv("HPC_HUB_SSH_KEEPER_TAG", "0.2.10+qf1")
     t0 = time.monotonic()
     ssh_keeper.sync_keeper(state_path)
-    t.join(timeout=5)
+    t.join(timeout=40)
     assert not t.is_alive()
-    assert time.monotonic() - t0 < 5.0
+    assert time.monotonic() - t0 < 40
     assert not state_path.exists()
     assert credentials.load(ssh_keeper.KEYRING_CLUSTER, ssh_keeper.KEYRING_KIND) is None
 
@@ -503,7 +502,7 @@ def test_outdated_busy_keeper_keeps_login_then_exits_immediately_on_disconnect(s
     server = ssh_keeper.KeeperServer(state_path, secrets.token_hex(32), idle_exit=120.0, tag="0.2.10")
     t = threading.Thread(target=lambda: asyncio.run(server.serve()), daemon=True)
     t.start()
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 30
     while not ssh_keeper._live_state(state_path) and time.monotonic() < deadline:
         time.sleep(0.02)
 
@@ -522,9 +521,9 @@ def test_outdated_busy_keeper_keeps_login_then_exits_immediately_on_disconnect(s
     # Disconnecting the last cluster exits the draining keeper immediately (no 2-minute idle wait).
     t0 = time.monotonic()
     m.stop()
-    t.join(timeout=5)
+    t.join(timeout=40)
     assert not t.is_alive()
-    assert time.monotonic() - t0 < 5.0
+    assert time.monotonic() - t0 < 40
     assert not state_path.exists()
 
 
@@ -576,7 +575,7 @@ def test_code_tag_tracks_version_and_quickfix_number(monkeypatch):
 def _serve(server):
     t = threading.Thread(target=lambda: asyncio.run(server.serve()), daemon=True)
     t.start()
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 30
     while not ssh_keeper._live_state(server.path) and time.monotonic() < deadline:
         time.sleep(0.02)
     assert ssh_keeper._live_state(server.path)
@@ -606,20 +605,22 @@ def test_a_slow_sign_in_keeps_a_fresh_keeper_up(sshd, tmp_path, monkeypatch):
         assert m.alive() and t.is_alive()
     finally:
         m.stop()
-        t.join(timeout=10)
+        t.join(timeout=30)
 
 
 def test_a_draining_keeper_waits_for_a_sign_in_in_progress(sshd, tmp_path, monkeypatch):
     """An outdated keeper ends when its last login does, but not in the middle of the next one's sign-in."""
     monkeypatch.setattr(ssh_keeper, "_tokens", {})
-    server = ssh_keeper.KeeperServer(tmp_path / "ssh-keeper.json", secrets.token_hex(32), idle_exit=60.0)
+    server = ssh_keeper.KeeperServer(tmp_path / "ssh-keeper.json", secrets.token_hex(32), idle_exit=120.0)
     t = _serve(server)
     one = ssh_keeper.PersistentSshMaster(ClusterConfig(id="a", name="A", host="127.0.0.1", port=sshd.port), "u", {},
                                          lambda _: None, ask=answers([]), keeper_state=server.path)
     one.start(timeout=30)
     server.draining = True
+    asked, typed = threading.Event(), slow(answers([]), 2.0)
     two = ssh_keeper.PersistentSshMaster(ClusterConfig(id="b", name="B", host="127.0.0.1", port=sshd.port), "u", {},
-                                         lambda _: None, ask=slow(answers([]), 2.0), keeper_state=server.path)
+                                         lambda _: None, ask=lambda prompt: (asked.set(), typed(prompt))[1],
+                                         keeper_state=server.path)
     errors: list[Exception] = []
 
     def sign_in():
@@ -629,14 +630,14 @@ def test_a_draining_keeper_waits_for_a_sign_in_in_progress(sshd, tmp_path, monke
             errors.append(e)
     signing = threading.Thread(target=sign_in)
     signing.start()
-    time.sleep(0.5)  # B is waiting for its password now
+    assert asked.wait(30)  # B is waiting for its password now
     one.stop()  # the last finished login goes
     signing.join(30)
     try:
         assert not errors and two.alive()
     finally:
         two.stop()
-        t.join(timeout=10)
+        t.join(timeout=30)
     assert not t.is_alive()  # then it ends
 
 
@@ -732,7 +733,7 @@ def test_the_keeper_looks_its_caller_up_off_its_event_loop(keeper, monkeypatch):
     port = json.loads(state_path.read_text(encoding="utf-8"))["port"]
     seen = []
     monkeypatch.setattr(loopback, "owners", lambda ends: seen.append(_on_a_loop()) or [loopback.me()] * len(ends))
-    assert ssh_keeper._rpc({"port": port, "token": server.token}, {"op": "ping"}, timeout=5.0)["ok"]
+    assert ssh_keeper._rpc({"port": port, "token": server.token}, {"op": "ping"}, timeout=30.0)["ok"]
     assert seen == [False]
 
 

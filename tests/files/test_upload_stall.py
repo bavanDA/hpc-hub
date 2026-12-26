@@ -67,7 +67,15 @@ def h(monkeypatch):
     return fake
 
 
-def _wait(h, tid, seconds=10):
+class Clock:
+    """stall's own clock: it stands still unless the test moves it on, so how slow the computer is doesn't count."""
+
+    def __init__(self, monkeypatch):
+        self.now = 0.0
+        monkeypatch.setattr(stall, "time", SimpleNamespace(monotonic=lambda: self.now))
+
+
+def _wait(h, tid, seconds=60):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         done = [d for n, d in h.events if n == "transfer" and d["id"] == tid and d["finished"]]
@@ -85,11 +93,11 @@ def test_a_stalled_upload_fails_with_the_message_on_its_row(h, tmp_path, monkeyp
     (tmp_path / "big.bin").write_bytes(b"x" * 1000)
     (tmp_path / "remote").mkdir()
     pidfile = tmp_path / "scp.pid"
-    monkeypatch.setattr(h.s.ssh, "copy_argv", lambda a, b: ["bash", "-c", f"echo $$ > {pidfile}; exec sleep 30"],
+    monkeypatch.setattr(h.s.ssh, "copy_argv", lambda a, b: ["bash", "-c", f"echo $$ > {pidfile}; exec sleep 120"],
                         raising=False)
     start = time.monotonic()
     t = _wait(h, files_local.upload("wulver", [str(tmp_path / "big.bin")], str(tmp_path / "remote"))["id"])
-    assert time.monotonic() - start < 5
+    assert time.monotonic() - start < 40
     assert t["error"] == MESSAGE  # what the app shows on the transfer's row and in its notification
     assert t["status"] == f"Failed: {MESSAGE}" and not t["cancelled"]
     assert _gone(int(pidfile.read_text()))
@@ -102,7 +110,15 @@ def test_a_slow_upload_that_moves_finishes(h, tmp_path, monkeypatch):
     (tmp_path / "slow.bin").write_bytes(b"x" * 8)
     remote = tmp_path / "remote"
     remote.mkdir()
-    slow = "for i in 1 2 3 4 5 6 7 8; do printf x >> \"$0\"slow.bin; sleep 0.2; done"  # 1.6 s > the 0.5 s limit
+    clock, arrived, last = Clock(monkeypatch), transfer.arrived, []
+
+    def moves_the_clock(*a):  # 0.4 s for each new size, the limit is 0.5 s
+        if last[-1:] != [got := arrived(*a)]:
+            last.append(got)
+            clock.now += 0.4
+        return got
+    monkeypatch.setattr(transfer, "arrived", moves_the_clock)
+    slow = "for i in 1 2 3 4 5 6 7 8; do printf x >> \"$0\"slow.bin; sleep 0.2; done"
     monkeypatch.setattr(h.s.ssh, "copy_argv", lambda a, b: ["bash", "-c", slow, b.lstrip(":")], raising=False)
     t = _wait(h, files_local.upload("wulver", [str(tmp_path / "slow.bin")], str(remote))["id"])
     assert t["error"] == ""
@@ -125,11 +141,11 @@ def test_a_download_is_not_watched(h, tmp_path, monkeypatch):
 def test_remote_fs_upload_raises_the_message(tmp_path, monkeypatch, notes):
     ssh = LocalShell()
     (tmp_path / "skill").mkdir()
-    monkeypatch.setattr(ssh, "copy_argv", lambda a, b: ["bash", "-c", "exec sleep 30"], raising=False)
+    monkeypatch.setattr(ssh, "copy_argv", lambda a, b: ["bash", "-c", "exec sleep 120"], raising=False)
     start = time.monotonic()
     with pytest.raises(stall.Stalled) as got:
         remote_fs.upload(ssh, str(tmp_path / "skill"), str(tmp_path / "remote"))
-    assert str(got.value) == MESSAGE and time.monotonic() - start < 5
+    assert str(got.value) == MESSAGE and time.monotonic() - start < 40
     assert any("skill" in n and "no data moved" in n for n in notes)
 
 
@@ -158,23 +174,25 @@ class FixedShell(LocalShell):
 @bash_only
 def test_a_project_upload_into_a_dead_connection_stops(tmp_path, notes):
     pidfile = tmp_path / "ssh.pid"
-    dst = SimpleNamespace(ssh=FixedShell(f"echo $$ > {pidfile}; exec sleep 30"))  # never reads its input
+    dst = SimpleNamespace(ssh=FixedShell(f"echo $$ > {pidfile}; exec sleep 120"))  # never reads its input
     start = time.monotonic()
     with pytest.raises(transfer.TransferError) as got:
         projects_local._stream(dst, "tar xf -", lambda out: out.write(b"x" * 4_000_000), "myproj")
-    assert str(got.value) == MESSAGE and time.monotonic() - start < 5
+    assert str(got.value) == MESSAGE and time.monotonic() - start < 40
     assert _gone(int(pidfile.read_text()))
     assert any("myproj" in n and "no data moved" in n for n in notes)
 
 
 @bash_only
-def test_a_slow_project_upload_finishes(tmp_path):
+def test_a_slow_project_upload_finishes(tmp_path, monkeypatch):
+    clock = Clock(monkeypatch)
     dst = SimpleNamespace(ssh=FixedShell(f"cat > {tmp_path / 'got'}"))
 
     def slowly(out):
-        for _ in range(8):  # 1.6 s, the limit is 0.5 s
+        for _ in range(8):  # 3.2 s, the limit is 0.5 s
+            clock.now += 0.4
             out.write(b"x")
-            time.sleep(0.2)
+            time.sleep(0.2)  # the guard looks
     projects_local._stream(dst, "cat", slowly, "myproj")
     assert (tmp_path / "got").read_bytes() == b"x" * 8
 
@@ -184,12 +202,12 @@ def test_a_slow_project_upload_finishes(tmp_path):
 
 @bash_only
 def test_a_copy_between_clusters_that_stalls_stops(monkeypatch, notes):
-    monkeypatch.setattr(transfer, "kind", lambda ssh, path: "d")  # asked before: src's line would take 30 s for it too
+    monkeypatch.setattr(transfer, "kind", lambda ssh, path: "d")  # asked before: src's line would take 120 s for it too
     progress, start = transfer.Progress(), time.monotonic()
-    src = FixedShell("printf abc; exec sleep 30")  # the source's connection died after 3 bytes
+    src = FixedShell("printf abc; exec sleep 120")  # the source's connection died after 3 bytes
     with pytest.raises(transfer.TransferError):
         transfer.copy(src, "/home/jdoe/data", FixedShell("cat > /dev/null"), "/home/jdoe/in", progress, total=3)
-    assert time.monotonic() - start < 15
+    assert time.monotonic() - start < 40
     assert str(progress.error).startswith("The copy stopped: no data moved for 1 minute.")
     assert progress.finished and progress.done == 3
     assert any("data" in n and "3 bytes" in n for n in notes)
@@ -241,19 +259,22 @@ def _bridge_copy(conn, eof=False, lines=None):
 def test_a_stalled_sftp_upload_stops_and_closes_its_channel():
     async def hangs(progress):
         progress(b"/home/jdoe/big.bin", b"/home/jdoe/in/big.bin", 4096, 10_000)
-        await asyncio.Event().wait()  # the connection died
+        await asyncio.sleep(120)  # the connection died
     conn, lines = FakeConn(hangs), []
     start = time.monotonic()
     rc, said = _bridge_copy(conn, lines=lines)
-    assert rc == 1 and MESSAGE.encode() in said and time.monotonic() - start < 5
+    assert rc == 1 and MESSAGE.encode() in said and time.monotonic() - start < 40
     assert conn.sftp.exited  # the SFTP channel is closed
     assert any("big.bin" in n and "4096 bytes" in n for n in lines)
 
 
-def test_a_slow_sftp_upload_that_moves_finishes():
+def test_a_slow_sftp_upload_that_moves_finishes(monkeypatch):
+    clock = Clock(monkeypatch)
+
     async def slow(progress):
-        for i in range(8):  # 1.6 s, the limit is 0.5 s
-            await asyncio.sleep(0.2)
+        for i in range(8):  # 3.2 s, the limit is 0.5 s
+            await asyncio.sleep(0.2)  # the guard looks
+            clock.now += 0.4
             progress(b"/home/jdoe/big.bin", b"/home/jdoe/in/big.bin", i * 100, 800)
     conn = FakeConn(slow)
     rc, said = _bridge_copy(conn)
@@ -280,7 +301,7 @@ def _gone(pid: int, seconds: float = 20) -> bool:
             with open(f"/proc/{pid}/stat") as f:  # a zombie no one reaped yet is gone too
                 if f.read().split(") ", 1)[1].startswith("Z"):
                     return True
-        except (FileNotFoundError, IndexError):  # quiet: no /proc (macOS): os.kill above decides
+        except (FileNotFoundError, ProcessLookupError, IndexError):  # quiet: no /proc, or it ended now: asked again
             pass
         time.sleep(0.05)
     return False

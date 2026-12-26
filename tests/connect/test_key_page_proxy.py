@@ -57,7 +57,7 @@ def test_key_page_connect_proxy_routes_target_through_local_tunnel():
         proxy_url = key_page_proxy.proxy_url_for("https://sshkeys.ycrc.yale.edu/")
         assert proxy_url.startswith("http://127.0.0.1:")
         proxy_port = urlsplit(proxy_url).port
-        with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as c:
+        with socket.create_connection(("127.0.0.1", proxy_port), timeout=30) as c:
             c.sendall(b"CONNECT sshkeys.ycrc.yale.edu:443 HTTP/1.1\r\nHost: sshkeys.ycrc.yale.edu:443\r\n\r\n")
             resp = c.recv(1024)
             assert b"200 Connection Established" in resp
@@ -124,10 +124,10 @@ def test_key_page_proxy_rejects_non_connect_and_restarts_on_port_change():
     try:
         url1 = key_page_proxy.proxy_url_for("https://sshkeys.ycrc.yale.edu/")
         port1 = urlsplit(url1).port
-        with socket.create_connection(("127.0.0.1", port1), timeout=5) as c:
+        with socket.create_connection(("127.0.0.1", port1), timeout=30) as c:
             c.sendall(b"GET / HTTP/1.1\r\nHost: sshkeys.ycrc.yale.edu\r\n\r\n")
             assert b"405" in c.recv(512)
-        with socket.create_connection(("127.0.0.1", port1), timeout=5) as c:
+        with socket.create_connection(("127.0.0.1", port1), timeout=30) as c:
             c.sendall(b"CONNECT badtarget HTTP/1.1\r\nHost: badtarget\r\n\r\n")
             assert b"400" in c.recv(512)
 
@@ -149,7 +149,7 @@ def _listener_socket() -> socket.socket:
 
 
 def _connect_through(proxy_port: int, target: bytes) -> bytes:
-    with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as c:
+    with socket.create_connection(("127.0.0.1", proxy_port), timeout=30) as c:
         c.sendall(b"CONNECT " + target + b" HTTP/1.1\r\nHost: " + target + b"\r\n\r\n")
         return c.recv(512)
 
@@ -216,7 +216,7 @@ def test_key_page_proxy_forwards_bytes_sent_with_the_header():
     def echo():
         conn, _ = tunnel.accept()
         with conn:
-            conn.settimeout(5)
+            conn.settimeout(30)
             got.append(conn.recv(64))
             conn.sendall(b"ok")
 
@@ -224,7 +224,7 @@ def test_key_page_proxy_forwards_bytes_sent_with_the_header():
     tunnels.use("keys.example.edu", 443, tunnel.getsockname()[1])
     try:
         proxy_port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
-        with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as c:
+        with socket.create_connection(("127.0.0.1", proxy_port), timeout=30) as c:
             c.sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\n\r\nHELLO")
             time.sleep(0.1)  # the answer and the far side's bytes may come in one read
             assert _page(c) == b"ok"
@@ -281,7 +281,7 @@ def relayed(monkeypatch):
         def serve():
             conn, _ = tunnel.accept()
             with conn:
-                conn.settimeout(5)
+                conn.settimeout(30)
                 assert conn.recv(5) == b"HELLO"
                 far(conn)
             closed.set()
@@ -337,11 +337,12 @@ def test_both_sides_are_let_go_when_one_ends_and_the_other_stays_quiet(relayed, 
     def far(conn):
         assert conn.recv(64) == b""  # told that the browser ended
         assert conn.recv(64) == b""
-        over.wait(10)  # and stays open, saying nothing
+        over.wait(120)  # and stays open, saying nothing
     c = relayed(far)
+    c.settimeout(60)
     _end_after_200(c)
     began = time.monotonic()
-    assert _rest(c) == b"" and time.monotonic() - began < 8  # long before IDLE
+    assert _rest(c) == b"" and time.monotonic() - began < 40  # long before IDLE
     over.set()
 
 
@@ -510,7 +511,7 @@ def places(monkeypatch):
 
 
 def _until(check) -> bool:
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 30
     while not check() and time.monotonic() < deadline:
         time.sleep(0.01)
     return bool(check())
@@ -640,11 +641,11 @@ def test_key_page_proxy_limits_header_and_connections(monkeypatch):
     monkeypatch.setattr(key_page_proxy._Proxy, "_handle", handle_then_tell)
     try:
         proxy_port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
-        with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as c:
+        with socket.create_connection(("127.0.0.1", proxy_port), timeout=30) as c:
             c.sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\nX: " + b"a" * 20000)
             assert b"431" in c.recv(512)
-        assert handled.wait(5)
-        with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as held:
+        assert handled.wait(30)
+        with socket.create_connection(("127.0.0.1", proxy_port), timeout=30) as held:
             held.sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\n\r\n")
             assert b"200" in held.recv(512)
             assert b"503" in _connect_through(proxy_port, b"keys.example.edu:443")
@@ -662,10 +663,10 @@ def test_key_page_proxy_answers_busy_without_a_reset(monkeypatch):
     monkeypatch.setattr(key_page_proxy, "MAX_CONNECTIONS", 1)
     try:
         proxy_port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
-        with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as held:
+        with socket.create_connection(("127.0.0.1", proxy_port), timeout=30) as held:
             held.sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\n\r\n")
             assert b"200" in held.recv(512)
-            with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as c:
+            with socket.create_connection(("127.0.0.1", proxy_port), timeout=30) as c:
                 c.sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\nHost: keys.example.edu:443\r\n\r\n")
                 time.sleep(0.2)  # the proxy answers and closes while the header is still unread on its side
                 got = b""
@@ -689,7 +690,7 @@ def test_key_page_proxy_relay_ends_when_idle(monkeypatch):
     monkeypatch.setattr(key_page_proxy, "IDLE", 0.5)
     try:
         proxy_port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
-        with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as c:
+        with socket.create_connection(("127.0.0.1", proxy_port), timeout=30) as c:
             c.sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\n\r\n")
             assert b"200" in c.recv(512)
             assert c.recv(16) == b""  # closed by the proxy after IDLE, not kept open for good

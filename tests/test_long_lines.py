@@ -5,7 +5,6 @@ on short made-up texts both must give the same."""
 
 import random
 import re
-import time
 from types import SimpleNamespace
 from unittest import mock
 
@@ -22,9 +21,10 @@ from hpc_hub.latex.assist import ask
 from hpc_hub.multirun import ops
 from hpc_hub.pdf.readaloud import dictionary, respelling
 from hpc_hub.terminals import tmux
+from tests.helpers import cpu_seconds
 
 LONG = 500_000
-LIMIT = 10  # seconds
+LIMIT = 10  # seconds of the processor
 SPACES = [" ", "  ", "\t", "\r", "\x0b", "\xa0"]
 BLANK = [*SPACES, "\n", "\n\n", " \n "]
 MIXED = "Aa1bCd2eFg3hIj4kLm"
@@ -205,9 +205,9 @@ READINGS = {
 @pytest.mark.parametrize("name", READINGS)
 def test_a_long_line_is_read_at_once(name):
     read, _, _, text = READINGS[name]
-    start = time.monotonic()
+    start = cpu_seconds()
     read(text)
-    assert time.monotonic() - start < LIMIT
+    assert cpu_seconds() - start < LIMIT
 
 
 @pytest.mark.parametrize("name", [n for n, r in READINGS.items() if r[1]])
@@ -224,7 +224,7 @@ def test_what_is_read_is_what_one_plain_pattern_finds(name):
 def test_a_long_report_is_scrubbed_at_once_and_what_it_must_not_carry_is_gone():
     secret = f"ghp_{MIXED * 2}"
     text = f"{'+a' * (LONG // 2)} {secret} {'%' * LONG}jdoe@example.edu ssh-ed25519 {'AAAAC3Nz' * 5}"
-    start = time.monotonic()
+    start = cpu_seconds()
     out = scrub.scrub(text)
-    assert time.monotonic() - start < LIMIT
+    assert cpu_seconds() - start < LIMIT
     assert secret not in out and "example.edu" not in out and "AAAAC3Nz" not in out

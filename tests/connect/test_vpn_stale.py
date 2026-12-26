@@ -15,6 +15,7 @@ import pytest
 from hpc_hub.connect import vpn
 from hpc_hub.core.config import ClusterConfig
 from hpc_hub.core.paths import runtime_dir
+from tests.helpers import until
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="no sign-in window of HPC Hub's on Windows")
 
@@ -31,7 +32,7 @@ def _only_this_runs(monkeypatch, request):
 @pytest.fixture
 def waiting(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
-    ps = [subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", MARK], start_new_session=True)
+    ps = [subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", MARK], start_new_session=True)
           for _ in range(2)]
     yield ps
     for p in ps:
@@ -54,7 +55,7 @@ def test_only_the_sign_in_that_was_noted_is_ended(waiting):
     ours, other = waiting
     note = left_by(vpn._note_sign_in(ours.pid))
     vpn.end_stale_sign_ins()
-    assert ours.wait(timeout=5) != 0 and other.poll() is None and not note.exists()
+    assert ours.wait(timeout=30) != 0 and other.poll() is None and not note.exists()
 
 
 def test_a_noted_number_used_again_is_left_alone(waiting):
@@ -78,7 +79,7 @@ def test_an_apps_number_used_again_is_not_that_app(waiting):
     ours, other = waiting
     note = left_by(vpn._note_sign_in(ours.pid), other.pid)
     assert vpn.end_stale_sign_ins() == []
-    assert ours.wait(timeout=5) != 0 and other.poll() is None and not note.exists()
+    assert ours.wait(timeout=30) != 0 and other.poll() is None and not note.exists()
 
 
 def test_a_start_the_system_cant_tell_ends_nothing(waiting, monkeypatch):
@@ -106,7 +107,7 @@ def test_a_note_with_only_the_start_goes_by_the_programs_parent(waiting, monkeyp
         time.sleep(0.3)
         assert ours.poll() is None and note.exists()
     else:
-        assert ours.wait(timeout=5) != 0 and not note.exists()
+        assert ours.wait(timeout=30) != 0 and not note.exists()
 
 
 @pytest.mark.parametrize("given_up", [False, True])
@@ -124,7 +125,7 @@ def test_the_sign_in_of_another_cluster_goes_on_until_it_is_given_up(tmp_path, m
 
     def sign_in():
         try:
-            vpn.run_interactive([sys.executable, "-c", "import time; time.sleep(60)", MARK], lambda q: None, print,
+            vpn.run_interactive([sys.executable, "-c", "import time; time.sleep(120)", MARK], lambda q: None, print,
                                 cancelled=cancelled, with_window=True)
         except vpn.VpnError as e:
             result.append(e)
@@ -162,16 +163,14 @@ def unnoted(tmp_path, monkeypatch):
     """A sign-in without a note (an earlier HPC Hub's) whose app has gone. Only the test's own are looked at."""
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     program = tmp_path / "waits"
-    program.write_text("#!/bin/sh\nsleep 60\nexit 0\n")
+    program.write_text("#!/bin/sh\nsleep 120\nexit 0\n")
     program.chmod(0o755)
     pid = int(subprocess.run([sys.executable, "-c", STARTS, str(program), MARK], capture_output=True, text=True,
                              check=True).stdout)
     mine = {pid}
     monkeypatch.setattr(vpn, "_sign_ins", lambda: [x for x in LOOK() if x[0] in mine])
-    for _ in range(100):
-        if found := vpn._sign_ins():
-            break
-        time.sleep(0.05)
+    until(vpn._sign_ins)
+    found = vpn._sign_ins()
     monkeypatch.setattr(vpn, "_adopts", lambda parent: parent == found[0][1])  # a job's own first program, here
     yield pid, program, mine
     if _runs(pid):
@@ -181,10 +180,7 @@ def unnoted(tmp_path, monkeypatch):
 def test_a_sign_in_without_a_note_whose_app_has_gone_is_ended(unnoted, capsys):
     pid, _, _ = unnoted
     assert vpn.end_stale_sign_ins() == []
-    for _ in range(100):
-        if not _runs(pid):
-            break
-        time.sleep(0.05)
+    until(lambda: not _runs(pid))
     assert not _runs(pid) and f"(program {pid})" in capsys.readouterr().err
 
 
@@ -193,10 +189,7 @@ def test_a_sign_in_of_an_app_that_runs_goes_on_and_is_said(unnoted, capsys):
     p = subprocess.Popen([str(program), MARK], start_new_session=True, stdout=subprocess.DEVNULL)
     mine.add(p.pid)
     try:
-        for _ in range(100):
-            if len(vpn._sign_ins()) == 2:
-                break
-            time.sleep(0.05)
+        until(lambda: len(vpn._sign_ins()) == 2)
         assert vpn.end_stale_sign_ins() == [p.pid] and p.poll() is None
         assert f"another sign-in still waits (program {p.pid})" in capsys.readouterr().err
     finally:
@@ -266,7 +259,7 @@ def test_any_fault_ends_the_program_before_its_note_goes(tmp_path, monkeypatch):
     def answer(question):
         pids.extend(int(p.name[len(vpn.SIGN_IN):]) for p in runtime_dir().glob(f"{vpn.SIGN_IN}*"))
         raise RuntimeError("no window")
-    asks = "import sys, time; print('Password:', end='', file=sys.stderr, flush=True); time.sleep(60)"
+    asks = "import sys, time; print('Password:', end='', file=sys.stderr, flush=True); time.sleep(120)"
     with pytest.raises(RuntimeError, match="no window"):
         vpn.run_interactive([sys.executable, "-c", asks], answer, print, with_window=True)
     assert len(pids) == 1 and not _runs(pids[0]) and not list(runtime_dir().glob(f"{vpn.SIGN_IN}*"))
@@ -277,7 +270,7 @@ def test_a_sign_in_is_noted_while_it_waits(tmp_path, monkeypatch):
     stop, notes = threading.Event(), []
 
     def look():
-        for _ in range(100):
+        for _ in range(600):
             if seen := list(runtime_dir().glob(f"{vpn.SIGN_IN}*")):
                 notes.extend(p.read_text() for p in seen)
                 break
@@ -285,6 +278,6 @@ def test_a_sign_in_is_noted_while_it_waits(tmp_path, monkeypatch):
         stop.set()
     threading.Thread(target=look, daemon=True).start()
     with pytest.raises(vpn.VpnError):
-        vpn.run_interactive([sys.executable, "-c", "import time; time.sleep(60)"], lambda q: None, print,
+        vpn.run_interactive([sys.executable, "-c", "import time; time.sleep(120)"], lambda q: None, print,
                             cancelled=stop.is_set, with_window=True)
     assert len(notes) == 1 and notes[0] and not list(runtime_dir().glob(f"{vpn.SIGN_IN}*"))
