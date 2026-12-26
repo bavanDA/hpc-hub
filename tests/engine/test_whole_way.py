@@ -2,6 +2,7 @@
 server with a password and Duo (tests/fake_sshd.py) on 127.0.0.1."""
 
 import os
+import resource
 import secrets
 import signal
 import socket
@@ -199,6 +200,28 @@ def test_a_connection_that_breaks_during_a_command_is_no_never_sent(server, sshd
     assert got.returncode == 254 and "may have run" in err
     assert any(line.startswith("hpc-hub-engine: ") for line in err.splitlines()), err
     assert did.read_text() == "x\n"
+
+
+def test_a_command_whose_output_the_engine_has_no_memory_for_is_no_never_sent(server, tmp_path):
+    connected(server)
+    pid, did, codes = server.status()["engine"]["pid"], tmp_path / "did", []
+    used = int(Path(f"/proc/{pid}/statm").read_text().split()[0]) * os.sysconf("SC_PAGE_SIZE")
+    for n, left in enumerate((400, 100, 60), 1):  # MB. Zeros take six times their size in the answer
+        resource.prlimit(pid, resource.RLIMIT_AS, (used + left * 2**20, resource.RLIM_INFINITY))
+        got = server("run", "wulver", f"echo x >> {did}; head -c 9000000 /dev/zero; head -c 9000000 /dev/zero >&2")
+        codes.append(got.returncode)
+        assert did.read_text() == "x\n" * n and "not sent" not in got.stderr[-500:]
+    resource.prlimit(pid, resource.RLIMIT_AS, (resource.RLIM_INFINITY, resource.RLIM_INFINITY))
+    assert codes[0] == 0 and 254 in codes and set(codes) == {0, 254}, codes
+    assert server("run", "wulver", "echo ok").stdout == "ok\n"  # and the engine goes on
+
+
+def test_output_that_cannot_be_written_is_no_exit_code_of_the_command(server):
+    connected(server)
+    with open("/dev/full", "w") as full:
+        got = subprocess.run(server.command("run", "wulver", "echo hi"), env=server.env, cwd=ROOT, stdout=full,
+                             stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL, timeout=90)
+    assert got.returncode == 254 and "may have run" in got.stderr
 
 
 def test_an_exit_code_of_the_commands_own_is_passed_on(server):

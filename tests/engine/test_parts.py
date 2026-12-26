@@ -200,6 +200,101 @@ def said(path, do="hello") -> bytes:
             return b""
 
 
+# -- 253 only for what certainly wasn't sent -------------------------------------------------------------------
+@pytest.fixture
+def ran(listener, monkeypatch, capsys):
+    """Runs `run`, whose engine is the listener: its exit code, and what it says."""
+    monkeypatch.setattr(place, "socket_path", lambda: listener.path)
+    result = {"ran": "yes", "exit": 0, "late": False, "cut": False, "stdout": "x", "stderr": ""}
+
+    def go(call=lambda _c, _r: result) -> tuple[int, str]:
+        monkeypatch.setitem(listener.calls, "run", call)
+        code = cli.main(["run", "wulver", "true"])
+        return code, capsys.readouterr().err
+    go.result = result
+    return go
+
+
+def raises(error: Exception):
+    def call(_conn, _req):
+        raise error
+    return call
+
+
+def no_memory(_said) -> str:
+    raise MemoryError
+
+
+@pytest.mark.parametrize("do", [no_memory, lambda said: json.JSONEncoder().encode(object())])
+def test_an_answer_that_cannot_be_made_is_no_never_sent(ran, monkeypatch, do):
+    """The command ran, and its output was too much for the memory that was left: that was told as "not sent"."""
+    real, did = json.dumps, []
+    monkeypatch.setattr(listen.json, "dumps", lambda said, **k: do(said) if "done" in said else real(said, **k))
+    code, err = ran(lambda _c, _r: did.append(1) or ran.result)
+    assert code == 254 and "may have run" in err and "not sent" not in err and did == [1]
+
+
+def test_a_caller_does_not_wait_for_an_answer_that_cannot_be_made_while_something_still_reads(ran, monkeypatch):
+    """A sign-in has a thread that reads what the terminal types: it holds the connection open."""
+    real = json.dumps
+    monkeypatch.setattr(listen.json, "dumps", lambda said, **k: no_memory(said) if "done" in said else real(said, **k))
+
+    def call(conn, _req):
+        threading.Thread(target=conn.read, daemon=True).start()
+        return ran.result
+    assert ran(call)[0] == 254
+
+
+@pytest.mark.parametrize("error", [RuntimeError("odd"), ValueError("odd"), OSError("odd"), MemoryError()])
+def test_an_error_that_does_not_say_so_is_no_never_sent(ran, error):
+    """Also one of an older engine, which knew no such word."""
+    code, err = ran(raises(error))
+    assert code == 254 and "may have run" in err and "not sent" not in err
+    error.not_sent = True
+    code, err = ran(raises(error))
+    assert code == 253 and "safe to run it again" in err and "may have run" not in err
+
+
+@pytest.mark.parametrize("answer", [{"error": "odd", "not_sent": "no"}, {"done": {}}, {"done": None}, {"other": 1}])
+def test_an_answer_that_makes_no_sense_is_no_never_sent(ran, monkeypatch, answer):
+    monkeypatch.setattr(listen.Listener, "_answer", staticmethod(lambda *_a: answer))
+    code, err = ran()
+    assert code == 254 and "may have run" in err
+
+
+def test_what_breaks_in_the_command_after_it_was_sent_is_no_never_sent(ran, monkeypatch):
+    read = client.Conn.read
+
+    def broken(conn, limit=listen.LINE):
+        if limit == -1:
+            raise MemoryError
+        return read(conn, limit)
+    monkeypatch.setattr(client.Conn, "read", broken)
+    code, err = ran()
+    assert code == 254 and "may have run" in err
+
+
+def test_what_the_engine_never_took_is_safe_to_run_again(ran, listener, monkeypatch):
+    with monkeypatch.context() as m:
+        m.setattr(listener, "_room", threading.Semaphore(0))
+        code, err = ran()
+        assert code == 253 and "too many" in err
+    with monkeypatch.context() as m:
+        m.setattr(listener, "calls", {})
+        with pytest.raises(client.NotSent):
+            client.call("run")
+    with monkeypatch.context() as m:
+        m.setattr(client, "peer_uid", lambda _s: os.getuid() + 1)
+        assert ran()[0] == 253
+
+    def broken():
+        raise PermissionError("no folder")
+    for path in (lambda: listener.path.with_name("none.sock"), broken):  # no engine, and no way to one
+        monkeypatch.setattr(place, "socket_path", path)
+        code, err = ran()
+        assert code == 253 and "safe to run it again" in err
+
+
 def test_only_the_same_user_is_answered(listener, monkeypatch):
     assert json.loads(said(listener.path)) == {"done": {"ok": True}}
     assert stat.S_IMODE(listener.path.stat().st_mode) == 0o600

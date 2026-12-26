@@ -1,6 +1,7 @@
 """hpc-hub-engine: the commands a person or an agent types on the server."""
 
 import json
+import os
 import re
 import shlex
 import signal
@@ -10,7 +11,7 @@ from collections import deque
 
 from ..core.paths import log_dir
 from ..core.quickfix import app_version
-from ..core.text import t
+from ..core.text import message, t
 from . import client, place, terminal
 
 OK, FAILED, USAGE, NOT_CONNECTED = 0, 1, 2, 3
@@ -153,25 +154,33 @@ def run(options: dict, words: list[str]) -> int:
         raise Usage(t("backend.engine.badTimeout", most=LONGEST))
     try:
         # one word is a line for the cluster's shell; more are one command, each word kept as it was typed
-        got = client.call("run", {"cluster": cluster, "timeout": timeout,
-                                  "command": command[0] if len(command) == 1 else shlex.join(command)})
+        line = command[0] if len(command) == 1 else shlex.join(command)
+        return _shown(timeout, client.call("run", {"cluster": cluster, "timeout": timeout, "command": line}))
     except KeyboardInterrupt:
         ours(t("backend.engine.mayHaveRun"))
         return STOPPED
-    except client.Unanswered as e:
-        ours(f"{e} {t('backend.engine.mayHaveRun')}")
-        return MAY_HAVE_RUN
-    except (client.EngineError, RuntimeError, OSError) as e:  # before anything went to the cluster
-        ours(f"{e} {t('backend.engine.neverRan')}")
+    except client.NotSent as e:
+        ours(f"{sentence(str(e))} {t('backend.engine.neverRan')}")
         return NOT_SENT
+    except Exception as e:  # noqa: BLE001 - whatever broke, also here, nobody said that it wasn't sent
+        ours(f"{sentence(message(e))} {t('backend.engine.mayHaveRun')}")
+        return MAY_HAVE_RUN
+
+
+def _shown(timeout: float, got: dict) -> int:
+    """The command's output, and the exit code to end with."""
     if got["ran"] == "no":
         ours(f"{sentence(got['stderr'])} {t('backend.engine.neverRan')}")
         return NOT_SENT
     to_pipe()
     for stream, text in ((sys.stdout, got["stdout"]), (sys.stderr, got["stderr"])):
         stream.reconfigure(errors="replace")  # a server whose language setting has fewer letters
-        stream.write(text)
-        stream.flush()
+        try:
+            stream.write(text)
+            stream.flush()
+        except OSError:  # a full disk, say. What is left goes nowhere: else Python ends with a code of its own, 120
+            os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
+            raise
     if got["cut"]:
         ours(t("backend.engine.cut"), got["stderr"])
     if got["late"]:

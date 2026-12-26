@@ -155,6 +155,26 @@ def test_what_is_known_of_a_command_without_an_exit_code(engine, sshd, monkeypat
     monkeypatch.undo()
 
 
+@pytest.mark.parametrize("req", [{"cluster": "other"}, {"command": ""}, {"command": "\ud800"}, {"timeout": 0}, {}])
+def test_an_error_before_the_command_is_sent_says_so(engine, req):
+    """{}: nobody has connected."""
+    with pytest.raises((ValueError, RuntimeError)) as e:
+        engine.calls.run(None, {"cluster": "fake", "command": "true", "timeout": 5, **req})
+    assert e.value.not_sent
+
+
+def test_an_error_after_it_was_sent_does_not_say_that_it_was_not(engine, monkeypatch):
+    engine.connect()
+
+    def full(*_a):
+        raise MemoryError
+    monkeypatch.setattr(engine.s.ssh, "slurm_found_late", full)  # it ran, and this comes after
+    monkeypatch.setattr(engine_calls.applog, "note", full)  # and not even that can be written down
+    with pytest.raises(MemoryError) as e:
+        engine.run("true")
+    assert not hasattr(e.value, "not_sent")
+
+
 def test_a_command_that_breaks_may_have_run_and_is_not_repeated_anywhere(engine, monkeypatch):
     engine.connect()
     lines = []

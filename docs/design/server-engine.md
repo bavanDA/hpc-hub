@@ -66,7 +66,8 @@ The name isn't `hpchub`: HPC Hub puts a command of that name on the clusters, fo
   connection broke halfway. An agent that repeats the second kind may submit a job twice. So `run` has 253 (not sent,
   safe to repeat), 254 (may have run, check first) and 124 (not finished in time, may still run). A command whose
   session didn't open in time, or broke before it opened, never went out: that is 253. A command can have these codes
-  of its own. Then the line on stderr that starts with `hpc-hub-engine:` is missing.
+  of its own. Then the line on stderr that starts with `hpc-hub-engine:` is missing. 253 comes only when the engine
+  said outright that nothing was sent, or never got the command. Every other error is 254.
 - **Only clusters that take a password.** One that takes SSH keys only is left out, with a message.
 - **One engine at a time is started or stopped.** The command that does it holds a lock file, so a second terminal
   waits for the first and then finds the engine.

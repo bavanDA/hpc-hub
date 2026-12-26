@@ -1,6 +1,8 @@
 """The engine's Unix socket: one connection for each command, a JSON object on each line. The first line is the
 request, {"do": name, ...}. Back come {"say": state} and {"ask": question} (answered with {"id", "answer"}), and at the
-end {"done": result} or {"error": text}. What goes over it may be a password, so no line is ever logged."""
+end {"done": result} or {"error": text}, with "not_sent": true where it is certain that nothing went to the cluster. No
+end at all: the command was done, or may have been, and its result couldn't be told. What goes over it may be a
+password, so no line is ever logged."""
 
 import json
 import os
@@ -123,19 +125,34 @@ class Listener:
             name = req.pop("do", "")
             call = self.calls.get(name) if isinstance(name, str) else None
             if call is None:  # a command from a newer version than the engine that runs
-                conn.send({"error": t("backend.engine.unknownCall")})
+                self._end(conn, {"error": t("backend.engine.unknownCall"), "not_sent": True})
                 return
             counts = name not in ALWAYS
             if counts and not self._room.acquire(blocking=False):
-                conn.send({"error": t("backend.engine.tooMany")})
+                self._end(conn, {"error": t("backend.engine.tooMany"), "not_sent": True})
                 return
             try:
-                conn.send({"done": call(conn, req)})
-            except (ValueError, RuntimeError) as e:  # said to a person by the command
-                conn.send({"error": message(e)})
-            except Exception as e:  # noqa: BLE001 - one command that breaks never ends the engine
-                applog.note(f"engine: {name} failed:\n{traceback.format_exc().rstrip()}")
-                conn.send({"error": message(e)})
+                self._end(conn, self._answer(name, call, conn, req))
             finally:
                 if counts:
                     self._room.release()
+
+    @staticmethod
+    def _answer(name: str, call: Callable, conn: Conn, req: dict) -> dict:
+        try:
+            return {"done": call(conn, req)}
+        except Exception as e:  # noqa: BLE001 - one command that breaks never ends the engine
+            if not isinstance(e, (ValueError, RuntimeError)):  # those are said to a person by the command
+                applog.note(f"engine: {name} failed:\n{traceback.format_exc().rstrip()}")
+            return {"error": message(e), **({"not_sent": True} if getattr(e, "not_sent", False) else {})}
+
+    @staticmethod
+    def _end(conn: Conn, said: dict) -> None:
+        """The last line. When it can't be made (a big output and too little memory), none: an error here would read as
+        one of the command's, which was done."""
+        try:
+            conn.send(said)
+        except Exception as e:  # noqa: BLE001 - whatever broke, the caller must not wait for ever
+            with suppress(OSError):  # it is gone already
+                conn.sock.shutdown(socket.SHUT_RDWR)
+            applog.note(f"engine: an answer couldn't be sent: {type(e).__name__}")

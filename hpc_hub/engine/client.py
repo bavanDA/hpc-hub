@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from ..connect.askpass_server import peer_uid
 from ..core import single
 from ..core.paths import ROOT, no_window, runtime_dir
-from ..core.text import t
+from ..core.text import message, t
 from . import place
 from .listen import Conn
 
@@ -26,7 +26,11 @@ class EngineError(Exception):
     """What the engine said no to, or why it can't be reached."""
 
 
-class NotRunning(EngineError):
+class NotSent(EngineError):
+    """Nothing went to the cluster: the engine never got the command, or says so itself."""
+
+
+class NotRunning(NotSent):
     pass
 
 
@@ -35,6 +39,13 @@ class Unanswered(EngineError):
 
 
 def open_socket() -> socket.socket:
+    try:
+        return _open_socket()
+    except (RuntimeError, OSError) as e:
+        raise NotSent(message(e)) from e
+
+
+def _open_socket() -> socket.socket:
     deadline = time.monotonic() + REACH
     while True:
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -48,11 +59,11 @@ def open_socket() -> socket.socket:
         except (TimeoutError, BlockingIOError) as e:  # its queue is full: it is busy, or stuck
             sock.close()
             if time.monotonic() >= deadline:
-                raise EngineError(t("backend.engine.noAnswer")) from e
+                raise NotSent(t("backend.engine.noAnswer")) from e
             time.sleep(0.1)
     if peer_uid(sock) != os.getuid():  # a password may go over it
         sock.close()
-        raise EngineError(t("backend.engine.notYours"))
+        raise NotSent(t("backend.engine.notYours"))
     sock.settimeout(None)
     return sock
 
@@ -78,7 +89,7 @@ def call(do: str, req: dict | None = None, say: Callable[[dict], None] = lambda 
             elif "ask" in got:
                 conn.send({"id": got["ask"]["id"], "answer": ask(got["ask"])})
             elif "error" in got:
-                raise EngineError(got["error"])
+                raise (NotSent if got.get("not_sent") is True else EngineError)(got["error"])
             elif "done" in got:
                 return got["done"]
     raise Unanswered(t("backend.engine.noAnswer" if wait and running() else "backend.engine.wentAway"))

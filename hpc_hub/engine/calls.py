@@ -15,7 +15,7 @@ from ..connect.session import ClusterSession
 from ..connect.state import State
 from ..core import applog, credentials
 from ..core.quickfix import app_version
-from ..core.ssh_async import Kept, NeverRan, NoEnd
+from ..core.ssh_async import AsyncSshMaster, Kept, NeverRan, NoEnd
 from ..core.text import t
 from . import place
 from .hub import EngineHub, SignIn
@@ -101,18 +101,12 @@ class Calls:
 
     def run(self, _conn: Conn, req: dict) -> dict:
         """ran: "yes", its exit code came. "no", it was never sent. "maybe", it may have run or still run. An error
-        raised here is a "no" as well."""
-        s = self._session(req)
-        command, timeout = req.get("command"), req.get("timeout")
-        if not isinstance(command, str) or not command.strip() or "\0" in command:
-            raise ValueError(t("backend.engine.noCommand"))
-        command.encode()  # what can't be sent is said before anything is
-        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 1 <= timeout <= LONGEST:
-            raise ValueError(t("backend.engine.badTimeout", most=LONGEST))
-        _look(s)
-        ssh = s.ssh
-        if not s.connected or ssh is None:
-            raise RuntimeError(t("backend.engine.connectFirst", name=s.cfg.name, cluster=s.cfg.id))
+        with not_sent is a "no" as well, any other one a "maybe"."""
+        try:
+            s, ssh, command, timeout = self._ready(req)
+        except Exception as e:
+            e.not_sent = True  # listen.py tells it
+            raise
         kept = Kept(OUTPUT)
         out = {"ran": "maybe", "exit": None, "late": False, "cut": False, "stdout": "", "stderr": ""}
         try:
@@ -125,6 +119,21 @@ class Calls:
         ran = "no" if isinstance(res, NeverRan) else "maybe" if isinstance(res, NoEnd) else "yes"
         return {**out, "ran": ran, "exit": res.returncode if ran == "yes" else None, "cut": kept.more,
                 "stdout": res.stdout or "", "stderr": res.stderr or ""}
+
+    def _ready(self, req: dict) -> tuple[ClusterSession, AsyncSshMaster, str, float]:
+        """What run needs. Nothing goes to the cluster for the command here."""
+        s = self._session(req)
+        command, timeout = req.get("command"), req.get("timeout")
+        if not isinstance(command, str) or not command.strip() or "\0" in command:
+            raise ValueError(t("backend.engine.noCommand"))
+        command.encode()  # what can't be sent is said before anything is
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 1 <= timeout <= LONGEST:
+            raise ValueError(t("backend.engine.badTimeout", most=LONGEST))
+        _look(s)
+        ssh = s.ssh
+        if not s.connected or ssh is None:
+            raise RuntimeError(t("backend.engine.connectFirst", name=s.cfg.name, cluster=s.cfg.id))
+        return s, ssh, command, timeout
 
     def forget(self, _conn: Conn, req: dict) -> dict:
         s = self._session(req)

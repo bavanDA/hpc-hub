@@ -8540,7 +8540,7 @@
       "linuxOnly": "hpc-hub-engine is for Linux servers. On this computer, use the HPC Hub app.",
       "notRunning": "The engine isn't running, so nothing is connected. To connect: hpc-hub-engine connect CLUSTER",
       "notYours": "Something of another user answers in the engine's place, so nothing was sent to it.",
-      "wentAway": "The engine ended before it answered. To see why: hpc-hub-engine log",
+      "wentAway": "The engine ended, or could not answer. To see why: hpc-hub-engine log",
       "appOpen": "The HPC Hub app or another engine runs on this computer, and only one can hold the connections. Close it first.",
       "holds": "HPC Hub's server engine runs on this computer and holds the connections. Type hpc-hub-engine stop in a terminal, and this one carries on by itself.",
       "serviceFailed": "The engine's service couldn't start: {why}",
