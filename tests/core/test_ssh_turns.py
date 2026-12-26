@@ -296,6 +296,23 @@ def test_a_check_that_waited_too_long_counts_what_the_server_said_meanwhile(mast
     assert master.on_login(ssh.CHECK, timeout=9000).returncode == 0
 
 
+def test_a_big_output_that_goes_on_counts_as_the_server_said_something(master, monkeypatch):  # noqa: F811
+    """The answer to a check waits in the server behind the output of another command."""
+    argv = master.argv("cat /dev/zero")
+    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, env=ssh_bridge.env_for(argv))
+    turns = master._turns
+
+    def late(timeout):
+        before = turns.got
+        assert until(lambda: turns.got - before > MB, 60)
+        raise subprocess.TimeoutExpired(ssh.CHECK, timeout)
+    monkeypatch.setattr(master, "_ask", late)
+    try:
+        assert master.on_login(ssh.CHECK, timeout=9000).returncode == 0
+    finally:
+        proc.kill()
+
+
 def prints(m) -> Push:
     """A command that goes on saying something, as a terminal does."""
     talks = Push(m, "while echo x; do sleep 0.1; done", b"")
@@ -393,7 +410,7 @@ def test_a_channel_without_these_parts_is_said_once_and_still_sends(master, monk
 
 def test_late_checks_need_no_part_of_a_channel(master, monkeypatch):  # noqa: F811
     monkeypatch.setitem(master._conn._channels, -1, object())  # a later asyncssh's, without _send_buf
-    assert master._turns.takes_data(master._turns.given, 1) is False
+    assert master._turns.moves_data(master._turns.moved, 1) is False
 
 
 class Chan:

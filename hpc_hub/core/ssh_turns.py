@@ -36,8 +36,9 @@ class Turns:
         self.full = False  # the transport asked to wait
         self.waiting: dict = {}  # channels with data and a window for it, the next one first -> asyncssh's own flush
         self.given = 0  # bytes the channels handed over so far
+        self.got = 0  # bytes that came from the server so far
         self.heard = time.monotonic()  # when something last came from the server
-        self.excused = 0  # late checks in a row that takes_data() answered for (ssh_async._check)
+        self.excused = 0  # late checks in a row that moves_data() answered for (ssh_async._check)
         self.asked_on = False  # a late check still waits for its answer
         self._busy = self._told = False
         self._later, self._add, self._receive = conn._send_deferred_packets, conn.add_channel, conn.data_received
@@ -52,6 +53,7 @@ class Turns:
 
     def _came(self, data: bytes, datatype=None) -> None:
         self.heard = time.monotonic()
+        self.got += len(data)
         self._receive(data, datatype)
 
     def _pause(self) -> None:
@@ -130,10 +132,15 @@ class Turns:
         except Exception as again:  # noqa: BLE001 - the other channels go on either way
             applog.note(f"ssh: closing that channel failed too: {type(again).__name__}: {again}")
 
-    def takes_data(self, given: int, within: float) -> bool:
-        """A big transfer really moved since given was read (data that only waits, for a program that reads nothing,
-        doesn't count), and the server was heard in the last `within` seconds: it takes the data, so it is there."""
-        return self.given - given > HIGH and time.monotonic() - self.heard < within
+    @property
+    def moved(self) -> int:
+        """Bytes both ways: the answer to a check waits in the server behind a big output as well."""
+        return self.given + self.got
+
+    def moves_data(self, before: int, within: float) -> bool:
+        """A big transfer really moved since `moved` was `before` (data that only waits, for a program that reads
+        nothing, doesn't count), and the server was heard in the last `within` seconds: so it is there."""
+        return self.moved - before > HIGH and time.monotonic() - self.heard < within
 
 
 def _lacks(missing: list[str]) -> None:

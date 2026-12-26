@@ -69,6 +69,8 @@ AUTH_LIMIT = 4096
 # count alone would lose the login. But the late answer comes within a check or two: two excuses are enough for that,
 # and a login whose commands all hang has no more of them. At 10 KB/s, or 20 KB/s to a server with a much larger window,
 # that no longer helps: the login is lost during such a push.
+# The same for a big output that comes in, whose data waits in the server: at 100 and 50 KB/s the login is kept, at 20
+# KB/s it is lost.
 EXCUSES = 2
 LATE_ANSWER = 60.0  # seconds
 LAST_WORDS_S = 10.0  # how long the bridge waits for a program of ours to read its answer to the end
@@ -917,16 +919,16 @@ class AsyncSshMaster(SshMaster):
         """Whether the server answers, for the connection check: that waits for no place, so a busy connection isn't
         taken for a lost one, and a lost one is noticed in timeout also when it is busy. A free place in a shell that is
         open, else a session, whose refusal is an answer as well (network.answered). On a slow link a big transfer can
-        still hold it up: then a server that takes the data, and was heard in the second half of that time, counts as
-        there, up to EXCUSES times in a row. One that takes data while every command hangs is found out so: the question
-        is asked on beside this, and only a real answer starts the count again."""
+        still hold it up: then a server that takes or sends the data, and was heard in the second half of that time,
+        counts as there, up to EXCUSES times in a row. One that moves data while every command hangs is found out so:
+        the question is asked on beside this, and only a real answer starts the count again."""
         turns = self._turns
-        given = turns.given if turns else 0
+        before = turns.moved if turns else 0
         try:
             res = self._ask(timeout)
         except subprocess.TimeoutExpired:
             if (turns is None or self._turns is not turns or not self.alive() or turns.excused >= EXCUSES
-                    or not turns.takes_data(given, timeout / 2)):
+                    or not turns.moves_data(before, timeout / 2)):
                 raise
             turns.excused += 1
             self._ask_on(turns)
