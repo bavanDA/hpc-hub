@@ -73,17 +73,18 @@ def list_jobs(cluster: str, scope: str = jobs.MINE, account: str = "") -> dict:
     if scope not in jobs.SCOPES:
         raise ValueError(t("backend.jobs.noScope", scope=scope))
     s = hub().connected(cluster)
+    ssh = s.ssh
     try:
-        found = jobs.list_jobs(s.ssh, scope, account=account.strip(), per_su=s.cfg.billing_per_su)
+        found = jobs.list_jobs(ssh, scope, account=account.strip(), per_su=s.cfg.billing_per_su)
     except Exception:
         try:
             lost = not s.healthy()  # the link died, not Slurm: let the cluster card say so
         except Exception:  # noqa: BLE001 # quiet: can't tell, so not marked lost; the first error goes to the UI
             lost = False
         if lost:
-            s.mark_lost()
+            s.mark_lost(ssh)
         raise
-    me = s.ssh.username
+    me = ssh.username
     lim = getattr(s, "limits", None)
     groups = sorted(lim.account_qos) if lim else []
     return {"jobs": [job_json(j, me, s.cfg.id) for j in found], "user": me, "accounts": su_totals(s), "groups": groups,

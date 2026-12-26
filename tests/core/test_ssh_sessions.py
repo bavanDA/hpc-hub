@@ -2,6 +2,7 @@
 the server really answers, and that each way to open a session waits for a free one and never runs a command twice."""
 
 import asyncio
+import contextlib
 import getpass
 import inspect
 import json
@@ -23,6 +24,7 @@ from hpc_hub.connect.session import ClusterSession  # noqa: E402
 from hpc_hub.core import fastshell, ssh, ssh_async, ssh_bridge, ssh_keeper, stall  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from hpc_hub.files import remote_fs  # noqa: E402
+from tests.core.test_ssh_turns import Link  # noqa: E402
 from tests.helpers import closed_port, until  # noqa: E402
 
 SSHD = next((p for p in ("/usr/sbin/sshd", "/usr/local/sbin/sshd") if os.path.exists(p)), "")
@@ -837,3 +839,111 @@ def test_a_command_whose_connection_closes_never_runs_again(full, server, tmp_pa
     asked.join(40)
     assert got and got[0].returncode != 0 and ssh.REFUSED not in got[0].stderr
     assert ran.read_text() == "ran\n"
+
+
+# -- openings that are cut off -------------------------------------------------------------------------------------
+
+async def copy(m, line) -> None:
+    """A download whose local program goes away at once."""
+    reader = asyncio.StreamReader()
+    reader.feed_eof()
+    await m._bridge_copy(m._conn, ":f", "got", reader, SimpleNamespace(write=lambda data: None), lambda line: None)
+
+
+async def stream(m, line) -> None:
+    mine, theirs = socket.socketpair()
+    with mine:
+        await m._stream(m._conn, line, theirs, lambda line: None, lambda: None)
+
+
+OPENINGS = {
+    "a command": lambda m, line: m._exec(m._conn, line, 60),
+    "a terminal": lambda m, line: m._open_channel(m._conn, line, 80, 24, lambda data: None, lambda rc: None),
+    "a quick shell": lambda m, line: ssh_async._Shell.open(m._conn, 60, ssh_async.SHELL),
+    "a copy": copy,
+    "a stream": stream,
+}
+
+
+@pytest.fixture
+def linked(server, tmp_path):
+    """A login over a Link."""
+    link = Link(server[1])
+    m = ssh_async.AsyncSshMaster(
+        ClusterConfig(id="t", name="Test", host="127.0.0.1", port=link.port, ssh_key=str(tmp_path / "me")),
+        getpass.getuser(), {}, lambda line: None)
+    m.start(timeout=30)
+    yield m, link
+    link.close()
+    m.stop()
+
+
+async def cut(m, what: str, line: str, after: float = 0.2) -> None:
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(after):
+            await OPENINGS[what](m, line)
+
+
+@pytest.mark.parametrize("what", OPENINGS)
+def test_what_opens_after_its_time_is_closed_and_holds_no_session(linked, tmp_path, monkeypatch, what):
+    """On a slow link the server's yes comes when nobody waits any more. Those sessions stayed open for as long as the
+    login, until the server gave no more of them. And their command never runs: it was reported as timed out."""
+    monkeypatch.setattr(stall, "POLL", 0.02)  # how often a copy looks whether its program is there: within the cut
+    m, link = linked
+
+    def works() -> bool:
+        try:
+            return ssh_async.call(m._exec(m._conn, "echo ok", 60), 60)[1] == b"ok\n"
+        except ssh_async.asyncssh.ChannelOpenError:  # the server hasn't freed the others yet
+            return False
+    link.let(0)  # no opening reaches the server
+    for _ in range(SESSIONS):
+        ssh_async.call(cut(m, what, f"echo ran >> {tmp_path}/ran"), 60)
+    asked = len(m._conn._channels)
+    link.let(None)
+    assert asked == SESSIONS and until(lambda: not m._conn._channels), m._conn._channels
+    assert until(works) and not until((tmp_path / "ran").exists, 1)
+
+
+def test_a_terminals_command_that_waits_for_its_screen_is_not_sent_later(linked, tmp_path):
+    """The session is open, but the server hasn't answered the step before the command."""
+    m, link = linked
+    link.let(1)  # the opening passes, and nothing after it
+    ssh_async.call(cut(m, "a terminal", f"echo ran >> {tmp_path}/ran", 2), 60)
+    assert link.left <= 0 and len(m._conn._channels) == 1
+    link.let(None)
+    assert until(lambda: not m._conn._channels) and not until((tmp_path / "ran").exists, 1)
+
+
+def test_a_command_reported_as_timed_out_does_not_run_later(linked, tmp_path, monkeypatch):
+    """An sbatch, say, that is then submitted a second time."""
+    m, link = linked
+    call = ssh_async.call
+    monkeypatch.setattr(ssh_async, "call", lambda what, timeout: call(what, 1))  # it waits 10 s longer than the command
+    link.let(0)
+    with pytest.raises(subprocess.TimeoutExpired):
+        m._run_plain(f"echo ran >> {tmp_path}/ran", 1)
+    link.let(None)
+    assert until(lambda: not m._conn._channels) and not until((tmp_path / "ran").exists, 1)
+
+
+def test_a_quick_shell_whose_start_is_cut_off_is_closed(full, monkeypatch):
+    """Its opening took most of the time, so what is left ends while it waits for the shell's first line."""
+    full.free()
+    waits = threading.Event()
+
+    async def silent(shell, word):
+        waits.set()
+        await asyncio.sleep(120)
+    monkeypatch.setattr(ssh_async._Shell, "_line_with", silent)
+
+    openings = []
+
+    def opened() -> bool:  # refused until the server has freed the session
+        openings.append(asyncio.run_coroutine_threadsafe(
+            ssh_async._Shell.open(full._conn, 100, ssh_async.SHELL), ssh_async.loop()))
+        return until(lambda: waits.is_set() or openings[-1].done()) and waits.is_set()
+    assert until(opened)
+    before = len(full._conn._channels)
+    openings[-1].cancel()
+    assert until(lambda: len(full._conn._channels) < before)
