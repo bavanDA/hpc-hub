@@ -227,47 +227,44 @@ def held(link, monkeypatch) -> None:
     monkeypatch.setattr(asyncssh.channel.SSHClientChannel, "_make_request", make)
 
 
-@pytest.mark.parametrize("n", range(8))
-def test_a_command_whose_session_did_not_open_in_time_was_not_sent(engine, link, tmp_path, n):
-    import logging
-    lines = []
+def test_a_command_whose_session_did_not_open_in_time_was_not_sent(engine, sshd, tmp_path, monkeypatch):
+    import traceback
+    who, real = [], ssh_async.call
 
-    class Keep(logging.Handler):
-        def emit(self, record):
-            lines.append(f"{record.relativeCreated:.0f} {record.threadName} {record.getMessage()}")
-    keep, log = Keep(), logging.getLogger("asyncssh")
-    was = log.level
-    log.addHandler(keep)
-    log.setLevel(logging.DEBUG)
-    asyncssh.set_debug_level(2)
+    def call(what, timeout=None):
+        who.append(f"{time.monotonic():.2f} {threading.current_thread().name} {what}\n"
+                   + "".join(traceback.format_stack(limit=14)))
+        return real(what, timeout)
+    monkeypatch.setattr(ssh_async, "call", call)
+    link = Link(sshd.port)
+    engine.s.cfg.port = link.port
+    engine.connect()
     conn = engine.s.ssh._conn
 
     def state(when):
         t = engine.s.ssh._turns
-        lines.append(f"{when}: " + str([(k, c.get_command(), c._send_state, c._recv_state, c._open_waiter,
-                                         c._recv_paused, c._send_chan, c._request_waiters)
-                                        for k, c in conn._channels.items()])
-                     + f" turns full={t and t.full} waiting={t and len(t.waiting)} link left={link.left} "
-                     f"passed={link.passed} kex={conn._kex_complete} deferred={len(conn._deferred_packets)} "
-                     f"wbuf={conn._transport.get_write_buffer_size()} alive={engine.s.ssh.alive()}")
-    try:
-        state("start")
-        link.let(0)  # nothing reaches the server
-        got = engine.run(f"echo ran >> {tmp_path}/ran", timeout=1)
-        assert (got["ran"], got["exit"], got["late"]) == ("no", None, False) and "no session in 1 s" in got["stderr"]
-        state("before let")
-        link.let(None)
-        ok = until(lambda: not conn._channels, 8)
-        state("after")
-        if not ok:
-            print("\n".join(lines))
-            for t in threading.enumerate():
-                print("THREAD", t.name)
-        assert ok
-        assert not until((tmp_path / "ran").exists, 1)
-    finally:
-        log.removeHandler(keep)
-        log.setLevel(was)
+        who.append(f"{time.monotonic():.2f} {when}: " + str([
+            (k, c.get_command(), c._send_state, c._recv_state, c._open_waiter, c._recv_paused, c._send_chan,
+             c._request_waiters) for k, c in conn._channels.items()])
+            + f" turns full={t and t.full} waiting={t and len(t.waiting)} link left={link.left} "
+            f"passed={link.passed} kex={conn._kex_complete} deferred={len(conn._deferred_packets)} "
+            f"wbuf={conn._transport.get_write_buffer_size()} alive={engine.s.ssh.alive()}")
+    state("start")
+    link.let(0)  # nothing reaches the server
+    got = engine.run(f"echo ran >> {tmp_path}/ran", timeout=1)
+    assert (got["ran"], got["exit"], got["late"]) == ("no", None, False) and "no session in 1 s" in got["stderr"]
+    state("before let")
+    link.let(None)
+    ok = until(lambda: not conn._channels)
+    state("after")
+    if not ok:
+        print("\n".join(who))
+        names = {t.ident: t.name for t in threading.enumerate()}
+        for ident, frame in sys._current_frames().items():
+            print("THREAD", names.get(ident), "".join(traceback.format_stack(frame)[-6:]))
+    link.close()
+    assert ok
+    assert not until((tmp_path / "ran").exists, 1)
 
 
 def test_a_command_that_went_out_without_an_answer_may_have_run(engine, link, tmp_path, monkeypatch):

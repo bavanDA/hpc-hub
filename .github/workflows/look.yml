@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: ["tests/engine/test_session.py -k did_not_open_in_time", "tests/engine/test_session.py", "tests/engine -n auto --dist worksteal", "-n auto --dist worksteal --part 3/4"]
+        n: [1, 2, 3, 4, 5, 6]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -19,7 +19,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - run: sudo apt-get update -q && sudo apt-get install -yq tmux
       - run: pip install --require-hashes --only-binary ':all:' -r packaging/test-locks/test-linux.txt
-      - run: python -m pytest -q -W ignore $WHAT
-        env:
-          WHAT: ${{ matrix.what }}
+      - run: python -m pytest -v -n auto --dist worksteal --part 3/4 > out.txt; echo "exit $?"
+      - run: |
+          grep -aE "FAILED|passed|failed" out.txt | tail -5
+          w=$(grep -a "test_a_command_whose_session_did_not_open_in_time" out.txt | grep -ao "\[gw[0-9]*\]" | head -1)
+          grep -aF "$w" out.txt | grep -a -B60 "test_a_command_whose_session_did_not_open_in_time" | head -70
+          sed -n '/___ test_a_command_whose_session/,/warnings summary/p' out.txt | head -900
