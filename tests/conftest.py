@@ -7,6 +7,8 @@
   PATH (brew install coreutils findutils gnu-sed grep gnu-tar util-linux rsync), and are skipped without them.
 """
 
+import atexit
+import contextlib
 import getpass
 import json
 import os
@@ -17,22 +19,54 @@ import tempfile
 import time
 import weakref
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
+
+MOUNTS = Path("/proc/self/mountinfo")
+
+
+def _own_folder(prefix: str, where: str | None, at_end: Callable) -> Path:
+    """A new folder, which at_end has removed by the process that made it. Not by one that was forked from it: mutmut
+    runs each mutant in such a one, and they all share the stand-in home. The first to end took it from the others,
+    whose tests then failed, so every mutant counted as caught."""
+    folder, made_by = Path(tempfile.mkdtemp(prefix=prefix, dir=where)), os.getpid()
+
+    def remove():
+        if os.getpid() == made_by:
+            try:
+                _remove(folder)
+            except Exception as e:  # whatever it is, the tests' result stays
+                print(f"{folder} is still there: {type(e).__name__}: {e}", file=sys.stderr)
+    if sys.platform != "win32":  # there the app's log is still open in it
+        at_end(remove)
+    return folder
+
+
+def _remove(folder: Path) -> None:
+    if folder.is_symlink() or MOUNTS.exists() and os.fsencode(folder.name) in MOUNTS.read_bytes():
+        raise OSError("it is a link now, or something is mounted there")
+    for at, folders, _ in os.walk(folder):
+        for path in (Path(at, name) for name in folders):
+            if not path.is_symlink():
+                with contextlib.suppress(OSError):  # another user's: the rest goes
+                    path.chmod(0o700)  # a test may have left it without write access
+    shutil.rmtree(folder, ignore_errors=True)
+    if folder.exists():
+        raise OSError("not all of it can be removed")
+
 
 # Before anything imports hpc_hub: its settings, caches and data go to a folder of the test run's own, never the
 # person's real ones (2026-12-02: a test saved over the owner's ~/.config/hpc-hub/clusters.toml, because a module
 # read the real path when it loaded). config.CONFIG_DIR and paths.log_dir() are made from these at import.
-_HOME = Path(tempfile.mkdtemp(prefix="hpchub-tests-"))
+_HOME = _own_folder("hpchub-tests-", None, atexit.register)
 for _name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "APPDATA", "LOCALAPPDATA"):
     os.environ[_name] = str(_HOME / _name.lower())
 # The runtime folder too (the VPN's note, SSH sockets, the app's lock): a test that ended the phone's tunnels
 # deleted the real vpn-wulver.json, so the running HPC Hub lost its VPN: it couldn't pick it up or stop it, and
 # signed in to a second one (2026-12-06). A short name: Unix sockets go in it.
-_OURS: list[Path] = []  # short folders beside the usual ones, which nothing else clears (pytest_unconfigure)
 _RUN = _HOME / "run"
 if sys.platform != "win32" and len(os.fsencode(_RUN / "hpc-hub/askpass-app.sock")) > 103:  # a deep TMPDIR
-    _OURS.append(Path(tempfile.mkdtemp(prefix="hpchub-tests-", dir="/tmp")))
-    _RUN = _OURS[-1] / "run"
+    _RUN = _own_folder("hpchub-tests-", "/tmp", atexit.register) / "run"
 os.environ["XDG_RUNTIME_DIR"] = str(_RUN)
 # And the home folder: a stand-in cluster is the local bash, so its "home" was the person's real one in every test that
 # didn't set HOME. The tests' made-up projects were saved in the real ~/.hpc-hub/projects.json (the list every HPC Hub
@@ -294,7 +328,7 @@ def _name(path: Path) -> str:
     return path.relative_to(HERE).as_posix() if path.is_relative_to(HERE) else ""
 
 
-def _short_base() -> str | None:
+def _short_base(config) -> Path | None:
     """Linux: a short folder for the tests' own ones when pytest's usual one is too deep for a Unix socket, whose path
     may take 107 characters; None when it fits. 2026-12-22: with a TMPDIR of its own and more than 10 workers it was
     108, and two tests failed that passed alone."""
@@ -306,12 +340,7 @@ def _short_base() -> str | None:
         user = "unknown"
     if len(f"{temp}/pytest-of-{user}/pytest-999/popen-gw99") <= room:
         return None
-    _BASE.append(Path(tempfile.mkdtemp(prefix="hh", dir=temp if len(f"{temp}/hh12345678/popen-gw99") <= room
-                                       else "/tmp")))
-    return str(_BASE[-1])
-
-
-_BASE: list[Path] = []  # _short_base's: kept after a run with a failure, to look into (macOS clears its /tmp itself)
+    return _own_folder("hh", temp if len(f"{temp}/hh12345678/popen-gw99") <= room else "/tmp", config.add_cleanup)
 
 
 _ALL: list[str] = []  # --part-record: the tests there are, and those that ran (skipped ones too)
@@ -343,8 +372,6 @@ def pytest_collectreport(report):
 
 
 def pytest_sessionfinish(session, exitstatus):
-    if exitstatus == 0:
-        _OURS.extend(_BASE)
     if hasattr(session.config, "workeroutput"):  # a worker of pytest-xdist (-n): the run that started it writes
         session.config.workeroutput["all"] = _ALL
     elif file := session.config.option.part_record:
@@ -361,18 +388,23 @@ def pytest_testnodedown(node, error):
     _ALL[:] = (Counter(_ALL) | Counter(getattr(node, "workeroutput", {}).get("all", []))).elements()
 
 
-def pytest_unconfigure(config):
-    for folder in _OURS:
-        shutil.rmtree(folder, ignore_errors=True)
+_OWN = pytest.StashKey[bool]()  # this run made a folder for its tests, which goes at its end. 2026-12-25: those of
+# failed runs were kept, 25,000 files and more each, and used up all that /tmp can have
+
+
+def pytest_terminal_summary(terminalreporter, config):
+    if config.stash.get(_OWN, False) and (terminalreporter.stats.keys() & {"failed", "error"}):
+        terminalreporter.write_line("The tests' own folders are removed now. To look into them, run the failed test "
+                                    "with --basetemp=DIR, a new folder with a short path (pytest empties it first). "
+                                    "The stand-in home and settings go in any case.")
 
 
 def pytest_configure(config):
-    if MACOS and not config.option.basetemp:  # Unix socket paths may not pass 104 characters
-        # a new one each time: a run that a test starts would empty the folder of the run that the test is in
-        _BASE.append(Path(tempfile.mkdtemp(prefix="hh", dir="/tmp")))
-        config.option.basetemp = str(_BASE[-1])
     if not WINDOWS and not config.option.basetemp:  # a worker of pytest-xdist has its own already
-        config.option.basetemp = _short_base()
+        # macOS: Unix socket paths may not pass 104 characters. A new one each time: a run that a test starts would
+        # empty the folder of the run that the test is in
+        if own := _own_folder("hh", "/tmp", config.add_cleanup) if MACOS else _short_base(config):
+            config.option.basetemp, config.stash[_OWN] = str(own), True
     config.addinivalue_line("markers", "posix: needs a POSIX system (bash, coreutils, Unix sockets)")
     config.addinivalue_line("markers", "gnu: the stand-in cluster needs GNU tools (macOS: Homebrew's, first in PATH)")
     config.addinivalue_line("markers", "alone_on_macos: looks at every program of yours there, so no other test may "
