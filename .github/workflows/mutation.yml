@@ -13,13 +13,14 @@ name: Mutation
 # name), another one each week, so that all of it is gone through in a year and seven months (PORTIONS in
 # mutation.py). That run as a whole is red when a job is.
 #
-# Python's mutants are split between 10 jobs (shards, by each mutant's number) so a big module finishes within the
-# job's time (one job before them finds each function's tests), and each job's mutmut run has its own time limit, so
-# its summary always says how many of its mutants were tested; a shard that tested none fails, and one with no mutant
-# of its own tests them all. mutmut runs with process_isolation=forkserver: its default, fork, runs the stats and
-# clean runs in mutmut's own process and forks each mutant from it, so a mutant inherits what those runs left in
-# memory. With fork, a test that keeps state between runs could fail the clean run, and a mutant could be counted as
-# caught for what an earlier run did: forkserver catches somewhat fewer mutants, and those are real.
+# One job first finds each function's tests and how long they take. By that time, Python's mutants are split between 1
+# to 25 jobs (shards, by each mutant's number; 10 at once, and 10 at the most in the weekly run) so that each finishes
+# within its time, and each job's mutmut run has its own time limit, so its summary always says how many of its
+# mutants were tested; a shard that tested none fails, and one with no mutant of its own tests them all. mutmut runs
+# with process_isolation=forkserver: its default, fork, runs the stats and clean runs in mutmut's own process and
+# forks each mutant from it, so a mutant inherits what those runs left in memory. With fork, a test that keeps state
+# between runs could fail the clean run, and a mutant could be counted as caught for what an earlier run did:
+# forkserver catches somewhat fewer mutants, and those are real.
 #
 # TypeScript's are split between 8 jobs the same way, by what each mutant is (its file, kind and place): Stryker makes
 # every mutant in each job, and a checker (.github/ci/mutation/shard.mjs) leaves the other shards' ones out. The
@@ -82,6 +83,8 @@ jobs:
     continue-on-error: ${{ github.event_name == 'pull_request' }}  # a failed weekly run is red
     outputs:
       ready: ${{ steps.first.outputs.ready }}
+      count: ${{ steps.first.outputs.count }}
+      shards: ${{ steps.first.outputs.shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -132,8 +135,9 @@ jobs:
     continue-on-error: ${{ github.event_name == 'pull_request' }}  # a failed weekly run is red
     strategy:
       fail-fast: false
+      max-parallel: 10  # of the 20 jobs the account runs at once
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        shard: ${{ fromJSON(needs.python-tests.outputs.shards) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -160,7 +164,7 @@ jobs:
           FILES: ${{ needs.targets.outputs.python }}
           FUNCTIONS: ${{ needs.targets.outputs.python_functions }}
           TESTS: ${{ needs.targets.outputs.python_tests }}
-          SHARD: "${{ matrix.shard }}/10"
+          SHARD: "${{ matrix.shard }}/${{ needs.python-tests.outputs.count }}"
           GIT_CEILING_DIRECTORIES: ${{ github.workspace }}
         run: |
           cp .github/ci/mutation.py "$RUNNER_TEMP/mutation.py"
@@ -190,7 +194,7 @@ jobs:
       - if: always()
         env:
           FILES: ${{ needs.targets.outputs.python }}
-          SHARD: "${{ matrix.shard }}/10"
+          SHARD: "${{ matrix.shard }}/${{ needs.python-tests.outputs.count }}"
           FUNCTIONS: ${{ needs.targets.outputs.python_functions }}
           ABOUT: ${{ needs.targets.outputs.python_about }}
         run: python "$RUNNER_TEMP/mutation.py" summary mutmut mutmut-results.txt "$RUNNER_TEMP/mutmut-exit" mutants >> "$GITHUB_STEP_SUMMARY"

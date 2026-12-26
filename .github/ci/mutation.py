@@ -11,8 +11,9 @@ TypeScript, cargo-mutants --in-diff for Rust, on changed code only, reporting an
     python .github/ci/mutation.py mutmut-config     setup.cfg for mutmut, from $FILES and $TESTS
     python .github/ci/mutation.py first MUTANTS SUMMARY
                                                     "ready=true" for $GITHUB_OUTPUT when mutmut's first run of the
-                                                    tests worked and there are mutants of $FUNCTIONS to test. Exits 1
-                                                    when it failed. Without a mutant, or on failure, SUMMARY says so
+                                                    tests worked and there are mutants of $FUNCTIONS to test, with
+                                                    count and shards: how many jobs share them, by the time they
+                                                    should take. Exits 1 when it failed. SUMMARY says each of these
     python .github/ci/mutation.py shard-globs       mutmut run's globs for the python job's shard, $SHARD (k/n), of
                                                     the functions in $FUNCTIONS (none given: of every function)
     python .github/ci/mutation.py shard-empty MUTANTS
@@ -484,7 +485,10 @@ def mutmut_config(files: list[str], tests: list[str], also: list[str] | None = N
             # could fail, or a mutant be caught, for the run before it. forkserver forks every run, stats and clean
             # ones too, from a process that never ran a test. A mutant's process ignores SIGINT: a test that sends
             # itself one would fail there for that alone, and count as a catch (none of the tests does).
-            + "process_isolation=forkserver\n")
+            + "process_isolation=forkserver\n"
+            # how long a mutant may take: (its tests' own time + the constant, in seconds) * the multiplier. mutmut's
+            # default is 15 times, so one that hung in a function with 5 minutes of tests held its job up for 80
+            + f"timeout_multiplier={SLOWER}\ntimeout_constant={SPARE}\n")
 
 
 # Each status a tool gives a mutant (mutmut 3.10's stats.py; Stryker's mutation-testing-report-schema): tested and
@@ -546,11 +550,21 @@ def mutmut_outcomes(text: str, part: tuple[int, int] | None = None, chosen: dict
     return _count(MUTMUT, mutmut_items(text, part, chosen))
 
 
-# The python job's mutants are split between SHARDS jobs by their number's last digit (x_f__mutmut_<n>), which
-# mutmut run takes as globs: each job tests a tenth of them, so a big module finishes in the job's time. With chosen
-# functions, each one's numbers start a shard further on than those of the function before it: most functions have few
-# mutants, and all their numbers 1 in one shard would make that one long and the last ones short.
-SHARDS = 10
+# The python job's mutants are split between some jobs by their number's last digits (x_f__mutmut_<n>), which mutmut
+# run takes as globs, so that each finishes in its time. With chosen functions, each one's numbers start a shard further
+# on than those of the function before it: most functions have few mutants, and all their numbers 1 in one shard would
+# make that one long and the last ones short. So each shard has about as much to do as the others.
+SHARDS = (1, 2, 5, 10, 20, 25)  # how many jobs there can be: these divide 100, so two digits say the shard
+WEEKLY = 10  # and at the most in the weekly run
+
+# How long a shard takes, from the times of the tests in mutmut's first run. As measured on 1354 mutants (2026-12-26):
+# four at a time, each needs a few seconds to start and up to a third of its tests' time, as most are caught early.
+SLOWER, SPARE = 4, 10  # the time limit of one mutant (mutmut_config): so many times its tests' own time, and seconds
+START, PART, AT_ONCE = 5, 0.4, 4
+LIMIT = 130  # minutes that mutmut has in each job (mutation.yml)
+GOAL = 110  # and those a shard may be expected to take, so that there is some time to spare
+
+
 SHARD = re.compile(r"(\d+)/(\d+)")
 NUMBERED = re.compile(r"__mutmut_(\d+)$")
 
@@ -564,12 +578,12 @@ def ts_shard(said: str) -> tuple[int, int] | None:
 
 
 def shard(said: str) -> tuple[int, int] | None:
-    """$SHARD, "<k>/<n>": this job's part of the mutants (0 <= k < n, n dividing 10). None when not split."""
+    """$SHARD, "<k>/<n>": this job's part of the mutants (0 <= k < n, n one of SHARDS). None when not split."""
     if not said:
         return None
     m = SHARD.fullmatch(said)
-    if not m or int(m[2]) not in (1, 2, 5, 10) or int(m[1]) >= int(m[2]):
-        raise ValueError(f"SHARD must be <k>/<n> with k < n and n one of 1, 2, 5, 10, not {said!r}")
+    if not m or int(m[2]) not in SHARDS or int(m[1]) >= int(m[2]):
+        raise ValueError(f"SHARD must be <k>/<n> with k < n and n one of {SHARDS}, not {said!r}")
     return int(m[1]), int(m[2])
 
 
@@ -592,11 +606,14 @@ def in_shard(name: str, part: tuple[int, int] | None, chosen: dict[str, int] | N
 
 def shard_globs(part: tuple[int, int] | None, chosen: dict[str, int] | None = None) -> list[str]:
     """mutmut run's arguments for the shard: for each chosen function (or for all of them at once), one glob per last
-    digit (n divides 10, so the last digit says the remainder). None when neither split nor chosen: all mutants."""
+    digit, or per last two where n doesn't divide 10. None when neither split nor chosen: all mutants."""
     if part is None:
         return [f"{f}__mutmut_*" for f in chosen or ()]
-    return [f"{f}__mutmut_*{d}" for f, at in (chosen or {"*": 0}).items()
-            for d in range(10) if (d + at) % part[1] == part[0]]
+    ends = [(d, [f"*{d}"]) for d in range(10)]
+    if 10 % part[1]:
+        ends = [(d, [f"*{d:02}"] + [str(d)] * (d < 10)) for d in range(100)]
+    return [f"{f}__mutmut_{end}" for f, at in (chosen or {"*": 0}).items()
+            for d, globs in ends if (d + at) % part[1] == part[0] for end in globs]
 
 
 class Made(NamedTuple):
@@ -605,6 +622,7 @@ class Made(NamedTuple):
     unread: tuple[str, ...] = ()  # files with no record, or one not understood: mutmut stopped before making theirs
     bare: tuple[str, ...] = ()  # the chosen functions with no mutant at all
     unknown: tuple[str, ...] = ()  # functions with mutants that read_code doesn't know: no choice could hold them
+    names: tuple[str, ...] = ()  # every shard's mutants, by name
 
 
 def mutmut_made(mutants: Path, files: list[str], part: tuple[int, int] | None = None,
@@ -632,19 +650,51 @@ def mutmut_made(mutants: Path, files: list[str], part: tuple[int, int] | None = 
                               - {f"{_module(f)}.{n}" for n in known.functions | known.left})
     planted = {NUMBERED.sub("", k) for k in made}
     return Made(sum(in_shard(k, part, chosen) for k in made), len(made), tuple(unread),
-                tuple(n for n in chosen or () if n not in planted), tuple(unknown))
+                tuple(n for n in chosen or () if n not in planted), tuple(unknown), tuple(made))
 
 
-def first_run(mutants: Path, made: Made, said: str) -> tuple[bool, bool, str]:
-    """After mutmut's first run of the tests: can the shards start, did it work, and what to say if they don't."""
+class Plan(NamedTuple):
+    count: int  # the jobs that share the mutants
+    minutes: int  # what each should take
+    hung: int  # and with a mutant that hangs at the end
+
+
+def plan(stats: dict, mutants: list[str], chosen: dict[str, int] | None = None, most: int = SHARDS[-1]) -> Plan:
+    """The fewest jobs (MOST at the most) that each end within GOAL, by the times in mutmut's STATS: the minutes are
+    those of the fullest one."""
+    times, tests = stats["duration_by_test"], stats["tests_by_mangled_function_name"]
+    takes = {f: sum(times[t] for t in tests.get(f, ())) for f in {NUMBERED.sub("", m) for m in mutants}}
+    clean = sum(times[t] for t in {t for f in takes for t in tests.get(f, ())})  # each of them once, before any mutant
+    work = {m: (START + PART * takes[NUMBERED.sub("", m)]) / AT_ONCE for m in mutants}
+    hangs = SLOWER * (max(takes.values()) + SPARE)
+    for n in [n for n in SHARDS if n <= most]:
+        fullest = max(sum(w for m, w in work.items() if in_shard(m, (k, n), chosen)) for k in range(n))
+        minutes = 3 + (clean + fullest) / 60  # 3: the job's own start, and planting the bugs
+        if minutes + hangs / 60 <= GOAL:
+            break
+    return Plan(n, round(minutes), round(minutes + hangs / 60))
+
+
+def first_run(mutants: Path, made: Made, said: str,
+              chosen: dict[str, int] | None = None) -> tuple[Plan | None, bool, str]:
+    """After mutmut's first run of the tests: how the shards share the mutants (None: none can start), did the run
+    work, and what to say. The weekly run is the one with no function CHOSEN."""
     title = f"### {TITLES['mutmut']}, the tests of each function\n\n{said}\n\n"
     if not (made.all or made.unread or made.unknown):
         names = f" mutmut plants no bug in: {_some([f'`{n}`' for n in made.bare])}." if made.bare else ""
-        return False, True, f"{title}Nothing to mutate: the changed code holds no mutant.{names}\n"
-    if (mutants / "mutmut-stats.json").is_file():
-        return True, True, ""
-    return False, False, (f"{title}No mutant was tested: the tests failed without one, didn't end in time, or none "
-                          f"of them reaches the changed files. See the job's log.\n{FAILS}")
+        return None, True, f"{title}Nothing to mutate: the changed code holds no mutant.{names}\n"
+    try:
+        stats = json.loads((mutants / "mutmut-stats.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # quiet: mutmut writes it only after a run that worked, and the text says the rest
+        return None, False, (f"{title}No mutant was tested: the tests failed without one, didn't end in time, or none "
+                             f"of them reaches the changed files. See the job's log.\n{FAILS}")
+    # mutants whose record can't be read are none here: one shard then says so, and fails
+    p = plan(stats, made.names, chosen, SHARDS[-1] if chosen else WEEKLY) if made.names else Plan(1, 0, 0)
+    text = (f"{title}{made.all} mutants, split between {p.count} job{'s' * (p.count > 1)}. The fullest should take "
+            f"about {p.minutes} minutes, or {p.hung} when a mutant hangs.\n")
+    if p.hung > LIMIT:
+        text += "\nThat is more than there is time for, so some mutants may not be reached: that job is then red.\n"
+    return p, True, text
 
 
 def shard_empty(made: Made) -> bool:
@@ -891,6 +941,8 @@ def report(tool: str, path: Path, ended: Path | None = None, made: Made | None =
                    f"{tally['no tests']} had no test, {stopped} not reached")
         counts += f", {tally['suspicious']} without a clear answer" if tally["suspicious"] else ""
         counts += f", {left} left out by design.\n" if left else ".\n"
+        if hung := [name for name, status in items if status == "timeout"]:
+            counts += f"\nTimed out, so a bug that only makes the code slow can be among them: {_some(hung)}.\n"
     else:
         counts += f"{len(found)} not caught" + (f", {stopped + left} not tested.\n" if stopped + left else ".\n")
     ok = bool(ran) and not notes
@@ -926,8 +978,10 @@ def main(argv: list[str]) -> int:
         sys.stdout.write(weekly(time.time()))
     elif argv[:1] == ["first"] and len(argv) == 3:
         made = mutmut_made(Path(argv[1]), os.environ.get("FILES", "").split(), None, chosen)
-        ready, ok, text = first_run(Path(argv[1]), made, os.environ.get("ABOUT", ""))
-        sys.stdout.write(f"ready={str(ready).lower()}\n")
+        split, ok, text = first_run(Path(argv[1]), made, os.environ.get("ABOUT", ""), chosen)
+        sys.stdout.write(f"ready={str(split is not None).lower()}\n")
+        if split:
+            sys.stdout.write(f"count={split.count}\nshards={json.dumps(list(range(split.count)))}\n")
         with open(argv[2], "a", encoding="utf-8") as f:
             f.write(text)
         return 0 if ok else 1
