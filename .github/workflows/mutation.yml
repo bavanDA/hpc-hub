@@ -1,11 +1,16 @@
 name: Mutation
 
 # Plants small bugs (mutants) in the code a pull request changes and lists the ones no test noticed: mutmut for
-# Python, StrykerJS for TypeScript, cargo-mutants --in-diff for Rust (step 6 of the test plan). It only reports, in
-# each job's summary: it never fails the pull request (for now). .github/ci/mutation.py picks the files. Each job's
-# summary step fails (the job shows red, the pull request is not blocked) when no mutant was tested, the run stopped
-# part way, the tool exited non-zero, or a status is unknown: a run that proved nothing never looks clean. Changed
-# code that holds no mutant at all passes, saying "Nothing to mutate".
+# Python (every mutant of each function whose code changed), StrykerJS for TypeScript, cargo-mutants --in-diff for
+# Rust (step 6 of the test plan). It only reports, in each job's summary: it never fails the pull request (for now).
+# .github/ci/mutation.py picks the files and functions. Each job's summary step fails (the job shows red, the pull
+# request is not blocked) when no mutant was tested, the run stopped part way, the tool exited non-zero, or a status
+# is unknown: a run that proved nothing never looks clean. Changed code that holds no mutant at all passes, saying
+# "Nothing to mutate".
+#
+# mutmut plants no bug outside functions or in most decorated ones: mutation-targets' summary lists such changes.
+# Once a week, at night in New York, the python jobs test whole files on main instead: a portion of hpc_hub/ (by file
+# name), another one each week, so that all of it is gone through in half a year (PORTIONS in mutation.py).
 #
 # Python's mutants are split between 10 jobs (shards, by each mutant's number) so a big module finishes within the
 # job's time, and each job's mutmut run has its own time limit, so its summary always says how many of its mutants
@@ -20,12 +25,15 @@ name: Mutation
 on:
   pull_request:
     paths: ["hpc_hub/**.py", "app/src/**.ts", "app/src/**.tsx", "app/src-tauri/src/**.rs", "app/vpn-helper/src/**.rs"]
+  schedule:
+    - cron: "23 5 * * 6"  # Saturdays, 0:23 or 1:23 in New York; 10 jobs of the account's 20
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: mutation-${{ github.event.pull_request.number }}
+  group: mutation-${{ github.event.pull_request.number || 'weekly' }}
   cancel-in-progress: true
 
 # Each job's name starts with mutation-: the ids python and rust would also be the check names of test.yml's jobs,
@@ -39,7 +47,8 @@ jobs:
     outputs:
       python: ${{ steps.pick.outputs.python }}
       python_tests: ${{ steps.pick.outputs.python_tests }}
-      python_left: ${{ steps.pick.outputs.python_left }}
+      python_functions: ${{ steps.pick.outputs.python_functions }}
+      python_about: ${{ steps.pick.outputs.python_about }}
       ts: ${{ steps.pick.outputs.ts }}
       ts_left: ${{ steps.pick.outputs.ts_left }}
       rust: ${{ steps.pick.outputs.rust }}
@@ -50,8 +59,14 @@ jobs:
           persist-credentials: false
       - id: pick
         env:
-          BASE: origin/${{ github.base_ref }}
-        run: python3 .github/ci/mutation.py targets "$BASE" | tee -a "$GITHUB_OUTPUT"
+          BASE: ${{ github.base_ref }}  # empty in the weekly run
+        run: |
+          set -o pipefail  # a choice that failed is red, not a run with nothing to do
+          if [ -n "$BASE" ]; then
+            python3 .github/ci/mutation.py targets "origin/$BASE" "$GITHUB_STEP_SUMMARY" | tee -a "$GITHUB_OUTPUT"
+          else
+            python3 .github/ci/mutation.py portion | tee -a "$GITHUB_OUTPUT"
+          fi
 
   python:
     name: mutation-python (shard ${{ matrix.shard }})
@@ -80,9 +95,10 @@ jobs:
           pip install --require-hashes --only-binary :all: -r .github/ci/mutation/locks/mutmut-linux.txt
       # A mutant can send git anywhere: GIT_CEILING_DIRECTORIES keeps git in mutants/ from finding the checkout,
       # and the summary runs a copy of mutation.py made before any mutant ran
-      - name: Mutants of the changed modules
+      - name: Mutants of the changed functions
         env:
           FILES: ${{ needs.targets.outputs.python }}
+          FUNCTIONS: ${{ needs.targets.outputs.python_functions }}
           TESTS: ${{ needs.targets.outputs.python_tests }}
           SHARD: "${{ matrix.shard }}/10"
           GIT_CEILING_DIRECTORIES: ${{ github.workspace }}
@@ -91,13 +107,14 @@ jobs:
           python .github/ci/mutation.py mutmut-config > setup.cfg
           cat setup.cfg
           mapfile -t globs < <(python .github/ci/mutation.py shard-globs)
+          mapfile -t every < <(env -u SHARD python .github/ci/mutation.py shard-globs)
           # stopped (SIGINT, as Ctrl-C, then SIGKILL) well before the job's own limit, so the summary still says what
           # was tested. The tests run without this step's settings: the workflow's own tests would read them.
           # timeout also gives mutmut a process group of its own (so no --foreground): a mutant that signals its group
           # (kill 0) ends mutmut, which the summary says, not the runner's worker beside this step
           limit=$((SECONDS + 130 * 60))
           mutate() {
-            env -u FILES -u TESTS -u SHARD timeout --signal=INT --kill-after=2m "$((limit - SECONDS))s" \
+            env -u FILES -u FUNCTIONS -u TESTS -u SHARD timeout --signal=INT --kill-after=2m "$((limit - SECONDS))s" \
               mutmut run --max-children 4 "$@"
           }
           code=0
@@ -105,7 +122,7 @@ jobs:
           # mutmut stops when no mutant is this shard's: it then tests all of them (few: no function has many)
           if [ "$SECONDS" -lt "$limit" ] && python "$RUNNER_TEMP/mutation.py" shard-empty mutants; then
             code=0
-            mutate || code=$?
+            mutate "${every[@]}" || code=$?
           fi
           echo "$code" > "$RUNNER_TEMP/mutmut-exit"  # the summary tells a finished run from one that wasn't
           mutmut results --all true > mutmut-results.txt
@@ -114,7 +131,8 @@ jobs:
         env:
           FILES: ${{ needs.targets.outputs.python }}
           SHARD: "${{ matrix.shard }}/10"
-          LEFT: ${{ needs.targets.outputs.python_left }}
+          FUNCTIONS: ${{ needs.targets.outputs.python_functions }}
+          ABOUT: ${{ needs.targets.outputs.python_about }}
         run: python "$RUNNER_TEMP/mutation.py" summary mutmut mutmut-results.txt "$RUNNER_TEMP/mutmut-exit" mutants >> "$GITHUB_STEP_SUMMARY"
 
   typescript:
