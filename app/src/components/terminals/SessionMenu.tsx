@@ -9,6 +9,7 @@ import { useToast } from '../useToast'
 import { MenuItem } from './MenuItem'
 import { Popover } from './Popover'
 import { RenameDialog } from './RenameDialog'
+import { sayStopped } from './stopped'
 import { tabKey } from './tabKey'
 import { close, update } from './tabs'
 import { getTab } from './tabStore'
@@ -70,7 +71,7 @@ export function SessionMenu({ target, onChanged }: { target: Target; onChanged: 
           onClose={() => setDialog(null)} onAct={() => {
             setDialog(null)
             if (getTab(key)) close(key)
-            run('terminals.stop', { kind: target.kind })
+            run('terminals.stop', { kind: target.kind }, (got) => sayStopped(toast, got))
           }}>
           <p>{t('terminals.menu.stopsAll')}</p>
         </AlertDialog>
