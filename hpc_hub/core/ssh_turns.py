@@ -5,12 +5,15 @@ lost. Here only a little is handed over at a time, one packet from each channel 
 channel, whose own back pressure then slows the program that sends it.
 
 This uses parts of asyncssh that aren't public, only on HPC Hub's own connections (share). Where one is missing the
-connection works as without it, and HPC Hub's log says so."""
+connection works as without it, and HPC Hub's log says so.
+
+What waits outside this process is only partly in reach. Linux stops at UNSENT; macOS, as far as is known, uses that
+number only to say when a socket is ready, so its send buffer can hold more; a ProxyCommand's program has buffers of
+its own. Checks may wait longer there, but no data waits for ever."""
 
 import socket
 import sys
 import time
-from collections import deque
 
 from . import applog
 
@@ -31,10 +34,12 @@ class Turns:
     def __init__(self, conn):
         self.conn = conn
         self.full = False  # the transport asked to wait
-        self.waiting: deque = deque()  # channels with data and a window for it
+        self.waiting: dict = {}  # channels with data and a window for it, the next one first -> asyncssh's own flush
         self.given = 0  # bytes the channels handed over so far
         self.heard = time.monotonic()  # when something last came from the server
-        self._busy = False
+        self.excused = 0  # late checks in a row that takes_data() answered for (ssh_async._check)
+        self.asked_on = False  # a late check still waits for its answer
+        self._busy = self._told = False
         self._later, self._add, self._receive = conn._send_deferred_packets, conn.add_channel, conn.data_received
         conn.data_received = self._came
         conn.pause_writing, conn.resume_writing = self._pause, self._resume
@@ -65,9 +70,13 @@ class Turns:
         return self._add(chan)
 
     def _hold(self, chan) -> None:
-        if all(hasattr(chan, name) for name in _CHAN):
-            flush = chan._flush_send_buf
-            chan._flush_send_buf = lambda: self._wants(chan, flush)
+        if missing := [name for name in _CHAN if not hasattr(chan, name)]:
+            if not self._told:
+                self._told = True
+                _lacks(missing)
+            return
+        flush = chan._flush_send_buf
+        chan._flush_send_buf = lambda: self._wants(chan, flush)
 
     def _give(self, chan, flush, most: int) -> None:
         """asyncssh's own flush, with at most this much of the window. With 0 it still tells the channel's writer to
@@ -83,42 +92,66 @@ class Turns:
 
     def _wants(self, chan, flush) -> None:
         had = bool(chan._send_buf)
-        if had and chan._send_window and all(c is not chan for c, _ in self.waiting):
-            self.waiting.append((chan, flush))
-        self._go_round()
+        if had and chan._send_window:
+            self.waiting.setdefault(chan, flush)
+        self._go_round(chan)
         if chan._send_buf or not had:  # what is left waits, for its turn or for the server's window: its writer hears
             self._give(chan, flush, 0)
 
-    def _go_round(self) -> None:
+    def _go_round(self, asks=None) -> None:
+        """Turns while there is room. asks: the channel that is written to; only its own failure goes to its writer."""
         if self._busy:
             return
         self._busy = True
         try:
             while self.waiting and self._room():
-                chan, flush = self.waiting.popleft()
-                if chan._send_buf and chan._conn:  # else it was closed meanwhile
+                chan = next(iter(self.waiting))
+                flush = self.waiting.pop(chan)
+                if not (chan._send_buf and chan._conn):  # it was closed meanwhile
+                    continue
+                try:
                     self._give(chan, flush, QUANTUM)
-                    if chan._send_buf and chan._send_window:
-                        self.waiting.append((chan, flush))
+                except Exception as e:  # noqa: BLE001 - said, or raised to the one it belongs to
+                    if chan is asks:
+                        raise
+                    self._broke(chan, e)
+                    continue
+                if chan._send_buf and chan._send_window:
+                    self.waiting.setdefault(chan, flush)  # there already when its writer wrote during the turn
         finally:
             self._busy = False
 
+    @staticmethod
+    def _broke(chan, e: Exception) -> None:
+        """What a channel sends can't be trusted to be whole any more: it is closed, so its own program hears of it."""
+        applog.note(f"ssh: sending on a channel failed, so it is closed: {type(e).__name__}: {e}")
+        try:
+            chan.abort()
+        except Exception as again:  # noqa: BLE001 - the other channels go on either way
+            applog.note(f"ssh: closing that channel failed too: {type(again).__name__}: {again}")
+
     def takes_data(self, given: int, within: float) -> bool:
-        """A big transfer went on since given was read, and the server was heard in the last `within` seconds: it takes
-        the data, so it is there."""
-        sends = self.full or self.given - given > HIGH or any(c._send_buf for c in list(self.conn._channels.values()))
-        return sends and time.monotonic() - self.heard < within
+        """A big transfer really moved since given was read (data that only waits, for a program that reads nothing,
+        doesn't count), and the server was heard in the last `within` seconds: it takes the data, so it is there."""
+        return self.given - given > HIGH and time.monotonic() - self.heard < within
+
+
+def _lacks(missing: list[str]) -> None:
+    applog.note(f"ssh: this asyncssh has no {', '.join(missing)}: a big transfer can hold up the connection")
 
 
 def share(conn) -> Turns | None:
-    """Fair turns on this connection (asyncssh's, just made), and on the one to a jump host it goes through."""
+    """Fair turns on this connection (asyncssh's, just made), and on the one to a jump host it goes through. One that
+    has them already, as a jump host's that several connections share, keeps those."""
+    if (turns := getattr(conn, "hpc_hub_turns", None)) is not None:
+        return turns
     if missing := [name for name in _CONN if not hasattr(conn, name)]:
-        applog.note(f"ssh: this asyncssh has no {', '.join(missing)}: a big transfer can hold up the connection")
+        _lacks(missing)
         return None
     transport = conn._transport
     if (outer := transport.get_extra_info("connection")) is not None:
         share(outer)
-    turns = Turns(conn)
+    turns = conn.hpc_hub_turns = Turns(conn)
     out = transport
     if not hasattr(out, "set_write_buffer_limits"):  # a ProxyCommand's: asyncio tells it, not the connection, to wait
         out = getattr(transport, "_stdin", None)

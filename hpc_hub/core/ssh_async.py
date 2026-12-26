@@ -64,6 +64,13 @@ TOKEN = secrets.token_hex(16)
 LINE_LIMIT = 16 * 1024 * 1024  # a request line: a command can be longer than asyncio's 64 KiB default
 # what a request may send before its token is checked: a program without HPC Hub's token gets no 16 MiB line read
 AUTH_LIMIT = 4096
+# A check that a big transfer holds up (_check). Measured with OpenSSH's server and pushes that never end: at 100 KB/s
+# it is answered in 7 to 8 s, at 50 KB/s in 13 to 16 s, so there its 15 s are too short for minutes in a row, and a
+# count alone would lose the login. But the late answer comes within a check or two: two excuses are enough for that,
+# and a login whose commands all hang has no more of them. At 10 KB/s, or 20 KB/s to a server with a much larger window,
+# that no longer helps: the login is lost during such a push.
+EXCUSES = 2
+LATE_ANSWER = 60.0  # seconds
 LAST_WORDS_S = 10.0  # how long the bridge waits for a program of ours to read its answer to the end
 _TOKEN_HEAD = re.compile(rb'\s*\{\s*"token"\s*:\s*"([^"\\]*)"')  # how json.dumps starts every request of ours
 AUTH = "publickey,keyboard-interactive,password"
@@ -910,16 +917,37 @@ class AsyncSshMaster(SshMaster):
         """Whether the server answers, for the connection check: that waits for no place, so a busy connection isn't
         taken for a lost one, and a lost one is noticed in timeout also when it is busy. A free place in a shell that is
         open, else a session, whose refusal is an answer as well (network.answered). On a slow link a big transfer can
-        still hold it up: then what came from the server in the last third of that time is its answer. Not what came
-        before: a link that breaks during a transfer is noticed as soon as any other."""
+        still hold it up: then a server that takes the data, and was heard in the second half of that time, counts as
+        there, up to EXCUSES times in a row. One that takes data while every command hangs is found out so: the question
+        is asked on beside this, and only a real answer starts the count again."""
         turns = self._turns
         given = turns.given if turns else 0
         try:
-            return self._ask(timeout)
+            res = self._ask(timeout)
         except subprocess.TimeoutExpired:
-            if turns and self._turns is turns and self.alive() and turns.takes_data(given, timeout / 3):
-                return subprocess.CompletedProcess(CHECK, 0, "", "")
-            raise
+            if (turns is None or self._turns is not turns or not self.alive() or turns.excused >= EXCUSES
+                    or not turns.takes_data(given, timeout / 2)):
+                raise
+            turns.excused += 1
+            self._ask_on(turns)
+            return subprocess.CompletedProcess(CHECK, 0, "", "")
+        if turns and res.returncode == 0:
+            turns.excused = 0
+        return res
+
+    def _ask_on(self, turns: ssh_turns.Turns) -> None:
+        """Waits longer for an answer beside the checks, one at a time: a late one shows that commands still run."""
+        def ask() -> None:
+            try:
+                if self._ask(LATE_ANSWER).returncode == 0:
+                    turns.excused = 0
+            except subprocess.TimeoutExpired:  # quiet: no answer, so the count stands and the next check says it
+                pass
+            finally:
+                turns.asked_on = False
+        if not turns.asked_on:
+            turns.asked_on = True
+            threading.Thread(target=ask, daemon=True, name="late-check").start()
 
     def _ask(self, timeout: float) -> subprocess.CompletedProcess:
         with self._shell_lock:

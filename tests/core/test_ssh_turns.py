@@ -4,6 +4,7 @@ tens of MB held up the connection checks until the login was taken for lost, and
 The link here (Link) counts bytes and stands still when it has let its share pass, so nothing depends on how fast this
 computer is: a check must get through while a few MB pass, not after everything the server would take."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -17,7 +18,7 @@ import pytest
 
 asyncssh = pytest.importorskip("asyncssh")
 
-from hpc_hub.core import ssh, ssh_async, ssh_bridge  # noqa: E402
+from hpc_hub.core import ssh, ssh_async, ssh_bridge, ssh_turns  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from tests.core.test_ssh_async import answers, master  # noqa: E402, F401
 from tests.helpers import until  # noqa: E402
@@ -94,6 +95,17 @@ def slow(sshd):
     m.stop()
 
 
+@contextlib.contextmanager
+def limited(stop, seconds: float = 90):
+    """What is read in here ends when stop() is called after that time: a lost wake-up fails the test, not the run."""
+    late = threading.Timer(seconds, stop)
+    late.start()
+    try:
+        yield
+    finally:
+        late.cancel()
+
+
 class Push:
     """Data into a command through the bridge, as git push does it."""
 
@@ -105,9 +117,13 @@ class Push:
         self.feeder = threading.Thread(target=self._feed, daemon=True)
         self.feeder.start()
 
+    def line(self) -> bytes:
+        with limited(self.proc.kill):
+            return self.proc.stdout.readline()
+
     def _feed(self) -> None:
         if self.when:
-            self.when.wait()
+            self.when.wait(120)
         try:
             for i in range(0, len(self.data), 65536):
                 self.proc.stdin.write(self.data[i:i + 65536])
@@ -118,9 +134,10 @@ class Push:
             pass
 
     def end(self) -> bytes:
-        out = self.proc.stdout.read()
-        self.feeder.join(60)
-        assert self.proc.wait(60) == 0
+        with limited(self.proc.kill):
+            out = self.proc.stdout.read()
+            self.feeder.join(60)
+            assert self.proc.wait(60) == 0
         return out
 
 
@@ -130,15 +147,16 @@ def answered_within(link: Link, ask, most: int) -> bool:
     t = threading.Thread(target=lambda: got.append(ask()), daemon=True)
     t.start()
     time.sleep(1)  # it is asked by now; and a little at a time, or it all passes before a slow computer asked
+    end = time.monotonic() + 60  # for all of it: a connection that stands still for good fails here
     for _ in range(most // 65536):
-        if got:
+        if got or time.monotonic() > end:
             break
         link.let(65536)
-        until(lambda: got or link.left <= 0, 60)
+        until(lambda: got or link.left <= 0, end - time.monotonic())
         time.sleep(0.01)
     ok = bool(until(lambda: got, 15))  # now: it is answered in the end, once everything passed
     link.let(None)
-    t.join(120)
+    t.join(60)
     return ok
 
 
@@ -199,7 +217,8 @@ def test_a_check_gets_through_a_big_upload(slow, tmp_path, sshd):
     p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, env=ssh_bridge.env_for(argv))
     assert piled_up(m, link, before)
     assert answered_within(link, lambda: m.on_login(ssh.CHECK, timeout=100), FEW), "it waited behind the upload"
-    assert p.wait(120) == 0
+    with limited(p.kill):
+        assert p.wait() == 0
     assert (sshd.root / "big").stat().st_size == BIG
 
 
@@ -207,7 +226,7 @@ def test_two_pushes_take_turns(slow):
     m, link = slow
     go = threading.Event()
     second = Push(m, "echo up; wc -c", b"x" * 65536, go)
-    assert second.proc.stdout.readline() == b"up\n"  # it runs, and waits for its input
+    assert second.line() == b"up\n"  # it runs, and waits for its input
     before = link.passed
     link.let(2 * MB)
     first = Push(m, "wc -c", os.urandom(MB) * (BIG // MB))
@@ -225,6 +244,7 @@ def test_a_long_request_and_what_follows_it_arrive_whole(master, size):  # noqa:
     line = json.dumps({"token": ssh_bridge.one_time(ssh_async.TOKEN), "op": "exec",
                        "args": ["cat; : " + "x" * (size if size < 100_000 else 100)], "more": "y" * size})
     data = os.urandom(MB)
+    sock.settimeout(60)
     with sock:
         threading.Thread(target=lambda: sock.sendall(line.encode() + b"\n" + ssh_bridge.frame(b"i", data)
                                                      + ssh_bridge.frame(b"c")), daemon=True).start()
@@ -266,7 +286,7 @@ def test_a_check_that_waited_too_long_counts_what_the_server_said_meanwhile(mast
             turns.given += given
             late(timeout)
         monkeypatch.setattr(master, "_ask", ask)
-    while_waiting(4000, MB)  # heard, but long before the check gave up: the link broke during the transfer
+    while_waiting(8000, MB)  # heard, but long before the check gave up: the link broke during the transfer
     with pytest.raises(subprocess.TimeoutExpired):
         master.on_login(ssh.CHECK, timeout=9000)
     while_waiting(0, 0)
@@ -274,6 +294,178 @@ def test_a_check_that_waited_too_long_counts_what_the_server_said_meanwhile(mast
         master.on_login(ssh.CHECK, timeout=9000)
     while_waiting(0, MB)
     assert master.on_login(ssh.CHECK, timeout=9000).returncode == 0
+
+
+def prints(m) -> Push:
+    """A command that goes on saying something, as a terminal does."""
+    talks = Push(m, "while echo x; do sleep 0.1; done", b"")
+    assert talks.line() == b"x\n"
+    threading.Thread(target=talks.proc.stdout.read, daemon=True).start()
+    return talks
+
+
+def hang(m, monkeypatch) -> None:
+    """Every command hangs from now on: the connection lives, and no check is answered."""
+    def never(timeout):
+        time.sleep(min(timeout, 5))
+        raise subprocess.TimeoutExpired(ssh.CHECK, timeout)
+    monkeypatch.setattr(m, "_ask", never)
+
+
+def test_data_that_only_waits_is_no_sign_of_life(master, monkeypatch, tmp_path):  # noqa: F811
+    """A push into a program that reads nothing, while a terminal prints and every command hangs: a login node whose
+    file system hangs during an upload. The check fails, and the login isn't kept as connected."""
+    (here := tmp_path / "here").touch()
+    talks = prints(master)
+    push = Push(master, f"while [ -e '{here.as_posix()}' ]; do sleep 0.2; done", os.urandom(MB) * 24)
+    given = [-1]
+
+    def stuck() -> bool:
+        same, given[0] = given[0] == master._turns.given, master._turns.given
+        time.sleep(0.5)
+        return same and given[0] > MB and any(c._send_buf for c in list(master._conn._channels.values()))
+    assert until(stuck, 60)
+    hang(master, monkeypatch)
+    for _ in range(2):
+        with pytest.raises(subprocess.TimeoutExpired):
+            master.on_login(ssh.CHECK, timeout=2)
+    here.unlink()
+    for p in (talks, push):
+        p.proc.kill()
+
+
+def test_a_push_that_goes_on_hides_hanging_commands_only_for_a_while(master, monkeypatch):  # noqa: F811
+    talks = prints(master)
+    ends = threading.Event()
+    argv = master.argv("cat >/dev/null")
+    proc = subprocess.Popen(argv, stdin=subprocess.PIPE, env=ssh_bridge.env_for(argv))
+
+    def goes_on() -> None:
+        with contextlib.suppress(OSError):  # stopped
+            while not ends.wait(0.01):
+                proc.stdin.write(bytes(65536))
+    threading.Thread(target=goes_on, daemon=True).start()
+    before = master._turns.given
+    assert until(lambda: master._turns.given - before > 4 * MB, 60)
+    hang(master, monkeypatch)
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            for _ in range(5):  # more than are excused
+                master.on_login(ssh.CHECK, timeout=2)
+        with pytest.raises(subprocess.TimeoutExpired):  # and it stays so: the check looks twice
+            master.on_login(ssh.CHECK, timeout=2)
+    finally:
+        ends.set()
+        for p in (proc, talks.proc):
+            p.kill()
+
+
+def test_a_late_answer_starts_the_count_of_excuses_again(master, monkeypatch):  # noqa: F811
+    """A link on which every check is late, but answered: the login is kept for as long as the transfer goes on."""
+    answer, turns = threading.Event(), master._turns
+
+    def late(timeout):
+        if timeout == ssh_async.LATE_ANSWER:
+            assert answer.wait(60)
+            return subprocess.CompletedProcess(ssh.CHECK, 0, "", "")
+        turns.heard = time.monotonic()
+        turns.given += MB
+        raise subprocess.TimeoutExpired(ssh.CHECK, timeout)
+    monkeypatch.setattr(master, "_ask", late)
+    for _ in range(ssh_async.EXCUSES):
+        assert master.on_login(ssh.CHECK, timeout=9000).returncode == 0
+    with pytest.raises(subprocess.TimeoutExpired):
+        master.on_login(ssh.CHECK, timeout=9000)
+    answer.set()
+    assert until(lambda: turns.excused == 0)
+    assert master.on_login(ssh.CHECK, timeout=9000).returncode == 0
+
+
+def test_a_channel_without_these_parts_is_said_once_and_still_sends(master, monkeypatch):  # noqa: F811
+    said = []
+    monkeypatch.setattr(ssh_turns, "_CHAN", ("no_such_part",))
+    monkeypatch.setattr(ssh_turns.applog, "note", said.append)
+    both_ways(master)
+    both_ways(master)
+    assert len(said) == 1 and "no_such_part" in said[0]
+
+
+def test_late_checks_need_no_part_of_a_channel(master, monkeypatch):  # noqa: F811
+    monkeypatch.setitem(master._conn._channels, -1, object())  # a later asyncssh's, without _send_buf
+    assert master._turns.takes_data(master._turns.given, 1) is False
+
+
+class Chan:
+    """A channel as Turns sees one."""
+
+    def __init__(self, conn, flush):
+        self._conn, self._send_buf, self._send_window, self.closed = conn, [1], 100, False
+        self._flush_send_buf = lambda: flush(self)
+
+    def abort(self) -> None:
+        self.closed = True
+
+
+class Conn:
+    def __init__(self):
+        self._channels, self._kex_complete, self._transport = {}, True, None
+
+    def add_channel(self, chan) -> int:
+        return 1
+
+    def _send_deferred_packets(self) -> None:
+        pass
+
+    def data_received(self, data, datatype=None) -> None:
+        pass
+
+
+def test_a_channel_that_fails_stops_no_other(monkeypatch):
+    said = []
+    monkeypatch.setattr(ssh_turns.applog, "note", said.append)
+    conn, sent = Conn(), []
+    turns = ssh_turns.Turns(conn)
+
+    def fails(chan) -> None:
+        if chan._send_window:
+            raise RuntimeError("no good")
+
+    def works(chan) -> None:
+        if chan._send_window:
+            sent.append(chan)
+            chan._send_buf = []
+    bad, good = Chan(conn, fails), Chan(conn, works)
+    conn.add_channel(bad)
+    conn.add_channel(good)
+    turns.full = True
+    bad._flush_send_buf()
+    turns.full = False
+    good._flush_send_buf()  # the bad one's turn comes first
+    assert sent == [good] and bad.closed and not good.closed and not turns.waiting
+    assert len(said) == 1 and "no good" in said[0]
+    with pytest.raises(RuntimeError):  # its own writer hears it
+        bad._flush_send_buf()
+
+
+def test_a_channel_waits_once_also_when_it_writes_during_its_turn():
+    conn = Conn()
+    turns, turned = ssh_turns.Turns(conn), []
+
+    def writes_again(chan) -> None:
+        if chan._send_window and not turned:
+            turned.append(1)
+            turns.full = True
+            chan._flush_send_buf()  # its writer goes on, from inside
+    chan = Chan(conn, writes_again)
+    conn.add_channel(chan)
+    chan._flush_send_buf()
+    assert turned and len(turns.waiting) == 1
+
+
+def test_a_connection_gets_its_turns_once(master):  # noqa: F811
+    hears = master._conn.pause_writing
+    assert ssh_turns.share(master._conn) is master._turns
+    assert master._conn.pause_writing == hears
 
 
 def both_ways(m) -> None:
