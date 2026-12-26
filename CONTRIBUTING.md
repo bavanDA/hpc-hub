@@ -29,6 +29,7 @@ Nothing else in the code names a cluster, so that's all.
       api/        the RPC server and one module per feature in methods/
       core/       config, keyring, SSH: used by every feature
       connect/    VPN, sign-in, Duo
+      engine/     hpc-hub-engine: the connection on a Linux server, without a window
       compute/    Slurm, compute nodes, jobs, usage
       files/      browse, edit and copy files on the clusters
       globus/     Globus sign-in, collections and transfers

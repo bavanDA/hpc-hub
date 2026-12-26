@@ -46,6 +46,11 @@ if sys.argv[1:2] == ["--ssh-keeper"]:
 
     sys.exit(ssh_keeper.main(sys.argv[2:]))
 
+if sys.argv[1:2] == ["--engine"]:  # hpc-hub-engine, on a server (packaging/install-engine.sh)
+    from hpc_hub.engine import cli
+
+    sys.exit(cli.main(sys.argv[2:]))
+
 if sys.platform == "win32":  # the UI's JSON is UTF-8 (passwords, file names), not the console's code page
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")

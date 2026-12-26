@@ -14,6 +14,7 @@ import socket
 import struct
 import sys
 import threading
+import time
 import traceback
 from collections.abc import Callable
 
@@ -22,6 +23,7 @@ from ..core.paths import ASKPASS_BIN, WINDOWS, runtime_dir
 
 # Handler gets the prompt text, returns the answer or None to refuse.
 Handler = Callable[[str], str | None]
+ACCEPT_AGAIN = 0.2  # seconds after a caller couldn't be taken
 
 
 def peer_uid(conn: socket.socket) -> int | None:
@@ -104,13 +106,19 @@ class AskpassServer:
         return None
 
     def _accept_loop(self) -> None:
+        said = False
         while self._sock:
             try:
                 conn, _ = self._sock.accept()
             except OSError as e:
-                if self._sock:  # not stop(): from now on no sign-in question reaches HPC Hub
-                    applog.note(f"askpass: the socket for sign-in questions stopped taking them: {e}")
-                return
+                if not self._sock:  # stop()
+                    return
+                if not said:  # too many open files, say: it goes on once some are closed
+                    said = True
+                    applog.note(f"askpass: the socket for sign-in questions couldn't take one: {e}")
+                time.sleep(ACCEPT_AGAIN)
+                continue
+            said = False
             threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
 
     def _serve(self, conn: socket.socket) -> None:

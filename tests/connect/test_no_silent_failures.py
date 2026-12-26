@@ -151,7 +151,7 @@ def test_a_check_that_breaks_says_why_in_the_clusters_log(monkeypatch):
     def broken():
         raise OSError("ssh broke")
 
-    s = SimpleNamespace(cfg=cluster(), state=State.CONNECTED, healthy=broken, _log=lines.append)
+    s = SimpleNamespace(cfg=cluster(), state=State.CONNECTED, ssh=None, healthy=broken, _log=lines.append)
     health.Health(lambda: [s])._check_one(s)
     assert lines == ["Connection check broke: OSError: ssh broke"]
 
@@ -160,7 +160,7 @@ def test_without_a_clusters_log_it_goes_to_hpc_hubs_own(monkeypatch, capsys):
     def broken():
         raise OSError("ssh broke")
 
-    s = SimpleNamespace(cfg=cluster(), state=State.CONNECTED, healthy=broken)
+    s = SimpleNamespace(cfg=cluster(), state=State.CONNECTED, ssh=None, healthy=broken)
     health.Health(lambda: [s])._check_one(s)
     err = capsys.readouterr().err
     assert "t: Connection check broke: OSError: ssh broke" in err and "Traceback" in err

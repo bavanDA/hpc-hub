@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterable
 from ..connect.session import say
 from ..connect.state import State
 from ..core import applog
+from ..core.ssh import EXCUSED
 
 EVERY = 30.0  # seconds between checks
 TICK = 5.0  # how often the loop looks at the clocks
@@ -68,6 +69,7 @@ class Health:
         self._now = False  # that check goes at once, not after_wake later
         self._net_at: float | None = None  # monotonic time of the check due after a network change
         self._busy: set[str] = set()
+        self._woke_late: set[str] = set()  # on_awake waits here for a check that is really answered
         self._lock = threading.Lock()
 
     def check_all(self, woke: bool = False) -> None:
@@ -88,9 +90,17 @@ class Health:
 
     def _check_one(self, s, woke: bool = False) -> None:
         try:
-            if not s.healthy():
-                s.mark_lost()
+            ssh = s.ssh
+            ok = s.healthy()
+            if not ok:
+                self._woke_late.discard(s.cfg.id)  # a new login has nothing to catch up with
+                s.mark_lost(ssh)
+            elif ok == EXCUSED:  # no command was answered: one that asks for the node would hold up the next check
+                if woke:
+                    self._woke_late.add(s.cfg.id)
             else:
+                woke = woke or s.cfg.id in self._woke_late
+                self._woke_late.discard(s.cfg.id)
                 if woke and self.on_awake:
                     self.on_awake(s.cfg.id)
                 s.check_node()

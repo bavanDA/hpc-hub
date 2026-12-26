@@ -6,7 +6,8 @@ Everything HPC Hub does, so you can focus on your research instead of the cluste
 **Contents:** [Connect](#connect) · [Compute nodes](#compute-nodes) · [VS Code](#vs-code) ·
 [Terminals and AI agents](#terminals-and-ai-agents) · [Projects](#projects) · [Files and transfers](#files-and-transfers) ·
 [Jobs and usage](#jobs-and-usage) · [Back up scratch](#back-up-scratch) · [Android](#android) ·
-[Install and updates](#install-and-updates) · [Safety and privacy](#safety-and-privacy) · [Experimental](#experimental)
+[Server engine](#server-engine) · [Install and updates](#install-and-updates) ·
+[Safety and privacy](#safety-and-privacy) · [Experimental](#experimental)
 
 ## Connect
 
@@ -122,6 +123,15 @@ The same pages on your phone (preview, not in a store yet).
 - Sign in by scanning a QR code from the desktop app; Duo asks on the phone.
 - The phone and the computer see the same sessions, marks and jobs.
 - Notifications for Duo, a node's time, a finished job or copy, and files close to deletion.
+
+## Server engine
+
+A command for a Linux server without a screen, so a connection stays open while your laptop is closed.
+
+- `hpc-hub-engine connect CLUSTER` signs in from a terminal: the VPN, your password and Duo.
+- `hpc-hub-engine run CLUSTER 'COMMAND'` runs a command on the cluster, for you or an AI agent on that server.
+- It opens no network port, and only your own account on the server can use it. After a restart you sign in again.
+- See the [guide](https://hpchub.staylazy.app/server-engine/) for how to install it and what it can't do yet.
 
 ## Install and updates
 

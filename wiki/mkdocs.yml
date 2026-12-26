@@ -66,6 +66,7 @@ nav:
   - Optional tools:
       - AI agents: agents.md
       - Android app: phone.md
+      - Server engine: server-engine.md
       - Experimental features: experimental.md
   - Get help:
       - Troubleshooting: troubleshooting.md

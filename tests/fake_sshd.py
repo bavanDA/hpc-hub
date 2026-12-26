@@ -32,6 +32,7 @@ class _Server(asyncssh.SSHServer):
 
     def connection_made(self, conn) -> None:
         self.conn = conn
+        self.sshd.conns.append(conn)
 
     def begin_auth(self, username: str) -> bool:
         if self.sshd.maintenance:  # its banner says so, then every password is refused
@@ -100,19 +101,27 @@ class FakeSshd:
         self.takes_keys = False  # any SSH key signs in
         self.login_shell = [BASH, "-c"]  # what a command is given to
         self.key = asyncssh.generate_private_key("ssh-ed25519")
+        self.window = 2 * 1024 * 1024  # bytes a channel takes before it must be read: OpenSSH's, and asyncssh's own
         self.server = None
+        self.conns: list = []
         self.port = 0
 
     def start(self) -> None:
         self.server = ssh_async.call(asyncssh.create_server(
             lambda: _Server(self), "127.0.0.1", 0, server_host_keys=[self.key], process_factory=self._handle,
             sftp_factory=lambda chan: asyncssh.SFTPServer(chan, chroot=str(self.root)), allow_pty=True,
-            encoding=None), 30)
+            encoding=None, window=self.window), 30)
         self.port = self.server.sockets[0].getsockname()[1]
 
     def stop(self) -> None:
         if self.server:
             ssh_async.soon(self.server.close)
+
+    def drop(self) -> None:
+        """Every connection breaks, as when the network goes."""
+        for conn in self.conns:
+            ssh_async.soon(conn.abort)
+        self.conns = []
 
     async def _handle(self, process: asyncssh.SSHServerProcess) -> None:
         if process.get_terminal_type():
