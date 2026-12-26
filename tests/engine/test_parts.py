@@ -375,6 +375,24 @@ def test_a_caller_does_not_wait_when_its_error_cannot_be_told(ran, monkeypatch):
     assert code == 254 and "may have run" in err
 
 
+def test_a_thread_that_begins_as_its_caller_is_hung_up_on_leaves_the_last_word_to_that(ran, listener, monkeypatch):
+    """It closed the connection first, so the caller was told nothing: "may have run" for what was never sent."""
+    did, late, tell = [], [], listener._hang_up
+
+    def hang_up(conn):
+        while late:
+            begun, args = late.pop()
+            begun(*args)  # to its end
+        tell(conn)
+    monkeypatch.setattr(listener, "_hang_up", hang_up)
+    monkeypatch.setattr(listen, "BEGINS", 0.1)
+    with monkeypatch.context() as m:
+        m.setattr(listen, "_thread", types.SimpleNamespace(start_new_thread=lambda *begun: late.append(begun)))
+        code, err = ran(lambda _c, _r: did.append(1) or ran.result)
+    assert code == 253 and "safe to run it again" in err and did == [] and listener._hanging_up is None
+    assert ran()[0] == 0
+
+
 def test_a_request_that_was_hung_up_on_while_it_was_read_is_not_taken(listener):
     ours, theirs = socket.socketpair()
     with ours, theirs:

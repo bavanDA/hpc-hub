@@ -76,6 +76,7 @@ class Listener:
         self._sock: socket.socket | None = None
         self._room = threading.Semaphore(MOST)
         self._unread: dict[socket.socket, None] = {}  # callers whose request hasn't come, the oldest first
+        self._hanging_up: socket.socket | None = None  # on this caller: _hang_up tells it so and closes it, nobody else
         self._said = False  # in the log, that no command can be taken
         self._spare: int | None = None  # an open file, for _spared
         self._no_room = {"error": t("backend.engine.noRoom"), "not_sent": True}  # now: t may have to read a file
@@ -129,7 +130,10 @@ class Listener:
     def _not_read(self, conn: socket.socket) -> bool:
         """Whether the request wasn't read yet, and now never is: a start that failed can have started its thread."""
         with self._lock:
-            return self._unread.pop(conn, True) is None
+            mine = self._unread.pop(conn, True) is None
+            if mine:
+                self._hanging_up = conn
+            return mine
 
     def _keep_spare(self) -> None:
         with suppress(OSError):  # none to spare: tried again at the next caller that can't be taken
@@ -162,6 +166,7 @@ class Listener:
             with suppress(OSError):  # it is gone already
                 conn.shutdown(socket.SHUT_RDWR)
             conn.close()
+            self._hanging_up = None
             if self._spare is None and self._sock:
                 self._keep_spare()
 
@@ -193,14 +198,17 @@ class Listener:
     def _serve(self, sock: socket.socket) -> None:
         if sock.fileno() < 0:  # it began too late: hung up on
             return
-        with sock:
-            try:
-                self._do(sock)
-            finally:  # whatever broke: a sign-in's reading thread holds it open, and its caller would wait for ever
+        try:
+            self._do(sock)
+        finally:  # whatever broke: a sign-in's reading thread holds it open, and its caller would wait for ever
+            with self._lock:
+                mine = self._hanging_up is not sock
+            if mine:
                 try:
                     sock.shutdown(socket.SHUT_RDWR)
                 except OSError:  # quiet: the caller is gone already
                     pass
+                sock.close()
 
     def _do(self, sock: socket.socket) -> None:
         conn, req = self._first(sock) or (None, None)
