@@ -49,12 +49,20 @@ SERVERS = ('hh_mine() { hh_ps=$(ps -u "$(id -u)" -o pid= -o tty= -o stat= -o com
            # hh_env PID: where that server has its socket, and the libraries it needs
            'hh_env() { [ -r "/proc/$1/environ" ] || return 1; unset TMUX_TMPDIR; while IFS= read -r -d "" hh_v; do '
            'case $hh_v in TMUX_TMPDIR=*|LD_LIBRARY_PATH=*) export "$hh_v";; esac; done '
-           '<"/proc/$1/environ"; } 2>/dev/null; ')
+           '<"/proc/$1/environ"; } 2>/dev/null; '
+           # hh_quick: what tmux says, with 2 s to answer: 124 or more when it hangs. Read up to a last line of its own,
+           # not to the end: a server that hangs holds the client's output open after that was killed
+           'hh_quick() { { if command -v timeout >/dev/null 2>&1; then timeout -s KILL 2 tmux "$@"; else '
+           'tmux "$@" & hh_b=$!; ( sleep 2; kill -KILL $hh_b ) >/dev/null 2>&1 & hh_k=$!; '
+           'wait $hh_b; hh_r=$?; kill $hh_k; ( exit $hh_r ); fi 2>&1 </dev/null 3>&-; printf "\\nhh_end %s\\n" $?; '
+           "} 2>/dev/null | awk '$1 == \"hh_end\" {exit $2} {print}'; }; ")
 # A shell HPC Hub's commands run in may not have the tmux your terminals started with (one in ~/.local/bin or from a
-# module, on the PATH of some shells only). Then the one your running server was started from, else the usual places
-FIND = SERVERS + ('command -v tmux >/dev/null 2>&1 || { for hh_p in $(hh_servers); do '
+# module, on the PATH of some shells only). Then the one your running server was started from (hh_far: tmux then asks
+# that server, wherever its socket is), else the usual places
+FIND = SERVERS + ('hh_far=; command -v tmux >/dev/null 2>&1 || { for hh_p in $(hh_servers); do '
                   'hh_x=$(readlink "/proc/$hh_p/exe" 2>/dev/null); [ "${hh_x##*/}" = tmux ] && [ -x "$hh_x" ] && '
-                  '{ PATH=$PATH:${hh_x%/*}; hh_env "$hh_p"; break; }; done; command -v tmux >/dev/null 2>&1 || '
+                  '{ PATH=$PATH:${hh_x%/*}; hh_env "$hh_p"; hh_far=1; break; }; done; '
+                  'command -v tmux >/dev/null 2>&1 || '
                   'for hh_d in "$HOME/.local/bin" "$HOME/bin" /usr/local/bin /opt/homebrew/bin /opt/local/bin; do '
                   '[ -x "$hh_d/tmux" ] && { PATH=$PATH:$hh_d; break; }; done; }; ')
 
@@ -71,12 +79,19 @@ NONE = ('hh_none() { case $1 in *"ermission denied"*) return 1;; *"no server run
         '*"no sessions"*|*"no current session"*) return 0;; esac; return 1; }; ')
 # The sessions here; fails when they couldn't be read, so one that isn't listed may still run: also where no server
 # answers but one runs (its socket was cleaned out of /tmp), unless that one says, at a place of its own, that it has
-# none of the app's sessions
-_LOOK = (FIND + NONE + "hh_look() { if command -v tmux >/dev/null 2>&1; then "
-         f'{{ hh_e=$({_LS} 2>&1 >&3); }} 3>&1 && return 0; hh_none "$hh_e" || return 1; fi; '
-         'hh_e=$(hh_others) || return 1; for hh_o in $hh_e; do '
-         '( hh_env "$hh_o" && hh_n=$(tmux list-sessions -F "#{session_name}" 2>/dev/null) && '
-         'case "$hh_n" in hpchub-*|*[[:space:]]hpchub-*) false;; esac ) || return 1; done; return 0; }; ')
+# none of the app's sessions. It says its number too: another's means a newer server took its place. Where one answers,
+# the kernel's list says first, in 3 ms, whether there is another socket of yours for tmux, also one that was removed
+_LOOK = (FIND + NONE + "hh_look() { hh_u=; if command -v tmux >/dev/null 2>&1; then "
+         f'if [ -n "$hh_far" ]; then hh_e=$(hh_quick {_LS[5:]}) && printf "%s\\n" "$hh_e"; '
+         f'else {{ hh_e=$({_LS} 2>&1 >&3); }} 3>&1; fi; if [ $? -eq 0 ]; then '
+         '[ "$(grep -c " 00010000 .*/tmux-$UID/" /proc/net/unix 2>/dev/null)" != 1 ] || return 0; '
+         'hh_u=$(hh_quick list-sessions -F "#{pid}") || return 1; hh_u=${hh_u%%[[:space:]]*}; '
+         'else hh_none "$hh_e" || return 1; fi; fi; '
+         'hh_e=$(hh_others) || return 1; hh_t=$SECONDS; for hh_o in $hh_e; do '
+         '[ "$hh_o" != "$hh_u" ] || continue; [ $((SECONDS - hh_t)) -lt 4 ] || return 1; '
+         '( hh_env "$hh_o" && hh_n=$(hh_quick list-sessions -F "#{pid} #{session_name}") && '
+         'case "$hh_n" in "$hh_o "*|" "*|"") ;; *) false;; esac && '
+         'case "$hh_n" in *" hpchub-"*) false;; esac ) || return 1; done; return 0; }; ')
 UNREAD = "TMUX_UNREAD"
 JOBS_FAILED = "JOB_LIST_FAILED"  # squeue didn't answer (Slurm busy): not "no jobs", or every node's tab is gone
 # First line: the host, then home as $HOME has it and as the disk does (tmux gives a pane's folder the disk's way,
@@ -307,9 +322,13 @@ _STOP = "hh_had=$(command -v tmux); " + FIND + NONE + r"""
 hh_say() { echo "hpchub-stop $1 $(hostname)"; exit 0; }
 hh_ask() {
   command -v tmux >/dev/null 2>&1 || return 2
-  tmux kill-session -t "=$1" >/dev/null 2>&1 && hh_did=killed
+  hh_quick kill-session -t "=$1" >/dev/null 2>&1; hh_r=$?
+  [ $hh_r -lt 124 ] || hh_say unsure
+  [ $hh_r -ne 0 ] || hh_did=killed
   for hh_i in 1 2 3; do
-    if hh_l=$(tmux list-sessions -F '#{session_name}' 2>&1); then
+    hh_l=$(hh_quick list-sessions -F '#{session_name}'); hh_r=$?
+    [ $hh_r -lt 124 ] || hh_say unsure
+    if [ $hh_r -eq 0 ]; then
       printf '%s\n' "$hh_l" | grep -qxF -e "$1" || return 0
       hh_say runs
     fi
@@ -320,14 +339,17 @@ hh_ask() {
   hh_say unsure
 }
 hh_did=gone
-if hh_ask "$1"; then [ $hh_did = gone ] || hh_say killed; else
-  # no server at the usual place: one whose socket is elsewhere, or was cleaned out of /tmp, may still have it
-  hh_all=$(hh_others) || hh_say unsure
-  for hh_p in $hh_all; do
-    hh_was=$( hh_env "$hh_p" || hh_say unsure; hh_ask "$1" && hh_say $hh_did; hh_say unsure )
-    case $hh_was in *" gone "*) ;; *) echo "$hh_was"; exit 0;; esac
-  done
-fi
+hh_ask "$1" && [ $hh_did = killed ] && hh_say killed
+# not at the usual place: a server whose socket is elsewhere, or was cleaned out of /tmp, may still have it. There a
+# newer server may answer in its place, which its number tells
+hh_all=$(hh_others) || hh_say unsure
+for hh_p in $hh_all; do
+  hh_was=$( hh_env "$hh_p" || hh_say unsure
+    hh_u=$(hh_quick list-sessions -F '#{pid}') || hh_say unsure
+    [ -z "$hh_u" ] || [ "${hh_u%%[[:space:]]*}" = "$hh_p" ] || hh_say unsure
+    hh_ask "$1" && hh_say $hh_did; hh_say unsure )
+  case $hh_was in *" gone "*) ;; *) echo "$hh_was"; exit 0;; esac
+done
 # Started where there was no tmux (open_line): the tab's shell W has the mark NAME.W, and so has all it starts. Of the
 # tab is only W itself and what is still in W's session: a server that made its own is not, and while anyone is in it
 # the number is no other session's.
@@ -360,16 +382,16 @@ hh_tab() {  # for each of the tab: its number, W, its group, the group in front 
 }
 # Who has to end: W, and of the group that was in front its leader and all that may still be of the tab. A job a script
 # or an agent started with nohup is in that group too, and is yours to keep: it has nothing of the terminal. Where the
-# tab was closed first, nobody can say any more which group was in front: then all of the tab by the same rule.
+# tab was closed first, nobody can say any more which group was in front. The rest of the tab goes by the same rule.
 hh_left() {
   if [ -n "$hh_front1" ]; then
-    grep -qszxF -e "HPCHUB_SESSION=$1.$hh_w1" "/proc/$hh_w1/environ" && echo "$hh_w1"
     # also one that isn't yours to ask (sudo). A program's own name may hold a newline: its number is on the first line
     for hh_p in $(cat /proc/[0-9]*/stat 2>/dev/null | awk -v w="$hh_w1" -v g="$hh_front1" '/^[0-9]+ \(/ { p = $1 }
         { sub(/^.*[)] /, "") } $1 !~ /^[ZX]/ && $3 == g && $4 == w && p != w {print p}'); do
       [ "$hh_p" = "$hh_front1" ] || [ "$(hh_io "$hh_p")" != none ] && echo "$hh_p"
     done
-  else hh_tab "$1" | awk '$1 == $2 || $5 != "none" {print $1}'; fi
+  fi
+  hh_tab "$1" | awk -v g="$hh_front1" '$1 == $2 || ($5 != "none" && $3 != g) {print $1}'
 }
 hh_first=$(hh_tab "$1" | awk '$1 == $2 && $4 > 0 {print $2, $4; exit}')
 hh_w1=${hh_first% *}; hh_front1=${hh_first#* }

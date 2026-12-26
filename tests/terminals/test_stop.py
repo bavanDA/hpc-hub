@@ -289,6 +289,14 @@ def test_a_program_fed_by_another_is_told_and_not_ended(cluster):
     assert f"bash ({pid})" in refused(NODE) and runs(pid)
 
 
+def test_an_agent_behind_the_program_in_front_is_told(cluster):
+    """It gave its editor a group of its own, in front."""
+    front = f"trap '' HUP TERM; echo $$ > {cluster.root}/agent; set -m; sleep 300; while :; do sleep 0.3; done"
+    Tab(cluster, shlex.join(["bash", "-c", front]))
+    pid = noted(cluster, "agent")
+    assert f"bash ({pid})" in refused(NODE) and runs(pid)
+
+
 @pytest.mark.parametrize("name, shown", [
     (r"\x1b[31m\rhi\x07", "[31mhi ("), (r"a\nhpchub-stop g", "ahpchub-stop g ("), (r"\xe2\x80\xaeedon", "edon ("),
     (r"\x1b\x07", None)])
@@ -334,6 +342,36 @@ def test_a_tmux_that_is_not_on_the_path_is_found_by_its_server(cluster):
     assert "Thesis" in [x["label"] for x in terminals.sessions("t")["sessions"]]
     terminals.stop("t", NAME, NODE)
     assert NAME not in cluster.names()
+
+
+def test_a_server_that_lost_its_place_to_a_newer_one_is_not_forgotten(cluster):
+    """A cleaner took its socket out of /tmp, and a new tab started another server there."""
+    cluster.start()
+    cluster.socket.unlink()
+    cluster.start("newer")
+    assert cluster.names() == ["newer"]
+    assert "" not in terminals.sessions("t")["read"] and "couldn't check" in refused()
+
+
+@pytest.mark.parametrize("has_timeout", [True, False])
+@pytest.mark.parametrize("usual", [False, True])
+def test_a_server_that_hangs_elsewhere_holds_nothing_up(cluster, has_timeout, usual):
+    if has_timeout:
+        for d in (cluster.bin, cluster.node_bin):
+            (d / "timeout").symlink_to("/usr/bin/timeout")
+    elsewhere = cluster.root / "else"
+    elsewhere.mkdir()
+    env = {**os.environ, "TMUX_TMPDIR": str(elsewhere)}
+    ask = [str(cluster.bin / "tmux"), "new-session", "-d", "-P", "-F", "#{pid}", "-s", "mine", "sleep 300"]
+    server = int(subprocess.run(ask, check=True, env=env, capture_output=True, text=True).stdout)
+    if usual:
+        cluster.start("other")
+    os.kill(server, signal.SIGSTOP)
+    began = time.monotonic()
+    got = terminals.sessions("t")
+    assert "" not in got["read"] and ("other" in [x["name"] for x in got["sessions"]]) is usual
+    assert "couldn't check" in refused()
+    assert time.monotonic() - began < 12  # the login node, the node and Stop, 2 s each at most
 
 
 def test_a_server_of_your_own_elsewhere_does_not_keep_a_place_unread(cluster):
