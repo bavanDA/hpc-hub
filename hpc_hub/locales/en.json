@@ -7886,6 +7886,7 @@
       "stopNoAnswer": "No answer from {place}, so this session may still be running. Try again in a moment",
       "stopStillRuns": "This session is still running on {place}. Try again, or end the program in it yourself",
       "stopLeft": "The tab is closed, but a program from it is still running on {place}: {programs}. End it there yourself if you don't need it",
+      "stopLeftUnnamed": "The tab is closed, but a program from it is still running on {place}. End it there yourself if you don't need it",
       "stopJobOver": "The job on {place} has ended, and this session with it",
       "stopNotAllowed": "You aren't allowed to stop this session on {place} right now, so it may still be running",
       "stopUnsure": "HPC Hub couldn't check this session on {place}, so it may still be running there",

@@ -3,7 +3,8 @@
 import { useState, type ReactNode } from 'react'
 
 import { RenameDialog } from '@shared/components/terminals/RenameDialog'
-import type { Renamed, Stopped } from '@shared/components/terminals/SessionMenu'
+import type { Renamed } from '@shared/components/terminals/SessionMenu'
+import { sayStopped } from '@shared/components/terminals/stopped'
 import { tabKey } from '@shared/components/terminals/tabKey'
 import { getTab } from '@shared/components/terminals/tabStore'
 import { close, update } from '@shared/components/terminals/tabs'
@@ -44,10 +45,7 @@ export function useSessionMenu(target: Target, onChanged: () => void): { items: 
           text={t('phone.sessions.menu.stopsText')} onClose={shut}
           onConfirm={() => {
             if (getTab(key)) close(key)
-            run('terminals.stop', { kind: target.kind }, (got) => {
-              const note = (got as Stopped)?.note
-              if (note) toast(note)
-            })
+            run('terminals.stop', { kind: target.kind }, (got) => sayStopped(toast, got))
           }} />
       : null
   return { items, dialog }

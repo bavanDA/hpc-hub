@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { openLink } from '@shared/components/app/openLink'
 import { tabKey } from '@shared/components/terminals/tabKey'
-import type { Stopped } from '@shared/components/terminals/SessionMenu'
+import { sayStopped } from '@shared/components/terminals/stopped'
 import { getTab } from '@shared/components/terminals/tabStore'
 import { close, update } from '@shared/components/terminals/tabs'
 import { copyText } from '@shared/components/terminals/xterm'
@@ -50,10 +50,7 @@ export function SessionActions({ target, onClose, onChanged, detach, onLinks }:
       text={t('phone.sessions.actions.endsText')}
       onConfirm={() => {
         if (getTab(key)) close(key)
-        run('terminals.stop', { kind: target.kind }, (got) => {
-          const note = (got as Stopped)?.note
-          if (note) toast(note)
-        })
+        run('terminals.stop', { kind: target.kind }, (got) => sayStopped(toast, got))
       }} />
   )
   const remote = target.remote ?? found

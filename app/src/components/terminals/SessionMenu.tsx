@@ -9,6 +9,7 @@ import { useToast } from '../useToast'
 import { MenuItem } from './MenuItem'
 import { Popover } from './Popover'
 import { RenameDialog } from './RenameDialog'
+import { sayStopped } from './stopped'
 import { tabKey } from './tabKey'
 import { close, update } from './tabs'
 import { getTab } from './tabStore'
@@ -18,7 +19,6 @@ import { canMoveOut, moveOut } from './window/tabWindow'
 export type Target = { cluster: string; name: string; kind: 'tmux' | 'screen'; node: string; title: string }
 
 export type Renamed = { note: string }  // why the agent's own chat kept its name, when it did
-export type Stopped = { note: string } | null  // what to say of a session that had ended with its job
 
 export const inputClass = 'h-10 w-full rounded-lg border border-line-strong bg-window px-3 outline-none '
   + 'focus:border-accent focus:ring-1 focus:ring-accent'
@@ -71,10 +71,7 @@ export function SessionMenu({ target, onChanged }: { target: Target; onChanged: 
           onClose={() => setDialog(null)} onAct={() => {
             setDialog(null)
             if (getTab(key)) close(key)
-            run('terminals.stop', { kind: target.kind }, (got) => {
-              const note = (got as Stopped)?.note
-              if (note) toast(note)
-            })
+            run('terminals.stop', { kind: target.kind }, (got) => sayStopped(toast, got))
           }}>
           <p>{t('terminals.menu.stopsAll')}</p>
         </AlertDialog>

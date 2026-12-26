@@ -45,7 +45,7 @@ SERVERS = ('hh_mine() { hh_ps=$(ps -u "$(id -u)" -o pid= -o tty= -o stat= -o com
            "(($4 ~ /^(.*\\/)?tmux$/ && $5 == \"\") || ($4 == \"tmux:\" && $5 == \"server\")) {print $1}'; }; "
            'hh_others() { hh_s=$(hh_servers) || return 1; for hh_o in $hh_s; do '
            'hh_a=$({ tr "\\0" " " <"/proc/$hh_o/cmdline" || ps -ww -p "$hh_o" -o args=; } 2>/dev/null); '
-           'hh_a=${hh_a%% new*}; [ "${hh_a#* -[LS]}" = "$hh_a" ] && echo "$hh_o"; done; return 0; }; '
+           'hh_re=" -[2CDhlNquUvV]*[LS]"; [[ ${hh_a%% new*} =~ $hh_re ]] || echo "$hh_o"; done; return 0; }; '
            # hh_env PID: where that server has its socket, and the libraries it needs
            'hh_env() { [ -r "/proc/$1/environ" ] || return 1; unset TMUX_TMPDIR; while IFS= read -r -d "" hh_v; do '
            'case $hh_v in TMUX_TMPDIR=*|LD_LIBRARY_PATH=*) export "$hh_v";; esac; done '
@@ -70,10 +70,13 @@ NONE = ('hh_none() { case $1 in *"ermission denied"*) return 1;; *"no server run
         '*"error connecting to "*"(No such file or directory)"*|*"error connecting to "*"(Connection refused)"*|'
         '*"no sessions"*|*"no current session"*) return 0;; esac; return 1; }; ')
 # The sessions here; fails when they couldn't be read, so one that isn't listed may still run: also where no server
-# answers but one runs (its socket is elsewhere, or was cleaned out of /tmp)
+# answers but one runs (its socket was cleaned out of /tmp), unless that one says, at a place of its own, that it has
+# none of the app's sessions
 _LOOK = (FIND + NONE + "hh_look() { if command -v tmux >/dev/null 2>&1; then "
          f'{{ hh_e=$({_LS} 2>&1 >&3); }} 3>&1 && return 0; hh_none "$hh_e" || return 1; fi; '
-         'hh_e=$(hh_others) && [ -z "$hh_e" ]; }; ')
+         'hh_e=$(hh_others) || return 1; for hh_o in $hh_e; do '
+         '( hh_env "$hh_o" && hh_n=$(tmux list-sessions -F "#{session_name}" 2>/dev/null) && '
+         'case "$hh_n" in hpchub-*|*[[:space:]]hpchub-*) false;; esac ) || return 1; done; return 0; }; ')
 UNREAD = "TMUX_UNREAD"
 JOBS_FAILED = "JOB_LIST_FAILED"  # squeue didn't answer (Slurm busy): not "no jobs", or every node's tab is gone
 # First line: the host, then home as $HOME has it and as the disk does (tmux gives a pane's folder the disk's way,
@@ -333,7 +336,15 @@ if [ ! -r /proc/self/environ ]; then  # it can't be looked for: gone only where 
   [ -n "$hh_had" ] || hh_say unsure
   hh_say gone
 fi
-hh_tab() {  # for each of the tab: its number, W, its group, the group in front ("-1": the terminal is gone), its input
+# What a program still has of the terminal: "in" it reads from it, "out" it only writes to it, "pipe" it reads from
+# another program, "none" as nohup leaves it, "?" not told
+hh_io() {
+  hh_0=$(readlink "/proc/$1/fd/0" 2>/dev/null) || { [ -r "/proc/$1/fd" ] && echo none || echo "?"; return; }
+  case $hh_0 in /dev/pts/*|/dev/tty*) echo in; return;; esac
+  case "$(readlink "/proc/$1/fd/1" "/proc/$1/fd/2" 2>/dev/null)" in */dev/pts/*|*/dev/tty*) echo out; return;; esac
+  case $hh_0 in pipe:*|socket:*) echo pipe;; *) echo none;; esac
+}
+hh_tab() {  # for each of the tab: its number, W, its group, the group in front ("-1": the terminal is gone), hh_io
   hh_f=$(hh_mine | awk '$3 !~ /^Z/ {print "/proc/" $1 "/environ"}')
   for hh_f in $(grep -lszF -e "HPCHUB_SESSION=$1." $hh_f /dev/null); do
     hh_p=${hh_f#/proc/}; hh_p=${hh_p%/environ}
@@ -343,37 +354,42 @@ hh_tab() {  # for each of the tab: its number, W, its group, the group in front 
     hh_st=$(cat "/proc/$hh_p/stat" 2>/dev/null)
     echo "${hh_st##*) }" | { read -r _ _ hh_g hh_sid _ hh_front _
       if [ "$hh_p" = "$hh_w" ] || [ "$hh_sid" = "$hh_w" ]; then
-        echo "$hh_p $hh_w $hh_g $hh_front $(readlink "/proc/$hh_p/fd/0" 2>/dev/null)"
+        echo "$hh_p $hh_w $hh_g $hh_front $(hh_io "$hh_p")"
       fi; }
   done
 }
-# Who has to end: W, and the group that was in front. Where the tab was closed first, nobody can say any more which
-# group that was: then those that still have the terminal as their input, which a job sent to the background with
-# nohup hasn't. These are told, not ended: one of them may be yours to keep.
+# Who has to end: W, and of the group that was in front its leader and all that may still be of the tab. A job a script
+# or an agent started with nohup is in that group too, and is yours to keep: it has nothing of the terminal. Where the
+# tab was closed first, nobody can say any more which group was in front: then all of the tab by the same rule.
 hh_left() {
-  hh_t=$(hh_tab "$1")
   if [ -n "$hh_front1" ]; then
-    printf '%s\n' "$hh_t" | awk '$1 == $2 {print $1}'
-    cat /proc/[0-9]*/stat 2>/dev/null | awk -v w="$hh_w1" -v g="$hh_front1" '{ p = $1; sub(/^.*[)] /, "") }
-      $1 !~ /^[ZX]/ && $3 == g && $4 == w && p != w {print p}'  # also one that isn't yours to ask (sudo)
-  else printf '%s\n' "$hh_t" | awk '$1 == $2 || $5 ~ /^\/dev\/(pts|tty)/ {print $1}'; fi
+    grep -qszxF -e "HPCHUB_SESSION=$1.$hh_w1" "/proc/$hh_w1/environ" && echo "$hh_w1"
+    # also one that isn't yours to ask (sudo). A program's own name may hold a newline: its number is on the first line
+    for hh_p in $(cat /proc/[0-9]*/stat 2>/dev/null | awk -v w="$hh_w1" -v g="$hh_front1" '/^[0-9]+ \(/ { p = $1 }
+        { sub(/^.*[)] /, "") } $1 !~ /^[ZX]/ && $3 == g && $4 == w && p != w {print p}'); do
+      [ "$hh_p" = "$hh_front1" ] || [ "$(hh_io "$hh_p")" != none ] && echo "$hh_p"
+    done
+  else hh_tab "$1" | awk '$1 == $2 || $5 != "none" {print $1}'; fi
 }
 hh_first=$(hh_tab "$1" | awk '$1 == $2 && $4 > 0 {print $2, $4; exit}')
 hh_w1=${hh_first% *}; hh_front1=${hh_first#* }
 [ -n "$(hh_left "$1")" ] || hh_say gone
-for hh_i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-  case $hh_i in
-    1) hh_p=$(hh_tab "$1" | awk '$1 == $2 {print $1}'); [ -z "$hh_p" ] || kill -HUP $hh_p 2>/dev/null;;
-    8) if [ -n "$hh_front1" ]; then  # an agent that takes no notice of a closed terminal
-         hh_p=$(hh_tab "$1" | awk -v g="$hh_front1" '$3 == g {print $1}')
-         [ -z "$hh_p" ] || kill -TERM $hh_p 2>/dev/null
-       fi;;
-  esac
+hh_p=$(hh_tab "$1" | awk '$1 == $2 {print $1}'); [ -z "$hh_p" ] || kill -HUP $hh_p 2>/dev/null
+SECONDS=0; hh_asked=
+while :; do
   sleep 0.2
   hh_l=$(hh_left "$1"); [ -n "$hh_l" ] || hh_say killed
+  if [ -n "$hh_front1" ] && [ -z "$hh_asked" ] && [ $SECONDS -ge 2 ]; then
+    # an agent that takes no notice of a closed terminal. Only what surely used it: any other is told, not ended
+    hh_asked=1; hh_p=$(hh_tab "$1" | awk -v g="$hh_front1" '$3 == g && ($5 == "in" || ($1 == g && $5 == "out")) {
+      print $1}')
+    [ -z "$hh_p" ] || kill -TERM $hh_p 2>/dev/null
+  elif [ $SECONDS -ge 5 ]; then break; fi
 done
-echo "hpchub-stop left $(hostname) $(for hh_p in $hh_l; do
-  hh_n=$(cat "/proc/$hh_p/comm" 2>/dev/null) && echo "$hh_n ($hh_p)"; done | head -n 3 | tr '\n' ' ')"
+hh_names=$(for hh_p in $(printf '%s\n' "$hh_l" | head -n 3); do  # a program can give itself any name
+  hh_n=$(LC_ALL=C tr -cd '[:print:]' <"/proc/$hh_p/comm" 2>/dev/null) && [ -n "${hh_n// /}" ] && printf ', %s (%s)' \
+    "$hh_n" "$hh_p"; done)
+echo "hpchub-stop left $(hostname) ${hh_names#, }"
 """
 # A screen session's name starts with its process: that one is looked at, whatever screen says and wherever it is
 _STOP_SCREEN = r"""
@@ -399,6 +415,8 @@ def kill(s: Session) -> str:
     return on("" if s.kind == "screen" else s.node, f"( set -- {shlex.quote(s.name)}; {script}) </dev/null")
 
 
+# a cluster that lets you onto a node only while a job of yours runs there; not a key that isn't taken
+NO_JOB = re.compile(r"access denied|no active jobs", re.I)
 JOBS = ('hh_j=$(squeue -h -u "$USER" -t RUNNING,SUSPENDED,COMPLETING -o "%A %i %N") && echo JOBS_READ && '
         'printf \'%s\\n\' "$hh_j" | while read -r a i n; do echo "$a $i" $(scontrol show hostnames "$n"); done')
 
@@ -406,11 +424,11 @@ JOBS = ('hh_j=$(squeue -h -u "$USER" -t RUNNING,SUSPENDED,COMPLETING -o "%A %i %
 def job_over(ssh: SshMaster, s: Session) -> bool:
     """Whether the job s ran in has ended, or no job of yours is on its node any more. False when that isn't known."""
     try:
-        res = ssh.on_login(JOBS, timeout=20)
+        res = ssh.on_login(JOBS, timeout=10)
     except (subprocess.SubprocessError, OSError):  # quiet: not known, and the caller says so
         return False
     mark, *rows = res.stdout.splitlines() or [""]
-    if mark != "JOBS_READ":
+    if mark != "JOBS_READ" or res.stderr.strip():  # it said something: the list may not be all
         return False
     jobs = [r.split() for r in rows if r.strip()]
     if any(len(j) < 3 for j in jobs):  # a job whose nodes weren't told
@@ -437,14 +455,17 @@ def stop(ssh: SshMaster, s: Session, ran_on: str = "") -> str:
             raise RuntimeError(t("backend.terminals.stopElsewhere", host=ran_on, here=host))
         return ""
     refused = not word and re.search(r"denied|not permitted", res.stderr)
-    if refused and s.node and s.kind == "tmux" and job_over(ssh, s):  # such a cluster lets you in only with a job there
+    if refused and s.node and s.kind == "tmux" and NO_JOB.search(res.stderr) and job_over(ssh, s):
         return t("backend.terminals.stopJobOver", place=place)
     applog.note(f"terminals: {s.name} wasn't stopped ({word or f'exit code {res.returncode}'}): "
                 f"{res.stderr.strip()[:300]}")
     if word == RUNS:
         raise RuntimeError(t("backend.terminals.stopStillRuns", place=place))
     if word == LEFT:
-        raise RuntimeError(t("backend.terminals.stopLeft", place=place, programs=" ".join(said[-1][2:])))
+        programs = "".join(c for c in " ".join(said[-1][2:]) if c.isprintable())[:120]
+        if not programs:
+            raise RuntimeError(t("backend.terminals.stopLeftUnnamed", place=place))
+        raise RuntimeError(t("backend.terminals.stopLeft", place=place, programs=programs))
     if word == DENIED or refused:
         raise RuntimeError(t("backend.terminals.stopNotAllowed", place=place))
     raise RuntimeError(t("backend.terminals.stopUnsure" if word else "backend.terminals.stopNoAnswer", place=place))

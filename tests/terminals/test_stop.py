@@ -157,11 +157,11 @@ def test_a_tab_on_a_node_without_tmux_is_closed(cluster):
 class Tab:
     """A tab's own terminal on the node, where there is no tmux: the app's line, an agent started as the app does."""
 
-    def __init__(self, cluster, command: str, name: str = NAME):
+    def __init__(self, cluster, command: str, name: str = NAME, **env: str):
         line = tmux.open_line(name, remote.node_shell("~", command))
         self.pid, self.fd = pty.fork()
         if not self.pid:
-            os.execve("/bin/bash", ["bash", "-c", line], {**os.environ, "PATH": str(cluster.node_bin)})
+            os.execve("/bin/bash", ["bash", "-c", line], {**os.environ, "PATH": str(cluster.node_bin), **env})
         time.sleep(1)
 
     def close(self) -> None:
@@ -246,6 +246,72 @@ def test_what_is_not_the_tab_s_own_is_left_alone(cluster, closed):
         stray.wait()
 
 
+def writes(cluster, name: str, then: str = "exec sleep 300") -> str:
+    return f"bash -c 'echo $$ > {cluster.root}/{name}; {then}'"
+
+
+@pytest.mark.parametrize("ignores", ["", "HUP"])
+@pytest.mark.parametrize("redirected", ["> /dev/null 2>&1", "< /dev/null > /dev/null 2>&1", ""])
+def test_a_nohup_job_of_the_program_in_front_lives(cluster, ignores, redirected):
+    """A script and an agent's shell have no job control: the job stays in the group in front. "": nohup's own file."""
+    front = f"cd {cluster.root}; nohup {writes(cluster, 'job')} {redirected} & "
+    front += f'trap "" {ignores}; ' if ignores else ""
+    front += f"echo $$ > {cluster.root}/agent; while :; do sleep 0.3; done"
+    Tab(cluster, shlex.join(["bash", "-c", front]))
+    job, front_pid = noted(cluster, "job"), noted(cluster, "agent")
+    assert os.getpgid(job) == os.getpgid(front_pid)
+    terminals.stop("t", NAME, NODE)
+    assert runs(job) and not runs(front_pid)
+
+
+def test_a_nohup_job_of_the_bashrc_lives(cluster):
+    (cluster.root / ".bashrc").write_text(
+        f"[ -e {cluster.root}/job ] || nohup {writes(cluster, 'job')} > /dev/null 2>&1 &\nsleep 0.3\n")
+    Tab(cluster, "true", HOME=str(cluster.root))
+    job = noted(cluster, "job")
+    terminals.stop("t", NAME, NODE)
+    assert runs(job)
+
+
+def test_a_background_program_without_nohup_ends_with_its_tab(cluster):
+    """As in tmux: the closed terminal ends it."""
+    Tab(cluster, shlex.join(["bash", "-c", f"{writes(cluster, 'job')} & while :; do sleep 0.3; done"]))
+    job = noted(cluster, "job")
+    terminals.stop("t", NAME, NODE)
+    assert not runs(job)
+
+
+def test_a_program_fed_by_another_is_told_and_not_ended(cluster):
+    """It may be the agent's helper or yours: nobody can tell."""
+    child = writes(cluster, "child", 'trap "" HUP; while :; do sleep 0.3; done')
+    Tab(cluster, shlex.join(["bash", "-c", f"sleep 300 | {child} > /dev/null 2>&1"]))
+    pid = noted(cluster, "child")
+    assert f"bash ({pid})" in refused(NODE) and runs(pid)
+
+
+@pytest.mark.parametrize("name, shown", [
+    (r"\x1b[31m\rhi\x07", "[31mhi ("), (r"a\nhpchub-stop g", "ahpchub-stop g ("), (r"\xe2\x80\xaeedon", "edon ("),
+    (r"\x1b\x07", None)])
+def test_a_program_s_name_is_shown_in_plain_letters(cluster, name, shown):
+    code = (f"import ctypes, signal, time; signal.signal(1, 1); signal.signal(15, 1); "
+            f"ctypes.CDLL(None).prctl(15, b'{name}', 0, 0, 0); time.sleep(300)")
+    Tab(cluster, shlex.join([sys.executable, "-c", code]))
+    said = refused(NODE)
+    assert said.isprintable() and said.isascii()
+    assert shown in said if shown else said.startswith(f"The tab is closed, but a program from it is still running on "
+                                                       f"{NODE}. End")
+
+
+def test_stop_goes_by_the_clock(cluster):
+    """Where looking takes long (thousands of programs), it answers well before the 30 s the app waits."""
+    Tab(cluster, agent(cluster, "HUP TERM"))
+    ps = cluster.node_bin / "ps"
+    ps.write_text(ps.read_text().replace("#!/bin/bash\n", "#!/bin/bash\nsleep 1.2\n"))
+    began = time.monotonic()
+    refused(NODE)
+    assert time.monotonic() - began < 13
+
+
 @pytest.mark.parametrize("had, known", [(False, False), (True, True)])
 def test_without_proc_a_program_is_not_called_gone(cluster, monkeypatch, had, known):
     """macOS has no /proc: where the tab may have run without tmux, its program can't be looked for."""
@@ -268,6 +334,15 @@ def test_a_tmux_that_is_not_on_the_path_is_found_by_its_server(cluster):
     assert "Thesis" in [x["label"] for x in terminals.sessions("t")["sessions"]]
     terminals.stop("t", NAME, NODE)
     assert NAME not in cluster.names()
+
+
+def test_a_server_of_your_own_elsewhere_does_not_keep_a_place_unread(cluster):
+    """It answers, and has none of the app's sessions."""
+    elsewhere = cluster.root / "else"
+    elsewhere.mkdir()
+    subprocess.run([str(cluster.bin / "tmux"), "new-session", "-d", "-s", "mine", "sleep 300"], check=True,
+                   env={**os.environ, "TMUX_TMPDIR": str(elsewhere)})
+    assert terminals.sessions("t")["read"] == ["", NODE]
 
 
 def test_a_server_that_cannot_be_asked_is_not_called_stopped(cluster):
@@ -345,9 +420,13 @@ true""")
     terminals.stop("t", NAME, NODE)
 
 
-def test_a_tmux_server_of_your_own_is_left_out(cluster):
-    cluster.start("mine", None, "-L", "own")
+@pytest.mark.parametrize("flag", ["-L", "-uL"])
+def test_a_tmux_server_of_your_own_is_left_out(cluster, flag):
+    cluster.start("mine", None, flag, "own")
+    (cluster.root / f"tmux-{os.getuid()}" / "own").rename(cluster.root / "own")  # it can't be asked
+    assert terminals.sessions("t")["read"] == ["", NODE]
     terminals.stop("t", NAME)
+    (cluster.root / "own").rename(cluster.root / f"tmux-{os.getuid()}" / "own")
     assert cluster.names("-L", "own") == ["mine"]
 
 
@@ -399,6 +478,15 @@ def test_a_node_that_refuses_you_because_its_job_is_over(cluster, jobs, over):
         assert terminals.stop("t", NAME, NODE) == {"note": f"The job on {NODE} has ended, and this session with it"}
     else:
         assert "allowed" in refused(NODE)
+
+
+@pytest.mark.parametrize("words, squeue", [
+    ("Permission denied (publickey,password).", "true"),
+    ("Access denied by pam_slurm_adopt: you have no active jobs on this node", "echo 'slurm_load_jobs error' >&2")])
+def test_a_refusal_that_says_nothing_of_the_job(cluster, words, squeue):
+    (cluster.root / "down").write_text(f"{words}\n")
+    script(cluster.bin / "squeue", squeue)
+    assert "allowed" in refused(NODE)
 
 
 def test_another_login_node_is_told(cluster):
