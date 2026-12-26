@@ -323,7 +323,8 @@ def test_data_that_only_waits_is_no_sign_of_life(master, monkeypatch, tmp_path):
     def stuck() -> bool:
         same, given[0] = given[0] == master._turns.given, master._turns.given
         time.sleep(0.5)
-        return same and given[0] > MB and any(c._send_buf for c in list(master._conn._channels.values()))
+        return same and given[0] > MB and any(c._send_buf and not c._send_window  # the server takes no more
+                                              for c in list(master._conn._channels.values()))
     assert until(stuck, 60)
     hang(master, monkeypatch)
     for _ in range(2):
