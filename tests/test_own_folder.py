@@ -47,11 +47,20 @@ def test_it(tmp_path, tmp_path_factory, request):
 
     def ended(self) -> tuple[int, str, Path]:
         """Its exit code, what it printed, and its folder."""
-        out, _ = self.run.communicate(timeout=120)
+        try:
+            out, _ = self.run.communicate(timeout=120)
+        except subprocess.TimeoutExpired:
+            os.killpg(self.run.pid, signal.SIGKILL)  # and what it forked
+            raise
         base, runtime, home = map(Path, json.loads(self.said.read_text()))
         assert home.is_relative_to(self.temp) and not runtime.is_relative_to(self.temp)
         self.runtime = runtime.parent  # in /tmp, as the other is too deep for a socket
         return self.run.returncode, out, base
+
+    @staticmethod
+    def says_still_there(out: str, folder: Path, why: str = "") -> bool:
+        """By its own name: pytest gives the real path to it, conftest.py says the one through /tmp, a link on macOS."""
+        return f"/{folder.name} is still there: {why}" in out
 
     def homes(self) -> list[Path]:
         """The stand-in homes that are left, of the main process and of every worker."""
@@ -119,7 +128,7 @@ def test_what_goes_wrong_with_it_does_not_change_the_result(tmp_path, body, resu
     for folder in left:
         shutil.rmtree(folder)
     assert code == result and len(left) == 3, out
-    assert all(f"{folder} is still there: ZeroDivisionError" in out for folder in left), out
+    assert all(r.says_still_there(out, folder, "ZeroDivisionError") for folder in left), out
 
 
 @WORKERS
@@ -181,7 +190,7 @@ def test_a_link_in_its_place_is_not_followed(tmp_path):
     r = Run(tmp_path, f"import shutil; shutil.rmtree(base); base.symlink_to({str(outside)!r})")
     code, out, base = r.ended()
     base.unlink()
-    assert code == 0 and f"{base} is still there" in out and (outside / "in").stat().st_mode & 0o777 == 0o500, out
+    assert code == 0 and r.says_still_there(out, base) and (outside / "in").stat().st_mode & 0o777 == 0o500, out
 
 
 def test_nothing_goes_while_something_is_mounted_in_it(tmp_path):
@@ -192,4 +201,4 @@ def test_nothing_goes_while_something_is_mounted_in_it(tmp_path):
     code, out, base = r.ended()
     there = len(list(base.rglob("file")))
     shutil.rmtree(base)
-    assert code == 0 and there == 1 and f"{base} is still there" in out and r.homes() == [], out
+    assert code == 0 and there == 1 and r.says_still_there(out, base) and r.homes() == [], out
