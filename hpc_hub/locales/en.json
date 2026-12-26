@@ -8579,6 +8579,7 @@
       "noAnswer": "The engine runs but doesn't answer. To end it: hpc-hub-engine stop",
       "ending": "The engine is stopping. Connect again in a moment.",
       "tooMany": "The engine has too many commands at once. Try again in a moment.",
+      "noRoom": "This server has too little memory, or too many open files, for the engine to take a command now.",
       "keyOnly": "{name} takes SSH keys only, and the engine signs in with a password. Use ssh with your key, or the HPC Hub app.",
       "neverRan": "The command was not sent, so it is safe to run it again.",
       "mayHaveRun": "The command may have run. Check on the cluster before you run it again.",

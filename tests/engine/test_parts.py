@@ -1,5 +1,6 @@
 """The engine's parts that the whole way (test_whole_way.py) doesn't reach: what is typed, shown and refused."""
 
+import _thread
 import getpass
 import json
 import os
@@ -26,6 +27,8 @@ from hpc_hub.core.paths import ASKPASS_BIN, log_dir  # noqa: E402
 from hpc_hub.core.text import t  # noqa: E402
 from hpc_hub.engine import calls, cli, client, listen, place, serve, terminal  # noqa: E402
 from hpc_hub.engine import hub as engine_hub  # noqa: E402
+from tests.engine.helpers import ROOT  # noqa: E402
+from tests.helpers import until  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -293,6 +296,131 @@ def test_what_the_engine_never_took_is_safe_to_run_again(ran, listener, monkeypa
         monkeypatch.setattr(place, "socket_path", path)
         code, err = ran()
         assert code == 253 and "safe to run it again" in err
+
+
+def once(monkeypatch, how: str) -> list:
+    """The next thread for a command can't be started, dies before it begins, or only seems not to have started."""
+    real, failed = _thread.start_new_thread, []
+
+    def start(serve, args):
+        if failed or getattr(serve, "__name__", "") != "_serve":
+            return real(serve, args)
+        failed.append(how)
+        if how == "dies":  # it had too little memory to begin
+            return 0
+        if how == "read":
+            real(serve, args)
+            assert until(_thread.read.is_set)
+        raise RuntimeError("can't start new thread")
+    monkeypatch.setattr(listen, "BEGINS", 0.3)
+    monkeypatch.setattr(listen, "_thread", types.SimpleNamespace(start_new_thread=start))
+    return failed
+
+
+@pytest.mark.parametrize("how", ["never", "dies"])
+def test_a_command_that_gets_no_thread_is_not_sent_and_the_next_one_is_taken(ran, listener, monkeypatch, how):
+    did, failed = [], once(monkeypatch, how)
+    code, err = ran(lambda _c, _r: did.append(1) or ran.result)
+    assert code == 253 and "too little memory" in err and "safe to run it again" in err
+    assert len(failed) == 1 and did == [] and not listener._unread
+    assert ran(lambda _c, _r: did.append(1) or ran.result)[0] == 0 and did == [1]
+
+
+def test_a_command_whose_thread_started_after_all_is_never_told_as_not_sent(ran, monkeypatch):
+    read = threading.Event()
+    monkeypatch.setattr(_thread, "read", read, raising=False)
+    once(monkeypatch, "read")
+    code, err = ran(lambda _c, _r: read.set() or time.sleep(0.5) or ran.result)
+    assert code == 0 and "not sent" not in err
+
+
+def test_a_request_that_was_hung_up_on_while_it_was_read_is_not_taken(listener):
+    ours, theirs = socket.socketpair()
+    with ours, theirs:
+        ours.sendall(b'{"do": "hello"}\n')
+        listener._serve(theirs)  # nobody waits under its name any more
+        assert listener.got == [] and ours.recv(10) == b""
+
+
+def test_a_thread_that_begins_too_late_does_nothing(listener, monkeypatch):
+    notes = []
+    monkeypatch.setattr(listen.applog, "note", notes.append)
+    ours, theirs = socket.socketpair()
+    ours.close()
+    theirs.close()
+    listener._serve(theirs)
+    assert notes == [] and listener.got == []
+
+
+def test_a_caller_that_can_be_told_nothing_is_hung_up_on(ran, monkeypatch):
+    once(monkeypatch, "never")
+    real = json.dumps
+    monkeypatch.setattr(listen.json, "dumps",
+                        lambda said, **k: no_memory(said) if "not_sent" in said else real(said, **k))
+    code, err = ran()
+    assert code == 254 and "may have run" in err
+    assert ran()[0] == 0
+
+
+FULL = """
+import os, resource, sys, threading, time
+from pathlib import Path
+from hpc_hub.engine import listen
+ran, free = [], threading.Event()
+def hold(conn, _req):
+    conn.send({"say": "held"})
+    return {"freed": free.wait(60)}
+made = listen.Listener(Path(sys.argv[1]), {"run": lambda _c, _r: ran.append(1) or {"ran": len(ran)}, "hold": hold})
+made.open()
+resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
+print("ready", flush=True)
+for line in sys.stdin:
+    if line == "fill\\n":
+        files = []
+        free.clear()
+        try:
+            while True:
+                files.append(os.open("/dev/null", os.O_RDONLY))
+        except OSError:
+            pass
+    else:
+        for f in files:
+            os.close(f)
+        free.set()
+    print(len(ran), time.process_time(), flush=True)
+"""
+
+
+def test_an_engine_without_file_numbers_says_so_and_goes_on(tmp_path, monkeypatch):
+    path = tmp_path / "e.sock"
+    monkeypatch.setattr(place, "socket_path", lambda: path)
+    with subprocess.Popen([sys.executable, "-c", FULL, str(path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          text=True, cwd=ROOT) as engine:
+        def asks(what: str) -> list[str]:
+            engine.stdin.write(f"{what}\n")
+            engine.stdin.flush()
+            return engine.stdout.readline().split()
+        try:
+            assert engine.stdout.readline() == "ready\n"
+            assert client.call("run", wait=20) == {"ran": 1}
+            for _ in range(2):
+                began = float(asks("fill")[1])
+                held, freed = threading.Event(), []  # the system had put one number by for the next caller: this one
+                last = threading.Thread(target=lambda h=held, f=freed: f.append(
+                    client.call("hold", say=lambda _s: h.set())), daemon=True)
+                last.start()
+                assert held.wait(20)
+                for _ in range(3):  # its spare file number is there again each time
+                    with pytest.raises(client.NotSent, match="too many open files"):
+                        client.call("run", wait=20)
+                time.sleep(1)
+                ran, now = asks("free")
+                assert float(now) - began < 0.5  # it waits between its tries
+                last.join(20)
+                assert freed == [{"freed": True}]
+            assert ran == "1" and client.call("run", wait=20) == {"ran": 2}
+        finally:
+            engine.kill()
 
 
 def test_only_the_same_user_is_answered(listener, monkeypatch):

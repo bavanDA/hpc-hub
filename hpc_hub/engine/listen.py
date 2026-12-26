@@ -4,8 +4,10 @@ end {"done": result} or {"error": text}, with "not_sent": true where it is certa
 end at all: the command was done, or may have been, and its result couldn't be told. What goes over it may be a
 password, so no line is ever logged."""
 
+import _thread
 import json
 import os
+import select
 import socket
 import threading
 import time
@@ -22,6 +24,7 @@ LINE = 1024 * 1024  # bytes of a request or an answer
 MOST = 64  # commands at once: far fewer than the files a process may have open
 ALWAYS = ("stop", "status", "disconnect")  # taken also when there are that many: they end them, or say what goes on
 AGAIN = 0.2  # seconds after a command couldn't be taken
+BEGINS = 5.0  # seconds for the thread of a command to begin
 FIRST = 10.0  # seconds for the request to come
 
 
@@ -59,6 +62,9 @@ class Listener:
         self._sock: socket.socket | None = None
         self._room = threading.Semaphore(MOST)
         self._unread: dict[socket.socket, None] = {}  # callers whose request hasn't come, the oldest first
+        self._said = False  # in the log, that no command can be taken
+        self._spare: int | None = None  # an open file, for _spared
+        self._no_room = {"error": t("backend.engine.noRoom"), "not_sent": True}  # now: t may have to read a file
         self._lock = threading.Lock()
 
     def open(self) -> None:
@@ -68,6 +74,7 @@ class Listener:
         self._sock.bind(str(self.path))
         os.chmod(self.path, 0o600)
         self._sock.listen(16)
+        self._keep_spare()
         threading.Thread(target=self._accept, name="engine-socket", daemon=True).start()
 
     def close(self) -> None:
@@ -75,23 +82,78 @@ class Listener:
         if sock:
             sock.close()
             self.path.unlink(missing_ok=True)
+        spare, self._spare = self._spare, None
+        if spare is not None:
+            os.close(spare)
 
     def _accept(self) -> None:
-        said = False
-        while sock := self._sock:
+        while self._sock:
             try:
-                conn, _ = sock.accept()
-            except OSError as e:
-                if not self._sock:  # close()
-                    return
-                if not said:  # too many open files, say: it goes on once some are closed
-                    said = True
-                    applog.note(f"engine: its socket couldn't take a command: {e}")
+                self._take(self._sock)
+            except Exception:  # noqa: BLE001 - _take said it if it could. It goes on once there is room again
                 time.sleep(AGAIN)
-                continue
-            said = False
+
+    def _take(self, sock: socket.socket) -> None:
+        """The next caller, on a thread of its own."""
+        conn, waits = None, False
+        try:
+            conn, _ = sock.accept()
             self._wait_for(conn)
-            threading.Thread(target=self._serve, args=(conn,), name="engine-command", daemon=True).start()
+            waits = True
+            began = threading.Event()
+            # not threading.Thread: its start() waits for ever for a thread that had too little memory to begin
+            _thread.start_new_thread(self._serve, (conn, began.set))
+            if not began.wait(BEGINS):
+                raise RuntimeError("its thread didn't begin")
+            self._said = False
+        except Exception as e:  # no memory, thread or file to spare
+            if not self._sock:  # close()
+                return
+            if not waits or self._not_read(conn):
+                self._hang_up(conn or self._spared(sock))
+            if not self._said:
+                self._said = True
+                applog.note(f"engine: its socket couldn't take a command: {type(e).__name__}: {e}")
+            raise
+
+    def _not_read(self, conn: socket.socket) -> bool:
+        """Whether the request wasn't read yet, and now never is: a start that failed can have started its thread."""
+        with self._lock:
+            return self._unread.pop(conn, True) is None
+
+    def _keep_spare(self) -> None:
+        with suppress(OSError):  # none to spare: tried again at the next caller that can't be taken
+            self._spare = os.open(os.devnull, os.O_RDONLY | os.O_CLOEXEC)
+
+    def _spared(self, sock: socket.socket) -> socket.socket | None:
+        """The caller that waits while there are too many open files: one is kept to be given up for it."""
+        waits = select.poll()
+        waits.register(sock, select.POLLIN)
+        if not waits.poll(0):
+            return None
+        spare, self._spare = self._spare, None
+        if spare is not None:
+            os.close(spare)
+        try:
+            return sock.accept()[0]
+        except OSError:  # quiet: another thread took that file, so the caller waits for the next try
+            self._keep_spare()
+            return None
+
+    def _hang_up(self, conn: socket.socket | None) -> None:
+        """On a caller that can't be served. Its command was not taken, and is told so."""
+        if conn is None:
+            return
+        try:
+            if peer_uid(conn) == os.getuid():
+                conn.settimeout(AGAIN)
+                Conn(conn).send(self._no_room)
+        finally:
+            with suppress(OSError):  # it is gone already
+                conn.shutdown(socket.SHUT_RDWR)
+            conn.close()
+            if self._spare is None and self._sock:
+                self._keep_spare()
 
     def _wait_for(self, conn: socket.socket) -> None:
         """No caller waits because others say nothing: with MOST of them there, the oldest is hung up on."""
@@ -104,19 +166,24 @@ class Listener:
                     silent.shutdown(socket.SHUT_RDWR)
 
     def _first(self, sock: socket.socket) -> tuple[Conn, dict | None] | None:
-        """The request, of the same user only."""
+        """The request, of the same user only. None too when the caller was hung up on meanwhile."""
         try:
             if peer_uid(sock) != os.getuid():
                 applog.note("engine: refused a command from a program of another user")
                 return None
             sock.settimeout(FIRST)
             conn = Conn(sock)
-            return conn, conn.read()
+            req = conn.read()
+            with self._lock:
+                return (conn, req) if sock in self._unread else None
         finally:
             with self._lock:
                 self._unread.pop(sock, None)
 
-    def _serve(self, sock: socket.socket) -> None:
+    def _serve(self, sock: socket.socket, began: Callable[[], None] = lambda: None) -> None:
+        began()
+        if sock.fileno() < 0:  # it began too late: hung up on
+            return
         with sock:
             conn, req = self._first(sock) or (None, None)
             if conn is None or req is None:
