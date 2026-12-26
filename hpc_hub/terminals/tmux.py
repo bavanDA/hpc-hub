@@ -406,7 +406,9 @@ while :; do
     hh_asked=1; hh_p=$(hh_tab "$1" | awk -v g="$hh_front1" '$3 == g && ($5 == "in" || ($1 == g && $5 == "out")) {
       print $1}')
     [ -z "$hh_p" ] || kill -TERM $hh_p 2>/dev/null
-  elif [ $SECONDS -ge 5 ]; then break; fi
+  elif [ $SECONDS -ge 10 ] || { [ $SECONDS -ge 5 ] &&
+      # a look takes long on a busy computer: when all it saw has ended by now, look again instead of telling it
+      cat $(printf '/proc/%s/stat ' $hh_l) 2>/dev/null | grep -q ') [^ZX] '; }; then break; fi
 done
 hh_names=$(for hh_p in $(printf '%s\n' "$hh_l" | head -n 3); do  # a program can give itself any name
   hh_n=$(LC_ALL=C tr -cd '[:print:]' <"/proc/$hh_p/comm" 2>/dev/null) && [ -n "${hh_n// /}" ] && printf ', %s (%s)' \

@@ -25,6 +25,7 @@ from hpc_hub.core import remote, ssh_async  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from hpc_hub.terminals import tmux  # noqa: E402
 from tests import fake_sshd  # noqa: E402
+from tests.helpers import until  # noqa: E402
 
 NODE = "n0042"
 NAME = "hpchub-agy-1700001-ab12cd34"
@@ -156,14 +157,19 @@ def test_a_tab_on_a_node_without_tmux_is_closed(cluster):
 
 class Tab:
     """A tab's own terminal on the node, where there is no tmux: the app's line, an agent started as the app does.
-    A test with one is marked by_the_clock: the program has a second to start, and Stop gives it five to end."""
+    ready: the file its program writes when it is ready. Without one it has a second to start, and such a test is marked
+    by_the_clock, as is one where a program has to end in the five seconds Stop gives it."""
 
-    def __init__(self, cluster, command: str, name: str = NAME, **env: str):
+    def __init__(self, cluster, command: str, name: str = NAME, ready: str = "", **env: str):
         line = tmux.open_line(name, remote.node_shell("~", command))
         self.pid, self.fd = pty.fork()
         if not self.pid:
             os.execve("/bin/bash", ["bash", "-c", line], {**os.environ, "PATH": str(cluster.node_bin), **env})
-        time.sleep(1)
+        if ready:
+            file = cluster.root / ready
+            assert until(lambda: file.exists() and file.read_text().endswith("\n")), f"{command} didn't start"
+        else:
+            time.sleep(1)
 
     def close(self) -> None:
         os.close(self.fd)
@@ -211,20 +217,33 @@ def test_an_agent_that_ignores_a_closed_terminal_is_ended(cluster):
     assert not runs(pid) and tab.ended()
 
 
-@pytest.mark.by_the_clock
 def test_an_agent_that_does_not_end_is_told(cluster):
-    Tab(cluster, agent(cluster, "HUP TERM"))
+    Tab(cluster, agent(cluster, "HUP TERM"), ready="agent")
     pid = noted(cluster, "agent")
     assert f"bash ({pid})" in refused(NODE) and runs(pid)
 
 
-@pytest.mark.by_the_clock
+def test_an_agent_that_ends_while_stop_looks_for_the_last_time_is_not_told(cluster):
+    """On a slow computer a look takes long, and what it saw may have ended by its end."""
+    sleeps = f"trap '' HUP TERM; echo $$ > {cluster.root}/agent; exec sleep 300"
+    tab = Tab(cluster, shlex.join(["bash", "-c", sleeps]), ready="agent")
+    pid, ps, calls = noted(cluster, "agent"), cluster.node_bin / "ps", cluster.root / "calls"
+    # Stop asks ps three times before it closes the terminal, once in each look, and once before it asks to end
+    ps.write_text(ps.read_text().replace("#!/bin/bash\n", f"""#!/bin/bash
+echo >> {calls}
+case $(wc -l < {calls}) in 4) sleep 2.1;; 6) sleep 3.1; kill -KILL {pid}
+  until grep -q ') Z ' /proc/{tab.pid}/stat; do sleep 0.1; done;; esac
+"""))
+    terminals.stop("t", NAME, NODE)
+    assert not runs(pid) and tab.ended() and len(calls.read_text()) == 7
+
+
 def test_an_agent_that_goes_on_after_its_tab_closed_is_told(cluster):
     """The app closes the tab before it calls Stop: the tab's shell has gone, and which program was in front with it."""
-    tab = Tab(cluster, agent(cluster, "HUP"))
+    tab = Tab(cluster, agent(cluster, "HUP"), ready="agent")
     pid = noted(cluster, "agent")
     tab.close()
-    assert tab.ended() and runs(pid)
+    assert until(tab.ended) and runs(pid)
     assert f"bash ({pid})" in refused(NODE) and NODE in refused(NODE)
     assert runs(pid)  # it could be one you keep: told, not ended
 
@@ -290,32 +309,31 @@ def test_a_background_program_without_nohup_ends_with_its_tab(cluster):
     assert not runs(job)
 
 
-@pytest.mark.by_the_clock
 def test_a_program_fed_by_another_is_told_and_not_ended(cluster):
     """It may be the agent's helper or yours: nobody can tell."""
-    child = writes(cluster, "child", 'trap "" HUP; while :; do sleep 0.3; done')
-    Tab(cluster, shlex.join(["bash", "-c", f"sleep 300 | {child} > /dev/null 2>&1"]))
+    child = f"bash -c 'trap \"\" HUP; echo $$ > {cluster.root}/child; while :; do sleep 0.3; done'"
+    Tab(cluster, shlex.join(["bash", "-c", f"sleep 300 | {child} > /dev/null 2>&1"]), ready="child")
     pid = noted(cluster, "child")
     assert f"bash ({pid})" in refused(NODE) and runs(pid)
 
 
-@pytest.mark.by_the_clock
 def test_an_agent_behind_the_program_in_front_is_told(cluster):
     """It gave its editor a group of its own, in front."""
-    front = f"trap '' HUP TERM; echo $$ > {cluster.root}/agent; set -m; sleep 300; while :; do sleep 0.3; done"
-    Tab(cluster, shlex.join(["bash", "-c", front]))
+    front = (f"trap '' HUP TERM; echo $$ > {cluster.root}/agent; set -m; {writes(cluster, 'editor')}; "
+             "while :; do sleep 0.3; done")
+    Tab(cluster, shlex.join(["bash", "-c", front]), ready="editor")
     pid = noted(cluster, "agent")
     assert f"bash ({pid})" in refused(NODE) and runs(pid)
 
 
-@pytest.mark.by_the_clock
 @pytest.mark.parametrize("name, shown", [
     (r"\x1b[31m\rhi\x07", "[31mhi ("), (r"a\nhpchub-stop g", "ahpchub-stop g ("), (r"\xe2\x80\xaeedon", "edon ("),
     (r"\x1b\x07", None)])
 def test_a_program_s_name_is_shown_in_plain_letters(cluster, name, shown):
     code = (f"import ctypes, signal, time; signal.signal(1, 1); signal.signal(15, 1); "
-            f"ctypes.CDLL(None).prctl(15, b'{name}', 0, 0, 0); time.sleep(300)")
-    Tab(cluster, shlex.join([sys.executable, "-c", code]))
+            f"ctypes.CDLL(None).prctl(15, b'{name}', 0, 0, 0); "
+            f"print('named', file=open('{cluster.root}/named', 'w'), flush=True); time.sleep(300)")
+    Tab(cluster, shlex.join([sys.executable, "-c", code]), ready="named")
     said = refused(NODE)
     assert said.isprintable() and said.isascii()
     assert shown in said if shown else said.startswith(f"The tab is closed, but a program from it is still running on "
