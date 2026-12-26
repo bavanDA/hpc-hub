@@ -215,7 +215,7 @@ def _look(s: ClusterSession) -> None:
     """A login that has ended is lost now, not at the next connection check: status and run say the same."""
     ssh = s.ssh
     if s.connected and ssh and not ssh.alive() and not s.healthy():
-        s.mark_lost()
+        s.mark_lost(ssh)  # a login made meanwhile isn't
 
 
 def let_go(s: ClusterSession, wait: float) -> bool:

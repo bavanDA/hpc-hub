@@ -88,8 +88,9 @@ class EngineSession(ClusterSession):
 
     # -- compute nodes: the engine asks for none, whatever the settings say, and takes up none of another computer's --
     def _after_login(self) -> None:
-        if self.ssh:
-            self.ssh.find_slurm()  # Slurm only on a login shell's PATH: commands get that one
+        ssh = self.ssh  # read once: the login may end meanwhile
+        if ssh:
+            ssh.find_slurm()  # Slurm only on a login shell's PATH: commands get that one
         self.allocation, self.pick_node = None, False
         self._set(State.CONNECTED)
 
@@ -113,8 +114,8 @@ class EngineSession(ClusterSession):
                     login.password = ""
             with suppress(GivenUp):  # then the open login is a newer sign-in's
                 self._go_on()
-                if self.ssh:
-                    self.ssh.ask = None
+                if ssh := self.ssh:  # read once, as above
+                    ssh.ask = None
 
 
 class SignIn:

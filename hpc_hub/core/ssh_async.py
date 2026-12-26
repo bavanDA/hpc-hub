@@ -131,9 +131,11 @@ class NoEnd(subprocess.CompletedProcess):
 
 @dataclass
 class Kept:
-    """How much of each output to keep (bytes) and, once the command has ended, whether there was more."""
+    """How much of each output to keep (bytes) and, once the command has ended, whether there was more. sent: False only
+    when it is certain that the command never went out."""
     limit: int
     more: bool = False
+    sent: bool = True
 
 
 def _nobody_asks(command: str) -> subprocess.CompletedProcess:
@@ -204,10 +206,11 @@ async def _session(start: Callable[[], Awaitable], waits: tuple[float, ...] = RE
                 raise AskerGone("who asked for a session has gone")
 
 
-async def _opened(start: Awaitable):
+async def _opened(start: Awaitable, kept: Kept | None = None):
     """What start opens on the connection. When this is cancelled (its time is over), asyncssh stops where it is: a
     command that wasn't sent yet never is. But it forgets the session, which would hold one of the server's MaxSessions
-    for as long as the login lives: so that is closed, now or when the server's late answer opens it."""
+    for as long as the login lives: so that is closed, now or when the server's late answer opens it. kept: is told
+    whether the command was sent (asyncssh notes it on the channel in the step that sends it)."""
     channels: list = []
     before = ssh_turns.OPENS.set(channels)
     try:
@@ -218,6 +221,8 @@ async def _opened(start: Awaitable):
         raise
     finally:
         ssh_turns.OPENS.reset(before)
+        if kept:  # no channel is known: it may have been
+            kept.sent = not channels or any(chan.get_command() is not None for chan in channels)
 
 
 async def _process(conn, *args, gone: Callable[[], Awaitable[bool]] | None = None, wanting: Wanting = _no_shells,
@@ -1136,17 +1141,22 @@ class AsyncSshMaster(SshMaster):
                 has.append(1)
                 self._plain_open += 1
                 self._plain_moves += 1
+        if kept:
+            kept.sent = True  # not what an attempt that was refused left
         try:
             less = {"kept": kept} if kept else {}
             rc, out, err = call(self._exec(conn, self.wrap(command), timeout, has_it, **less), timeout + 10)
         except TimeoutError:
+            if kept and not kept.sent:
+                return NeverRan(command, 255, "", f"the cluster opened no session in {timeout:g} s"), False
             raise subprocess.TimeoutExpired(command, timeout)
         except (OSError, asyncssh.Error) as e:
             # refused: past the server's MaxSessions nothing ran, so wait for a free session; the connection
             # is fine, so it never says it broke (2026-12-21 report: a chat message failed that way)
             if _refused(e):
                 return _never_ran(command, _why(e)), True
-            res = NoEnd(command, 255, "", f"connection to the cluster broke: {_why(e)}")
+            broke = NoEnd if kept is None or kept.sent else NeverRan
+            res = broke(command, 255, "", f"connection to the cluster broke: {_why(e)}")
             self._said_plain(res)
             return res, False
         finally:
@@ -1166,11 +1176,13 @@ class AsyncSshMaster(SshMaster):
     async def _exec(conn, command: str, timeout: float,
                     opened: Callable[[], None] = lambda: None,
                     kept: Kept | None = None) -> tuple[int | None, bytes, bytes]:
-        """Its exit code is None when the connection ended before that came."""
+        """Its exit code is None when the connection ended before that came. With kept, the session has to open within
+        timeout: ended in here, it is known whether the command was sent."""
         command.encode()  # as in _process
         mark = remote_shell.new_mark()
-        proc = await _opened(conn.create_process(remote_shell.line(command, mark), encoding=None,
-                                                 stdin=asyncssh.DEVNULL))
+        opening = _opened(conn.create_process(remote_shell.line(command, mark), encoding=None,
+                                              stdin=asyncssh.DEVNULL), kept)
+        proc = await (asyncio.wait_for(opening, timeout) if kept else opening)
         opened()
         try:
             out, err = await asyncio.wait_for(_up_to(proc, kept) if kept else proc.communicate(), timeout)

@@ -7,21 +7,25 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
+import asyncssh
 import pytest
 
 if not sys.platform.startswith("linux"):
     pytest.skip("the engine is for Linux servers", allow_module_level=True)
 
+from hpc_hub.api import health, reconnect  # noqa: E402
 from hpc_hub.api import hub as app_hub  # noqa: E402
-from hpc_hub.api import reconnect  # noqa: E402
 from hpc_hub.connect.state import State  # noqa: E402
 from hpc_hub.core import credentials, ssh, ssh_async  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from hpc_hub.core.credentials import Login  # noqa: E402
 from hpc_hub.engine import calls as engine_calls  # noqa: E402
-from hpc_hub.engine.hub import EngineHub  # noqa: E402
+from hpc_hub.engine.hub import EngineHub, EngineSession  # noqa: E402
+from tests.core.test_ssh_turns import Link  # noqa: E402
 from tests.fake_sshd import PASSWORD  # noqa: E402
+from tests.helpers import until  # noqa: E402
 
 SQUEUE = """#!/bin/bash
 echo "squeue $*" >> "$SLURM_LOG"
@@ -164,6 +168,105 @@ def test_a_command_that_breaks_may_have_run_and_is_not_repeated_anywhere(engine,
     monkeypatch.setattr(engine.s.ssh, "once", lambda c, *_a: (_ for _ in ()).throw(subprocess.TimeoutExpired(c, 1)))
     got = engine.run("export TOKEN=secret")
     assert got["late"] and got["ran"] == "maybe" and "secret" not in str(got)
+
+
+@pytest.fixture
+def link(engine, sshd):
+    """The engine's login goes over a Link."""
+    made = Link(sshd.port)
+    engine.s.cfg.port = made.port
+    engine.connect()
+    yield made
+    made.close()
+
+
+def held(link, monkeypatch) -> None:
+    """The next session opens, and its command stays on the way."""
+    ask = asyncssh.channel.SSHClientChannel._make_request
+
+    async def make(chan, request, *args):
+        if request == b"exec":
+            link.let(0)
+        return await ask(chan, request, *args)
+    monkeypatch.setattr(asyncssh.channel.SSHClientChannel, "_make_request", make)
+
+
+def test_a_command_whose_session_did_not_open_in_time_was_not_sent(engine, link, tmp_path):
+    link.let(0)  # nothing reaches the server
+    got = engine.run(f"echo ran >> {tmp_path}/ran", timeout=1)
+    assert (got["ran"], got["exit"], got["late"]) == ("no", None, False) and "no session in 1 s" in got["stderr"]
+    link.let(None)
+    assert until(lambda: not engine.s.ssh._conn._channels) and not until((tmp_path / "ran").exists, 1)
+    assert engine.run("echo ok")["stdout"] == "ok\n"
+
+
+def test_a_command_that_went_out_without_an_answer_may_have_run(engine, link, tmp_path, monkeypatch):
+    held(link, monkeypatch)
+    got = engine.run(f"echo ran >> {tmp_path}/ran", timeout=2)
+    assert (got["ran"], got["late"]) == ("maybe", True)
+    link.let(None)
+    assert until((tmp_path / "ran").exists)  # it did
+
+
+def test_what_a_refused_attempt_left_says_nothing_of_the_next(engine, monkeypatch):
+    engine.connect()
+
+    async def stuck(*_a, **_k):
+        raise TimeoutError
+    monkeypatch.setattr(engine.s.ssh, "_exec", stuck)
+    with pytest.raises(subprocess.TimeoutExpired):
+        engine.s.ssh._try_plain("true", 1, kept=ssh_async.Kept(10, sent=False))
+
+
+@pytest.mark.parametrize("ran", ["no", "maybe"])
+def test_a_connection_that_breaks_before_the_command_started(engine, link, sshd, monkeypatch, ran):
+    if ran == "no":
+        link.let(0)
+    else:
+        held(link, monkeypatch)
+    asked, before, got = engine.s.ssh._conn._channels, len(engine.s.ssh._conn._channels), []
+    run = threading.Thread(target=lambda: got.append(engine.run("true", timeout=60)))
+    run.start()
+    assert until(lambda: len(asked) > before if ran == "no" else link.left == 0)
+    sshd.drop()
+    run.join(30)
+    assert [(x["ran"], x["late"]) for x in got] == [(ran, False)], got
+
+
+# -- a login that ends or is made anew meanwhile ---------------------------------------------------------------
+def test_a_login_made_during_the_look_at_the_old_one_is_not_lost(engine, monkeypatch):
+    engine.connect()
+    new, old = engine.s.ssh, SimpleNamespace(alive=lambda: False, stop=lambda: None)
+    engine.s.ssh = old
+
+    def healthy():
+        engine.s.ssh = new
+        return False
+    monkeypatch.setattr(engine.s, "healthy", healthy)
+    assert engine.run("echo hi")["stdout"] == "hi\n" and engine.s.state == State.CONNECTED
+
+
+def test_a_check_that_is_excused_keeps_the_login_in_status(engine, monkeypatch):
+    """No answer yet, but data moves: that isn't a lost login, and status says connected, in its own words."""
+    engine.connect()
+    monkeypatch.setattr(engine.s.ssh, "on_login", lambda command, timeout: subprocess.CompletedProcess(
+        command, 0, "", ssh.EXCUSED))
+    health.Health(lambda: [engine.s])._check_one(engine.s)
+    said = engine.calls.status(None, {})
+    assert engine.s.state == State.CONNECTED and ssh.EXCUSED not in str(said) and "'connected': True" in str(said)
+
+
+def test_a_login_that_ends_during_the_steps_after_it_breaks_nothing(monkeypatch):
+    class Ends(EngineSession):
+        ssh = property(lambda self: self.logins.pop() if self.logins else None, lambda self, value: None)
+    s, found = object.__new__(Ends), []
+    s.logins, s._set = [SimpleNamespace(find_slurm=lambda: found.append(1))], lambda *a: None
+    s._after_login()
+    login = SimpleNamespace(ask="asks")
+    s.logins, s._go_on = [login], lambda: None
+    monkeypatch.setattr(EngineSession.__mro__[1], "_connect", lambda *a: None)
+    s._connect(Login("jdoe", "x"), None)
+    assert found == [1] and login.ask is None
 
 
 def test_long_output_is_cut_and_the_command_runs_to_its_end(engine, monkeypatch, tmp_path):
