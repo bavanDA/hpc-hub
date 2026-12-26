@@ -12,8 +12,9 @@ TypeScript, cargo-mutants --in-diff for Rust, on changed code only, reporting an
     python .github/ci/mutation.py first MUTANTS SUMMARY
                                                     "ready=true" for $GITHUB_OUTPUT when mutmut's first run of the
                                                     tests worked and there are mutants of $FUNCTIONS to test, with
-                                                    count and shards: how many jobs share them, by the time they
-                                                    should take. Exits 1 when it failed. SUMMARY says each of these
+                                                    count and shards: how many parts they are split into, by the
+                                                    time they should take, and the parts that have a mutant. Exits
+                                                    1 when it failed. SUMMARY says each of these
     python .github/ci/mutation.py shard-globs       mutmut run's globs for the python job's shard, $SHARD (k/n), of
                                                     the functions in $FUNCTIONS (none given: of every function)
     python .github/ci/mutation.py shard-empty MUTANTS
@@ -32,7 +33,8 @@ TypeScript, cargo-mutants --in-diff for Rust, on changed code only, reporting an
                                                     tool failed, or a status is unknown: a run that proves nothing
                                                     must not look like a clean one. Nothing to mutate passes.
                                                     $LEFT: how many changed files were over the limit, $ABOUT: what
-                                                    was chosen (both said there)
+                                                    was chosen (both said there). $SHARDS: the shards that were
+                                                    started; a mutant of mutmut's that is in none of them fails it
     python .github/ci/mutation.py lock              .github/ci/mutation/locks/mutmut-linux.txt from requirements.in:
                                                     exact versions with their hashes (needs uv)
 
@@ -567,6 +569,10 @@ SLOWER, SPARE = 4, 10  # the time limit of one mutant (mutmut_config): so many t
 START, PART, AT_ONCE = 5, 0.4, 4
 LIMIT = 130  # minutes that mutmut has in each job (mutation.yml)
 GOAL = 110  # and those a shard may be expected to take, so that there is some time to spare
+# A shard with this many mutants or more, all timed out, proves nothing: more likely its tests are too slow for the
+# limit than that each bug is an endless loop. One or two can be real ones (a loop's own step), so those pass, and the
+# summary says that they timed out.
+ALL_HUNG = 3
 
 
 SHARD = re.compile(r"(\d+)/(\d+)")
@@ -658,25 +664,30 @@ def mutmut_made(mutants: Path, files: list[str], part: tuple[int, int] | None = 
 
 
 class Plan(NamedTuple):
-    count: int  # the jobs that share the mutants
-    minutes: int  # what each should take
+    count: int  # the parts the mutants are split into
+    shards: tuple[int, ...]  # those that have a mutant: a job for each
+    minutes: int  # what the fullest should take
     hung: int  # and with a mutant that hangs at the end
 
 
 def plan(stats: dict, mutants: list[str], chosen: dict[str, int] | None = None) -> Plan:
-    """The fewest jobs that each end within GOAL, by the times in mutmut's STATS: the minutes are those of the fullest
-    one."""
+    """The fewest shards that each end within GOAL, by the times in mutmut's STATS. When no number is enough, the
+    smallest one with the shortest fullest shard: more jobs than that would not end sooner."""
     times, tests = stats["duration_by_test"], stats["tests_by_mangled_function_name"]
     takes = {f: sum(times[t] for t in tests.get(f, ())) for f in {NUMBERED.sub("", m) for m in mutants}}
     clean = sum(times[t] for t in {t for f in takes for t in tests.get(f, ())})  # each of them once, before any mutant
     work = {m: (START + PART * takes[NUMBERED.sub("", m)]) / AT_ONCE for m in mutants}
     hangs = SLOWER * (max(takes.values()) + SPARE)
+    best, least = Plan(1, (0,), 0, 0), float("inf")
     for n in SHARDS:
-        fullest = max(sum(w for m, w in work.items() if in_shard(m, (k, n), chosen)) for k in range(n))
-        minutes = 3 + (clean + fullest) / 60  # 3: the job's own start, and planting the bugs
-        if minutes + hangs / 60 <= GOAL:
-            break
-    return Plan(n, round(minutes), round(minutes + hangs / 60))
+        loads = {k: sum(w for m, w in work.items() if in_shard(m, (k, n), chosen)) for k in range(n)}
+        if max(loads.values()) < least:
+            least = max(loads.values())
+            minutes = 3 + (clean + least) / 60  # 3: the job's own start, and planting the bugs
+            best = Plan(n, tuple(k for k in loads if loads[k]), round(minutes), round(minutes + hangs / 60))
+            if minutes + hangs / 60 <= GOAL:
+                break
+    return best
 
 
 def first_run(mutants: Path, made: Made, said: str,
@@ -693,9 +704,9 @@ def first_run(mutants: Path, made: Made, said: str,
         return None, False, (f"{title}No mutant was tested: the tests failed without one, didn't end in time, or none "
                              f"of them reaches the changed files. See the job's log.\n{FAILS}")
     # mutants whose record can't be read are none here: one shard then says so, and fails
-    p = plan(stats, made.names, chosen) if made.names else Plan(1, 0, 0)
-    text = (f"{title}{made.all} mutants, split between {p.count} job{'s' * (p.count > 1)}. The fullest should take "
-            f"about {p.minutes} minutes, or {p.hung} when a mutant hangs.\n")
+    p = plan(stats, made.names, chosen) if made.names else Plan(1, (0,), 0, 0)
+    text = (f"{title}{made.all} mutants, split between {len(p.shards)} job{'s' * (len(p.shards) > 1)}. The fullest "
+            f"should take about {p.minutes} minutes, or {p.hung} when a mutant hangs.\n")
     if p.hung > LIMIT:
         text += "\nThat is more than there is time for, so some mutants may not be reached: that job is then red.\n"
     return p, True, text
@@ -854,7 +865,7 @@ STRYKER_FOUND = re.compile(r"Found ([1-9]\d*) of \d+ file\(s\) to be mutated")
 
 def report(tool: str, path: Path, ended: Path | None = None, made: Made | None = None,
            part: tuple[int, int] | None = None, left_out: int = 0, log: Path | None = None,
-           chosen: dict[str, int] | None = None, said: str = "") -> tuple[str, bool]:
+           chosen: dict[str, int] | None = None, said: str = "", started: list | None = None) -> tuple[str, bool]:
     """The summary's Markdown, and whether the run counts: it tested at least one mutant, ran to the end, the tool
     exited 0 (ENDED, the file holding its exit code: mutmut and Stryker need it; cargo keeps one per crate), and
     every status was understood. A run that made no mutant at all is neutral: it passes, saying so, when the tool
@@ -862,7 +873,8 @@ def report(tool: str, path: Path, ended: Path | None = None, made: Made | None =
     there are none, and each of them must be in the results; Stryker's LOG says it found the files; cargo lists the
     diff's mutants (cargo_outcomes). PART: the job's shard, whose mutants alone count, or all of them when it has
     none (shard_empty, stryker_split). LEFT_OUT: the changed files over the limit, which no job mutates. CHOSEN: the
-    functions whose mutants alone count (mutmut), and SAID, the sentence on how they were chosen."""
+    functions whose mutants alone count (mutmut), and SAID, the sentence on how they were chosen.
+    STARTED: the shards that have a job, so that no mutant is in one without."""
     title = f"### {TITLES[tool]}" + (f", shard {part[0] + 1} of {part[1]}" if part else "") + "\n\n"
     if left_out:
         title += (f"Only the first {MOST} changed files are mutated: {left_out} more "
@@ -872,6 +884,9 @@ def report(tool: str, path: Path, ended: Path | None = None, made: Made | None =
     if made and made.bare:
         title += ("mutmut plants no bug in these chosen functions, so nothing in them is tested: "
                   f"{_some([f'`{n}`' for n in made.bare])}.\n\n")
+    lost = 0
+    if part and made and started is not None:
+        lost = sum(not any(in_shard(n, (k, part[1]), chosen) for k in started) for n in made.names)
     if part and made and shard_empty(made):
         title += f"None of the {made.all} mutants has a number of this shard's, so it tested all of them.\n\n"
         made, part = made._replace(mine=made.all), None
@@ -926,6 +941,8 @@ def report(tool: str, path: Path, ended: Path | None = None, made: Made | None =
     if made and made.unknown:
         notes.append("mutmut planted bugs in functions this check doesn't know by that name, so they may be untested: "
                      + _some([f"`{n}`" for n in made.unknown]))
+    if lost:
+        notes.append(f"{lost} of the {made.all} mutants are in a shard that was not started, so no job tests them")
     if made and made.mine != total + stopped + left:
         notes.append(f"{tool} made {made.mine} mutants, but its results tell of {total + stopped + left}")
     if tool == "stryker" and code == 124:  # timeout's own exit code
@@ -938,6 +955,9 @@ def report(tool: str, path: Path, ended: Path | None = None, made: Made | None =
     ran = total - tally["no tests"]  # mutmut runs nothing for a mutant that no test reaches
     if total and not ran:
         notes.append("No mutant was tested: no test reaches any of them")
+    if tally["timeout"] == ran >= ALL_HUNG:
+        notes.append(f"All {ran} mutants that were tested timed out. No test failed on any of them, so this says "
+                     "nothing about the tests: they may be too slow for the time limit")
     tested = f"{ran} of {made.mine} mutants tested" if made else f"{ran} mutants tested"
     counts = f"\nCounts: {tested}, {total - len(found)} caught, "
     if tool == "mutmut":
@@ -954,7 +974,8 @@ def report(tool: str, path: Path, ended: Path | None = None, made: Made | None =
     if not total:
         return f"{title}No mutants were tested (0 mutants), so this run says nothing about the tests.\n{text}", ok
     if not found:
-        return f"{title}All {total} mutants were caught by a test.\n{text}", ok
+        caught = "caught or timed out" if tally["timeout"] else "caught by a test"
+        return f"{title}All {total} mutants were {caught}.\n{text}", ok
     shown = "".join(f"- {s}\n" for s in found[:SHOWN])
     more = f"\nAnd {len(found) - SHOWN} more.\n" if len(found) > SHOWN else ""
     return (f"{title}{len(found)} of {total} mutants were not caught by any test (this does not fail the pull "
@@ -985,7 +1006,7 @@ def main(argv: list[str]) -> int:
         split, ok, text = first_run(Path(argv[1]), made, os.environ.get("ABOUT", ""), chosen)
         sys.stdout.write(f"ready={str(split is not None).lower()}\n")
         if split:
-            sys.stdout.write(f"count={split.count}\nshards={json.dumps(list(range(split.count)))}\n")
+            sys.stdout.write(f"count={split.count}\nshards={json.dumps(split.shards)}\n")
         with open(argv[2], "a", encoding="utf-8") as f:
             f.write(text)
         return 0 if ok else 1
@@ -1006,9 +1027,10 @@ def main(argv: list[str]) -> int:
         extra = Path(argv[4]) if len(argv) == 5 else None
         files = os.environ.get("FILES", "").split()
         made = mutmut_made(extra, files, part, chosen) if extra and argv[1] == "mutmut" else None
+        started = json.loads(os.environ["SHARDS"]) if "SHARDS" in os.environ else None
         text, ok = report(argv[1], Path(argv[2]), Path(argv[3]) if len(argv) >= 4 else None, made, part=part,
                           left_out=int(os.environ.get("LEFT") or 0), log=extra if argv[1] == "stryker" else None,
-                          chosen=chosen, said=os.environ.get("ABOUT", ""))
+                          chosen=chosen, said=os.environ.get("ABOUT", ""), started=started)
         sys.stdout.write(text)
         if not ok:
             sys.stderr.write(f"{argv[1]}: no mutant was tested, or the run did not finish (see the summary)\n")

@@ -23,7 +23,7 @@ import mutation  # noqa: E402
 @pytest.fixture(autouse=True)
 def _not_the_jobs_own_settings(monkeypatch):
     """These tests also run inside the mutation job: what its steps set must not reach mutation.main here."""
-    for name in ("SHARD", "FILES", "FUNCTIONS", "TESTS", "LEFT", "ABOUT"):
+    for name in ("SHARD", "SHARDS", "FILES", "FUNCTIONS", "TESTS", "LEFT", "ABOUT"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -1204,10 +1204,61 @@ def test_the_number_of_shards_follows_the_time_the_mutants_should_take():
     assert plan({f: 5 for f in slow}, 300).count < 10  # as many mutants, but quick tests
     too_much = plan(slow, 3000)
     assert too_much.count == 25 and too_much.hung > mutation.LIMIT  # it runs, says so, and ends red
-    # one slow function has all its mutants in a few of many shards: the time is that of the fullest
-    uneven = mutation.plan(stats({"m.x_f": 1500}), ["m.x_f__mutmut_1", "m.x_f__mutmut_26"])
-    assert uneven.minutes == round(3 + 25 + 2 * (5 + 600) / 4 / 60)
+    # one slow function has its mutants in a few of many shards: the time is that of the fullest
+    uneven = mutation.plan(stats({"m.x_f": 1500}), ["m.x_f__mutmut_1", "m.x_f__mutmut_101"])
+    assert uneven.minutes == round(3 + 25 + 2 * (5 + 600) / 4 / 60) and uneven.count == 1
     assert mutation.plan({"tests_by_mangled_function_name": {}, "duration_by_test": {}}, ["m.x_f__mutmut_1"]).count == 1
+
+
+@pytest.mark.parametrize("seconds,functions,each", [(1300, 1, 3), (2000, 8, 10), (1300, 3, 1), (5, 1, 1)])
+def test_only_shards_with_a_mutant_start_and_no_more_than_help(seconds, functions, each, tmp_path, monkeypatch, capsys):
+    """Tests of 1300 s are over the goal in any number of shards: three mutants then had 25 jobs, 22 with none."""
+    names = [f"hpc_hub.a.x_f{i}" for i in range(functions)]
+    keys = [f"{f}__mutmut_{n}" for f in names for n in range(1, each + 1)]
+    monkeypatch.setenv("FUNCTIONS", " ".join(names))
+    run = mutmut_run(tmp_path, monkeypatch, keys, {}, 1)
+    (run[3] / "mutmut-stats.json").write_text(json.dumps(stats(dict.fromkeys(names, seconds))))
+    assert mutation.main(["first", str(run[3]), str(tmp_path / "summary")]) == 0
+    out = dict(line.split("=", 1) for line in capsys.readouterr().out.splitlines())
+    count, shards, chosen = int(out["count"]), json.loads(out["shards"]), mutation.functions(" ".join(names))
+
+    def sizes(n):
+        return [sum(mutation.in_shard(key, (k, n), chosen) for key in keys) for k in range(n)]
+    assert shards == [k for k, size in enumerate(sizes(count)) if size] and sum(sizes(count)) == len(keys)
+    if seconds > 1000:  # as each mutant takes as long as any other, the fullest shard is the one with the most
+        assert count == min(n for n in mutation.SHARDS if max(sizes(n)) == min(max(sizes(m)) for m in mutation.SHARDS))
+    else:
+        assert count == 1
+    assert f"split between {len(shards)} job" in (tmp_path / "summary").read_text("utf-8")
+
+
+def test_a_mutant_in_a_shard_that_was_not_started_fails_every_summary(tmp_path, monkeypatch, capsys):
+    names = [f"hpc_hub.a.x_f__mutmut_{n}" for n in range(1, 4)]
+    run = mutmut_run(tmp_path, monkeypatch, names, dict.fromkeys(names, "killed"), 0, "1/5")
+    monkeypatch.setenv("SHARDS", "[1, 2, 3]")  # the others have no mutant, so they need no job
+    code, text = run_summary(capsys, *run)
+    assert code == 0 and "not started" not in text, text
+    for started, lost in (("[1]", 2), ("[1, 2]", 1), ("[]", 3)):
+        monkeypatch.setenv("SHARDS", started)
+        code, text = run_summary(capsys, *run)
+        assert code != 0 and f"{lost} of the 3 mutants are in a shard that was not started" in text, text
+    summary = job("python")[job("python").index("- if: always()"):]
+    assert "\n          SHARDS: ${{ needs.python-tests.outputs.shards }}  #" in summary
+    assert "shard: ${{ fromJSON(needs.python-tests.outputs.shards) }}\n" in job("python")  # the same list
+
+
+@pytest.mark.parametrize("statuses,passes", [
+    (["timeout"], True), (["timeout"] * 2, True),  # each can be an endless loop, which is a fair catch
+    (["timeout"] * 3, False), (["timeout"] * 3 + ["no tests"], False),  # more likely the tests are too slow
+    (["timeout"] * 3 + ["killed"], True), (["timeout"] * 3 + ["survived"], True)])
+def test_a_shard_whose_mutants_all_timed_out_proves_nothing(statuses, passes, tmp_path, monkeypatch, capsys):
+    """A test that checks nothing, with a slow fixture, was "All 4 mutants were caught by a test"."""
+    lines = {f"hpc_hub.a.x_f__mutmut_{n}": status for n, status in enumerate(statuses, 1)}
+    code, text = run_summary(capsys, *mutmut_run(tmp_path, monkeypatch, lines, lines, 0))
+    assert (code == 0) == passes and "caught by a test" not in text, text
+    assert ("so this says nothing about the tests" in text) != passes, text
+    if not {"survived", "no tests"} & set(statuses):
+        assert f"All {len(statuses)} mutants were caught or timed out." in text, text
 
 
 def test_the_first_job_says_when_there_is_too_much_for_all_the_shards(tmp_path, monkeypatch, capsys):

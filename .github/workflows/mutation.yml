@@ -195,6 +195,7 @@ jobs:
         env:
           FILES: ${{ needs.targets.outputs.python }}
           SHARD: "${{ matrix.shard }}/${{ needs.python-tests.outputs.count }}"
+          SHARDS: ${{ needs.python-tests.outputs.shards }}  # every mutant must be in one of these
           FUNCTIONS: ${{ needs.targets.outputs.python_functions }}
           ABOUT: ${{ needs.targets.outputs.python_about }}
         run: python "$RUNNER_TEMP/mutation.py" summary mutmut mutmut-results.txt "$RUNNER_TEMP/mutmut-exit" mutants >> "$GITHUB_STEP_SUMMARY"
