@@ -106,9 +106,10 @@ class NodesMixin:
         return pick or default
 
     def _account(self) -> str:
-        if self.default_account is None and self.ssh:
+        ssh = self.ssh
+        if self.default_account is None and ssh:
             try:
-                self.default_account = slurm.default_account(self.ssh)
+                self.default_account = slurm.default_account(ssh)
             except (SshError, OSError, subprocess.SubprocessError) as e:
                 self._log(f"Couldn't read your default Slurm account: {message(e)}")
                 return ""
@@ -119,8 +120,10 @@ class NodesMixin:
         self._limits_reading = done
 
         def run():
+            ssh = self.ssh
             try:
-                self.limits = limits.fetch(self.ssh, self.cfg.id)
+                if ssh:  # else the login ended meanwhile
+                    self.limits = limits.fetch(ssh, self.cfg.id)
             except (SshError, OSError, subprocess.SubprocessError) as e:
                 # without them a request can't be fitted to its queue's limits, so Slurm may refuse it: say why
                 self._log(f"Couldn't read the cluster's Slurm limits: {message(e)}")
@@ -262,30 +265,38 @@ class NodesMixin:
         threading.Thread(target=run, daemon=True).start()
 
     def check_node(self) -> None:
-        """Blocking. Our job can end under us (time limit, scancel): switch to another running one."""
-        a = self.allocation
-        if not a or not self.connected or not self._slurm():
+        """Blocking. Our job can end under us (time limit, scancel): switch to another running one. A login that ends
+        or is made anew meanwhile ends the check: the next one asks the new login."""
+        a, ssh = self.allocation, self.ssh
+        if not a or not ssh or not self.connected or not self._slurm():
             return
         try:
-            running = {j.job_id for j in slurm.running_jobs(self.ssh)}
+            running = {j.job_id for j in slurm.running_jobs(ssh)}
         except (OSError, subprocess.SubprocessError) as e:  # can't tell, keep it
             self._log(f"Couldn't check that job {a.job_id} still runs, so it is kept: {message(e)}")
             return
-        if a.job_id in running or self.allocation is not a:
-            return
+        with self._card():
+            if a.job_id in running or self.allocation is not a or self.ssh is not ssh or not self.connected:
+                return
+            self.allocation = None
         self._log(f"Job {a.job_id} on {a.node} has ended")
-        self.allocation = None
         self._reuse_running_job()
-        self._set(State.CONNECTED)
+        if self.ssh is ssh and self.connected:  # else disconnected, or lost, while the jobs were listed
+            self._set(State.CONNECTED)
 
     def _reuse_running_job(self, quiet: bool = False) -> bool:
         """The app's own node ("hpc-hub") first, then, with "Reuse a node you already have" on, its other nodes
         (Claude, ChatGPT…). Never a job you started yourself: 2026-12-08 it moved onto the owner's benchmark jobs
         (two runs of a benchmark) on SDSC when its own node ended, and ran its reads there."""
+        ssh = self.ssh
+        if not ssh:  # the login ended meanwhile
+            return False
         try:
-            jobs = slurm.running_jobs(self.ssh)
+            jobs = slurm.running_jobs(ssh)
         except (OSError, subprocess.SubprocessError) as e:
             self._log(f"Could not list jobs: {e}")
+            return False
+        if self.ssh is not ssh:  # ended while it was asked: its answer isn't for the next login
             return False
         own = [j for j in jobs if j.name == slurm.MAIN_JOB]
         if own:
@@ -302,9 +313,12 @@ class NodesMixin:
         return True
 
     def _job_running(self, job_id: str) -> bool | None:
-        """None: Slurm didn't answer, so whether it runs is unknown."""
+        """None: Slurm didn't answer, or the login ended meanwhile, so whether it runs is unknown."""
+        ssh = self.ssh
+        if not ssh:
+            return None
         try:
-            return slurm.job_state(self.ssh, job_id) == "RUNNING"
+            return slurm.job_state(ssh, job_id) == "RUNNING"
         except (OSError, subprocess.SubprocessError) as e:
             self._log(f"Slurm didn't say whether job {job_id} runs: {message(e)}")
             return None
@@ -314,8 +328,11 @@ class NodesMixin:
         if not fresh and self._reuse_running_job():
             self._set(State.CONNECTED)
             return
+        ssh = self.ssh
+        if not ssh:  # the login ended meanwhile
+            return
         try:
-            waiting = slurm.waiting_job(self.ssh)
+            waiting = slurm.waiting_job(ssh)
         except (OSError, subprocess.SubprocessError) as e:
             self._log(f"Couldn't look for a node request already in the queue: {message(e)}")
             waiting = None
@@ -338,7 +355,7 @@ class NodesMixin:
 
         try:
             self.allocation = salloc.allocate(
-                self.ssh, self.fit(profile), self._log,
+                ssh, self.fit(profile), self._log,
                 on_pending=on_pending,
                 cancelled=self._cancel.is_set,
             )
