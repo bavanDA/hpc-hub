@@ -453,6 +453,7 @@ def test_old_copies_that_hold_nothing_more_are_cleaned_up(tmp_path, command):
     assert {p.name for p in keys.parent.iterdir()} == stay
 
 
+@pytest.mark.by_the_clock
 @posix
 def test_a_lock_left_behind_holds_nothing_up_for_long(tmp_path):
     keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
@@ -463,6 +464,7 @@ def test_a_lock_left_behind_holds_nothing_up_for_long(tmp_path):
     assert ssh_keys.OPTIONS in keys.read_text() and _nothing_left(keys)
 
 
+@pytest.mark.by_the_clock
 @posix
 def test_a_lock_left_behind_holds_nothing_up_on_a_slow_computer(tmp_path):
     """Each round takes longer there: 21 s in all on GitHub's Macs (2026-12-22)."""

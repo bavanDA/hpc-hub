@@ -155,7 +155,8 @@ def test_a_tab_on_a_node_without_tmux_is_closed(cluster):
 
 
 class Tab:
-    """A tab's own terminal on the node, where there is no tmux: the app's line, an agent started as the app does."""
+    """A tab's own terminal on the node, where there is no tmux: the app's line, an agent started as the app does.
+    A test with one is marked by_the_clock: the program has a second to start, and Stop gives it five to end."""
 
     def __init__(self, cluster, command: str, name: str = NAME, **env: str):
         line = tmux.open_line(name, remote.node_shell("~", command))
@@ -190,6 +191,7 @@ def agent(cluster, ignores: str = "") -> str:
                        "while :; do sleep 0.3; done"])
 
 
+@pytest.mark.by_the_clock
 @pytest.mark.parametrize("closed", [False, True])
 def test_an_agent_that_runs_without_tmux_is_ended(cluster, closed):
     tab = Tab(cluster, agent(cluster))
@@ -201,6 +203,7 @@ def test_an_agent_that_runs_without_tmux_is_ended(cluster, closed):
     assert not runs(pid) and tab.ended()
 
 
+@pytest.mark.by_the_clock
 def test_an_agent_that_ignores_a_closed_terminal_is_ended(cluster):
     tab = Tab(cluster, agent(cluster, "HUP"))
     pid = noted(cluster, "agent")
@@ -208,12 +211,14 @@ def test_an_agent_that_ignores_a_closed_terminal_is_ended(cluster):
     assert not runs(pid) and tab.ended()
 
 
+@pytest.mark.by_the_clock
 def test_an_agent_that_does_not_end_is_told(cluster):
     Tab(cluster, agent(cluster, "HUP TERM"))
     pid = noted(cluster, "agent")
     assert f"bash ({pid})" in refused(NODE) and runs(pid)
 
 
+@pytest.mark.by_the_clock
 def test_an_agent_that_goes_on_after_its_tab_closed_is_told(cluster):
     """The app closes the tab before it calls Stop: the tab's shell has gone, and which program was in front with it."""
     tab = Tab(cluster, agent(cluster, "HUP"))
@@ -224,6 +229,7 @@ def test_an_agent_that_goes_on_after_its_tab_closed_is_told(cluster):
     assert runs(pid)  # it could be one you keep: told, not ended
 
 
+@pytest.mark.by_the_clock
 @pytest.mark.parametrize("closed", [False, True])
 def test_what_is_not_the_tab_s_own_is_left_alone(cluster, closed):
     """A server that made a session of its own, a job for nohup, another tab with a longer name, and a program that has
@@ -250,6 +256,7 @@ def writes(cluster, name: str, then: str = "exec sleep 300") -> str:
     return f"bash -c 'echo $$ > {cluster.root}/{name}; {then}'"
 
 
+@pytest.mark.by_the_clock
 @pytest.mark.parametrize("ignores", ["", "HUP"])
 @pytest.mark.parametrize("redirected", ["> /dev/null 2>&1", "< /dev/null > /dev/null 2>&1", ""])
 def test_a_nohup_job_of_the_program_in_front_lives(cluster, ignores, redirected):
@@ -264,6 +271,7 @@ def test_a_nohup_job_of_the_program_in_front_lives(cluster, ignores, redirected)
     assert runs(job) and not runs(front_pid)
 
 
+@pytest.mark.by_the_clock
 def test_a_nohup_job_of_the_bashrc_lives(cluster):
     (cluster.root / ".bashrc").write_text(
         f"[ -e {cluster.root}/job ] || nohup {writes(cluster, 'job')} > /dev/null 2>&1 &\nsleep 0.3\n")
@@ -273,6 +281,7 @@ def test_a_nohup_job_of_the_bashrc_lives(cluster):
     assert runs(job)
 
 
+@pytest.mark.by_the_clock
 def test_a_background_program_without_nohup_ends_with_its_tab(cluster):
     """As in tmux: the closed terminal ends it."""
     Tab(cluster, shlex.join(["bash", "-c", f"{writes(cluster, 'job')} & while :; do sleep 0.3; done"]))
@@ -281,6 +290,7 @@ def test_a_background_program_without_nohup_ends_with_its_tab(cluster):
     assert not runs(job)
 
 
+@pytest.mark.by_the_clock
 def test_a_program_fed_by_another_is_told_and_not_ended(cluster):
     """It may be the agent's helper or yours: nobody can tell."""
     child = writes(cluster, "child", 'trap "" HUP; while :; do sleep 0.3; done')
@@ -289,6 +299,7 @@ def test_a_program_fed_by_another_is_told_and_not_ended(cluster):
     assert f"bash ({pid})" in refused(NODE) and runs(pid)
 
 
+@pytest.mark.by_the_clock
 def test_an_agent_behind_the_program_in_front_is_told(cluster):
     """It gave its editor a group of its own, in front."""
     front = f"trap '' HUP TERM; echo $$ > {cluster.root}/agent; set -m; sleep 300; while :; do sleep 0.3; done"
@@ -297,6 +308,7 @@ def test_an_agent_behind_the_program_in_front_is_told(cluster):
     assert f"bash ({pid})" in refused(NODE) and runs(pid)
 
 
+@pytest.mark.by_the_clock
 @pytest.mark.parametrize("name, shown", [
     (r"\x1b[31m\rhi\x07", "[31mhi ("), (r"a\nhpchub-stop g", "ahpchub-stop g ("), (r"\xe2\x80\xaeedon", "edon ("),
     (r"\x1b\x07", None)])
@@ -310,6 +322,7 @@ def test_a_program_s_name_is_shown_in_plain_letters(cluster, name, shown):
                                                        f"{NODE}. End")
 
 
+@pytest.mark.by_the_clock
 def test_stop_goes_by_the_clock(cluster):
     """Where looking takes long (thousands of programs), it answers well before the 30 s the app waits."""
     Tab(cluster, agent(cluster, "HUP TERM"))
@@ -353,6 +366,7 @@ def test_a_server_that_lost_its_place_to_a_newer_one_is_not_forgotten(cluster):
     assert "" not in terminals.sessions("t")["read"] and "couldn't check" in refused()
 
 
+@pytest.mark.by_the_clock
 @pytest.mark.parametrize("has_timeout", [True, False])
 @pytest.mark.parametrize("usual", [False, True])
 def test_a_server_that_hangs_elsewhere_holds_nothing_up(cluster, has_timeout, usual):
