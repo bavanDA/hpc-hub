@@ -115,3 +115,38 @@ def test_a_kept_node_is_checked_again_before_use(trace):
     s._reuse_running_job = lambda: False
     s.check_node()
     assert s.allocation is None and "Job 1659999 on n0042 has ended" in s.lines
+
+
+def test_a_login_that_ends_while_its_node_is_checked_ends_the_check_quietly():
+    """The check asks Slurm twice: the login can end between the two, or before the answer. That was an AttributeError
+    in the log, and a card that said Connected with no login."""
+    for ends_at in (1, 2):
+        s = session(done(0, ""))
+        del s._reuse_running_job  # the real one
+        s.cfg.reuse_running_job, s.cfg.profile = False, SimpleNamespace(partition="")
+        s.state = State.CONNECTED
+        ssh, asked = s.ssh, []
+
+        def run(command, timeout=60, fast=None):
+            asked.append(command)
+            if len(asked) == ends_at:
+                s.ssh, s.state = None, State.ERROR
+            return done(0, "")
+        ssh.run = run
+        s.check_node()
+        assert len(asked) == ends_at and s.states == [], (ends_at, asked, s.states)
+        s.check_node()  # and with no login at all
+        assert len(asked) == ends_at
+
+
+def test_a_check_without_a_login_does_not_stop_the_next_check():
+    from hpc_hub.api.health import Health
+    s = session(done(0, ""))
+    s.cfg.id, s.state, s.healthy = "t", State.CONNECTED, lambda: True
+    login, s.ssh = s.ssh, None
+    h = Health(lambda: [s])
+    h._check_one(s)
+    assert s.lines == [] and s.allocation is not None and not h._busy  # nothing broke, and the node is kept
+    s.ssh = login
+    h._check_one(s)
+    assert login.ran and "Job 1659999 on n0042 has ended" in s.lines

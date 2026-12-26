@@ -76,6 +76,8 @@ def test_the_methods_reach_it(phone):
 # -- the health check --------------------------------------------------------------------------------------------
 
 class Checked:
+    ssh = None
+
     def __init__(self, cid="wulver"):
         self.cfg, self.state, self.checks = SimpleNamespace(id=cid), State.CONNECTED, 0
 
@@ -83,7 +85,7 @@ class Checked:
         self.checks += 1
         return True
 
-    def mark_lost(self):
+    def mark_lost(self, ssh):
         pass
 
     def check_node(self):
