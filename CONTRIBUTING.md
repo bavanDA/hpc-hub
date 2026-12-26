@@ -64,7 +64,7 @@ Guidelines:
   takes longer than the limit: a time limit of the app itself may end its wait sooner. For heavy computing, measure
   processor time (`cpu_seconds`).
 - A test run removes its own folder when it ends. To look into a failed test's files, run it with `--basetemp=DIR`, a new
-  folder with a short path: pytest empties it first and leaves it there.
+  folder with a short path: pytest empties it first and leaves it there. The stand-in home and settings always go.
 - One job per file. A file over about 300 lines should be split.
 - Remote commands go through `SshMaster.run`. Quote paths with `shlex.quote`.
 - Never hardcode usernames, passwords or personal paths, including in tests. Use made-up names like `jdoe`.

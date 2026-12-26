@@ -29,7 +29,9 @@ for _name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_H
 # The runtime folder too (the VPN's note, SSH sockets, the app's lock): a test that ended the phone's tunnels
 # deleted the real vpn-wulver.json, so the running HPC Hub lost its VPN: it couldn't pick it up or stop it, and
 # signed in to a second one (2026-12-06). A short name: Unix sockets go in it.
-_OURS: list[Path] = []  # short folders beside the usual ones, which nothing else clears (pytest_unconfigure)
+# What this process made, a worker of pytest-xdist too, and removes at its end (pytest_unconfigure). Not on Windows:
+# the app's log is still open there.
+_OURS: list[Path] = [] if sys.platform == "win32" else [_HOME]
 _RUN = _HOME / "run"
 if sys.platform != "win32" and len(os.fsencode(_RUN / "hpc-hub/askpass-app.sock")) > 103:  # a deep TMPDIR
     _OURS.append(Path(tempfile.mkdtemp(prefix="hpchub-tests-", dir="/tmp")))
@@ -364,11 +366,12 @@ def pytest_testnodedown(node, error):
 def pytest_terminal_summary(terminalreporter):
     if _FAILED and _BASE:
         terminalreporter.write_line("The tests' own folders are removed now. To look into them, run the failed test "
-                                    "with --basetemp=/tmp/hh-kept (pytest empties that folder first).")
+                                    "with --basetemp=/tmp/hh-kept (pytest empties that folder first). Their stand-in "
+                                    "home and settings go in any case.")
 
 
 def pytest_unconfigure(config):
-    """With -n the workers have ended by now, and they have nothing in _BASE."""
+    """With -n each worker comes here for its own _OURS, and the main process, which alone has a _BASE, after them."""
     for folder in [*_OURS, *_BASE]:
         try:
             _remove(folder)

@@ -1,4 +1,4 @@
-"""A test run leaves nothing behind (tests/conftest.py): its own folder goes at the end, however it ends."""
+"""A test run leaves nothing behind (tests/conftest.py): its own folders go at the end, however it ends."""
 
 import json
 import os
@@ -26,47 +26,60 @@ class Run:
         for f in ("__init__.py", "conftest.py", "parts.py", "helpers.py"):
             shutil.copy(ROOT / "tests" / f, folder / "tests" / f)
         self.said = folder / "said.json"
-        (folder / "tests" / "test_it.py").write_text(f"""import json, pathlib, time
+        (folder / "tests" / "test_it.py").write_text(f"""import json, os, pathlib, threading, time
 def test_it(tmp_path, tmp_path_factory, request):
     (tmp_path / "file").write_text("x")
     base = tmp_path_factory.getbasetemp()
     base = base.parent if hasattr(request.config, "workerinput") else base
     said = pathlib.Path({str(self.said)!r})
-    said.with_suffix(".new").write_text(json.dumps(str(base)))
+    said.with_suffix(".new").write_text(json.dumps([str(base), os.environ["XDG_RUNTIME_DIR"], os.environ["HOME"]]))
     said.with_suffix(".new").rename(said)
     {body}
 """)
-        temp = folder / ("deep" * 15)
-        temp.mkdir()
+        self.temp = folder / ("deep" * 15)
+        self.temp.mkdir()
         env = {k: v for k, v in os.environ.items() if k != "PYTEST_DEBUG_TEMPROOT"}
         self.run = subprocess.Popen(
             [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *args, "tests"], cwd=folder, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
-            env={**env, "PYTHONPATH": str(ROOT), "TMPDIR": str(temp)})
+            env={**env, "PYTHONPATH": str(ROOT), "TMPDIR": str(self.temp)})
 
     def ended(self) -> tuple[int, str, Path]:
         """Its exit code, what it printed, and its folder."""
         out, _ = self.run.communicate(timeout=120)
-        return self.run.returncode, out, Path(json.loads(self.said.read_text()))
+        base, runtime, home = map(Path, json.loads(self.said.read_text()))
+        assert home.is_relative_to(self.temp) and not runtime.is_relative_to(self.temp)
+        self.runtime = runtime.parent  # in /tmp, as the other is too deep for a socket
+        return self.run.returncode, out, base
+
+    def homes(self) -> list[Path]:
+        """The stand-in homes that are left, of the main process and of every worker."""
+        return [*self.temp.glob("hpchub-tests-*"), *([self.runtime] if self.runtime.exists() else [])]
 
 
 @WORKERS
 def test_it_goes_after_a_good_run(tmp_path, workers):
-    code, out, base = Run(tmp_path, "pass", *workers).ended()
+    r = Run(tmp_path, "pass", *workers)
+    code, out, base = r.ended()
     assert code == 0 and base.name.startswith("hh") and not base.exists() and KEEP not in out, out
+    assert r.homes() == []
 
 
 @WORKERS
 def test_it_goes_after_a_failure_which_says_how_to_keep_it(tmp_path, workers):
-    code, out, base = Run(tmp_path, "assert 1 == 2", *workers).ended()
+    r = Run(tmp_path, "assert 1 == 2", *workers)
+    code, out, base = r.ended()
     assert code == 1 and base.name.startswith("hh") and not base.exists() and out.count(KEEP) == 1, out
+    assert r.homes() == []
 
 
 @WORKERS
 def test_it_stays_where_it_was_asked_for(tmp_path, workers):
     kept = tmp_path / "kept"
-    code, out, base = Run(tmp_path, "assert 1 == 2", *workers, f"{KEEP}{kept}").ended()
+    r = Run(tmp_path, "assert 1 == 2", *workers, f"{KEEP}{kept}")
+    code, out, base = r.ended()
     assert code == 1 and base == kept and len(list(kept.rglob("test_it0/file"))) == 1 and KEEP not in out, out
+    assert r.homes() == []  # these go in any case
 
 
 @WORKERS
@@ -80,6 +93,7 @@ def test_it_goes_after_ctrl_c(tmp_path, workers):
         if r.run.poll() is None:
             os.killpg(r.run.pid, signal.SIGKILL)
     assert code == 2 and base.name.startswith("hh") and not base.exists(), out
+    assert r.homes() == []
 
 
 def test_a_folder_without_write_access_goes_too_and_a_link_is_not_followed(tmp_path):
@@ -92,10 +106,38 @@ def test_a_folder_without_write_access_goes_too_and_a_link_is_not_followed(tmp_p
     assert (outside / "in").is_dir() and outside.stat().st_mode & 0o777 == 0o500
 
 
-@pytest.mark.parametrize("body, result", [("pass", 0), ("assert 1 == 2", 1)])
+RESULTS = pytest.mark.parametrize("body, result", [("pass", 0), ("assert 1 == 2", 1)])
+
+
+@RESULTS
 def test_what_goes_wrong_with_it_does_not_change_the_result(tmp_path, body, result):
     """shutil.rmtree breaks in the run's own process, as with a folder that is too deep for it."""
-    breaks = "import shutil; shutil.rmtree = lambda *a, **k: 1 / 0; "
-    code, out, base = Run(tmp_path, breaks + body).ended()
-    shutil.rmtree(base)
-    assert code == result and f"{base} is still there: ZeroDivisionError" in out, out
+    r = Run(tmp_path, "import shutil; shutil.rmtree = lambda *a, **k: 1 / 0; " + body)
+    code, out, base = r.ended()
+    left = [base, *r.homes()]
+    for folder in left:
+        shutil.rmtree(folder)
+    assert code == result and len(left) == 3, out
+    assert all(f"{folder} is still there: ZeroDivisionError" in out for folder in left), out
+
+
+@WORKERS
+@RESULTS
+def test_one_that_still_writes_there_does_not_change_the_result(tmp_path, workers, body, result):
+    """A thread that goes on after the tests, with the app's log open there and new files all the time."""
+    writes = """
+    from hpc_hub.core import applog
+    applog.note("open")
+    def write(n=0):
+        while True:
+            try:
+                folder = pathlib.Path(os.environ["HOME"], str(n % 50))
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / str(n)).write_text("x")
+            except OSError:
+                pass
+            n += 1
+    threading.Thread(target=write, daemon=True).start()
+    """
+    code, out, base = Run(tmp_path, writes + body, *workers).ended()
+    assert code == result and f"1 {'failed' if result else 'passed'}" in out and not base.exists(), out
