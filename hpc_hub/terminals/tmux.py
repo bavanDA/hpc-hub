@@ -11,6 +11,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+from ..core import applog
 from ..core.ssh import SshMaster
 from ..core.text import t
 
@@ -25,13 +26,79 @@ NODE_READS = 3
 READ_MARK = "@@READ"  # after a node's sessions: the node answered (none listed then means none there)
 # -u: without a UTF-8 locale in its environment (the shells kept on the cluster have none when ssh sends no LANG,
 # as from Windows) tmux 3.2a prints "_" for the separator and 3.4 the text \037, and nothing reads as a session
-_LS = f"tmux -u list-sessions -F {shlex.quote(SEP.join('#{' + f + '}' for f in FIELDS))} 2>/dev/null"
+_LS = f"tmux -u list-sessions -F {shlex.quote(SEP.join('#{' + f + '}' for f in FIELDS))}"
+# hh_mine: your programs here, each as "number terminal state name"; from /proc where ps doesn't know these options
+# (busybox), and then no terminal is told. hh_servers: the numbers of your tmux servers (a client has a terminal, or
+# says it is one); by the names in /proc where there is one, as the list looks often and ps took 40 ms.
+# hh_others: those that may hold the app's sessions, so not one on a socket of your own (-L, -S)
+SERVERS = ('hh_mine() { hh_ps=$(ps -u "$(id -u)" -o pid= -o tty= -o stat= -o comm= 2>/dev/null) && [ -n "$hh_ps" ] || '
+           'hh_ps=$(cat /proc/[0-9]*/status 2>/dev/null | awk -v u="$(id -u)" '
+           "'/^Name:/ {n = $2 \" \" $3} /^State:/ {s = $2} /^Pid:/ {p = $2} "
+           "/^Uid:/ && $3 == u {print p, \"?\", s, n}'); "
+           "[ -n \"$hh_ps\" ] && printf '%s\\n' \"$hh_ps\"; }; "
+           "hh_servers() { if [ -r /proc/self/comm ]; then "
+           "hh_m=$(grep -lsx -e tmux -e 'tmux: server' /proc/[0-9]*/comm); [ $? -ne 126 ] || return 1; "
+           '[ -n "$hh_m" ] || return 0; cat ${hh_m//comm/status} 2>/dev/null | awk -v u="$(id -u)" '
+           "'/^State:/ {s = $2} /^Pid:/ {p = $2} /^Uid:/ && $3 == u && s !~ /^Z/ {print p}'; return 0; fi; "
+           'hh_m=$(hh_mine) || return 1; printf \'%s\\n\' "$hh_m" | '
+           "awk '$2 ~ /^[?-]/ && $3 !~ /^Z/ && "
+           "(($4 ~ /^(.*\\/)?tmux$/ && $5 == \"\") || ($4 == \"tmux:\" && $5 == \"server\")) {print $1}'; }; "
+           'hh_others() { hh_s=$(hh_servers) || return 1; for hh_o in $hh_s; do '
+           'hh_a=$({ tr "\\0" " " <"/proc/$hh_o/cmdline" || ps -ww -p "$hh_o" -o args=; } 2>/dev/null); '
+           'hh_re=" -[2CDhlNquUvV]*[LS]"; [[ ${hh_a%% new*} =~ $hh_re ]] || echo "$hh_o"; done; return 0; }; '
+           # hh_env PID: where that server has its socket, and the libraries it needs
+           'hh_env() { [ -r "/proc/$1/environ" ] || return 1; unset TMUX_TMPDIR; while IFS= read -r -d "" hh_v; do '
+           'case $hh_v in TMUX_TMPDIR=*|LD_LIBRARY_PATH=*) export "$hh_v";; esac; done '
+           '<"/proc/$1/environ"; } 2>/dev/null; '
+           # hh_quick: what tmux says, with 2 s to answer: 124 or more when it hangs. Read up to a last line of its own,
+           # not to the end: a server that hangs holds the client's output open after that was killed
+           'hh_quick() { { if command -v timeout >/dev/null 2>&1; then timeout -s KILL 2 tmux "$@"; else '
+           'tmux "$@" & hh_b=$!; ( sleep 2; kill -KILL $hh_b ) >/dev/null 2>&1 & hh_k=$!; '
+           'wait $hh_b; hh_r=$?; kill $hh_k; ( exit $hh_r ); fi 2>&1 </dev/null 3>&-; printf "\\nhh_end %s\\n" $?; '
+           "} 2>/dev/null | awk '$1 == \"hh_end\" {exit $2} {print}'; }; ")
+# A shell HPC Hub's commands run in may not have the tmux your terminals started with (one in ~/.local/bin or from a
+# module, on the PATH of some shells only). Then the one your running server was started from (hh_far: tmux then asks
+# that server, wherever its socket is), else the usual places
+FIND = SERVERS + ('hh_far=; command -v tmux >/dev/null 2>&1 || { for hh_p in $(hh_servers); do '
+                  'hh_x=$(readlink "/proc/$hh_p/exe" 2>/dev/null); [ "${hh_x##*/}" = tmux ] && [ -x "$hh_x" ] && '
+                  '{ PATH=$PATH:${hh_x%/*}; hh_env "$hh_p"; hh_far=1; break; }; done; '
+                  'command -v tmux >/dev/null 2>&1 || '
+                  'for hh_d in "$HOME/.local/bin" "$HOME/bin" /usr/local/bin /opt/homebrew/bin /opt/local/bin; do '
+                  '[ -x "$hh_d/tmux" ] && { PATH=$PATH:$hh_d; break; }; done; }; ')
+
+
+def found(line: str) -> str:
+    """A line that uses tmux, with FIND before it; any other as it is."""
+    return FIND + line if "tmux" in line else line
+
+
+# hh_none TEXT: tmux's words for "no server at its usual place" (3.x, 2.x, 1.x). Not for one it may not reach, nor the
+# loader's "No such file" for a library tmux needs
+NONE = ('hh_none() { case $1 in *"ermission denied"*) return 1;; *"no server running"*|*"failed to connect to server"*|'
+        '*"error connecting to "*"(No such file or directory)"*|*"error connecting to "*"(Connection refused)"*|'
+        '*"no sessions"*|*"no current session"*) return 0;; esac; return 1; }; ')
+# The sessions here; fails when they couldn't be read, so one that isn't listed may still run: also where no server
+# answers but one runs (its socket was cleaned out of /tmp), unless that one says, at a place of its own, that it has
+# none of the app's sessions. It says its number too: another's means a newer server took its place. Where one answers,
+# the kernel's list says first, in 3 ms, whether there is another socket of yours for tmux, also one that was removed
+_LOOK = (FIND + NONE + "hh_look() { hh_u=; if command -v tmux >/dev/null 2>&1; then "
+         f'if [ -n "$hh_far" ]; then hh_e=$(hh_quick {_LS[5:]}) && printf "%s\\n" "$hh_e"; '
+         f'else {{ hh_e=$({_LS} 2>&1 >&3); }} 3>&1; fi; if [ $? -eq 0 ]; then '
+         '[ "$(grep -c " 00010000 .*/tmux-$UID/" /proc/net/unix 2>/dev/null)" != 1 ] || return 0; '
+         'hh_u=$(hh_quick list-sessions -F "#{pid}") || return 1; hh_u=${hh_u%%[[:space:]]*}; '
+         'else hh_none "$hh_e" || return 1; fi; fi; '
+         'hh_e=$(hh_others) || return 1; hh_t=$SECONDS; for hh_o in $hh_e; do '
+         '[ "$hh_o" != "$hh_u" ] || continue; [ $((SECONDS - hh_t)) -lt 4 ] || return 1; '
+         '( hh_env "$hh_o" && hh_n=$(hh_quick list-sessions -F "#{pid} #{session_name}") && '
+         'case "$hh_n" in "$hh_o "*|" "*|"") ;; *) false;; esac && '
+         'case "$hh_n" in *" hpchub-"*) false;; esac ) || return 1; done; return 0; }; ')
+UNREAD = "TMUX_UNREAD"
 JOBS_FAILED = "JOB_LIST_FAILED"  # squeue didn't answer (Slurm busy): not "no jobs", or every node's tab is gone
 # First line: the host, then home as $HOME has it and as the disk does (tmux gives a pane's folder the disk's way,
 # /mmfs1/home/... where $HOME says /home/...), so a session's folder can read ~/...
 LIST = ("printf '%s\\037%s\\037%s\\n' \"$(hostname)\" \"$HOME\" \"$(cd && pwd -P)\"; "
         "command -v tmux >/dev/null && echo TMUX_OK; "
-        f"{_LS}; "
+        f"{_LOOK}hh_look || echo {UNREAD}; "
         "echo SCREEN_LIST; screen -ls 2>/dev/null; "
         f'echo JOB_LIST; squeue -h -u "$USER" -t RUNNING -o "%i %N" 2>/dev/null || echo {JOBS_FAILED}; '
         'echo NODE_LIST; squeue -h -u "$USER" -t RUNNING -o "%j %N" 2>/dev/null | '
@@ -117,7 +184,7 @@ def parse(text: str) -> Listing:
             continue
         if not in_screen and SEP in line:
             out.append(_session(line))
-    read = [""] if host else []
+    read = [""] if host and UNREAD not in text.partition("SCREEN_LIST")[0].splitlines() else []
     node = ""
     for line in node_part.splitlines():
         if line.startswith(NODE_MARK):
@@ -174,6 +241,7 @@ def read_on(ssh: SshMaster, node: str, line: str, timeout: float = 20):
     """A read-only line on node ("": the login node). On a node, through the shell kept open there: about 15 ms on
     Wulver, where an ssh hop from the login node for each took about 0.5 s (the Chat view reads the screen every
     1.5 s). The hop when no shell is kept there; a read may run twice, so that fallback is safe."""
+    line = found(line)
     if node:
         res = ssh.run_on_host(node, line, timeout)
         if res is not None:
@@ -217,12 +285,15 @@ def create(name: str, command: str, label: str = "", color: str = "", cwd: str =
 
 
 def open_line(name: str, command: str, label: str = "", color: str = "", cwd: str = "", node: str = "") -> str:
-    """Create (if needed) and attach, on node if given. Without tmux, just run the command."""
-    fallback = f"exec {command}" if command else "exec bash -l"
+    """Create (if needed) and attach, on node if given. Without tmux, just run the command: it ends with its tab, and
+    RAW names it with its process, so Stop can end it too."""
+    fallback = f"export {RAW}={shlex.quote(name)}.$$; " + (f"exec {command}" if command else "exec bash -l")
     line = (f"if command -v tmux >/dev/null 2>&1; then {create(name, command, label, color, cwd)} && "
             f"{{ {_mouse(name)}exec tmux attach-session -t {_t(name)}; }}; else {fallback}; fi")
     return f"exec {on(node, line, tty=True)}" if node else line
 
+
+RAW = "HPCHUB_SESSION"
 
 GONE = "This terminal has ended: its compute node's time ran out, or it was closed. Start a new one in Terminals."
 
@@ -231,7 +302,7 @@ def attach(s: Session) -> str:
     if s.kind == "screen":
         return f"exec screen -x {shlex.quote(s.name)}"
     # without the check tmux only says "no sessions" and the tab closes
-    line = (f"tmux has-session -t {_t(s.name)} 2>/dev/null || {{ echo {shlex.quote(GONE)}; exit 1; }}; "
+    line = (f"{FIND}tmux has-session -t {_t(s.name)} 2>/dev/null || {{ echo {shlex.quote(GONE)}; exit 1; }}; "
             f"{_mouse(s.name)}exec tmux attach-session -t {_t(s.name)}")
     return f"exec {on(s.node, line, tty=True)}" if s.node else line
 
@@ -242,10 +313,184 @@ def set_label(s: Session, label: str) -> str:
     return on(s.node, f"tmux set-option -t {_opt(s.name)} @hpchub_label {shlex.quote(label)}")
 
 
+SAID = "hpchub-stop "  # then one of these words, and the computer's name
+KILLED, NOT_THERE, RUNS, LEFT, DENIED, UNSURE = "killed", "gone", "runs", "left", "denied", "unsure"
+# Looks again after the kill instead of trusting its words, which differ by version: only a session that isn't there
+# any more has ended. $1: its name. hh_ask answers 0: not on that server (any more), 2: no server;
+# else it says what is wrong and ends
+_STOP = "hh_had=$(command -v tmux); " + FIND + NONE + r"""
+hh_say() { echo "hpchub-stop $1 $(hostname)"; exit 0; }
+hh_ask() {
+  command -v tmux >/dev/null 2>&1 || return 2
+  hh_quick kill-session -t "=$1" >/dev/null 2>&1; hh_r=$?
+  [ $hh_r -lt 124 ] || hh_say unsure
+  [ $hh_r -ne 0 ] || hh_did=killed
+  for hh_i in 1 2 3; do
+    hh_l=$(hh_quick list-sessions -F '#{session_name}'); hh_r=$?
+    [ $hh_r -lt 124 ] || hh_say unsure
+    if [ $hh_r -eq 0 ]; then
+      printf '%s\n' "$hh_l" | grep -qxF -e "$1" || return 0
+      hh_say runs
+    fi
+    if hh_none "$hh_l"; then [ $hh_did = killed ] && return 0; return 2; fi
+    case $hh_l in *"ermission denied"*|*"not permitted"*|*"access not allowed"*) hh_say denied;; esac
+    sleep 0.2  # its last session ended, and the server is on its way out
+  done
+  hh_say unsure
+}
+hh_did=gone
+hh_ask "$1" && [ $hh_did = killed ] && hh_say killed
+# not at the usual place: a server whose socket is elsewhere, or was cleaned out of /tmp, may still have it. There a
+# newer server may answer in its place, which its number tells
+hh_all=$(hh_others) || hh_say unsure
+for hh_p in $hh_all; do
+  hh_was=$( hh_env "$hh_p" || hh_say unsure
+    hh_u=$(hh_quick list-sessions -F '#{pid}') || hh_say unsure
+    [ -z "$hh_u" ] || [ "${hh_u%%[[:space:]]*}" = "$hh_p" ] || hh_say unsure
+    hh_ask "$1" && hh_say $hh_did; hh_say unsure )
+  case $hh_was in *" gone "*) ;; *) echo "$hh_was"; exit 0;; esac
+done
+# Started where there was no tmux (open_line): the tab's shell W has the mark NAME.W, and so has all it starts. Of the
+# tab is only W itself and what is still in W's session: a server that made its own is not, and while anyone is in it
+# the number is no other session's.
+case $1 in hpchub-*) ;; *) hh_say gone;; esac
+if [ ! -r /proc/self/environ ]; then  # it can't be looked for: gone only where the tab had tmux
+  [ -n "$hh_had" ] || hh_say unsure
+  hh_say gone
+fi
+# What a program still has of the terminal: "in" it reads from it, "out" it only writes to it, "pipe" it reads from
+# another program, "none" as nohup leaves it, "?" not told
+hh_io() {
+  hh_0=$(readlink "/proc/$1/fd/0" 2>/dev/null) || { [ -r "/proc/$1/fd" ] && echo none || echo "?"; return; }
+  case $hh_0 in /dev/pts/*|/dev/tty*) echo in; return;; esac
+  case "$(readlink "/proc/$1/fd/1" "/proc/$1/fd/2" 2>/dev/null)" in */dev/pts/*|*/dev/tty*) echo out; return;; esac
+  case $hh_0 in pipe:*|socket:*) echo pipe;; *) echo none;; esac
+}
+hh_tab() {  # for each of the tab: its number, W, its group, the group in front ("-1": the terminal is gone), hh_io
+  hh_f=$(hh_mine | awk '$3 !~ /^Z/ {print "/proc/" $1 "/environ"}')
+  for hh_f in $(grep -lszF -e "HPCHUB_SESSION=$1." $hh_f /dev/null); do
+    hh_p=${hh_f#/proc/}; hh_p=${hh_p%/environ}
+    hh_w=$( { tr '\0' '\n' <"$hh_f" | sed -n 's/^HPCHUB_SESSION=//p' | head -n 1; } 2>/dev/null )
+    case $hh_w in "$1".*) hh_w=${hh_w#"$1".};; *) continue;; esac
+    case $hh_w in ''|*[!0-9]*) continue;; esac
+    hh_st=$(cat "/proc/$hh_p/stat" 2>/dev/null)
+    echo "${hh_st##*) }" | { read -r _ _ hh_g hh_sid _ hh_front _
+      if [ "$hh_p" = "$hh_w" ] || [ "$hh_sid" = "$hh_w" ]; then
+        echo "$hh_p $hh_w $hh_g $hh_front $(hh_io "$hh_p")"
+      fi; }
+  done
+}
+# Who has to end: W, and of the group that was in front its leader and all that may still be of the tab. A job a script
+# or an agent started with nohup is in that group too, and is yours to keep: it has nothing of the terminal. Where the
+# tab was closed first, nobody can say any more which group was in front. The rest of the tab goes by the same rule.
+hh_left() {
+  if [ -n "$hh_front1" ]; then
+    # also one that isn't yours to ask (sudo). A program's own name may hold a newline: its number is on the first line
+    for hh_p in $(cat /proc/[0-9]*/stat 2>/dev/null | awk -v w="$hh_w1" -v g="$hh_front1" '/^[0-9]+ \(/ { p = $1 }
+        { sub(/^.*[)] /, "") } $1 !~ /^[ZX]/ && $3 == g && $4 == w && p != w {print p}'); do
+      [ "$hh_p" = "$hh_front1" ] || [ "$(hh_io "$hh_p")" != none ] && echo "$hh_p"
+    done
+  fi
+  hh_tab "$1" | awk -v g="$hh_front1" '$1 == $2 || ($5 != "none" && $3 != g) {print $1}'
+}
+hh_first=$(hh_tab "$1" | awk '$1 == $2 && $4 > 0 {print $2, $4; exit}')
+hh_w1=${hh_first% *}; hh_front1=${hh_first#* }
+[ -n "$(hh_left "$1")" ] || hh_say gone
+hh_p=$(hh_tab "$1" | awk '$1 == $2 {print $1}'); [ -z "$hh_p" ] || kill -HUP $hh_p 2>/dev/null
+SECONDS=0; hh_asked=
+while :; do
+  sleep 0.2
+  hh_l=$(hh_left "$1"); [ -n "$hh_l" ] || hh_say killed
+  if [ -n "$hh_front1" ] && [ -z "$hh_asked" ] && [ $SECONDS -ge 2 ]; then
+    # an agent that takes no notice of a closed terminal. Only what surely used it: any other is told, not ended
+    hh_asked=1; hh_p=$(hh_tab "$1" | awk -v g="$hh_front1" '$3 == g && ($5 == "in" || ($1 == g && $5 == "out")) {
+      print $1}')
+    [ -z "$hh_p" ] || kill -TERM $hh_p 2>/dev/null
+  elif [ $SECONDS -ge 5 ]; then break; fi
+done
+hh_names=$(for hh_p in $(printf '%s\n' "$hh_l" | head -n 3); do  # a program can give itself any name
+  hh_n=$(LC_ALL=C tr -cd '[:print:]' <"/proc/$hh_p/comm" 2>/dev/null) && [ -n "${hh_n// /}" ] && printf ', %s (%s)' \
+    "$hh_n" "$hh_p"; done)
+echo "hpchub-stop left $(hostname) ${hh_names#, }"
+"""
+# A screen session's name starts with its process: that one is looked at, whatever screen says and wherever it is
+_STOP_SCREEN = r"""
+hh_say() { echo "hpchub-stop $1 $(hostname)"; exit 0; }
+hh_runs() {  # yours, by who started it: screen may be installed to run as root
+  hh_l=$(ps -p "${1%%.*}" -o ruid= -o stat= -o comm= 2>/dev/null) && [ -n "$hh_l" ] ||
+    hh_l=$(awk '/^Name:/ {n = $2} /^State:/ {s = $2} /^Uid:/ {print $2, s, n}' "/proc/${1%%.*}/status" 2>/dev/null)
+  echo "$hh_l" | awk -v u="$(id -u)" '$1 == u && $2 !~ /^Z/ && tolower($3) ~ /screen/ {y = 1} END {exit !y}'
+}
+ps -p $$ >/dev/null 2>&1 || [ -r "/proc/$$/status" ] || hh_say unsure
+hh_runs "$1" || hh_say gone
+command -v screen >/dev/null 2>&1 || hh_say unsure
+screen -S "${1%%.*}." -X quit >/dev/null 2>&1
+for hh_i in 1 2 3 4 5 6 7 8 9 10; do hh_runs "$1" || hh_say killed; sleep 0.2; done
+hh_say runs
+"""
+
+
 def kill(s: Session) -> str:
-    if s.kind == "screen":
-        return f"screen -S {shlex.quote(s.name)} -X quit"
-    return on(s.node, f"tmux kill-session -t {_t(s.name)}")
+    """Ends the session, and says on its last line what became of it (SAID): one that had ended already is no error."""
+    # its own shell with nothing on stdin: the line itself may come on stdin
+    script = _STOP_SCREEN if s.kind == "screen" else _STOP
+    return on("" if s.kind == "screen" else s.node, f"( set -- {shlex.quote(s.name)}; {script}) </dev/null")
+
+
+# a cluster that lets you onto a node only while a job of yours runs there; not a key that isn't taken
+NO_JOB = re.compile(r"access denied|no active jobs", re.I)
+JOBS = ('hh_j=$(squeue -h -u "$USER" -t RUNNING,SUSPENDED,COMPLETING -o "%A %i %N") && echo JOBS_READ && '
+        'printf \'%s\\n\' "$hh_j" | while read -r a i n; do echo "$a $i" $(scontrol show hostnames "$n"); done')
+
+
+def job_over(ssh: SshMaster, s: Session) -> bool:
+    """Whether the job s ran in has ended, or no job of yours is on its node any more. False when that isn't known."""
+    try:
+        res = ssh.on_login(JOBS, timeout=10)
+    except (subprocess.SubprocessError, OSError):  # quiet: not known, and the caller says so
+        return False
+    mark, *rows = res.stdout.splitlines() or [""]
+    if mark != "JOBS_READ" or res.stderr.strip():  # it said something: the list may not be all
+        return False
+    jobs = [r.split() for r in rows if r.strip()]
+    if any(len(j) < 3 for j in jobs):  # a job whose nodes weren't told
+        return False
+    return not any(s.node in j[2:] or (s.job and s.job in j[:2]) for j in jobs)
+
+
+def stop(ssh: SshMaster, s: Session, ran_on: str = "") -> str:
+    """End the session; one that is gone already is fine. RuntimeError, in the app's words, when it still runs or that
+    can't be told. ran_on: the login node it was last listed on, as signing in again may reach another one.
+    Answers what to say about one that has ended, "" for nothing."""
+    place = ("" if s.kind == "screen" else s.node) or t("backend.terminals.theLoginNode")
+    try:
+        res = _run(ssh, kill(s), again=True)
+    except (subprocess.SubprocessError, OSError) as e:
+        applog.note(f"terminals: {s.name} couldn't be stopped: {type(e).__name__}: {e}")
+        raise RuntimeError(t("backend.terminals.stopNoAnswer", place=place)) from e
+    said = [x[len(SAID):].split() for x in res.stdout.splitlines() if x.startswith(SAID)]
+    word, host = (said[-1] + ["", ""])[:2] if said else ("", "")
+    if word == KILLED:
+        return ""
+    if word == NOT_THERE:
+        if ran_on and host and ran_on != host:
+            raise RuntimeError(t("backend.terminals.stopElsewhere", host=ran_on, here=host))
+        return ""
+    refused = not word and re.search(r"denied|not permitted", res.stderr)
+    if refused and s.node and s.kind == "tmux" and NO_JOB.search(res.stderr) and job_over(ssh, s):
+        return t("backend.terminals.stopJobOver", place=place)
+    applog.note(f"terminals: {s.name} wasn't stopped ({word or f'exit code {res.returncode}'}): "
+                f"{res.stderr.strip()[:300]}")
+    if word == RUNS:
+        raise RuntimeError(t("backend.terminals.stopStillRuns", place=place))
+    if word == LEFT:
+        programs = "".join(c for c in " ".join(said[-1][2:]) if c.isprintable())[:120]
+        if not programs:
+            raise RuntimeError(t("backend.terminals.stopLeftUnnamed", place=place))
+        raise RuntimeError(t("backend.terminals.stopLeft", place=place, programs=programs))
+    if word == DENIED or refused:
+        raise RuntimeError(t("backend.terminals.stopNotAllowed", place=place))
+    raise RuntimeError(t("backend.terminals.stopUnsure" if word else "backend.terminals.stopNoAnswer", place=place))
 
 
 SEND_MAX = 200_000  # characters pasted into a session at once
@@ -289,7 +534,7 @@ def save_buffer(node: str) -> str:
 
 
 def _on_node(ssh: SshMaster, node: str) -> str:
-    line = f"{_LS}; echo {READ_MARK}"  # printed on the node, so only when it was reached
+    line = f"{_LOOK}hh_look && echo {READ_MARK}"  # printed on the node, so only when it was reached and tmux answered
     try:
         res = ssh.run_on_host(node, line) or ssh.on_login(on(node, line), timeout=20)
     except subprocess.TimeoutExpired:
@@ -323,13 +568,35 @@ def _on_which(line: str) -> tuple[str, str]:
     return (words[0], words[1]) if len(words) == 2 and not words[0].startswith("-") else ("", line)
 
 
+def _run(ssh: SshMaster, line: str, again: bool = False) -> subprocess.CompletedProcess:
+    """again: it may run twice, so where the shell kept on the node broke, the hop from the login node tries it too."""
+    node, there = _on_which(line)
+    res = ssh.once_on_host(node, there, 30) if node else None
+    if res is None or (again and res.returncode == 255):
+        # the line on stdin (it may hold what you type to an agent), never in a command line there
+        hop = f"{NODE_SSH} {shlex.quote(node)} bash -s" if node else "bash -s"
+        res = ssh.fed(hop, (there if node else line) + "\n", timeout=30)
+    return res
+
+
+NO_TMUX = re.compile(r"\btmux: (?:command )?not found")
+ENDED = re.compile(r"can't find (?:session|window|pane)|no such session|session not found|no server running|"
+                   r"no current session|error connecting to .*\(No such file or directory\)|"
+                   r"failed to connect to server(?!.*denied)|No screen session found")
+
+
 def run(ssh: SshMaster, line: str) -> None:
     """The line itself says which node. Keys for a node go through the shell kept there (as read_on), so a press in
     the Chat view skips the ssh hop from the login node (about 0.5 s on Wulver); never twice, though."""
     node, there = _on_which(line)
-    res = ssh.once_on_host(node, there, 30) if node else None
-    if res is None:  # the line on stdin (it may hold what you type to an agent), never in a command line there
-        hop = f"{NODE_SSH} {shlex.quote(node)} bash -s" if node else "bash -s"
-        res = ssh.fed(hop, (there if node else line) + "\n", timeout=30)
-    if res.returncode != 0:
-        raise RuntimeError(res.stderr.strip() or t("backend.terminals.tmuxFailed"))
+    res = _run(ssh, on(node, FIND + there))
+    if res.returncode == 0:
+        return
+    why = res.stderr.strip()
+    said = why or res.stdout.strip()  # screen says it on stdout
+    if "hpchub: " not in why:  # else it is a guarded line's own word (chat_ask.press reads it)
+        if NO_TMUX.search(why):
+            raise RuntimeError(t("backend.terminals.noTmux"))
+        if ENDED.search(said):
+            raise RuntimeError(t("backend.terminals.sessionEnded"))
+    raise RuntimeError(why or t("backend.terminals.tmuxFailed"))
