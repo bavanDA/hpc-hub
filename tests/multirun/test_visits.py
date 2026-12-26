@@ -102,7 +102,7 @@ def test_the_rounds_end_by_themselves_and_start_again(tidy):
     visits.add(RUN, SENT)
     v = visits.Visits(lambda: UP, every=0.01)
     v.start()
-    end = time.monotonic() + 10
+    end = time.monotonic() + 30
     while len(tidy.done) < 4 and time.monotonic() < end:
         time.sleep(0.01)
     assert len(tidy.done) >= 4  # round after round while there is something to visit

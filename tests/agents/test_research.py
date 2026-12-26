@@ -4,6 +4,7 @@ local bash is the cluster). jdoe, 1234567 and the versions are made up."""
 import os
 import re
 import subprocess
+import time
 
 import pytest
 
@@ -112,7 +113,8 @@ case "$*" in
   "auth setup-git"*) echo "$*" >> {home}/gh-ran;;
   "auth login"*) echo "! First copy your one-time code: 8F3A-2C1D"
     echo "Open this URL to continue in your web browser: https://github.com/login/device"
-    while [ ! -f {home}/gh-approve ]; do sleep 0.2; done; touch {home}/gh-in; echo "Logged in as jdoe";;
+    i=0; while [ ! -f {home}/gh-approve ] && [ $i -lt 600 ]; do sleep 0.2; i=$((i+1)); done
+    touch {home}/gh-in; echo "Logged in as jdoe";;
 esac
 """, 0o755)
     if signed:
@@ -332,7 +334,8 @@ def test_gh_sign_in_gives_the_code_then_finishes(cluster):
     assert oct((home / ".hpc-hub").stat().st_mode & 0o777) == "0o700"
     assert research.parse(run(research.gh_login_poll_script()).stdout).get("running") == "yes"
     (home / "gh-approve").touch()
-    for _ in range(50):
+    end = time.monotonic() + 30
+    while time.monotonic() < end:
         got = research.parse(run(research.gh_login_poll_script()).stdout)
         if got.get("running") != "yes":
             break

@@ -31,7 +31,7 @@ def run_here(command: str, env: dict) -> subprocess.CompletedProcess:
             f.write(argv[at + 1])
         local = [sys.executable, *argv[1:at], script, *argv[at + 2:]]
         assert len(subprocess.list2cmdline(local)) < 32_767
-        return subprocess.run(local, capture_output=True, text=True, env=env, timeout=20)
+        return subprocess.run(local, capture_output=True, text=True, env=env, timeout=120)
 
 
 class LocalHomeSsh:
@@ -313,13 +313,15 @@ def test_one_agents_error_never_blanks_the_others(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the fake agy is a #! script")
-def test_slow_agy_is_cut_short_and_never_blanks_other_agents(tmp_path):
+def test_slow_agy_is_cut_short_and_never_blanks_other_agents(tmp_path, monkeypatch):
+    assert "time_for(12 if FRESH else 5)" in agent_usage.SCRIPT  # agy's own 5 s; without them it had all there is
+    monkeypatch.setattr(agent_usage, "SCRIPT", agent_usage.SCRIPT.replace("else 14)", "else 90)"))
     _codex_record(tmp_path)
     # agy that never answers, with a child of its own that also holds the output open
-    _fake_agy(tmp_path, "import os, time\nif hasattr(os, 'fork'):\n    os.fork()\ntime.sleep(60)")
+    _fake_agy(tmp_path, "import os, time\nif hasattr(os, 'fork'):\n    os.fork()\ntime.sleep(300)")
     start = time.monotonic()
     by_id = {a["id"]: a for a in agent_usage.read(BinSsh(tmp_path))["agents"]}
-    assert time.monotonic() - start < 7.5
+    assert time.monotonic() - start < 30
     assert by_id["codex"]["windows"][0]["left"] == 65
     assert by_id["agy"]["windows"] == []
 
@@ -635,12 +637,16 @@ def test_agents_are_asked_side_by_side_and_a_silent_one_says_so(tmp_path, monkey
     monkeypatch.setattr(agent_usage, "SCRIPT", agent_usage.SCRIPT.replace("26 if FRESH", "7 if FRESH"))
     (tmp_path / ".claude.json").write_text(json.dumps({"cachedUsageUtilization": {
         "fetchedAtMs": 1_760_000_000_000, "utilization": {"seven_day": {"utilization": 40}}}}))
-    _fake_claude(tmp_path, "import time\ntime.sleep(60)")
+    # each waits until the other runs too, says so and then nothing more: one after the other, the first never does
+    met = ("import os, time\nopen({here!r}, 'w').close()\nend = time.time() + 90\n"
+           "while not os.path.exists({other!r}):\n    time.sleep(0.02)\n    assert time.time() < end\n"
+           "open({here!r} + '-met', 'w').close()\ntime.sleep(60)")
+    claude, codex = str(tmp_path / "claude-runs"), str(tmp_path / "codex-runs")
+    _fake_claude(tmp_path, met.format(here=claude, other=codex))
     _codex_record(tmp_path, used=35.0)
-    _fake_codex(tmp_path, "import time\ntime.sleep(60)")
-    start = time.time()
+    _fake_codex(tmp_path, met.format(here=codex, other=claude))
     cards = {a["id"]: a for a in agent_usage.read(BinSsh(tmp_path), fresh=True)["agents"]}
-    assert time.time() - start < 7  # both wait 4 s; one after the other took 8
+    assert os.path.exists(claude + "-met") and os.path.exists(codex + "-met")
     assert [(i, cards[i]["stale"], cards[i]["windows"][0]["left"]) for i in ("claude", "codex")] == [
         ("claude", True, 60), ("codex", True, 65)]
 

@@ -27,9 +27,9 @@ def shell():
 
 
 def test_output_that_is_not_text_comes_back_and_the_shell_goes_on(shell):
-    got = shell.run("printf 'caf\\351 \\377\\376\\0end'; printf '\\200' >&2", 5)
+    got = shell.run("printf 'caf\\351 \\377\\376\\0end'; printf '\\200' >&2", 30)
     assert got.stdout == "caf\ufffd \ufffd\ufffd\x00end" and got.stderr == "\ufffd"
-    assert shell.run("echo ok", 5).stdout == "ok\n"
+    assert shell.run("echo ok", 30).stdout == "ok\n"
 
 
 def test_output_that_looks_like_the_shells_framing_stays_with_its_command(shell):
@@ -38,24 +38,24 @@ def test_output_that_looks_like_the_shells_framing_stays_with_its_command(shell)
     results = [None] * 8
 
     def one(i):
-        results[i] = shell.run(cmds[i], 10)
+        results[i] = shell.run(cmds[i], 30)
     threads = [threading.Thread(target=one, args=(i,)) for i in range(8)]
     for t in threads:
         t.start()
     for t in threads:
-        t.join(15)
+        t.join(40)
     assert [(r.stdout, r.stderr) for r in results] == [(f"{fake}\n{i}\n", f"{fake}\n") for i in range(8)]
 
 
 def test_a_command_that_reads_stdin_cannot_swallow_the_next_ones(shell):
-    assert shell.run("cat; read -r x; echo done", 5).stdout == "done\n"
-    assert shell.run("echo next", 5).stdout == "next\n"
+    assert shell.run("cat; read -r x; echo done", 30).stdout == "done\n"
+    assert shell.run("echo next", 30).stdout == "next\n"
 
 
 def test_a_command_that_leaves_a_program_running_answers_at_once(shell):
     start = time.monotonic()
-    assert shell.run("sleep 30 >/dev/null 2>&1 & echo started", 10).stdout == "started\n"
-    assert time.monotonic() - start < 5
+    assert shell.run("sleep 120 >/dev/null 2>&1 & echo started", 150).stdout == "started\n"
+    assert time.monotonic() - start < 40
 
 
 # bash in a process group of its own, as the far end of a connection: killing the group ends every writer of the
@@ -70,8 +70,8 @@ def test_a_connection_that_drops_mid_command_says_so_at_once_and_that_it_may_hav
         killer.start()
         start = time.monotonic()
         with pytest.raises(FastShellError) as e:
-            sh.run("sleep 20", 60)
-        assert e.value.sent and time.monotonic() - start < 5 and not sh.alive
+            sh.run("sleep 120", 150)
+        assert e.value.sent and time.monotonic() - start < 40 and not sh.alive
         with pytest.raises(FastShellError) as e:
             sh.run("echo after", 5)
         assert not e.value.sent
@@ -81,14 +81,18 @@ def test_a_connection_that_drops_mid_command_says_so_at_once_and_that_it_may_hav
 
 def test_a_frozen_connection_gives_a_timeout_not_a_hang_and_the_shell_comes_back(shell):
     os.kill(shell.proc.pid, signal.SIGSTOP)
+    goes_on = threading.Timer(120, os.kill, (shell.proc.pid, signal.SIGCONT))
+    goes_on.daemon = True
+    goes_on.start()
     try:
         start = time.monotonic()
         with pytest.raises(subprocess.TimeoutExpired):
             shell.run("echo frozen", 1)
-        assert time.monotonic() - start < 3
+        assert time.monotonic() - start < 40  # it would wait till the shell goes on
     finally:
+        goes_on.cancel()
         os.kill(shell.proc.pid, signal.SIGCONT)
-    assert shell.run("echo back", 5).stdout == "back\n"
+    assert shell.run("echo back", 30).stdout == "back\n"
 
 
 @pytest.mark.parametrize("broken", ["echo 'open", "cat <<END\nx", "echo )", 'echo "a\\'])
@@ -231,7 +235,7 @@ def test_a_command_still_running_when_the_shell_goes_leaves_nothing_behind(how):
         else:
             sh.stdin.close()
         sh.wait(10)
-        assert _gone(word, 8), "a finished command still waits to print to a shell that is gone"
+        assert _gone(word, 40), "a finished command still waits to print to a shell that is gone"
         assert not folder.exists(), "the shell's folder, with the command's output, stayed on the cluster"
     finally:
         try:
@@ -245,7 +249,7 @@ def test_a_command_still_running_when_the_shell_goes_leaves_nothing_behind(how):
 def test_a_given_up_command_is_stopped_only_as_noted(kept, stops):
     """What .p names is stopped while it has the start in it; emptied once the command was waited for."""
     word = f"HPCHUB_READY_{uuid.uuid4().hex}"
-    sh, p = _kept_shell(word), subprocess.Popen(["sleep", "60"])
+    sh, p = _kept_shell(word), subprocess.Popen(["sleep", "120"])
     try:
         sh.stdin.write(f'hh_began {p.pid}; echo "$T $hh_b"\n'.encode())
         sh.stdin.flush()
@@ -257,7 +261,7 @@ def test_a_given_up_command_is_stopped_only_as_noted(kept, stops):
         sh.stdin.flush()
         assert sh.stdout.readline() == b"done\n"
         if stops:
-            assert p.wait(5) != 0
+            assert p.wait(30) != 0
         else:
             time.sleep(0.3)
             assert p.poll() is None
@@ -300,7 +304,7 @@ def test_what_names_a_command_is_emptied_once_it_was_waited_for():
         sh.stdin.write(('mkdir "$T/l"; ' + wrap("sleep 0.3", "HPCHUB_a") + 'echo "$T"\n').encode())
         sh.stdin.flush()
         note = Path(sh.stdout.readline().decode().strip()) / "HPCHUB_a.p"
-        end = time.monotonic() + 5
+        end = time.monotonic() + 30
         while not (note.exists() and note.read_text()) and time.monotonic() < end:
             time.sleep(0.02)
         assert note.read_text().split()[0].isdigit()

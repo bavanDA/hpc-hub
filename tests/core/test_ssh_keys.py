@@ -108,6 +108,13 @@ def _both():
                                    ids=["restrict", "authorize"])
 
 
+def _rounds(home, command: str) -> tuple[subprocess.CompletedProcess, int]:
+    """How often it slept while it waited for a lock, a tenth of a second each: a busy computer adds none."""
+    res = _with(home, command, _shims(home, sleep="echo >> \"$N\"; exec $REAL/sleep \"$@\""))
+    slept = home / "sleep.n"
+    return res, len(slept.read_text()) if slept.exists() else 0
+
+
 def _said(text: str) -> str:
     """text as this system's sed writes it: Git's on Windows ends every line it reads with LF."""
     return text.replace("\r\n", "\n") if os.name == "nt" else text
@@ -331,7 +338,7 @@ def test_one_command_waits_for_another(tmp_path, command):
         time.sleep(1)
         assert p.poll() is None and ssh_keys.OPTIONS not in keys.read_text()
         lock.rmdir()
-        assert p.wait(20) == 0
+        assert p.wait(60) == 0
     assert ssh_keys.OPTIONS in keys.read_text() and _nothing_left(keys)
 
 
@@ -358,9 +365,8 @@ def test_the_lock_of_a_command_that_was_killed_is_taken_at_once(tmp_path):
     with subprocess.Popen(["sh", "-c", ":"]) as gone:
         gone.wait()
     _lock_of(keys, f"{os.uname().nodename}.{gone.pid}")
-    began = time.monotonic()
-    assert _run(tmp_path, ssh_keys.restrict_command()).returncode == 0
-    assert time.monotonic() - began < 3
+    res, rounds = _rounds(tmp_path, ssh_keys.restrict_command())
+    assert res.returncode == 0 and rounds == 0, (res, rounds)  # it would wait 100, or 10 s
     assert ssh_keys.OPTIONS in keys.read_text() and _nothing_left(keys)
 
 
@@ -381,9 +387,8 @@ def test_a_lock_older_than_a_minute_is_taken_soon(tmp_path, command, left):
                  "two of them": ["elsewhere.12", "else where.x"]}.get(left, []):
         (lock / name).mkdir()
     _old(lock)
-    began = time.monotonic()
-    res = _run(tmp_path, command)
-    assert res.returncode == 0 and time.monotonic() - began < 4, res
+    res, rounds = _rounds(tmp_path, command)
+    assert res.returncode == 0 and rounds <= 10, (res, rounds)  # it would wait 100, or 10 s
     assert ssh_keys.OPTIONS in keys.read_text() and _nothing_left(keys)
 
 
@@ -402,9 +407,8 @@ def test_what_isnt_a_lock_of_ours_holds_nothing_up_and_stays(tmp_path, command, 
         _old(lock)
     else:
         lock.symlink_to(tmp_path / ("nowhere" if kind == "dangling link" else "folder"))
-    began = time.monotonic()
-    res = _run(tmp_path, command)
-    assert res.returncode == 0 and time.monotonic() - began < 4, res
+    res, rounds = _rounds(tmp_path, command)
+    assert res.returncode == 0 and rounds <= 10, (res, rounds)  # it would wait 100, or 10 s
     assert ssh_keys.OPTIONS in keys.read_text()
     assert sorted(p.name for p in keys.parent.iterdir()) == [keys.name, lock.name]
     assert kind != "full folder" or (lock / "notes").read_text() == "mine"
@@ -455,7 +459,7 @@ def test_a_lock_left_behind_holds_nothing_up_for_long(tmp_path):
     keys.with_name("authorized_keys.hpchub.lock").mkdir()  # its command was killed
     began = time.monotonic()
     assert _run(tmp_path, ssh_keys.restrict_command()).returncode == 0
-    assert time.monotonic() - began < 15  # a sign-in gives it 20 s
+    assert time.monotonic() - began < 20  # what a sign-in gives it
     assert ssh_keys.OPTIONS in keys.read_text() and _nothing_left(keys)
 
 
@@ -467,7 +471,7 @@ def test_a_lock_left_behind_holds_nothing_up_on_a_slow_computer(tmp_path):
     path = _shims(tmp_path, sleep="exec $REAL/sleep 0.4")
     began = time.monotonic()
     assert _with(tmp_path, ssh_keys.restrict_command(), path).returncode == 0
-    assert 8 < time.monotonic() - began < 15
+    assert 8 < time.monotonic() - began < 20
     assert ssh_keys.OPTIONS in keys.read_text() and _nothing_left(keys)
 
 

@@ -435,7 +435,7 @@ def test_a_stream_without_a_connection_says_so(master):
         master.open_stream("cat")
 
 
-def read_to_end(stream, seconds: float = 10) -> bytes:
+def read_to_end(stream, seconds: float = 30) -> bytes:
     with stream:
         stream.settimeout(seconds)
         stream.shutdown(socket.SHUT_WR)
@@ -455,24 +455,30 @@ def free_sessions(master) -> int:
     return taken
 
 
-def wait_until(ready, seconds: float = 10) -> bool:
+def wait_until(ready, seconds: float = 30) -> bool:
     end = time.monotonic() + seconds
     while not ready() and time.monotonic() < end:
         time.sleep(0.05)
     return bool(ready())
 
 
-def sessions_back(master, want: int, seconds: float = 10) -> bool:
+def sessions_back(master, want: int, seconds: float = 30) -> bool:
     end = time.monotonic() + seconds
     while free_sessions(master) != want and time.monotonic() < end:
         time.sleep(0.05)
     return free_sessions(master) == want
 
 
+@pytest.fixture(autouse=True)
+def streams_end_by_themselves(monkeypatch):
+    """A stream that is only closed after STREAM_ENDS (15 s) is seen: no test here waits that long."""
+    monkeypatch.setattr(ssh_async, "STREAM_ENDS", 120)
+
+
 def test_a_stream_holds_one_of_the_plain_sessions_until_it_ends(master, monkeypatch):
     monkeypatch.setattr(ssh, "STREAM_WAIT", 0.2, raising=False)
     for _ in range(ssh.PLAIN_SESSIONS - 1):
-        assert master._plain.acquire(timeout=1)
+        assert master._plain.acquire(blocking=False)
     try:
         stream = master.open_stream("cat")  # the last free one
         assert free_sessions(master) == 0
@@ -541,7 +547,7 @@ def test_a_stream_reset_with_bytes_unread_ends_its_quiet_command_at_once(master)
     """The command says nothing more, so only the end of its input can end it: STREAM_ENDS is for one that hangs."""
     for _ in range(ssh.STREAM_SESSIONS + 1):
         close_with_bytes_unread(master.open_stream("echo hello; cat"))
-        assert sessions_back(master, ssh.PLAIN_SESSIONS, 5)
+        assert sessions_back(master, ssh.PLAIN_SESSIONS)
     assert not any("didn't end" in line for line in master.lines), master.lines
 
 
@@ -553,7 +559,7 @@ def test_streams_closed_while_their_command_talks_leave_the_login_open(master):
         stream.settimeout(10)
         assert stream.recv(1000)
         stream.close()
-        assert sessions_back(master, ssh.PLAIN_SESSIONS, 5)
+        assert sessions_back(master, ssh.PLAIN_SESSIONS)
     time.sleep(0.5)
     assert master.alive() and master._run_plain("echo still here", 20).stdout.strip() == "still here"
 
@@ -596,7 +602,7 @@ def test_terminal_channel(master):
     ch = master.open_channel("tmux attach -t x", 100, 30, out.extend, lambda code: (codes.append(code), ended.set()))
 
     def wait_for(text: bytes):
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while text not in out and time.monotonic() < deadline:
             time.sleep(0.02)
         assert text in out, bytes(out)
@@ -607,13 +613,13 @@ def test_terminal_channel(master):
     ch.write("héllo\n")
     wait_for("echo héllo".encode())
     ch.write("exit\n")
-    assert ended.wait(10) and codes == [3]
+    assert ended.wait(30) and codes == [3]
 
 
 def test_lost_connection(master, sshd):
     sshd.stop()
     ssh_async.soon(master._conn.abort)  # on its own thread, as all that touches the connection
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30
     while master.alive() and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not master.alive()
@@ -629,7 +635,7 @@ def _noted(monkeypatch) -> list[str]:
     return lines
 
 
-def _until(found, seconds: float = 10) -> None:
+def _until(found, seconds: float = 30) -> None:
     deadline = time.monotonic() + seconds
     while not found() and time.monotonic() < deadline:
         time.sleep(0.02)
@@ -898,9 +904,9 @@ def test_the_bridge_waits_only_a_while_for_a_program_that_never_ends(master, mon
     with _ask_bridge(master._port, ssh_bridge.one_time(ssh_async.TOKEN), "what") as s:
         s.recv(1)
         began = time.monotonic()
-        while _sends_on(s) and time.monotonic() - began < 15:
+        while _sends_on(s) and time.monotonic() - began < 60:
             pass
-        assert time.monotonic() - began < 15
+        assert time.monotonic() - began < 60
 
 
 def test_the_bridge_ends_its_side_before_the_program_ends_its_own(master, monkeypatch):
@@ -911,15 +917,16 @@ def test_the_bridge_ends_its_side_before_the_program_ends_its_own(master, monkey
         assert _rest(s).endswith(ssh_bridge.frame(b"x", b"2"))
 
 
-def test_a_program_without_a_token_gets_nothing_and_isnt_waited_for(master):
+def test_a_program_without_a_token_gets_nothing_and_isnt_waited_for(master, monkeypatch):
+    monkeypatch.setattr(ssh_async, "LAST_WORDS_S", 120)
     with _ask_bridge(master._port, "x" * 64, "exec", "echo hi") as s:
         began = time.monotonic()
         try:
             got = _rest(s)
         except ConnectionError:  # closed with its request unread
             got = b""
-        assert got == b"" and time.monotonic() - began < ssh_async.LAST_WORDS_S / 2
-        assert until(lambda: not _sends_on(s), ssh_async.LAST_WORDS_S / 2)  # closed, not only its sending side
+        assert got == b"" and time.monotonic() - began < 40
+        assert until(lambda: not _sends_on(s), 40)  # closed, not only its sending side
 
 
 # -- a busy login: the server refuses a session past its MaxSessions (2026-12-21 report) -----------------------------

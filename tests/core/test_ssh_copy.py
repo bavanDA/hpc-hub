@@ -19,6 +19,7 @@ pytest.importorskip("asyncssh")
 from hpc_hub.core import file_names, ssh_async, ssh_bridge, ssh_copy  # noqa: E402
 from hpc_hub.core.ssh_copy import MARK, Left, left_of, take  # noqa: E402
 from tests.core.test_ssh_async import answers, login  # noqa: E402
+from tests.helpers import until
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="making links there needs rights of its own")
 
@@ -232,7 +233,8 @@ def test_a_copy_program_that_is_killed_leaves_only_whole_files(master, sshd, tmp
                 found[p.name] = p.stat().st_size
         return found
     assert {s for n, s in sizes().items() if not n.endswith(".part")} <= {8_000_000}
-    time.sleep(3)
+    assert until(lambda: not any(n.endswith(".part") for n in sizes()))
+    time.sleep(1)  # and no more of them come
     assert set(sizes().values()) == {8_000_000} and len(sizes()) < 40
     assert not any(n.endswith(".part") for n in sizes())
 

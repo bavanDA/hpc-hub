@@ -195,7 +195,7 @@ def test_no_page_or_a_bad_one_is_not_reachable(home, monkeypatch):
         assert keys.page_reachable("yale") == {"reachable": False, "via_vpn": False}
 
 
-def test_it_answers_from_a_real_socket(home):
+def test_it_answers_from_a_real_socket(home, monkeypatch):
     import socket
     import time
 
@@ -207,9 +207,10 @@ def test_it_answers_from_a_real_socket(home):
     cfg.key_page = f"https://127.0.0.1:{port}/"
     assert keys.page_reachable("yale") == {"reachable": True, "via_vpn": False}
     server.close()
+    monkeypatch.setattr(keys, "PAGE_WAIT", 120)
     start = time.monotonic()
     assert keys.page_reachable("yale") == {"reachable": False, "via_vpn": False}  # nothing there now
-    assert time.monotonic() - start < 2
+    assert time.monotonic() - start < 40  # refused, not waited for
 
 
 def test_the_screen_asks_every_second():

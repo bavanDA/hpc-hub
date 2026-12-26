@@ -147,7 +147,7 @@ def test_an_agent_that_joins_a_wait_never_asks_for_a_second_node(monkeypatch, ho
     go = threading.Event()
 
     def card_waits():  # the card's own request, ended by Stop waiting, a refusal or a node
-        go.wait(5)
+        go.wait(60)
         if how == "granted":
             s.allocation = Allocation(JOB, "n0042", owned=True)
         s._set(State.CONNECTED, "" if how != "refused" else "No node: Invalid account")
@@ -160,7 +160,7 @@ def test_an_agent_that_joins_a_wait_never_asks_for_a_second_node(monkeypatch, ho
     if how == "stopped":
         s.cancel()
     go.set()
-    assert done.wait(5)
+    assert done.wait(30)
     assert asked == []
     assert got == ([s.allocation] if how == "granted" else [None])
 
@@ -188,7 +188,7 @@ def test_fresh_request_node_allocates_even_when_a_node_already_runs(monkeypatch)
     # With fresh=True: skips reuse and allocates a brand-new node
     s.request_node(fresh=True)
     assert s._thread is not None
-    s._thread.join(timeout=5)
+    s._thread.join(timeout=30)
     assert reused == []
     assert s.allocation is new
     assert s.state == State.CONNECTED

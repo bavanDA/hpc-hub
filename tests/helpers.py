@@ -5,6 +5,7 @@ import itertools
 import os
 import random
 import shlex
+import shutil
 import socket
 import sys
 import time
@@ -54,6 +55,24 @@ def until(true, seconds: float = 20):
     while not (got := true()) and time.monotonic() < end:
         time.sleep(0.01)
     return got
+
+
+def cpu_seconds() -> float:
+    """The processor time that this process and the programs it has waited for have used. For how much work something
+    is: a busy computer makes it wait longer for the processor, but it needs no more of it."""
+    t = os.times()
+    return t.user + t.system + t.children_user + t.children_system
+
+
+def counted_ps(folder, monkeypatch):
+    """From now on every `ps` is noted: what comes back says how many there were. Some scripts must ask once for many
+    programs, not once for each, and that number is the same on a busy computer."""
+    real, bin_, noted = shutil.which("ps"), folder / "counted", folder / "counted.ps"
+    bin_.mkdir()
+    (bin_ / "ps").write_text(f'#!/bin/sh\necho >> "{noted}"\nexec {real} "$@"\n')
+    (bin_ / "ps").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}{os.pathsep}{os.environ['PATH']}")
+    return lambda: len(noted.read_text()) if noted.exists() else 0
 
 
 def when_all_are_here(folder, n: int, i: int) -> str:

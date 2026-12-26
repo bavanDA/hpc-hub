@@ -184,7 +184,7 @@ class Tab:
         self.until(lambda: (now := chat.screen("w", NAME))["box"] or now["ask"])
 
     def until(self, ok):
-        end = time.monotonic() + 10
+        end = time.monotonic() + 30
         while not ok():
             assert time.monotonic() < end, self.pane()
             time.sleep(0.05)
@@ -206,7 +206,7 @@ class Tab:
         self.marks += 1
         if self.lives():
             self.run(f"tmux send-keys -t {NAME}: 'C-\\'")
-        end = time.monotonic() + 20
+        end = time.monotonic() + 30
         while self.lives():
             if self.run(f"tmux display-message -p -t {NAME}: '#{{pane_title}}'").stdout.strip() == f"seen {self.marks}":
                 return
