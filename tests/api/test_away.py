@@ -76,7 +76,7 @@ def test_the_methods_reach_it(phone):
 # -- the health check --------------------------------------------------------------------------------------------
 
 class Checked:
-    ssh = None
+    ssh, check_excused = None, False
 
     def __init__(self, cid="wulver"):
         self.cfg, self.state, self.checks = SimpleNamespace(id=cid), State.CONNECTED, 0

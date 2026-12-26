@@ -11,7 +11,7 @@ from tests.helpers import until
 
 
 class FakeSession:
-    ssh = None
+    ssh, check_excused = None, False
 
     def __init__(self, cfg, state=State.CONNECTED, ok=True, slow=0.0):
         self.cfg, self.state, self.ok, self.slow, self.calls = cfg, state, ok, slow, []
@@ -62,6 +62,20 @@ def test_a_slow_check_is_not_started_twice_and_errors_are_quiet():
     h.check_all()
     settle(h)
     assert a.calls[-1] == "healthy" and a.state == State.CONNECTED
+
+
+def test_after_a_check_that_no_command_answered_the_node_and_the_terminals_wait():
+    """squeue would wait for a cluster that doesn't answer, and no other check starts until it gives up."""
+    a, _, _ = sessions()
+    awake = []
+    h = Health(lambda: [a], on_awake=awake.append)
+    a.check_excused = True
+    h._check_one(a, woke=True)
+    assert a.calls == ["healthy"] and awake == []
+    a.check_excused = False
+    for _ in range(2):  # the next check, a usual one, does what waking up left to do, once
+        h._check_one(a)
+    assert a.calls == ["healthy", "healthy", "node", "healthy", "node"] and awake == [a.cfg.id]
 
 
 def run(h):

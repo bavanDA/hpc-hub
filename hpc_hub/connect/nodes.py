@@ -120,8 +120,10 @@ class NodesMixin:
         self._limits_reading = done
 
         def run():
+            ssh = self.ssh
             try:
-                self.limits = limits.fetch(self.ssh, self.cfg.id)
+                if ssh:  # else the login ended meanwhile
+                    self.limits = limits.fetch(ssh, self.cfg.id)
             except (SshError, OSError, subprocess.SubprocessError) as e:
                 # without them a request can't be fitted to its queue's limits, so Slurm may refuse it: say why
                 self._log(f"Couldn't read the cluster's Slurm limits: {message(e)}")
@@ -311,9 +313,12 @@ class NodesMixin:
         return True
 
     def _job_running(self, job_id: str) -> bool | None:
-        """None: Slurm didn't answer, so whether it runs is unknown."""
+        """None: Slurm didn't answer, or the login ended meanwhile, so whether it runs is unknown."""
+        ssh = self.ssh
+        if not ssh:
+            return None
         try:
-            return slurm.job_state(self.ssh, job_id) == "RUNNING"
+            return slurm.job_state(ssh, job_id) == "RUNNING"
         except (OSError, subprocess.SubprocessError) as e:
             self._log(f"Slurm didn't say whether job {job_id} runs: {message(e)}")
             return None
@@ -323,8 +328,11 @@ class NodesMixin:
         if not fresh and self._reuse_running_job():
             self._set(State.CONNECTED)
             return
+        ssh = self.ssh
+        if not ssh:  # the login ended meanwhile
+            return
         try:
-            waiting = slurm.waiting_job(self.ssh)
+            waiting = slurm.waiting_job(ssh)
         except (OSError, subprocess.SubprocessError) as e:
             self._log(f"Couldn't look for a node request already in the queue: {message(e)}")
             waiting = None
@@ -347,7 +355,7 @@ class NodesMixin:
 
         try:
             self.allocation = salloc.allocate(
-                self.ssh, self.fit(profile), self._log,
+                ssh, self.fit(profile), self._log,
                 on_pending=on_pending,
                 cancelled=self._cancel.is_set,
             )

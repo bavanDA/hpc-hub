@@ -2,6 +2,7 @@
 run: the new login is never taken for the one that was lost, and a login that ended breaks nothing."""
 
 import subprocess
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -11,6 +12,7 @@ from hpc_hub.api.health import Health
 from hpc_hub.api.methods import jobs
 from hpc_hub.connect import session as session_mod
 from hpc_hub.connect.session import ClusterSession, State
+from hpc_hub.core import ssh as ssh_mod
 from hpc_hub.core.config import ClusterConfig
 
 
@@ -97,6 +99,41 @@ def test_a_job_list_that_failed_on_the_old_login_does_not_mark_the_new_one(s, mo
     assert s.state == State.ERROR
 
 
+class Lock:
+    """The card's lock; `after` runs once, as soon as it is free again."""
+
+    def __init__(self, after):
+        self.lock, self.held, self.after = threading.RLock(), 0, [after]
+
+    def __enter__(self):
+        self.lock.acquire()
+        self.held += 1
+
+    def __exit__(self, *exc):
+        self.held -= 1
+        self.lock.release()
+        if not self.held and self.after:
+            self.after.pop()()
+
+
+def test_a_disconnect_as_the_connection_is_marked_lost_stays(s):
+    def disconnect():
+        s.ssh = None
+        s._set(State.DISCONNECTED)
+    s.ssh = Ssh()
+    s._changing = Lock(disconnect)
+    s.mark_lost(s.ssh)
+    assert s.state == State.DISCONNECTED
+
+
+def test_a_check_says_that_no_command_was_answered(s):
+    said = [ssh_mod.EXCUSED, ""]
+    s.ssh = SimpleNamespace(alive=lambda: True,
+                            on_login=lambda command, timeout: subprocess.CompletedProcess(command, 0, "", said.pop(0)))
+    assert s.healthy() and s.check_excused
+    assert s.healthy() and not s.check_excused
+
+
 class Ends(ClusterSession):
     """A session whose login is gone after it was read once."""
     ssh = property(lambda self: self.logins.pop() if self.logins else None, lambda self, value: None)
@@ -121,3 +158,26 @@ def test_a_login_that_ends_while_the_account_is_read_breaks_nothing(monkeypatch)
     s.logins, s.default_account = [login], None
     monkeypatch.setattr("hpc_hub.connect.nodes.slurm.default_account", lambda ssh: {login: "lab"}[ssh])
     assert s._account() == "lab"
+
+
+def test_the_limits_and_the_job_are_not_asked_for_without_a_login(monkeypatch):
+    s, asked = object.__new__(Ends), []
+    s.logins, s.limits, s.cfg, s._log = [], None, SimpleNamespace(id="t"), asked.append
+    monkeypatch.setattr("hpc_hub.connect.nodes.limits.fetch", lambda *a: asked.append(a))
+    s._read_limits()
+    assert s._limits_reading.wait(60) and asked == [] and s.limits is None
+    assert s._job_running("1659999") is None and asked == []
+
+
+def test_a_node_is_asked_for_with_one_login_or_not_at_all(monkeypatch):
+    s, asked, states = object.__new__(Ends), [], []
+    s._reuse_running_job, s.fit, s._log = lambda: False, lambda profile: profile, asked.append
+    s._cancel, s._set = threading.Event(), lambda state, detail="": states.append(state)
+    monkeypatch.setattr("hpc_hub.connect.nodes.slurm.waiting_job", lambda ssh: asked.append(ssh))
+    monkeypatch.setattr("hpc_hub.connect.nodes.salloc.allocate", lambda ssh, *a, **k: asked.append(ssh))
+    s.logins, profile, login = [], SimpleNamespace(summary=lambda: ""), object()
+    s._allocate_safely(profile)
+    assert asked == [] and states == []  # it ended meanwhile: whoever ended it says so on the card
+    s.logins = [login]
+    s._allocate_safely(profile)
+    assert asked == [login, login] and states == [State.ALLOCATING, State.CONNECTED]

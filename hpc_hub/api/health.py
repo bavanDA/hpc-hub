@@ -68,6 +68,7 @@ class Health:
         self._now = False  # that check goes at once, not after_wake later
         self._net_at: float | None = None  # monotonic time of the check due after a network change
         self._busy: set[str] = set()
+        self._woke_late: set[str] = set()  # on_awake waits here for a check that is really answered
         self._lock = threading.Lock()
 
     def check_all(self, woke: bool = False) -> None:
@@ -91,7 +92,12 @@ class Health:
             ssh = s.ssh
             if not s.healthy():
                 s.mark_lost(ssh)
+            elif s.check_excused:  # no command was answered: one that asks for the node would hold up the next check
+                if woke:
+                    self._woke_late.add(s.cfg.id)
             else:
+                woke = woke or s.cfg.id in self._woke_late
+                self._woke_late.discard(s.cfg.id)
                 if woke and self.on_awake:
                     self.on_awake(s.cfg.id)
                 s.check_node()

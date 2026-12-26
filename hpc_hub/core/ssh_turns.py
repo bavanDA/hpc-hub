@@ -13,6 +13,7 @@ its own. Checks may wait longer there, but no data waits for ever."""
 
 import socket
 import sys
+import threading
 import time
 
 from . import applog
@@ -39,6 +40,7 @@ class Turns:
         self.got = 0  # bytes that came from the server so far
         self.heard = time.monotonic()  # when something last came from the server
         self.excused = 0  # late checks in a row that moves_data() answered for (ssh_async._check)
+        self._excused_at, self._counts = float("-inf"), threading.Lock()
         self.asked_on = False  # a late check still waits for its answer
         self._busy = self._told = False
         self._later, self._add, self._receive = conn._send_deferred_packets, conn.add_channel, conn.data_received
@@ -141,6 +143,17 @@ class Turns:
         """A big transfer really moved since `moved` was `before` (data that only waits, for a program that reads
         nothing, doesn't count), and the server was heard in the last `within` seconds: so it is there."""
         return self.moved - before > HIGH and time.monotonic() - self.heard < within
+
+    def excuse(self, began: float, most: int) -> bool:
+        """Whether one more late check in a row, that began then, is excused. Checks that ran at the same time as an
+        excused one are the same round, so together they count once."""
+        with self._counts:
+            if began >= self._excused_at:
+                if self.excused >= most:
+                    return False
+                self.excused += 1
+                self._excused_at = time.monotonic()
+            return True
 
 
 def _lacks(missing: list[str]) -> None:

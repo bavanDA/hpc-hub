@@ -16,7 +16,7 @@ from ..core import applog, people, ssh_keys, tunnels
 from ..core.config import ClusterConfig
 from ..core.credentials import Login
 from ..core.paths import log_dir
-from ..core.ssh import CHECK, SshError, SshMaster, new_master
+from ..core.ssh import CHECK, EXCUSED, SshError, SshMaster, new_master
 from ..core.text import message, t
 from . import chrome_window, duo_pushes, key_added, prompts, vpn_helper, vpn_local, vpn_sso
 from .askpass_server import AskpassServer
@@ -128,6 +128,7 @@ class ClusterSession(NodesMixin):
     # VPN only
     vpn_setup = OnCard(False)
     pick_node = OnCard(False)  # connected and waiting for you to pick a node (cfg.ask_node)
+    check_excused = False  # the last connection check passed with no command answered (ssh_async._check)
     lost_why = OnCard("")  # why the connection was lost, for the card and a report: a Text with nothing private in it
     held = OnCard(False)  # a quiet try needed a new sign-in: it goes on when you open the phone app again
     wrong_password = OnCard(False)  # the last sign-in failed because the password was refused
@@ -225,6 +226,10 @@ class ClusterSession(NodesMixin):
 
     # -- state -------------------------------------------------------------
     def _set(self, state: State, detail: str = "", duo_for: str = "", link: str = "") -> None:
+        self._put(state, detail, duo_for, link)
+        self._tell(state)
+
+    def _put(self, state: State, detail: str = "", duo_for: str = "", link: str = "") -> None:
         with self._card():
             self.state, self.detail, self.detail_link = state, detail, link
             self.duo_for = duo_for if state == State.DUO else ""
@@ -232,6 +237,8 @@ class ClusterSession(NodesMixin):
                 self.lost_why = ""
             if state != State.ALLOCATING:
                 self.waiting_job = self.waiting_start = self.waiting_reason = ""
+
+    def _tell(self, state: State) -> None:
         if state != State.DUO:
             self._duo_over()
         self.listener.state_changed(self)
@@ -466,7 +473,7 @@ class ClusterSession(NodesMixin):
         """Blocking check; run off the UI thread. Each way it fails says so in the log (2026-12-06: a connection
         marked lost never said why), and keeps it for the card in words of its own: the log's may hold an address, a
         user name or a path."""
-        self._check_why = ""
+        self._check_why, self.check_excused = "", False
         if self.vpn_used and not self.vpn.is_active():
             self._log("Connection check: the VPN is down")
             self._check_why = t("backend.connect.lostWhy.vpnDown")
@@ -486,6 +493,7 @@ class ClusterSession(NodesMixin):
             try:
                 res = ssh.on_login(CHECK, timeout=15)
                 if answered(res):
+                    self.check_excused = res.stderr == EXCUSED
                     return True
                 why = f"a test command failed (exit code {res.returncode}): {(res.stderr or '').strip()[:200]}"
                 said = t("backend.connect.lostWhy.checkFailed")
@@ -522,7 +530,8 @@ class ClusterSession(NodesMixin):
             if self.state != State.CONNECTED or (checked and self.ssh is not checked[0]):
                 return
             self.lost_why = self._check_why
-        self._set(State.ERROR, LOST)
+            self._put(State.ERROR, LOST)  # in here: a Disconnect that begins now comes after it
+        self._tell(State.ERROR)
         lost = getattr(self.listener, "lost", None)  # the app connects again by itself (api/reconnect.py)
         if lost:
             lost(self)

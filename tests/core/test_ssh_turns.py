@@ -58,11 +58,11 @@ class Link:
     def _pipe(self, src: socket.socket, dst: socket.socket, counts: bool) -> None:
         try:
             while True:
+                if not (data := src.recv(16384)):
+                    break
                 if counts:
                     with self.turn:
                         self.turn.wait_for(lambda: self.left is None or self.left > 0)
-                if not (data := src.recv(16384)):
-                    break
                 dst.sendall(data)
                 if counts:
                     with self.turn:
@@ -293,7 +293,8 @@ def test_a_check_that_waited_too_long_counts_what_the_server_said_meanwhile(mast
     with pytest.raises(subprocess.TimeoutExpired):
         master.on_login(ssh.CHECK, timeout=9000)
     while_waiting(0, MB)
-    assert master.on_login(ssh.CHECK, timeout=9000).returncode == 0
+    excused = master.on_login(ssh.CHECK, timeout=9000)
+    assert (excused.returncode, excused.stderr) == (0, ssh.EXCUSED)
 
 
 def test_a_big_output_that_goes_on_counts_as_the_server_said_something(master, monkeypatch):  # noqa: F811
@@ -307,6 +308,7 @@ def test_a_big_output_that_goes_on_counts_as_the_server_said_something(master, m
         assert until(lambda: turns.got - before > MB, 60)
         raise subprocess.TimeoutExpired(ssh.CHECK, timeout)
     monkeypatch.setattr(master, "_ask", late)
+    monkeypatch.setattr(master, "_ask_on", lambda turns: None)
     try:
         assert master.on_login(ssh.CHECK, timeout=9000).returncode == 0
     finally:
@@ -376,6 +378,36 @@ def test_a_push_that_goes_on_hides_hanging_commands_only_for_a_while(master, mon
         ends.set()
         for p in (proc, talks.proc):
             p.kill()
+
+
+def test_late_checks_at_the_same_moment_count_once(master, monkeypatch):  # noqa: F811
+    turns, asked = master._turns, 12
+
+    def round_() -> list:
+        together, got = threading.Barrier(asked), []
+
+        def late(timeout):
+            together.wait(60)  # all of them have begun
+            turns.heard = time.monotonic()
+            turns.given += MB
+            raise subprocess.TimeoutExpired(ssh.CHECK, timeout)
+        monkeypatch.setattr(master, "_ask", late)
+
+        def check() -> None:
+            try:
+                got.append(master.on_login(ssh.CHECK, timeout=9000).stderr)
+            except subprocess.TimeoutExpired:
+                got.append("late")
+        threads = [threading.Thread(target=check, daemon=True) for _ in range(asked)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(60)
+        return got
+    monkeypatch.setattr(master, "_ask_on", lambda turns: None)
+    for _ in range(ssh_async.EXCUSES):
+        assert round_() == [ssh.EXCUSED] * asked
+    assert round_() == ["late"] * asked
 
 
 def test_a_late_answer_starts_the_count_of_excuses_again(master, monkeypatch):  # noqa: F811

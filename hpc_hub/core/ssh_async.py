@@ -40,6 +40,7 @@ from .paths import runtime_dir
 from .ssh import (
     CHANNEL,
     CHECK,
+    EXCUSED,
     REFUSED,
     REFUSED_WAITS,
     STREAM_ENDS,
@@ -169,13 +170,29 @@ async def _session(start: Callable[[], Awaitable], waits: tuple[float, ...] = RE
                 raise AskerGone("who asked for a session has gone")
 
 
+async def _opened(start: Awaitable, close: Callable = lambda proc: proc.close()):
+    """What start opens on the connection. When this is cancelled while the server hasn't answered (its time is over), a
+    session it opens later is closed at once: asyncssh forgets it, and it would hold one of the server's MaxSessions for
+    as long as the login lives."""
+    opening = asyncio.ensure_future(start)
+
+    def close_late(done: asyncio.Future) -> None:
+        if not done.cancelled() and done.exception() is None:
+            close(done.result())
+    try:
+        return await asyncio.shield(opening)
+    except asyncio.CancelledError:
+        opening.add_done_callback(close_late)
+        raise
+
+
 async def _process(conn, *args, gone: Callable[[], Awaitable[bool]] | None = None, wanting: Wanting = _no_shells,
                    **kwargs) -> "asyncssh.SSHClientProcess":
     """conn.create_process, waiting REFUSED_WAITS for a free session while the server refuses one; gone and wanting:
     _session's."""
     for a in args:
         a.encode()  # one that can't be sent fails here: later the session would already be open, and stay so
-    return await _session(lambda: conn.create_process(*args, **kwargs), gone=gone, wanting=wanting)
+    return await _session(lambda: _opened(conn.create_process(*args, **kwargs)), gone=gone, wanting=wanting)
 
 
 async def _stop_asked(reader: asyncio.StreamReader) -> bool:
@@ -473,14 +490,17 @@ class _Shell:
     async def open(cls, conn: asyncssh.SSHClientConnection, timeout: float, launcher: str,
                    slots: int = SLOTS) -> "_Shell":
         ready = f"HPCHUB_READY_{uuid.uuid4().hex}"
-        shell = cls(await conn.create_process(remote_shell.line(f"{launcher} -s {ready}"), encoding=None,
-                                              stderr=asyncssh.DEVNULL), slots)
+        shell = cls(await _opened(conn.create_process(remote_shell.line(f"{launcher} -s {ready}"), encoding=None,
+                                                      stderr=asyncssh.DEVNULL)), slots)
         try:
             shell.proc.stdin.write(START.encode())
             await asyncio.wait_for(shell._line_with(ready.encode()), timeout)
         except (FastShellError, OSError, asyncssh.Error, TimeoutError) as e:
             shell.close()
             raise FastShellError(f"fast shell did not start ({_why(e)})") from e
+        except asyncio.CancelledError:  # the opening took most of the time: nothing may stay open on the cluster
+            shell.close()
+            raise
         shell.reader = _logged(asyncio.create_task(shell._read_results()), "a kept shell's reader")
         return shell
 
@@ -920,19 +940,18 @@ class AsyncSshMaster(SshMaster):
         taken for a lost one, and a lost one is noticed in timeout also when it is busy. A free place in a shell that is
         open, else a session, whose refusal is an answer as well (network.answered). On a slow link a big transfer can
         still hold it up: then a server that takes or sends the data, and was heard in the second half of that time,
-        counts as there, up to EXCUSES times in a row. One that moves data while every command hangs is found out so:
-        the question is asked on beside this, and only a real answer starts the count again."""
+        counts as there (EXCUSED), up to EXCUSES times in a row. One that moves data while every command hangs is found
+        out so: the question is asked on beside this, and only a real answer starts the count again."""
         turns = self._turns
-        before = turns.moved if turns else 0
+        before, began = turns.moved if turns else 0, time.monotonic()
         try:
             res = self._ask(timeout)
         except subprocess.TimeoutExpired:
-            if (turns is None or self._turns is not turns or not self.alive() or turns.excused >= EXCUSES
-                    or not turns.moves_data(before, timeout / 2)):
+            if (turns is None or self._turns is not turns or not self.alive()
+                    or not turns.moves_data(before, timeout / 2) or not turns.excuse(began, EXCUSES)):
                 raise
-            turns.excused += 1
             self._ask_on(turns)
-            return subprocess.CompletedProcess(CHECK, 0, "", "")
+            return subprocess.CompletedProcess(CHECK, 0, "", EXCUSED)
         if turns and res.returncode == 0:
             turns.excused = 0
         return res
@@ -1100,7 +1119,8 @@ class AsyncSshMaster(SshMaster):
         """Its exit code is None when the connection ended before that came."""
         command.encode()  # as in _process
         mark = remote_shell.new_mark()
-        proc = await conn.create_process(remote_shell.line(command, mark), encoding=None, stdin=asyncssh.DEVNULL)
+        proc = await _opened(conn.create_process(remote_shell.line(command, mark), encoding=None,
+                                                 stdin=asyncssh.DEVNULL))
         opened()
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout)
@@ -1153,26 +1173,12 @@ class AsyncSshMaster(SshMaster):
         return mine
 
     @staticmethod
-    async def _stream_process(conn, command: str, mark: str) -> "asyncssh.SSHClientProcess":
-        """conn.create_process; when this is cancelled while the server hasn't answered, a session it opens later is
-        closed at once."""
-        opening = asyncio.ensure_future(conn.create_process(remote_shell.line(command, mark), encoding=None))
-
-        def close_late(done: asyncio.Future) -> None:
-            if not done.cancelled() and done.exception() is None:
-                done.result().close()
-        try:
-            return await asyncio.shield(opening)
-        except asyncio.CancelledError:
-            opening.add_done_callback(close_late)
-            raise
-
-    @staticmethod
     async def _stream(conn, command: str, sock: socket.socket, log: Callable[[str], None],
                       give_back: Callable[[], None], wanting: Wanting = _no_shells) -> None:
         proc, mark = None, remote_shell.new_mark()  # what a start file prints is never part of the stream
         try:
-            proc = await _session(lambda: AsyncSshMaster._stream_process(conn, command, mark), (), wanting=wanting)
+            line = remote_shell.line(command, mark)
+            proc = await _session(lambda: _opened(conn.create_process(line, encoding=None)), (), wanting=wanting)
             reader, writer = await asyncio.open_connection(sock=sock)
         except BaseException:  # cancelled too (open_stream's timeout): nothing may stay open on the cluster
             if proc:
@@ -1393,7 +1399,7 @@ class AsyncSshMaster(SshMaster):
 
         async def open_sftp():
             try:
-                sftp = await conn.start_sftp_client()
+                sftp = await _opened(conn.start_sftp_client(), lambda late: late.exit())
             except asyncssh.ChannelOpenError as e:
                 if _refused(e):
                     watch.saw(object())  # this wait is no stall
