@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterable
 from ..connect.session import say
 from ..connect.state import State
 from ..core import applog
+from ..core.ssh import EXCUSED
 
 EVERY = 30.0  # seconds between checks
 TICK = 5.0  # how often the loop looks at the clocks
@@ -90,9 +91,11 @@ class Health:
     def _check_one(self, s, woke: bool = False) -> None:
         try:
             ssh = s.ssh
-            if not s.healthy():
+            ok = s.healthy()
+            if not ok:
+                self._woke_late.discard(s.cfg.id)  # a new login has nothing to catch up with
                 s.mark_lost(ssh)
-            elif s.check_excused:  # no command was answered: one that asks for the node would hold up the next check
+            elif ok == EXCUSED:  # no command was answered: one that asks for the node would hold up the next check
                 if woke:
                     self._woke_late.add(s.cfg.id)
             else:

@@ -15,6 +15,7 @@ import socket
 import sys
 import threading
 import time
+from contextvars import ContextVar
 
 from . import applog
 
@@ -29,6 +30,19 @@ NOTSENT_LOWAT = {"linux": 25, "android": 25, "darwin": 0x201}.get(sys.platform)
 
 _CONN = ("add_channel", "_channels", "_send_deferred_packets", "_kex_complete", "_transport")
 _CHAN = ("_conn", "_flush_send_buf", "_send_buf", "_send_window")
+
+OPENS: ContextVar[list | None] = ContextVar("OPENS", default=None)  # the channels made by what runs now (_opened)
+
+
+def close_late(chan) -> None:
+    """Closes a channel that nobody waits for any more. While the server hasn't answered its opening, close() does
+    nothing, so it is closed when the yes comes."""
+    if opened := getattr(chan, "process_open_confirmation", None):
+        def confirmed(*args) -> None:
+            opened(*args)
+            chan.close()
+        chan.process_open_confirmation = confirmed
+    chan.close()
 
 
 class Turns:
@@ -72,6 +86,8 @@ class Turns:
 
     def _new_channel(self, chan) -> int:
         self._hold(chan)
+        if (channels := OPENS.get()) is not None:
+            channels.append(chan)
         return self._add(chan)
 
     def _hold(self, chan) -> None:

@@ -137,7 +137,7 @@ def test_the_hub_waits_for_the_window_but_not_long(monkeypatch):
 
 
 class Session:
-    ssh, check_excused = None, False
+    ssh = None
 
     def __init__(self, cfg, ok):
         self.cfg, self.ok, self.state = cfg, ok, State.CONNECTED

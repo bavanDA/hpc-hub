@@ -170,20 +170,20 @@ async def _session(start: Callable[[], Awaitable], waits: tuple[float, ...] = RE
                 raise AskerGone("who asked for a session has gone")
 
 
-async def _opened(start: Awaitable, close: Callable = lambda proc: proc.close()):
-    """What start opens on the connection. When this is cancelled while the server hasn't answered (its time is over), a
-    session it opens later is closed at once: asyncssh forgets it, and it would hold one of the server's MaxSessions for
-    as long as the login lives."""
-    opening = asyncio.ensure_future(start)
-
-    def close_late(done: asyncio.Future) -> None:
-        if not done.cancelled() and done.exception() is None:
-            close(done.result())
+async def _opened(start: Awaitable):
+    """What start opens on the connection. When this is cancelled (its time is over), asyncssh stops where it is: a
+    command that wasn't sent yet never is. But it forgets the session, which would hold one of the server's MaxSessions
+    for as long as the login lives: so that is closed, now or when the server's late answer opens it."""
+    channels: list = []
+    before = ssh_turns.OPENS.set(channels)
     try:
-        return await asyncio.shield(opening)
+        return await start
     except asyncio.CancelledError:
-        opening.add_done_callback(close_late)
+        for chan in channels:
+            ssh_turns.close_late(chan)
         raise
+    finally:
+        ssh_turns.OPENS.reset(before)
 
 
 async def _process(conn, *args, gone: Callable[[], Awaitable[bool]] | None = None, wanting: Wanting = _no_shells,
@@ -1399,7 +1399,7 @@ class AsyncSshMaster(SshMaster):
 
         async def open_sftp():
             try:
-                sftp = await _opened(conn.start_sftp_client(), lambda late: late.exit())
+                sftp = await _opened(conn.start_sftp_client())
             except asyncssh.ChannelOpenError as e:
                 if _refused(e):
                     watch.saw(object())  # this wait is no stall

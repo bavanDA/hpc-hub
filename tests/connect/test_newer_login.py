@@ -130,8 +130,26 @@ def test_a_check_says_that_no_command_was_answered(s):
     said = [ssh_mod.EXCUSED, ""]
     s.ssh = SimpleNamespace(alive=lambda: True,
                             on_login=lambda command, timeout: subprocess.CompletedProcess(command, 0, "", said.pop(0)))
-    assert s.healthy() and s.check_excused
-    assert s.healthy() and not s.check_excused
+    assert s.healthy() == ssh_mod.EXCUSED
+    assert s.healthy() is True
+
+
+def test_an_excused_check_stays_one_while_another_check_is_answered(s, monkeypatch):
+    """A job list that failed checks the login at the same moment as the periodic check."""
+    looked, answers = [], [ssh_mod.EXCUSED, ""]
+    s.ssh = SimpleNamespace(alive=lambda: True, on_login=lambda command, timeout: subprocess.CompletedProcess(
+        command, 0, "", answers.pop(0)))
+    monkeypatch.setattr(s, "check_node", lambda: looked.append(1))
+    real = s.healthy
+
+    def healthy():
+        ok = real()
+        if answers:  # the other check, before this one's answer is used
+            assert real()
+        return ok
+    monkeypatch.setattr(s, "healthy", healthy)
+    Health(lambda: [s])._check_one(s)
+    assert looked == []
 
 
 class Ends(ClusterSession):

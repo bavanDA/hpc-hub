@@ -128,7 +128,6 @@ class ClusterSession(NodesMixin):
     # VPN only
     vpn_setup = OnCard(False)
     pick_node = OnCard(False)  # connected and waiting for you to pick a node (cfg.ask_node)
-    check_excused = False  # the last connection check passed with no command answered (ssh_async._check)
     lost_why = OnCard("")  # why the connection was lost, for the card and a report: a Text with nothing private in it
     held = OnCard(False)  # a quiet try needed a new sign-in: it goes on when you open the phone app again
     wrong_password = OnCard(False)  # the last sign-in failed because the password was refused
@@ -469,11 +468,11 @@ class ClusterSession(NodesMixin):
 
         threading.Thread(target=run, daemon=True).start()
 
-    def healthy(self) -> bool:
+    def healthy(self) -> bool | str:
         """Blocking check; run off the UI thread. Each way it fails says so in the log (2026-12-06: a connection
         marked lost never said why), and keeps it for the card in words of its own: the log's may hold an address, a
-        user name or a path."""
-        self._check_why, self.check_excused = "", False
+        user name or a path. EXCUSED: it passed, but no command was answered."""
+        self._check_why = ""
         if self.vpn_used and not self.vpn.is_active():
             self._log("Connection check: the VPN is down")
             self._check_why = t("backend.connect.lostWhy.vpnDown")
@@ -493,8 +492,7 @@ class ClusterSession(NodesMixin):
             try:
                 res = ssh.on_login(CHECK, timeout=15)
                 if answered(res):
-                    self.check_excused = res.stderr == EXCUSED
-                    return True
+                    return EXCUSED if res.stderr == EXCUSED else True
                 why = f"a test command failed (exit code {res.returncode}): {(res.stderr or '').strip()[:200]}"
                 said = t("backend.connect.lostWhy.checkFailed")
             except subprocess.TimeoutExpired:

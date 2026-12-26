@@ -7,11 +7,12 @@ from hpc_hub.api import health
 from hpc_hub.api.health import Health
 from hpc_hub.connect.state import State
 from hpc_hub.core import config
+from hpc_hub.core.ssh import EXCUSED
 from tests.helpers import until
 
 
 class FakeSession:
-    ssh, check_excused = None, False
+    ssh = None
 
     def __init__(self, cfg, state=State.CONNECTED, ok=True, slow=0.0):
         self.cfg, self.state, self.ok, self.slow, self.calls = cfg, state, ok, slow, []
@@ -69,13 +70,25 @@ def test_after_a_check_that_no_command_answered_the_node_and_the_terminals_wait(
     a, _, _ = sessions()
     awake = []
     h = Health(lambda: [a], on_awake=awake.append)
-    a.check_excused = True
+    a.ok = EXCUSED
     h._check_one(a, woke=True)
     assert a.calls == ["healthy"] and awake == []
-    a.check_excused = False
+    a.ok = True
     for _ in range(2):  # the next check, a usual one, does what waking up left to do, once
         h._check_one(a)
     assert a.calls == ["healthy", "healthy", "node", "healthy", "node"] and awake == [a.cfg.id]
+
+
+def test_what_waking_up_left_to_do_ends_with_the_login():
+    """The login was lost before a check was answered: the next one's terminals attach by themselves."""
+    a, _, _ = sessions()
+    awake = []
+    h = Health(lambda: [a], on_awake=awake.append)
+    for a.ok, woke in ((EXCUSED, True), (False, False)):
+        h._check_one(a, woke)
+    a.state, a.ok = State.CONNECTED, True
+    h._check_one(a)
+    assert a.calls == ["healthy", "healthy", "lost", "healthy", "node"] and awake == []
 
 
 def run(h):
