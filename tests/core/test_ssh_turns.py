@@ -380,15 +380,34 @@ def test_a_push_that_goes_on_hides_hanging_commands_only_for_a_while(master, mon
             p.kill()
 
 
-def test_late_checks_at_the_same_moment_count_once(master, monkeypatch):  # noqa: F811
-    turns, asked = master._turns, 12
+class Steps:
+    """The time module, with a clock that stands still until step(): Windows' moves only every 16 ms."""
+
+    def __init__(self):
+        self.now = time.monotonic()
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def step(self) -> None:
+        self.now += 0.016
+
+
+@pytest.mark.parametrize("coarse", [False, True])
+def test_late_checks_at_the_same_moment_count_once(master, monkeypatch, coarse):  # noqa: F811
+    turns, asked, clock = master._turns, 12, Steps() if coarse else time
+    monkeypatch.setattr(ssh_turns, "time", clock)
+    monkeypatch.setattr(ssh_async, "time", clock)
 
     def round_() -> list:
         together, got = threading.Barrier(asked), []
 
         def late(timeout):
             together.wait(60)  # all of them have begun
-            turns.heard = time.monotonic()
+            turns.heard = clock.monotonic()
             turns.given += MB
             raise subprocess.TimeoutExpired(ssh.CHECK, timeout)
         monkeypatch.setattr(master, "_ask", late)
@@ -407,6 +426,8 @@ def test_late_checks_at_the_same_moment_count_once(master, monkeypatch):  # noqa
     monkeypatch.setattr(master, "_ask_on", lambda turns: None)
     for _ in range(ssh_async.EXCUSES):
         assert round_() == [ssh.EXCUSED] * asked
+        if coarse:
+            clock.step()
     assert round_() == ["late"] * asked
 
 

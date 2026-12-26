@@ -943,7 +943,7 @@ class AsyncSshMaster(SshMaster):
         counts as there (EXCUSED), up to EXCUSES times in a row. One that moves data while every command hangs is found
         out so: the question is asked on beside this, and only a real answer starts the count again."""
         turns = self._turns
-        before, began = turns.moved if turns else 0, time.monotonic()
+        before, began = (turns.moved, turns.round) if turns else (0, 0)
         try:
             res = self._ask(timeout)
         except subprocess.TimeoutExpired:

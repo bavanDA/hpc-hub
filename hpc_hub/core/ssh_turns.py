@@ -40,7 +40,8 @@ class Turns:
         self.got = 0  # bytes that came from the server so far
         self.heard = time.monotonic()  # when something last came from the server
         self.excused = 0  # late checks in a row that moves_data() answered for (ssh_async._check)
-        self._excused_at, self._counts = float("-inf"), threading.Lock()
+        self.round = 0  # how many excuses were given so far: a check notes it when it begins
+        self._counts = threading.Lock()
         self.asked_on = False  # a late check still waits for its answer
         self._busy = self._told = False
         self._later, self._add, self._receive = conn._send_deferred_packets, conn.add_channel, conn.data_received
@@ -144,15 +145,16 @@ class Turns:
         nothing, doesn't count), and the server was heard in the last `within` seconds: so it is there."""
         return self.moved - before > HIGH and time.monotonic() - self.heard < within
 
-    def excuse(self, began: float, most: int) -> bool:
-        """Whether one more late check in a row, that began then, is excused. Checks that ran at the same time as an
-        excused one are the same round, so together they count once."""
+    def excuse(self, began: int, most: int) -> bool:
+        """Whether one more late check in a row, that began in that round, is excused. Checks that ran at the same time
+        as an excused one are its round, so together they count once. A number, not a time: Windows' clock moves only
+        every 16 ms."""
         with self._counts:
-            if began >= self._excused_at:
+            if began == self.round:
                 if self.excused >= most:
                     return False
                 self.excused += 1
-                self._excused_at = time.monotonic()
+                self.round += 1
             return True
 
 
