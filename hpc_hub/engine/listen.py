@@ -28,6 +28,20 @@ BEGINS = 5.0  # seconds for the thread of a command to begin
 FIRST = 10.0  # seconds for the request to come
 
 
+def begin(call: Callable, *args) -> None:
+    """call on a thread of its own. An error when it can't start, or doesn't begin in BEGINS seconds: the start() of
+    threading.Thread waits for ever for one that had too little memory to begin."""
+    began = threading.Event()
+    _thread.start_new_thread(_begun, (began, call, args))
+    if not began.wait(BEGINS):
+        raise RuntimeError("its thread didn't begin")
+
+
+def _begun(began: threading.Event, call: Callable, args: tuple) -> None:
+    began.set()
+    call(*args)
+
+
 class Conn:
     """One command's connection."""
 
@@ -100,11 +114,7 @@ class Listener:
             conn, _ = sock.accept()
             self._wait_for(conn)
             waits = True
-            began = threading.Event()
-            # not threading.Thread: its start() waits for ever for a thread that had too little memory to begin
-            _thread.start_new_thread(self._serve, (conn, began.set))
-            if not began.wait(BEGINS):
-                raise RuntimeError("its thread didn't begin")
+            begin(self._serve, conn)
             self._said = False
         except Exception as e:  # no memory, thread or file to spare
             if not self._sock:  # close()
@@ -174,35 +184,43 @@ class Listener:
             sock.settimeout(FIRST)
             conn = Conn(sock)
             req = conn.read()
-            with self._lock:
-                return (conn, req) if sock in self._unread else None
+            with self._lock:  # looks and removes in one step: between two, _not_read could still find it there
+                return (conn, req) if self._unread.pop(sock, True) is None else None
         finally:
             with self._lock:
                 self._unread.pop(sock, None)
 
-    def _serve(self, sock: socket.socket, began: Callable[[], None] = lambda: None) -> None:
-        began()
+    def _serve(self, sock: socket.socket) -> None:
         if sock.fileno() < 0:  # it began too late: hung up on
             return
         with sock:
-            conn, req = self._first(sock) or (None, None)
-            if conn is None or req is None:
-                return
-            sock.settimeout(None)
-            name = req.pop("do", "")
-            call = self.calls.get(name) if isinstance(name, str) else None
-            if call is None:  # a command from a newer version than the engine that runs
-                self._end(conn, {"error": t("backend.engine.unknownCall"), "not_sent": True})
-                return
-            counts = name not in ALWAYS
-            if counts and not self._room.acquire(blocking=False):
-                self._end(conn, {"error": t("backend.engine.tooMany"), "not_sent": True})
-                return
             try:
-                self._end(conn, self._answer(name, call, conn, req))
-            finally:
-                if counts:
-                    self._room.release()
+                self._do(sock)
+            finally:  # whatever broke: a sign-in's reading thread holds it open, and its caller would wait for ever
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:  # quiet: the caller is gone already
+                    pass
+
+    def _do(self, sock: socket.socket) -> None:
+        conn, req = self._first(sock) or (None, None)
+        if conn is None or req is None:
+            return
+        sock.settimeout(None)
+        name = req.pop("do", "")
+        call = self.calls.get(name) if isinstance(name, str) else None
+        if call is None:  # a command from a newer version than the engine that runs
+            self._end(conn, {"error": t("backend.engine.unknownCall"), "not_sent": True})
+            return
+        counts = name not in ALWAYS
+        if counts and not self._room.acquire(blocking=False):
+            self._end(conn, {"error": t("backend.engine.tooMany"), "not_sent": True})
+            return
+        try:
+            self._end(conn, self._answer(name, call, conn, req))
+        finally:
+            if counts:
+                self._room.release()
 
     @staticmethod
     def _answer(name: str, call: Callable, conn: Conn, req: dict) -> dict:
@@ -219,7 +237,5 @@ class Listener:
         one of the command's, which was done."""
         try:
             conn.send(said)
-        except Exception as e:  # noqa: BLE001 - whatever broke, the caller must not wait for ever
-            with suppress(OSError):  # it is gone already
-                conn.sock.shutdown(socket.SHUT_RDWR)
+        except Exception as e:  # noqa: BLE001 - whatever broke, _serve hangs up
             applog.note(f"engine: an answer couldn't be sent: {type(e).__name__}")

@@ -19,7 +19,7 @@ from ..core.ssh_async import AsyncSshMaster, Kept, NeverRan, NoEnd
 from ..core.text import t
 from . import place
 from .hub import EngineHub, SignIn
-from .listen import Conn
+from .listen import Conn, begin
 
 LONGEST = 24 * 3600  # seconds a command may ask for
 OUTPUT = 8 * 1024 * 1024  # bytes kept of each output of a command: it is held in memory until the command ends
@@ -77,7 +77,10 @@ class Calls:
             self._vpn_can_run(s)
             s.cfg.duo_answer = self._duo_choice(s, req)
             s.paste, s.paste_why = self._web_way(req)
-            threading.Thread(target=_listen, args=(conn, mine), name="engine-answers", daemon=True).start()
+            try:
+                begin(_listen, conn, mine)
+            except (RuntimeError, MemoryError) as e:
+                raise RuntimeError(t("backend.engine.noRoom")) from e
             self._username(s, conn, mine, req)
             with self.gate:
                 self._goes_on()

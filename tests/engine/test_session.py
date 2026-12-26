@@ -22,6 +22,7 @@ from hpc_hub.core import credentials, ssh, ssh_async  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from hpc_hub.core.credentials import Login  # noqa: E402
 from hpc_hub.engine import calls as engine_calls  # noqa: E402
+from hpc_hub.engine import listen  # noqa: E402
 from hpc_hub.engine.hub import EngineHub, EngineSession  # noqa: E402
 from tests.core.test_ssh_turns import Link  # noqa: E402
 from tests.fake_sshd import PASSWORD  # noqa: E402
@@ -122,6 +123,21 @@ def test_no_node_is_asked_for_whatever_the_settings_say(engine, slurm, monkeypat
     time.sleep(0.5)
     assert engine.s.state == State.CONNECTED and not engine.s.pick_node and engine.s.detail == ""
     assert "salloc" not in slurm.read_text()
+
+
+@pytest.mark.parametrize("how", ["never", "dies"])
+def test_a_sign_in_whose_answers_cannot_be_read_ends_and_the_next_one_goes_on(engine, sshd, monkeypatch, how):
+    def start(_begun, args):
+        assert args[1].__name__ == "_listen"
+        if how == "never":
+            raise RuntimeError("can't start new thread")
+    with monkeypatch.context() as m:
+        m.setattr(listen, "BEGINS", 0.3)
+        m.setattr(listen, "_thread", SimpleNamespace(start_new_thread=start))
+        with pytest.raises(RuntimeError, match="too little memory"):
+            engine.connect()
+    assert sshd.duo == [] and engine.s.state == State.DISCONNECTED
+    assert engine.connect() == {"already": False, "name": "Fake"}
 
 
 # -- a command goes out once -----------------------------------------------------------------------------------

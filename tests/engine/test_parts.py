@@ -302,14 +302,14 @@ def once(monkeypatch, how: str) -> list:
     """The next thread for a command can't be started, dies before it begins, or only seems not to have started."""
     real, failed = _thread.start_new_thread, []
 
-    def start(serve, args):
-        if failed or getattr(serve, "__name__", "") != "_serve":
-            return real(serve, args)
+    def start(begun, args):
+        if failed or args[1].__name__ != "_serve":
+            return real(begun, args)
         failed.append(how)
         if how == "dies":  # it had too little memory to begin
             return 0
         if how == "read":
-            real(serve, args)
+            real(begun, args)
             assert until(_thread.read.is_set)
         raise RuntimeError("can't start new thread")
     monkeypatch.setattr(listen, "BEGINS", 0.3)
@@ -332,6 +332,47 @@ def test_a_command_whose_thread_started_after_all_is_never_told_as_not_sent(ran,
     once(monkeypatch, "read")
     code, err = ran(lambda _c, _r: read.set() or time.sleep(0.5) or ran.result)
     assert code == 0 and "not sent" not in err
+
+
+class HeldBetween:
+    """The listener's lock. The command's thread stands still as soon as it first gives it back, until the thread that
+    takes callers has looked whether the request was read."""
+
+    def __init__(self, read: threading.Event):
+        self.lock, self.read, self.looked = threading.Lock(), read, threading.Event()
+
+    def __enter__(self):
+        self.lock.acquire()
+
+    def __exit__(self, *_exc):
+        self.lock.release()
+        if threading.current_thread().name == "engine-socket":
+            if self.read.is_set():
+                self.looked.set()
+        elif not self.read.is_set():
+            self.read.set()
+            assert self.looked.wait(60)
+
+
+def test_a_request_is_read_and_taken_in_one_step(ran, listener, monkeypatch):
+    """Between two steps its caller was told "not sent", and then it ran."""
+    did, read = [], threading.Event()
+    monkeypatch.setattr(_thread, "read", read, raising=False)
+    monkeypatch.setattr(listener, "_lock", HeldBetween(read))
+    once(monkeypatch, "read")
+    code, err = ran(lambda _c, _r: did.append(1) or ran.result)
+    assert until(lambda: did) and listener._lock.looked.is_set()
+    assert code == 0 and "not sent" not in err
+
+
+def test_a_caller_does_not_wait_when_its_error_cannot_be_told(ran, monkeypatch):
+    def call(conn, _req):
+        threading.Thread(target=conn.read, daemon=True).start()  # as a sign-in's: it holds the connection open
+        raise OSError("odd")
+    monkeypatch.setattr(listen.traceback, "format_exc", lambda: no_memory(""))
+    monkeypatch.setattr(sys, "unraisablehook", lambda _e: None)
+    code, err = ran(call)
+    assert code == 254 and "may have run" in err
 
 
 def test_a_request_that_was_hung_up_on_while_it_was_read_is_not_taken(listener):
