@@ -36,6 +36,7 @@ The tools are pinned with hashes: mutmut and pytest in .github/ci/mutation/locks
 """
 
 import ast
+import difflib
 import functools
 import hashlib
 import json
@@ -87,10 +88,10 @@ def _git(*args: str) -> bytes:
     return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, check=True).stdout
 
 
-def changed(base: str) -> dict[str, str]:
-    """Files the pull request adds or changes (not deleted ones), against the merge base with BASE, each with its name
-    there ("" for a new file)."""
-    out = _git("diff", "--name-status", "-z", "-M", "--diff-filter=AMR", f"{base}...HEAD").decode()
+def changed(base: str, kinds: str = "AMR") -> dict[str, str]:
+    """Files the pull request adds or changes (not deleted ones: KINDS is D for those), against the merge base with
+    BASE, each with its name there ("" for a new file)."""
+    out = _git("diff", "--name-status", "-z", "-M", f"--diff-filter={kinds}", f"{base}...HEAD").decode()
     fields, files = iter(out.split("\0")), {}
     for status in fields:
         if status:
@@ -236,31 +237,61 @@ def spaced(names: list[str], sep: str = " ") -> str:
 
 class Code(NamedTuple):
     functions: dict[str, str]  # mutmut's name of each function it can plant a bug in -> its code, without comments
-    decorated: dict[str, str]  # the functions it plants none in, as copying one would run its decorator again
+    left: dict[str, str]  # the functions it plants none in
+    why: dict[str, str]  # and the reason for each of those
     rest: list[tuple[str, int, int]]  # what is in no function, statement by statement, and its first and last line
+
+
+# What mutmut 3.10 leaves out by itself (mutation/file_mutation.py); tests/test_workflow_mutation.py asks mutmut too
+SPECIAL = {"__getattribute__", "__setattr__", "__new__"}
+ENUMS, ENUM_HOOKS = {"Enum", "IntEnum", "StrEnum", "Flag", "IntFlag"}, {"__init__", "_generate_next_value_"}
+TYPING = {"typing", "typing_extensions"}
+PRAGMA = re.compile(r"# pragma:.*no mutate")
+PRAGMA_BLOCK = re.compile(r":\s*# pragma:.*no mutate[: ]*block\b")  # after a def or class line: all of it
+
+
+def _protocols(tree: ast.Module) -> set[str]:
+    """The names, as written in a class's bases, that are typing's Protocol in this module."""
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names |= {f"{a.asname or a.name}.Protocol" for a in node.names if a.name in TYPING}
+        elif isinstance(node, ast.ImportFrom) and not node.level and node.module in TYPING:
+            names |= {a.asname or "Protocol" for a in node.names if a.name in ("Protocol", "*")}
+    return names
 
 
 def read_code(source: bytes) -> Code:
     """A module as mutmut sees it: it plants bugs only in the functions at the top of a module and in the methods of
     the classes there. A function inside one belongs to it; one in an if block or an inner class is in the rest."""
-    code = Code({}, {}, [])
+    code, tree = Code({}, {}, {}, []), ast.parse(source)
+    protocols, lines = _protocols(tree), source.decode("utf-8", "replace").splitlines()
 
-    def take(node: ast.stmt, cls: str = "") -> None:
+    def left_out(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> str:
+        return "pragma" if any(map(PRAGMA_BLOCK.search, lines[node.lineno - 1:node.body[0].lineno - 1])) else ""
+
+    def take(node: ast.stmt, cls: str = "", why: str = "", hooks: Iterable[str] = ()) -> None:
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             name = f"xǁ{cls}ǁ{node.name}" if cls else f"x_{node.name}"
             by = [getattr(d, "id", "") for d in node.decorator_list]
-            into = code.functions if by in ([], ["staticmethod"], ["classmethod"]) else code.decorated
+            why = why or ("special method" if node.name in SPECIAL else "Enum" if node.name in hooks else "") or (
+                "" if by in ([], ["staticmethod"], ["classmethod"]) else "decorator") or left_out(node)
+            into = code.left if why else code.functions
             into[name] = into.get(name, "") + ast.dump(node)  # a property's getter and setter have one name
-            return
-        if isinstance(node, ast.ClassDef) and not cls:
+            if why:
+                code.why[name] = why
+        elif isinstance(node, ast.ClassDef) and not cls:
+            bases = [ast.unparse(b.value if isinstance(b, ast.Subscript) else b) for b in node.bases]
+            why = "Protocol" if protocols & set(bases) else left_out(node)
+            hooks = ENUM_HOOKS if ENUMS & {b.rpartition(".")[2] for b in bases} else ()
             body, node.body = node.body, []
             code.rest.append((ast.dump(node), node.lineno, node.lineno))  # its name, bases and decorators
             for child in body:
-                take(child, node.name)
-        elif not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)):  # a docstring
+                take(child, node.name, why, hooks)
+        else:
             code.rest.append((f"{cls}: {ast.dump(node)}", node.lineno, node.end_lineno or node.lineno))
 
-    for node in ast.parse(source).body:
+    for node in tree.body:
         take(node)
     return code
 
@@ -268,14 +299,32 @@ def read_code(source: bytes) -> Code:
 class Choice(NamedTuple):
     total: int  # the functions in the file
     chosen: list[str]  # those to plant bugs in, by mutmut's name with the module
-    decorated: list[str]  # changed as well, but mutmut plants nothing in them
+    left: list[tuple[str, str]]  # changed as well, but mutmut plants nothing in them, and why
+    removed: list[str]  # the functions that are gone: nothing is left to plant a bug in
     outside: list[str]  # the lines changed outside every function ("3-9"): nothing is planted there either
+    pragmas: list[str]  # the lines with a "no mutate" comment, which keeps mutmut away from code
+
+
+def _outside(old: list[tuple[str, int, int]], now: list[tuple[str, int, int]]) -> list[str]:
+    """The lines of NOW's code outside functions that are new, changed or in another order than in OLD."""
+    spans, removed = [], False
+    texts, still = [text for text, *_ in old], {text for text, *_ in now}
+    for kind, a, b, c, d in difflib.SequenceMatcher(None, texts, [t for t, *_ in now], autojunk=False).get_opcodes():
+        if kind == "equal":
+            continue
+        removed = removed or (b - a > d - c and not set(texts[a:b]) <= still)
+        for _, first, last in now[c:d]:
+            if spans and first <= spans[-1][1] + 1:
+                spans[-1][1] = last
+            else:
+                spans.append([first, last])
+    return [str(a) if a == b else f"{a}-{b}" for a, b in spans] + ["removed lines"] * removed
 
 
 def choose(path: str, source: bytes, before: bytes) -> Choice:
     """The functions of PATH whose code is not what it was BEFORE (b"": a new file). The code is compared, not the
     lines: a comment, or a function that only moved within the file, changes nothing, while a deleted line, a decorator
-    or a new name does. Code outside functions chooses none: mutmut can't plant a bug there, and the summary says so."""
+    or a new name does. What mutmut can't plant a bug in chooses nothing, and the summary names it."""
     try:
         now = read_code(source)
     except (SyntaxError, ValueError, RecursionError) as e:
@@ -284,38 +333,35 @@ def choose(path: str, source: bytes, before: bytes) -> Choice:
         old = read_code(before)
     except (SyntaxError, ValueError, RecursionError):
         old = read_code(b"")
-    was = old.functions | old.decorated
-    gone, new, spans = Counter(text for text, *_ in old.rest), 0, []
-    for text, first, last in now.rest:
-        if gone[text]:
-            gone[text] -= 1
-            continue
-        new += 1
-        if spans and first <= spans[-1][1] + 1:
-            spans[-1][1] = last
-        else:
-            spans.append([first, last])
-    outside = [str(a) if a == b else f"{a}-{b}" for a, b in spans]
-    if gone.total() > new:
-        outside.append("removed lines")
-    chosen, decorated = ([f"{_module(path)}.{name}" for name, text in part.items() if was.get(name) != text]
-                         for part in (now.functions, now.decorated))
-    return Choice(len(now.functions | now.decorated), chosen, decorated, outside)
+    names, module = now.functions | now.left, _module(path)
+    # a function can be in both parts (typing's overload): each is compared with what the same part held
+    chosen = [n for n, text in now.functions.items() if (old.functions.get(n) or old.left.get(n)) != text]
+    left = [n for n, text in now.left.items() if (old.left.get(n) or old.functions.get(n)) != text]
+    return Choice(len(names), [f"{module}.{n}" for n in chosen], [(f"{module}.{n}", now.why[n]) for n in left],
+                  [f"{module}.{n}" for n in old.functions | old.left if n not in names],
+                  _outside(old.rest, now.rest),
+                  [str(i) for i, line in enumerate(source.decode("utf-8", "replace").splitlines(), 1)
+                   if PRAGMA.search(line)])
+
+
+def not_tested(choices: dict[str, Choice]) -> str:
+    """What this change touches and mutmut can't test: only numbers, nothing of the pull request's text."""
+    counts = {"changed functions mutmut plants no bug in (decorated ones and others)": sum(len(c.left) for c in
+                                                                                         choices.values()),
+              "removed functions": sum(len(c.removed) for c in choices.values()),
+              "files changed outside functions (constants, imports, class bodies)": sum(bool(c.outside) for c in
+                                                                                        choices.values()),
+              "lines with a \"no mutate\" comment": sum(len(c.pragmas) for c in choices.values())}
+    return ", ".join(f"{what}: {n}" for what, n in counts.items() if n)
 
 
 def about(choices: dict[str, Choice]) -> str:
-    """What was chosen, in one line for every job's summary: only numbers, nothing of the pull request's text."""
-    chosen, total, decorated = (sum(n) for n in zip(*((len(c.chosen), c.total, len(c.decorated))
-                                                      for c in choices.values()), strict=True))
-    text = (f"Chosen: {chosen} of the {total} functions in the changed Python files ({len(choices)}), those whose code "
-            "this change touches.")
-    if decorated:
-        text += (f" Changed but not chosen, as they have a decorator and mutmut plants no bug in such a function: "
-                 f"{decorated}.")
-    if outside := sum(bool(c.outside) for c in choices.values()):
-        text += (" Code outside functions (constants, imports, class bodies) changed as well, where mutmut plants no "
-                 f"bug, so this check says nothing about it. Files with such a change: {outside}.")
-    return text + (" The summary of mutation-targets lists them." if decorated or outside else "")
+    """What was chosen, in one line for every job's summary: only numbers, as in not_tested."""
+    text = (f"Chosen: {sum(len(c.chosen) for c in choices.values())} of the {sum(c.total for c in choices.values())} "
+            f"functions in the changed Python files ({len(choices)}), those whose code this change touches.")
+    if missed := not_tested(choices):
+        text += f" Not tested by this check: {missed}. The summary of mutation-targets lists them."
+    return text
 
 
 def _some(names: list[str]) -> str:
@@ -330,22 +376,26 @@ def chosen_summary(choices: dict[str, Choice]) -> str:
         text += "Nothing to mutate: no function to plant a bug in changed, so no mutation-python job runs.\n\n"
     for path, c in choices.items():
         text += f"- `{path}`: {len(c.chosen)} of {c.total} functions chosen"
-        text += f"; changed but decorated: {_some([f'`{n}`' for n in c.decorated])}" if c.decorated else ""
+        text += f"; changed, but mutmut leaves out: {_some([f'`{n}` ({w})' for n, w in c.left])}" if c.left else ""
+        text += f"; removed: {_some([f'`{n}`' for n in c.removed])}" if c.removed else ""
         text += f"; changed outside functions: {_some(c.outside)}" if c.outside else ""
+        text += f"; \"no mutate\" comments: {_some(c.pragmas)}" if c.pragmas else ""
         text += "\n"
     return text
 
 
-def targets(base: str) -> tuple[str, str]:
-    """The lines for $GITHUB_OUTPUT, and the summary of the choice of Python functions ("" with no Python change)."""
+def targets(base: str) -> tuple[str, str, str]:
+    """The lines for $GITHUB_OUTPUT, the summary of the choice of Python functions ("" with no Python change), and
+    what in it can't be tested."""
     paths = changed(base)
-    all_py, all_ts = python_files(paths), ts_files(paths)
+    gone = python_files(changed(base, "D"))
+    all_py, all_ts = sorted(python_files(paths) + gone), ts_files(paths)
     spaced(all_py)
     if bad := [p for p in all_py if not re.fullmatch(r"[\w./-]+", p)]:  # it goes into globs, setup.cfg and Markdown
         raise SystemExit(f"A Python file's name has an unusual character, so it can't be handed to the jobs: {bad!r}")
     start = _git("merge-base", base, "HEAD").decode().strip() if all_py else ""
-    choices = {p: choose(p, (ROOT / p).read_bytes(), _git("show", f"{start}:{paths[p]}") if paths[p] else b"")
-               for p in all_py}
+    choices = {p: choose(p, b"" if p in gone else (ROOT / p).read_bytes(),
+                         _git("show", f"{start}:{was}") if (was := paths.get(p, p)) else b"") for p in all_py}
     py, ts = [p for p, c in choices.items() if c.chosen], all_ts[:MOST]
     lines = {
         "python": spaced(py),
@@ -357,7 +407,8 @@ def targets(base: str) -> tuple[str, str]:
         "ts_left": str(len(all_ts) - len(ts)),
         "rust": " ".join(rust_crates(paths)),
     }
-    return "".join(f"{k}={v}\n" for k, v in lines.items()), chosen_summary(choices) if choices else ""
+    text = chosen_summary(choices) if choices else ""
+    return "".join(f"{k}={v}\n" for k, v in lines.items()), text, not_tested(choices)
 
 
 def portion(files: list[str], week: int) -> list[str]:
@@ -370,6 +421,7 @@ def weekly(now: float) -> str:
     week = int(now // (7 * 24 * 3600))
     files = portion(python_files(tracked()), week)
     said = f"Weekly run: every function of {len(files)} files, portion {week % PORTIONS + 1} of {PORTIONS} of hpc_hub/."
+    said += " mutmut plants no bug outside functions or in most decorated ones."
     return f"python={spaced(files)}\npython_about={said}\npython_tests={spaced(python_tests(files))}\n"
 
 
@@ -397,15 +449,15 @@ def mutmut_config(files: list[str], tests: list[str], also: list[str] | None = N
             + block("pytest_add_cli_args_test_selection", tests)
             + block("also_copy", copied(tracked()) if also is None else also)
             + block("pytest_add_cli_args", ["-q", "-p", "no:cacheprovider", "-m", "not source_scan"])
-            # the two runs of the tests before any mutant, on every core as in test.yml: one test after the other they
-            # took an hour of the job's two
+            # the first run of the tests, which finds the tests of each function, on every core as in test.yml: one
+            # test after the other took most of an hour. Not the clean run after it: it must run the tests as the
+            # mutants' runs do, one after the other, or a test that fails that way would count as a catch
             + block("pytest_add_cli_args_stats_run", ["-n", "4", "--dist", "worksteal"])
-            + block("pytest_add_cli_args_clean_run", ["-n", "4", "--dist", "worksteal"])
             # mutmut's default (fork) runs the stats and clean runs in its own process and forks each mutant from
             # it, so a mutant run inherits what those left in memory (a module's "said once" set, a thread): a test
             # could fail, or a mutant be caught, for the run before it. forkserver forks every run, stats and clean
-            # ones too, from a process that never ran a test. Those children ignore SIGINT: a test that needs it
-            # would fail in the stats run, which stops the job (red), and is never counted as a catch.
+            # ones too, from a process that never ran a test. A mutant's process ignores SIGINT: a test that sends
+            # itself one would fail there for that alone, and count as a catch (none of the tests does).
             + "process_isolation=forkserver\n")
 
 
@@ -525,14 +577,16 @@ class Made(NamedTuple):
     mine: int  # the shard's mutants
     all: int  # every shard's
     unread: tuple[str, ...] = ()  # files with no record, or one not understood: mutmut stopped before making theirs
-    bare: int = 0  # the chosen functions with no mutant at all
+    bare: tuple[str, ...] = ()  # the chosen functions with no mutant at all
+    unknown: tuple[str, ...] = ()  # functions with mutants that read_code doesn't know: no choice could hold them
 
 
 def mutmut_made(mutants: Path, files: list[str], part: tuple[int, int] | None = None,
                 chosen: dict[str, int] | None = None) -> Made:
     """How many mutants mutmut made of FILES (from mutants/<file>.meta), or of the CHOSEN functions in them. A name
-    without a number is no shard's, so the file's record is not understood."""
-    made, unread = [], []
+    without a number is no shard's, so the file's record is not understood. With CHOSEN, each function in the record
+    must be one read_code finds in the file (beside MUTANTS): Python reads some letters as others, mutmut doesn't."""
+    made, unread, unknown = [], [], []
     for f in files:
         try:
             keys = list(json.loads((mutants / f"{f}.meta").read_text(encoding="utf-8"))["exit_code_by_key"])
@@ -542,8 +596,17 @@ def mutmut_made(mutants: Path, files: list[str], part: tuple[int, int] | None = 
         if not all(NUMBERED.search(k) for k in keys):
             unread.append(f)
         made += [k for k in keys if in_shard(k, None, chosen)]
-    bare = set(chosen or ()) - {NUMBERED.sub("", k) for k in made}
-    return Made(sum(in_shard(k, part, chosen) for k in made), len(made), tuple(unread), len(bare))
+        if chosen:
+            try:
+                known = read_code((mutants.parent / f).read_bytes())
+            except (OSError, SyntaxError, ValueError, RecursionError):
+                unread.append(f)
+                continue
+            unknown += sorted({NUMBERED.sub("", k) for k in keys}
+                              - {f"{_module(f)}.{n}" for n in known.functions | known.left})
+    planted = {NUMBERED.sub("", k) for k in made}
+    return Made(sum(in_shard(k, part, chosen) for k in made), len(made), tuple(unread),
+                tuple(n for n in chosen or () if n not in planted), tuple(unknown))
 
 
 def shard_empty(made: Made) -> bool:
@@ -715,7 +778,8 @@ def report(tool: str, path: Path, ended: Path | None = None, made: Made | None =
     if said:
         title += f"{said}\n\n"
     if made and made.bare:
-        title += f"mutmut found nothing to change in {made.bare} of the chosen functions.\n\n"
+        title += ("mutmut plants no bug in these chosen functions, so nothing in them is tested: "
+                  f"{_some([f'`{n}`' for n in made.bare])}.\n\n")
     if part and made and shard_empty(made):
         title += f"None of the {made.all} mutants has a number of this shard's, so it tested all of them.\n\n"
         made, part = made._replace(mine=made.all), None
@@ -750,7 +814,8 @@ def report(tool: str, path: Path, ended: Path | None = None, made: Made | None =
         return unfinished, False
     found, total, stopped, left, crates = outcome
     if not (total or stopped or left or crates):
-        if tool == "mutmut" and made == Made(0, 0) and code in (0, 1):  # it stops with 1 when it has none to test
+        none = made and not (made.all or made.unread or made.unknown)
+        if tool == "mutmut" and none and code in (0, 1):  # it stops with 1 when it has none to test
             return nothing, True
         if tool == "cargo" and not code:
             return nothing, True
@@ -766,6 +831,9 @@ def report(tool: str, path: Path, ended: Path | None = None, made: Made | None =
     notes = [*crates]
     if made and made.unread:
         notes.append(f"mutmut's record of its mutants is missing or not understood for {', '.join(made.unread)}")
+    if made and made.unknown:
+        notes.append("mutmut planted bugs in functions this check doesn't know by that name, so they may be untested: "
+                     + _some([f"`{n}`" for n in made.unknown]))
     if made and made.mine != total + stopped + left:
         notes.append(f"{tool} made {made.mine} mutants, but its results tell of {total + stopped + left}")
     if tool == "stryker" and code == 124:  # timeout's own exit code
@@ -809,8 +877,10 @@ USAGE_SUMMARY = "summary mutmut RESULTS EXIT [MUTANTS] | summary stryker REPORT 
 def main(argv: list[str]) -> int:
     chosen = functions(os.environ.get("FUNCTIONS", ""))
     if argv[:1] == ["targets"] and len(argv) in (2, 3):
-        lines, text = targets(argv[1])
+        lines, text, missed = targets(argv[1])
         sys.stdout.write(lines)
+        if missed:  # shown on the run's page; not on stdout, which is $GITHUB_OUTPUT
+            sys.stderr.write(f"::warning title=Not tested by the planted-bug check::{missed}\n")
         if len(argv) == 3:
             with open(argv[2], "a", encoding="utf-8") as f:
                 f.write(text)

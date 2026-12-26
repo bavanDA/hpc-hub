@@ -10,7 +10,8 @@ name: Mutation
 #
 # mutmut plants no bug outside functions or in most decorated ones: mutation-targets' summary lists such changes.
 # Once a week, at night in New York, the python jobs test whole files on main instead: a portion of hpc_hub/ (by file
-# name), another one each week, so that all of it is gone through in half a year (PORTIONS in mutation.py).
+# name), another one each week, so that all of it is gone through in half a year (PORTIONS in mutation.py). That run
+# as a whole is red when a job is.
 #
 # Python's mutants are split between 10 jobs (shards, by each mutant's number) so a big module finishes within the
 # job's time, and each job's mutmut run has its own time limit, so its summary always says how many of its mutants
@@ -74,7 +75,7 @@ jobs:
     if: needs.targets.outputs.python != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 150
-    continue-on-error: true
+    continue-on-error: ${{ github.event_name == 'pull_request' }}  # a failed weekly run is red
     strategy:
       fail-fast: false
       matrix:
