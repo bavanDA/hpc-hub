@@ -2,6 +2,7 @@
 that may still run is never called stopped."""
 
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -20,7 +21,7 @@ import pty  # noqa: E402 - Windows has none
 
 from hpc_hub.api.methods import terminals  # noqa: E402
 from hpc_hub.compute.slurm import Allocation  # noqa: E402
-from hpc_hub.core import ssh_async  # noqa: E402
+from hpc_hub.core import remote, ssh_async  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from hpc_hub.terminals import tmux  # noqa: E402
 from tests import fake_sshd  # noqa: E402
@@ -28,7 +29,7 @@ from tests import fake_sshd  # noqa: E402
 NODE = "n0042"
 NAME = "hpchub-agy-1700001-ab12cd34"
 TOOLS = ("bash sh ps awk grep sed sleep readlink id hostname mktemp cat rm mkdir rmdir wc sort xargs kill env chmod "
-         "base64 tail head tr").split()
+         "base64 tail head tr nohup setsid").split()
 
 
 def script(path: Path, text: str) -> None:
@@ -49,12 +50,16 @@ class Cluster:
                     (d / tool).symlink_to(found)
             if d != self.off_path:  # only the test's own programs are seen, never those of who runs it
                 (d / "ps").unlink()
+                (d / "grep").unlink()
+                script(d / "grep", f"""[[ "$*" = */comm ]] || exec {shutil.which('grep')} "$@"
+for f in $({shutil.which('grep')} "$@"); do
+  {shutil.which('grep')} -qszxF "HPCHUB_TEST={root}" "${{f%/comm}}/environ" && echo "$f"; done; true""")
                 script(d / "ps", f"""case " $* " in *" -p "*) exec {shutil.which('ps')} "$@";; esac
 {shutil.which('ps')} "$@" | while read -r pid rest; do
   grep -qszxF "HPCHUB_TEST={root}" /proc/$pid/environ && echo "$pid $rest"; done; true""")
         self.tmux(self.bin)
         script(self.bin / "ssh", f"""while [ "$1" = -o ]; do shift 2; done; [ "$1" = -t ] && shift; shift
-[ -f {root}/down ] && {{ echo "ssh: connect to host {NODE} port 22: Connection timed out" >&2; exit 255; }}
+[ -f {root}/down ] && {{ cat {root}/down >&2; exit 255; }}
 PATH={self.node_bin} exec bash -c "$*" """)
 
     @staticmethod
@@ -108,7 +113,7 @@ def refused(node: str = "", name: str = NAME, kind: str = "tmux") -> str:
     with pytest.raises(RuntimeError) as e:
         terminals.stop("t", name, node, kind)
     said = str(e.value)
-    assert "running" in said and not any(x in said for x in ("bash", "line ", "tmux-", "error", "ssh:"))
+    assert "running" in said and not any(x in said for x in ("bash:", "line ", "tmux-", "error", "ssh:"))
     return said
 
 
@@ -149,30 +154,108 @@ def test_a_tab_on_a_node_without_tmux_is_closed(cluster):
     terminals.stop("t", NAME, NODE)
 
 
-def raw(cluster, command: str) -> int:
-    """A tab's own terminal on the node: the app's line, where there is no tmux. Its process."""
-    line = tmux.open_line(NAME, command)
-    pid, _ = pty.fork()
-    if not pid:
-        os.execve("/bin/bash", ["bash", "-c", line], {**os.environ, "PATH": str(cluster.node_bin)})
-    time.sleep(0.7)
-    return pid
+class Tab:
+    """A tab's own terminal on the node, where there is no tmux: the app's line, an agent started as the app does."""
+
+    def __init__(self, cluster, command: str, name: str = NAME):
+        line = tmux.open_line(name, remote.node_shell("~", command))
+        self.pid, self.fd = pty.fork()
+        if not self.pid:
+            os.execve("/bin/bash", ["bash", "-c", line], {**os.environ, "PATH": str(cluster.node_bin)})
+        time.sleep(1)
+
+    def close(self) -> None:
+        os.close(self.fd)
+        time.sleep(0.5)
+
+    def ended(self) -> bool:
+        return os.waitpid(self.pid, os.WNOHANG)[0] == self.pid
 
 
-def test_a_program_that_runs_without_tmux_is_ended(cluster):
-    pid = raw(cluster, "sleep 300")
-    assert os.waitpid(pid, os.WNOHANG) == (0, 0)
+def noted(cluster, name: str) -> int:
+    """The process that wrote its number into the file name."""
+    return int((cluster.root / name).read_text())
+
+
+def runs(pid: int) -> bool:
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rpartition(") ")[2][0] not in "ZX"
+    except OSError:
+        return False
+
+
+def agent(cluster, ignores: str = "") -> str:
+    """An agent that writes down its number and takes no notice of these signals."""
+    return shlex.join(["bash", "-c", f"{f'trap "" {ignores}; ' if ignores else ''}echo $$ > {cluster.root}/agent; "
+                       "while :; do sleep 0.3; done"])
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_an_agent_that_runs_without_tmux_is_ended(cluster, closed):
+    tab = Tab(cluster, agent(cluster))
+    pid = noted(cluster, "agent")
+    assert runs(pid)
+    if closed:
+        tab.close()  # as the app does before it calls Stop
     terminals.stop("t", NAME, NODE)
-    for _ in range(20):
-        if os.waitpid(pid, os.WNOHANG)[0]:
-            return
-        time.sleep(0.1)
-    pytest.fail("it still runs")
+    assert not runs(pid) and tab.ended()
 
 
-def test_a_program_without_tmux_that_goes_on_is_told(cluster):
-    raw(cluster, "bash -c 'trap \"\" HUP; while :; do sleep 1; done'")
-    assert "still running" in refused(NODE)
+def test_an_agent_that_ignores_a_closed_terminal_is_ended(cluster):
+    tab = Tab(cluster, agent(cluster, "HUP"))
+    pid = noted(cluster, "agent")
+    terminals.stop("t", NAME, NODE)
+    assert not runs(pid) and tab.ended()
+
+
+def test_an_agent_that_does_not_end_is_told(cluster):
+    Tab(cluster, agent(cluster, "HUP TERM"))
+    pid = noted(cluster, "agent")
+    assert f"bash ({pid})" in refused(NODE) and runs(pid)
+
+
+def test_an_agent_that_goes_on_after_its_tab_closed_is_told(cluster):
+    """The app closes the tab before it calls Stop: the tab's shell has gone, and which program was in front with it."""
+    tab = Tab(cluster, agent(cluster, "HUP"))
+    pid = noted(cluster, "agent")
+    tab.close()
+    assert tab.ended() and runs(pid)
+    assert f"bash ({pid})" in refused(NODE) and NODE in refused(NODE)
+    assert runs(pid)  # it could be one you keep: told, not ended
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_what_is_not_the_tab_s_own_is_left_alone(cluster, closed):
+    """A server that made a session of its own, a job for nohup, another tab with a longer name, and a program that has
+    the mark of a number that is another's now."""
+    root = cluster.root
+    write = "echo $$ > {}; exec sleep 300"
+    tab = Tab(cluster, f"setsid bash -c '{write.format(root / 'server')}' & "
+                       f"nohup bash -c '{write.format(root / 'job')}' > /dev/null 2>&1 & sleep 300")
+    other = Tab(cluster, "sleep 300", NAME + "5")
+    dotted = Tab(cluster, "sleep 300", NAME + ".7")
+    stray = subprocess.Popen(["sleep", "300"], env={**os.environ, tmux.RAW: f"{NAME}.{other.pid}"})
+    if closed:
+        tab.close()
+    try:
+        terminals.stop("t", NAME, NODE)
+        assert tab.ended() and runs(noted(cluster, "server")) and runs(noted(cluster, "job"))
+        assert not other.ended() and not dotted.ended() and stray.poll() is None
+    finally:
+        stray.kill()
+        stray.wait()
+
+
+@pytest.mark.parametrize("had, known", [(False, False), (True, True)])
+def test_without_proc_a_program_is_not_called_gone(cluster, monkeypatch, had, known):
+    """macOS has no /proc: where the tab may have run without tmux, its program can't be looked for."""
+    monkeypatch.setattr(tmux, "_STOP", tmux._STOP.replace("/proc", "/noproc"))
+    if had:
+        cluster.tmux(cluster.node_bin)
+    if known:
+        terminals.stop("t", NAME, NODE)
+    else:
+        assert "couldn't check" in refused(NODE)
 
 
 def test_a_tmux_that_is_not_on_the_path_is_found_by_its_server(cluster):
@@ -199,7 +282,67 @@ def test_a_server_that_cannot_be_asked_is_not_called_stopped(cluster):
 def test_a_socket_cleaned_out_of_tmp_is_not_the_end_of_its_session(cluster):
     cluster.start()
     cluster.socket.unlink()
-    refused()
+    assert terminals.sessions("t")["read"] == [] and refused()  # not read, so its tab isn't said to have ended
+
+
+def test_a_server_with_its_socket_elsewhere_is_not_read_and_is_stopped(cluster, monkeypatch):
+    elsewhere = cluster.root / "else"
+    elsewhere.mkdir()
+    subprocess.run([str(cluster.bin / "tmux"), "new-session", "-d", "-s", NAME, "sleep 300"], check=True,
+                   env={**os.environ, "TMUX_TMPDIR": str(elsewhere)})
+    assert "" not in terminals.sessions("t")["read"]
+    terminals.stop("t", NAME)
+    monkeypatch.setenv("TMUX_TMPDIR", str(elsewhere))
+    assert cluster.names() == []
+
+
+def without_names(monkeypatch) -> None:
+    """As on a system whose /proc has no names, or that has none: servers are looked for with ps."""
+    for script_of in ("_STOP", "LIST", "_LOOK"):
+        monkeypatch.setattr(tmux, script_of, getattr(tmux, script_of).replace("/proc/self/comm", "/none"))
+
+
+def test_a_server_is_found_with_ps_too(cluster, monkeypatch):
+    without_names(monkeypatch)
+    cluster.start()
+    cluster.socket.unlink()
+    assert terminals.sessions("t")["read"] == [] and refused()
+
+
+@pytest.mark.parametrize("name, by_ps", [("tmuxp", False), ("tmux-helper", False), ("tmuxp", True)])
+def test_a_program_that_is_only_named_like_tmux_is_no_server(cluster, monkeypatch, name, by_ps):
+    if by_ps:
+        without_names(monkeypatch)
+    shutil.copy(shutil.which("sleep"), cluster.off_path / name)
+    proc = subprocess.Popen([str(cluster.off_path / name), "300"], start_new_session=True)
+    try:
+        assert terminals.sessions("t")["read"] == ["", NODE]
+        terminals.stop("t", NAME)
+        terminals.stop("t", NAME, NODE)
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+@pytest.mark.parametrize("running", [False, True])
+def test_a_ps_that_does_not_know_the_options(cluster, monkeypatch, running):
+    """busybox's: /proc is read instead."""
+    for d in (cluster.bin, cluster.node_bin):
+        script(d / "ps", "echo 'ps: unrecognized option: u' >&2; exit 1")
+        cat = os.path.realpath(d / "cat")
+        (d / "cat").unlink()  # of all programs, only the test's own
+        script(d / "cat", f"""case "$1" in /proc/*/status) ;; *) exec {cat} "$@";; esac
+for f; do grep -qszxF "HPCHUB_TEST={cluster.root}" "${{f%/status}}/environ" || continue; {cat} "$f"; done
+true""")
+    if running:
+        cluster.tmux(cluster.off_path)
+        cluster.start(where=cluster.off_path)
+        cluster.socket.unlink()
+        assert terminals.sessions("t")["read"] == [] and refused(NODE)
+        return
+    without_names(monkeypatch)
+    assert terminals.sessions("t")["read"] == ["", NODE]
+    terminals.stop("t", NAME, NODE)
 
 
 def test_a_tmux_server_of_your_own_is_left_out(cluster):
@@ -216,7 +359,7 @@ def test_a_kill_that_did_nothing_is_told(cluster):
 
 
 def test_a_node_that_does_not_answer_is_told(cluster):
-    (cluster.root / "down").touch()
+    (cluster.root / "down").write_text(f"ssh: connect to host {NODE} port 22: Connection timed out\n")
     assert refused(NODE).startswith(f"No answer from {NODE}")
 
 
@@ -233,6 +376,8 @@ def test_a_node_that_does_not_answer_is_told(cluster):
     ("access not allowed", False),
     ("protocol version mismatch (client 8, server 7)", False),
     ("open terminal failed", False),
+    ("tmux: error while loading shared libraries: libevent.so: cannot open shared object file: "
+     "No such file or directory", False),
 ])
 def test_what_the_versions_of_tmux_say(cluster, words, gone):
     script(cluster.bin / "tmux", f"echo '{words}' >&2; exit 1")
@@ -241,6 +386,19 @@ def test_what_the_versions_of_tmux_say(cluster, words, gone):
         terminals.stop("t", NAME)
     else:
         refused()
+
+
+@pytest.mark.parametrize("jobs, over", [
+    ("", True), ("1700009 1700009 n0077", True), ("1700001 1700001 n0042", False), ("1700009 1700009 n0042", False),
+    (None, False)])  # None: squeue doesn't answer
+def test_a_node_that_refuses_you_because_its_job_is_over(cluster, jobs, over):
+    (cluster.root / "down").write_text("Access denied by pam_slurm_adopt: you have no active jobs on this node\n")
+    script(cluster.bin / "squeue", "exit 1" if jobs is None else f"echo '{jobs}'")
+    script(cluster.bin / "scontrol", 'echo "$3"')
+    if over:
+        assert terminals.stop("t", NAME, NODE) == {"note": f"The job on {NODE} has ended, and this session with it"}
+    else:
+        assert "allowed" in refused(NODE)
 
 
 def test_another_login_node_is_told(cluster):
@@ -276,6 +434,14 @@ def test_a_screen_session(cluster, does, ends):
     finally:
         proc.kill()
         proc.wait()
+
+
+def test_a_screen_of_someone_else_with_that_number_is_not_yours(cluster):
+    (cluster.bin / "ps").unlink()
+    script(cluster.bin / "ps", f'echo "{os.getuid() + 1} Ss screen"')
+    script(cluster.bin / "screen", f"touch {cluster.root}/asked")
+    terminals.stop("t", "4242.work", kind="screen")
+    assert not (cluster.root / "asked").exists()
 
 
 @pytest.mark.parametrize("node", ["", NODE])

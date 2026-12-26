@@ -6,6 +6,7 @@ import { call } from '../../../rpc'
 import type { TmuxSession } from '../../../types/terminals'
 import type { Live } from '../../terminals/data'
 import { SessionIcon } from '../../terminals/SessionIcon'
+import type { Stopped } from '../../terminals/SessionMenu'
 import { tabKey } from '../../terminals/tabKey'
 import { setNotify } from '../../terminals/tabNotify'
 import { close, openNew, openSession, type Tab } from '../../terminals/tabs'
@@ -74,7 +75,8 @@ export function TerminalPanel({ cluster, live, folder, name, home, sessions, hei
   }
   const stop = (it: Item) => {
     if (it.tab) { close(it.key); panel.drop(it.key) }
-    call('terminals.stop', { cluster, session: it.session, node: it.node, kind: it.kind })
+    call<Stopped>('terminals.stop', { cluster, session: it.session, node: it.node, kind: it.kind })
+      .then((got) => { if (got?.note) toast(got.note) })
       .catch((e: Error) => toast(t('code.terminal.couldNotStop', { name: it.title, error: e.message }), { kind: 'error' }))
       .finally(() => setTimeout(sessions.refresh, 500))
   }

@@ -10,7 +10,7 @@ import { openLink } from '@shared/components/app/openLink'
 import { shortName } from '@shared/components/clusters/loginCopy'
 import { useListings, useLive } from '@shared/components/terminals/data'
 import { RenameDialog } from '@shared/components/terminals/RenameDialog'
-import type { Renamed } from '@shared/components/terminals/SessionMenu'
+import type { Renamed, Stopped } from '@shared/components/terminals/SessionMenu'
 import { tabKey } from '@shared/components/terminals/tabKey'
 import { close, openSession, update } from '@shared/components/terminals/tabs'
 import { getTab } from '@shared/components/terminals/tabStore'
@@ -111,7 +111,13 @@ function SessionMenu({ cluster, s, onChanged }: { cluster: string; s: TmuxSessio
         <ConfirmDialog title={t('phone.sessions.menu.stopTitle', { title: target.title })} danger
           keep={t('phone.sessions.menu.keepRunning')} confirm={t('phone.sessions.menu.stopSession')}
           text={t('phone.sessions.menu.stopsText')} onClose={() => setDialog(null)}
-          onConfirm={() => { if (getTab(key)) close(key); run('terminals.stop', { kind: s.kind }) }} />
+          onConfirm={() => {
+            if (getTab(key)) close(key)
+            run('terminals.stop', { kind: s.kind }, (got) => {
+              const note = (got as Stopped)?.note
+              if (note) toast(note)
+            })
+          }} />
       )}
     </>
   )

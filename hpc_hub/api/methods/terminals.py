@@ -99,11 +99,13 @@ def rename(cluster: str, session: str, label: str, node: str = "", kind: str = "
 
 
 @method("terminals.stop")
-def stop(cluster: str, session: str, node: str = "", kind: str = "tmux") -> None:
-    """Ends the session and everything running in it. One that has ended already is what you wanted: no error."""
+def stop(cluster: str, session: str, node: str = "", kind: str = "tmux") -> dict:
+    """Ends the session and everything running in it. One that has ended already is what you wanted: no error. {note}:
+    what to say about it all the same (its job had ended), "" for nothing."""
     x = _target(session, node, kind)
-    tmux.stop(hub().connected(cluster).ssh, x, "" if node else _login_of.get((cluster, session), ""))
+    note = tmux.stop(hub().connected(cluster).ssh, x, "" if node else _login_of.get((cluster, session), ""))
     _login_of.pop((cluster, session), None)
+    return {"note": note}
 
 
 @method("terminals.send")
