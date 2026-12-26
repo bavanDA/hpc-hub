@@ -2,7 +2,6 @@
 server with a password and Duo (tests/fake_sshd.py) on 127.0.0.1."""
 
 import os
-import resource
 import secrets
 import signal
 import socket
@@ -16,6 +15,8 @@ import pytest
 
 if not sys.platform.startswith("linux"):
     pytest.skip("the engine is for Linux servers", allow_module_level=True)
+
+import resource  # noqa: E402 - not on Windows
 
 from tests import fake_sshd  # noqa: E402
 from tests.engine.helpers import ROOT, Server  # noqa: E402
