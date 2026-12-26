@@ -59,9 +59,10 @@ from typing import NamedTuple
 ROOT = Path(__file__).resolve().parents[2]
 MOST = 8  # TypeScript files: a mutant reruns the tests that reach it, so a big pull request would take hours
 SHOWN = 40  # survivors listed in the summary; the rest are counted
-# The weekly run goes through hpc_hub/ in this many weeks. A job tests about 460 mutants in its time (4 a minute, on
-# slow modules), a tenth of its week's: of the numbers of weeks up to 100, this one alone keeps every week within that.
-PORTIONS = 83
+# The weekly run goes through hpc_hub/ in this many weeks. DEAL goes into the hash that gives each file its week: of the
+# 30000 numbers tried, this one shares the files out most evenly. The fullest week then has about 4800 mutants, 200 in
+# the fullest of 25 jobs: less than an hour's work, also on the slowest modules (4 a minute).
+PORTIONS, DEAL = 32, 17749
 CRATES = ("app/src-tauri", "app/vpn-helper")
 # mutmut copies these itself (source_paths and its default also_copy): copying them again would undo the mutants
 OWN = ("hpc_hub/", "tests/")
@@ -441,7 +442,8 @@ def targets(base: str) -> tuple[str, str, str]:
 def portion(files: list[str], week: int) -> list[str]:
     """The weekly run's files: each has its own week of every PORTIONS, by its name, so none is passed over when
     others come or go."""
-    return [f for f in files if int(hashlib.sha256(f.encode()).hexdigest(), 16) % PORTIONS == week % PORTIONS]
+    return [f for f in files
+            if int(hashlib.sha256(f"{DEAL} {f}".encode()).hexdigest()[:16], 16) % PORTIONS == week % PORTIONS]
 
 
 def weekly(now: float) -> str:
@@ -450,7 +452,10 @@ def weekly(now: float) -> str:
     said = f"Weekly run: every function of {len(files)} files, portion {week % PORTIONS + 1} of {PORTIONS} of hpc_hub/."
     tests = python_tests(files)
     said += f" mutmut plants no bug outside functions or in most decorated ones. {unfit(tests)}"
-    return f"python={spaced(files)}\npython_about={said.strip()}\npython_tests={spaced(tests)}\n"
+    # all of them by name, as each function's place among them is what makes the shards even (in_shard)
+    every = [n for f in files for n in choose(f, (ROOT / f).read_bytes(), b"").chosen]
+    return (f"python={spaced(files)}\npython_functions={spaced(every)}\npython_about={said.strip()}\n"
+            f"python_tests={spaced(tests)}\n")
 
 
 def tracked(root: Path = ROOT) -> list[str]:
@@ -555,7 +560,6 @@ def mutmut_outcomes(text: str, part: tuple[int, int] | None = None, chosen: dict
 # on than those of the function before it: most functions have few mutants, and all their numbers 1 in one shard would
 # make that one long and the last ones short. So each shard has about as much to do as the others.
 SHARDS = (1, 2, 5, 10, 20, 25)  # how many jobs there can be: these divide 100, so two digits say the shard
-WEEKLY = 10  # and at the most in the weekly run
 
 # How long a shard takes, from the times of the tests in mutmut's first run. As measured on 1354 mutants (2026-12-26):
 # four at a time, each needs a few seconds to start and up to a third of its tests' time, as most are caught early.
@@ -659,15 +663,15 @@ class Plan(NamedTuple):
     hung: int  # and with a mutant that hangs at the end
 
 
-def plan(stats: dict, mutants: list[str], chosen: dict[str, int] | None = None, most: int = SHARDS[-1]) -> Plan:
-    """The fewest jobs (MOST at the most) that each end within GOAL, by the times in mutmut's STATS: the minutes are
-    those of the fullest one."""
+def plan(stats: dict, mutants: list[str], chosen: dict[str, int] | None = None) -> Plan:
+    """The fewest jobs that each end within GOAL, by the times in mutmut's STATS: the minutes are those of the fullest
+    one."""
     times, tests = stats["duration_by_test"], stats["tests_by_mangled_function_name"]
     takes = {f: sum(times[t] for t in tests.get(f, ())) for f in {NUMBERED.sub("", m) for m in mutants}}
     clean = sum(times[t] for t in {t for f in takes for t in tests.get(f, ())})  # each of them once, before any mutant
     work = {m: (START + PART * takes[NUMBERED.sub("", m)]) / AT_ONCE for m in mutants}
     hangs = SLOWER * (max(takes.values()) + SPARE)
-    for n in [n for n in SHARDS if n <= most]:
+    for n in SHARDS:
         fullest = max(sum(w for m, w in work.items() if in_shard(m, (k, n), chosen)) for k in range(n))
         minutes = 3 + (clean + fullest) / 60  # 3: the job's own start, and planting the bugs
         if minutes + hangs / 60 <= GOAL:
@@ -678,7 +682,7 @@ def plan(stats: dict, mutants: list[str], chosen: dict[str, int] | None = None, 
 def first_run(mutants: Path, made: Made, said: str,
               chosen: dict[str, int] | None = None) -> tuple[Plan | None, bool, str]:
     """After mutmut's first run of the tests: how the shards share the mutants (None: none can start), did the run
-    work, and what to say. The weekly run is the one with no function CHOSEN."""
+    work, and what to say."""
     title = f"### {TITLES['mutmut']}, the tests of each function\n\n{said}\n\n"
     if not (made.all or made.unread or made.unknown):
         names = f" mutmut plants no bug in: {_some([f'`{n}`' for n in made.bare])}." if made.bare else ""
@@ -689,7 +693,7 @@ def first_run(mutants: Path, made: Made, said: str,
         return None, False, (f"{title}No mutant was tested: the tests failed without one, didn't end in time, or none "
                              f"of them reaches the changed files. See the job's log.\n{FAILS}")
     # mutants whose record can't be read are none here: one shard then says so, and fails
-    p = plan(stats, made.names, chosen, SHARDS[-1] if chosen else WEEKLY) if made.names else Plan(1, 0, 0)
+    p = plan(stats, made.names, chosen) if made.names else Plan(1, 0, 0)
     text = (f"{title}{made.all} mutants, split between {p.count} job{'s' * (p.count > 1)}. The fullest should take "
             f"about {p.minutes} minutes, or {p.hung} when a mutant hangs.\n")
     if p.hung > LIMIT:

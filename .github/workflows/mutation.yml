@@ -10,17 +10,17 @@ name: Mutation
 #
 # mutmut plants no bug outside functions or in most decorated ones: mutation-targets' summary lists such changes.
 # Once a week, at night in New York, the python jobs test whole files on main instead: a portion of hpc_hub/ (by file
-# name), another one each week, so that all of it is gone through in a year and seven months (PORTIONS in
-# mutation.py). That run as a whole is red when a job is.
+# name), another one each week, so that all of it is gone through in seven months (PORTIONS in mutation.py). It should
+# be over by 8 in the morning there, and as a whole it is red when a job is.
 #
 # One job first finds each function's tests and how long they take. By that time, Python's mutants are split between 1
-# to 25 jobs (shards, by each mutant's number; 10 at once, and 10 at the most in the weekly run) so that each finishes
-# within its time, and each job's mutmut run has its own time limit, so its summary always says how many of its
-# mutants were tested; a shard that tested none fails, and one with no mutant of its own tests them all. mutmut runs
-# with process_isolation=forkserver: its default, fork, runs the stats and clean runs in mutmut's own process and
-# forks each mutant from it, so a mutant inherits what those runs left in memory. With fork, a test that keeps state
-# between runs could fail the clean run, and a mutant could be counted as caught for what an earlier run did:
-# forkserver catches somewhat fewer mutants, and those are real.
+# to 25 jobs (shards, by each mutant's number; 10 at once) so that each finishes within its time, and each job's
+# mutmut run has its own time limit, so its summary always says how many of its mutants were tested; a shard that
+# tested none fails, and one with no mutant of its own tests them all. mutmut runs with process_isolation=forkserver:
+# its default, fork, runs the stats and clean runs in mutmut's own process and forks each mutant from it, so a mutant
+# inherits what those runs left in memory. With fork, a test that keeps state between runs could fail the clean run,
+# and a mutant could be counted as caught for what an earlier run did: forkserver catches somewhat fewer mutants, and
+# those are real.
 #
 # TypeScript's are split between 8 jobs the same way, by what each mutant is (its file, kind and place): Stryker makes
 # every mutant in each job, and a checker (.github/ci/mutation/shard.mjs) leaves the other shards' ones out. The
@@ -29,7 +29,7 @@ on:
   pull_request:
     paths: ["hpc_hub/**.py", "app/src/**.ts", "app/src/**.tsx", "app/src-tauri/src/**.rs", "app/vpn-helper/src/**.rs"]
   schedule:
-    - cron: "23 5 * * 6"  # Saturdays, 0:23 or 1:23 in New York; 10 jobs of the account's 20
+    - cron: "23 4 * * 6"  # the night to Saturday, 23:23 or 0:23 in New York
   workflow_dispatch:
 
 permissions:

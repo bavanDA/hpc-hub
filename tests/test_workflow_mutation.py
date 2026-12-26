@@ -1008,7 +1008,7 @@ def test_the_python_job_runs_its_mutants_in_shards_within_a_time_limit():
     assert all(f"      {name}: ${{{{ steps.first.outputs.{name} }}}}\n" in job("python-tests")
                for name in ("ready", "count", "shards"))
     # the account runs 20 jobs at once, and the other checks need some of them
-    assert int(re.search(r"max-parallel: (\d+)", python)[1]) <= 10 and mutation.WEEKLY <= 10
+    assert int(re.search(r"max-parallel: (\d+)", python)[1]) <= 10
     run = code(python)
     assert 'mapfile -t globs < <(python .github/ci/mutation.py shard-globs)' in run
     limit = int(re.search(r"limit=\$\(\(SECONDS \+ (\d+) \* 60\)\)", run)[1])
@@ -1193,9 +1193,9 @@ def stats(seconds: dict[str, float]) -> dict:
 
 
 def test_the_number_of_shards_follows_the_time_the_mutants_should_take():
-    def plan(seconds, each, most=mutation.SHARDS[-1]):
+    def plan(seconds, each):
         return mutation.plan(stats(seconds), [f"{f}__mutmut_{n}" for f in seconds for n in range(1, each + 1)],
-                             mutation.functions(" ".join(seconds)), most)
+                             mutation.functions(" ".join(seconds)))
     assert plan({"m.x_f": 2}, 20).count == 1  # a small change
     slow = {f"m.x_{n}": 100 for n in range(10)}  # the clean run takes 1000 s
     counts = [plan(slow, each).count for each in (10, 60, 140, 300)]
@@ -1204,9 +1204,8 @@ def test_the_number_of_shards_follows_the_time_the_mutants_should_take():
     assert plan({f: 5 for f in slow}, 300).count < 10  # as many mutants, but quick tests
     too_much = plan(slow, 3000)
     assert too_much.count == 25 and too_much.hung > mutation.LIMIT  # it runs, says so, and ends red
-    assert plan(slow, 3000, mutation.WEEKLY).count == 10
     # one slow function has all its mutants in a few of many shards: the time is that of the fullest
-    uneven = mutation.plan(stats({"m.x_f": 1500}), ["m.x_f__mutmut_1", "m.x_f__mutmut_26"], None, 25)
+    uneven = mutation.plan(stats({"m.x_f": 1500}), ["m.x_f__mutmut_1", "m.x_f__mutmut_26"])
     assert uneven.minutes == round(3 + 25 + 2 * (5 + 600) / 4 / 60)
     assert mutation.plan({"tests_by_mangled_function_name": {}, "duration_by_test": {}}, ["m.x_f__mutmut_1"]).count == 1
 
@@ -1216,12 +1215,10 @@ def test_the_first_job_says_when_there_is_too_much_for_all_the_shards(tmp_path, 
     monkeypatch.setenv("FUNCTIONS", "hpc_hub.a.x_f")
     run = mutmut_run(tmp_path, monkeypatch, keys, {}, 1)
     (run[3] / "mutmut-stats.json").write_text(json.dumps(stats({"hpc_hub.a.x_f": 300})))
-    for functions, count in (("hpc_hub.a.x_f", 25), ("", 10)):  # none chosen: the weekly run
-        monkeypatch.setenv("FUNCTIONS", functions)
-        summary = tmp_path / f"summary{count}"
-        assert mutation.main(["first", str(run[3]), str(summary)]) == 0
-        assert f"count={count}\nshards=[0, 1, " in capsys.readouterr().out
-        assert "some mutants may not be reached: that job is then red" in summary.read_text("utf-8")
+    summary = tmp_path / "summary"
+    assert mutation.main(["first", str(run[3]), str(summary)]) == 0
+    assert "count=25\nshards=[0, 1, " in capsys.readouterr().out
+    assert "some mutants may not be reached: that job is then red" in summary.read_text("utf-8")
 
 
 def test_a_mutant_that_hangs_is_given_up_after_a_few_times_its_tests_time(repository, tmp_path, monkeypatch, capsys):
@@ -1298,19 +1295,30 @@ def test_mutants_of_a_function_that_the_choice_does_not_know_fail(tmp_path, monk
 def test_the_weekly_run_goes_through_all_of_the_backend(repository, monkeypatch, capsys):
     files = mutation.python_files(mutation.tracked())
     weeks = [mutation.portion(files, w) for w in range(100, 100 + mutation.PORTIONS)]
-    assert sorted(f for w in weeks for f in w) == sorted(files)  # each once
-    assert sum(not w for w in weeks) <= 3  # a week without any tests nothing
-    # a job's tenth of the week must fit in its time, about 460 mutants. 125 kB of code make so many on the average, and
-    # some modules are faster: at 150 kB it is time to choose again
+    assert all(weeks) and sorted(f for w in weeks for f in w) == sorted(files)  # each once, no week without any
+    # the fullest week must fit in a night: 170 kB of code make some 240 mutants in the fullest of 25 jobs, which on the
+    # slowest modules is all that a job can test in its time
     size = {f: (mutation.ROOT / f).stat().st_size for f in files}
     fullest = max(sum(size[f] for f in w) for w in weeks)
-    assert fullest < 150_000, f"{fullest} bytes in one week: choose another number of weeks (PORTIONS)"
+    assert fullest < 170_000, f"{fullest} bytes in one week: try other numbers for DEAL, or more weeks (PORTIONS)"
     monkeypatch.setattr(mutation.time, "time", lambda: 100.5 * 7 * 24 * 3600)
     assert mutation.main(["portion"]) == 0
     lines = dict(line.split("=", 1) for line in capsys.readouterr().out.splitlines())
-    assert lines["python"].split() == weeks[0] and lines["python_tests"] and "python_functions" not in lines
+    assert lines["python"].split() == weeks[0] and lines["python_tests"]
+    every = [n for f in weeks[0] for n in mutation.choose(f, (mutation.ROOT / f).read_bytes(), b"").chosen]
+    assert lines["python_functions"].split() == every and every  # by name, or the shards would be uneven
     assert f"every function of {len(weeks[0])} files" in lines["python_about"]
     assert "mutation.py portion" in job("targets")
+
+
+def test_the_weekly_run_is_over_by_the_morning():
+    minute, hour = map(int, re.search(r'cron: "(\d+) (\d+) \* \* 6"', WORKFLOW).groups())
+    morning = 12 * 60 - (hour * 60 + minute)  # 8 in New York is 12:00 UTC in summer, an hour later in winter
+    at_once = int(re.search(r"max-parallel: (\d+)", job("python"))[1])
+    rounds = -(-mutation.SHARDS[-1] // at_once)
+    first = 50  # minutes for the first job (48 on 2026-12-26)
+    late = 30  # GitHub starts a schedule late when it is busy
+    assert late + first + rounds * mutation.GOAL <= morning  # GOAL has room for a mutant that hangs in each job
 
 
 def code_of_the_mutants_step() -> str:
