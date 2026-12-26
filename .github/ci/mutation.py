@@ -58,7 +58,9 @@ from typing import NamedTuple
 ROOT = Path(__file__).resolve().parents[2]
 MOST = 8  # TypeScript files: a mutant reruns the tests that reach it, so a big pull request would take hours
 SHOWN = 40  # survivors listed in the summary; the rest are counted
-PORTIONS = 26  # the weekly run goes through hpc_hub/ in this many weeks
+# The weekly run goes through hpc_hub/ in this many weeks. A job tests about 460 mutants in its time (4 a minute, on
+# slow modules), a tenth of its week's: of the numbers of weeks up to 100, this one alone keeps every week within that.
+PORTIONS = 83
 CRATES = ("app/src-tauri", "app/vpn-helper")
 # mutmut copies these itself (source_paths and its default also_copy): copying them again would undo the mutants
 OWN = ("hpc_hub/", "tests/")
@@ -140,6 +142,22 @@ def _imports(path: Path, module: str) -> set[str]:
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and DOTTED.fullmatch(node.value):
             names.add(node.value)
     return names
+
+
+# the marks (tests/conftest.py) of the tests that mutmut's runs leave out, and what the summary says of them
+UNFIT = {"source_scan": "read the backend's source files", "by_the_clock": "go by the clock"}
+
+
+def unfit(tests: list[str], root: Path = ROOT) -> str:
+    """How many of TESTS (files, or folders ending in /) mutmut's runs leave out, and why: only numbers. "" for none."""
+    files = {f for t in tests for f in ((root / t).rglob("test_*.py") if t.endswith("/") else [root / t])}
+    marks = Counter(m for f in files for node in ast.walk(_parsed(f))
+                    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+                    for m in UNFIT.keys() & {ast.unparse(d).removeprefix("pytest.mark.") for d in node.decorator_list})
+    if not marks:
+        return ""
+    return ("Tests left out, so a bug that only they notice counts as not caught: "
+            + ", ".join(f"{marks[m]} that {why}" for m, why in UNFIT.items() if marks[m]) + ".")
 
 
 def _folder_tests(f: str, root: Path) -> str:
@@ -312,11 +330,12 @@ class Choice(NamedTuple):
 def _outside(old: list[tuple[str, int, int]], now: list[tuple[str, int, int]]) -> list[str]:
     """The lines of NOW's code outside functions that are new, changed or in another order than in OLD."""
     spans, removed = [], False
-    texts, still = [text for text, *_ in old], {text for text, *_ in now}
+    texts = [text for text, *_ in old]
+    fewer = Counter(texts) - Counter(text for text, *_ in now)  # one of two equal statements can be gone
     for kind, a, b, c, d in difflib.SequenceMatcher(None, texts, [t for t, *_ in now], autojunk=False).get_opcodes():
         if kind == "equal":
             continue
-        removed = removed or (b - a > d - c and not set(texts[a:b]) <= still)
+        removed = removed or (b - a > d - c and any(t in fewer for t in texts[a:b]))
         for _, first, last in now[c:d]:
             if spans and first <= spans[-1][1] + 1:
                 spans[-1][1] = last
@@ -372,10 +391,10 @@ def _some(names: list[str]) -> str:
     return ", ".join(names[:SHOWN]) + (f" and {len(names) - SHOWN} more" if len(names) > SHOWN else "")
 
 
-def chosen_summary(choices: dict[str, Choice]) -> str:
+def chosen_summary(choices: dict[str, Choice], said: str = "") -> str:
     """The choice file by file, with the lines outside functions, as Markdown. The names are safe there: targets lets
     no other path through, and a function's name is a Python identifier."""
-    text = f"### Python (mutmut): what is tested\n\n{about(choices)}\n\n"
+    text = f"### Python (mutmut): what is tested\n\n{said or about(choices)}\n\n"
     if not any(c.chosen for c in choices.values()):
         text += "Nothing to mutate: no function to plant a bug in changed, so no mutation-python job runs.\n\n"
     for path, c in choices.items():
@@ -392,7 +411,8 @@ def targets(base: str) -> tuple[str, str, str]:
     """The lines for $GITHUB_OUTPUT, the summary of the choice of Python functions ("" with no Python change), and
     what in it can't be tested."""
     paths = changed(base)
-    gone = python_files(changed(base, "D"))
+    gone = python_files([*changed(base, "D"),
+                         *(old for new, old in paths.items() if old != new and not python_files([new]))])  # moved away
     all_py, all_ts = sorted(python_files(paths) + gone), ts_files(paths)
     spaced(all_py)
     if bad := [p for p in all_py if not re.fullmatch(r"[\w./-]+", p)]:  # it goes into globs, setup.cfg and Markdown
@@ -401,17 +421,19 @@ def targets(base: str) -> tuple[str, str, str]:
     choices = {p: choose(p, b"" if p in gone else (ROOT / p).read_bytes(),
                          _git("show", f"{start}:{was}") if (was := paths.get(p, p)) else b"") for p in all_py}
     py, ts = [p for p, c in choices.items() if c.chosen], all_ts[:MOST]
+    tests = python_tests(py) if py else []
+    said = f"{about(choices)} {unfit(tests)}".strip() if choices else ""
     lines = {
         "python": spaced(py),
         "python_functions": spaced([n for c in choices.values() for n in c.chosen]),
-        "python_about": about(choices) if choices else "",
-        "python_tests": spaced(python_tests(py)) if py else "",
+        "python_about": said,
+        "python_tests": spaced(tests),
         # Stryker's --mutate takes a comma-separated list, relative to app/
         "ts": spaced([p.removeprefix("app/") for p in ts], ","),
         "ts_left": str(len(all_ts) - len(ts)),
         "rust": " ".join(rust_crates(paths)),
     }
-    text = chosen_summary(choices) if choices else ""
+    text = chosen_summary(choices, said) if choices else ""
     return "".join(f"{k}={v}\n" for k, v in lines.items()), text, not_tested(choices)
 
 
@@ -425,8 +447,9 @@ def weekly(now: float) -> str:
     week = int(now // (7 * 24 * 3600))
     files = portion(python_files(tracked()), week)
     said = f"Weekly run: every function of {len(files)} files, portion {week % PORTIONS + 1} of {PORTIONS} of hpc_hub/."
-    said += " mutmut plants no bug outside functions or in most decorated ones."
-    return f"python={spaced(files)}\npython_about={said}\npython_tests={spaced(python_tests(files))}\n"
+    tests = python_tests(files)
+    said += f" mutmut plants no bug outside functions or in most decorated ones. {unfit(tests)}"
+    return f"python={spaced(files)}\npython_about={said.strip()}\npython_tests={spaced(tests)}\n"
 
 
 def tracked(root: Path = ROOT) -> list[str]:
@@ -445,14 +468,17 @@ def copied(paths: list[str]) -> list[str]:
 
 
 def mutmut_config(files: list[str], tests: list[str], also: list[str] | None = None) -> str:
-    """mutmut reads [mutmut] in setup.cfg (the repository has none); mutants/ holds its copy of the tree. The tests
-    marked source_scan read the source files, where mutmut's copy holds every mutant beside the code: left out."""
+    """mutmut reads [mutmut] in setup.cfg (the repository has none); mutants/ holds its copy of the tree. Two
+    marks (UNFIT) are left out. The tests marked source_scan read the source files, where mutmut's copy holds every
+    mutant beside the code. Those marked by_the_clock fail when the computer is slow, as it is with four mutants at
+    once, and a test that fails counts as one that caught the bug."""
     def block(name: str, items: list[str]) -> str:
         return f"{name}=\n" + "".join(f"    {i}\n" for i in items)
     return ("[mutmut]\nsource_paths=hpc_hub/\n" + block("only_mutate", files)
             + block("pytest_add_cli_args_test_selection", tests)
             + block("also_copy", copied(tracked()) if also is None else also)
-            + block("pytest_add_cli_args", ["-q", "-p", "no:cacheprovider", "-m", "not source_scan"])
+            + block("pytest_add_cli_args", ["-q", "-p", "no:cacheprovider", "-m",
+                                            " and ".join(f"not {m}" for m in UNFIT)])
             # mutmut's default (fork) runs the stats and clean runs in its own process and forks each mutant from
             # it, so a mutant run inherits what those left in memory (a module's "said once" set, a thread): a test
             # could fail, or a mutant be caught, for the run before it. forkserver forks every run, stats and clean

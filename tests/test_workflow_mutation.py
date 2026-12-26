@@ -171,15 +171,49 @@ def test_the_mutmut_config_names_the_files_and_tests(repository):
     assert "packaging/" in m["also_copy"] and "bin/" in m["also_copy"]
 
 
-def test_mutmut_leaves_out_the_tests_that_read_the_backends_source(repository):
+def test_mutmut_leaves_out_the_tests_that_cant_judge_a_mutant(repository):
     """mutmut's copy of a module holds every mutant beside the original under other names: a test that reads the
-    module's source (keys, imports, flags) finds them there and fails before any mutant is tested."""
+    module's source (keys, imports, flags) finds them there and fails before any mutant is tested. One that goes by
+    the clock fails beside three others for that alone, and each such failure would count as a bug noticed."""
     cfg = configparser.ConfigParser()
     cfg.read_string(mutation.mutmut_config(["hpc_hub/core/stall.py"], ["tests/core/"]))
     args = [a for a in cfg["mutmut"]["pytest_add_cli_args"].split("\n") if a]
-    assert args[args.index("-m") + 1] == "not source_scan"
+    assert args[args.index("-m") + 1] == "not source_scan and not by_the_clock"
     conftest = (mutation.ROOT / "tests" / "conftest.py").read_text(encoding="utf-8")
-    assert '"markers", "source_scan:' in conftest
+    assert '"markers", "source_scan:' in conftest and '"markers", "by_the_clock:' in conftest
+
+
+def test_the_tests_that_go_by_the_clock_run_everywhere_else(repository):
+    for wf in (mutation.ROOT / ".github" / "workflows").glob("*.yml"):
+        assert "by_the_clock" not in wf.read_text(encoding="utf-8"), wf.name
+    said = mutation.unfit(["tests/"])
+    for mark, why in mutation.UNFIT.items():  # each use is a decorator of one test, which is what unfit counts
+        uses = sum(len(re.findall(rf"\bmark\.{mark}\b", f.read_text(encoding="utf-8")))
+                   for f in (mutation.ROOT / "tests").rglob("*.py") if f != Path(__file__).resolve())
+        assert uses and f"{uses} that {why}" in said, (mark, uses, said)
+
+
+def test_the_summary_says_how_many_tests_are_left_out(repository, tmp_path, monkeypatch):
+    clock = "@pytest.mark.by_the_clock\ndef test_{}():\n    pass\n\n\n"
+    _py(tmp_path, "tests/core/test_a.py", clock.format("a") + '@pytest.mark.parametrize("x", [1, 2])\n'
+        + clock.format("b").replace("()", "(x)") + "@pytest.mark.source_scan\ndef test_c():\n    pass\n")
+    _py(tmp_path, "tests/api/test_other.py", clock.format("d"))
+    says = "Tests left out, so a bug that only they notice counts as not caught: "
+    one = f"{says}1 that read the backend's source files, 2 that go by the clock."
+    assert mutation.unfit(["tests/core/test_a.py"], tmp_path) == mutation.unfit(["tests/core/"], tmp_path) == one
+    assert mutation.unfit(["tests/api/"], tmp_path) == f"{says}1 that go by the clock."
+    _py(tmp_path, "tests/api/test_other.py", "def test_d():\n    pass\n")
+    assert mutation.unfit(["tests/api/"], tmp_path) == mutation.unfit([], tmp_path) == ""
+    # every job's summary starts with python_about, on a pull request and in the weekly run
+    monkeypatch.setattr(mutation, "unfit", lambda tests: f"left out of {len(tests)}")
+    weekly = dict(line.split("=", 1) for line in mutation.weekly(0).splitlines())
+    assert weekly["python_about"].endswith(f" left out of {len(weekly['python_tests'].split())}")
+    monkeypatch.setattr(mutation, "changed", lambda base, kinds="AMR": {} if kinds == "D" else {
+        "hpc_hub/core/stall.py": ""})
+    monkeypatch.setattr(mutation, "_git", lambda *args: b"")
+    lines, text, _ = mutation.targets("main")
+    about = re.search("python_about=(.*)", lines)[1]
+    assert re.search(r" left out of [1-9]\d*$", about) and about in text
 
 
 @pytest.fixture
@@ -302,6 +336,7 @@ def chosen(after: str, before: str = BEFORE) -> tuple[list[str], list[str], list
     ("size = 3", "size = 4", ([], [], ["32"])),
     ("class Box:", "class Box(dict):", ([], [], ["31"])),
     ("OLD = 1\n", "", ([], [], ["removed lines"])),
+    ("LIMIT = 5\nOLD = 1\n", "LIMIT = 5\nOLD = 1\nLIMIT = 5\n", ([], [], ["4"])),
     ("OLD = 1\n", "OLD = 1\nif OLD:\n    def late():\n        return 1\n", ([], [], ["4-6"])),
     ("    b += 1\n", "    # why\n\n    b += 1  # so\n", ([], [], [])),  # only comments
     ("import os\n", '"""What it is."""\nimport os\n', ([], [], ["1"])),  # a docstring can be printed
@@ -310,6 +345,12 @@ def chosen(after: str, before: str = BEFORE) -> tuple[list[str], list[str], list
 def test_a_change_chooses_the_functions_whose_code_it_touches(old, new, want):
     assert BEFORE.count(old) == 1
     assert chosen(BEFORE.replace(old, new)) == want
+
+
+def test_one_of_two_equal_statements_that_is_gone_is_said():
+    twice = BEFORE + "\n\nrun(1)\nrun(1)\n"
+    assert chosen(BEFORE + "\n\nrun(1)\n", twice) == ([], [], ["removed lines"])
+    assert chosen(twice, twice) == ([], [], [])
 
 
 def test_a_new_file_chooses_all_its_functions_and_a_moved_function_none():
@@ -445,6 +486,16 @@ def test_what_mutmut_cant_test_is_listed_and_starts_no_job(pull_request, tmp_pat
     assert "; changed, but mutmut leaves out: `hpc_hub.core.c.x_wrapped` (decorator)\n" in text
     assert "plants no bug in (decorated ones and others): 1," in text
     assert "`hpc_hub/core/b.py`: 0 of 0 functions chosen; removed: `hpc_hub.core.b.x_same`, " in text  # a deleted file
+
+
+@pytest.mark.parametrize("to", ["tools/b.py", "hpc_hub/vendor/b.py", "hpc_hub/core/b.txt"])
+def test_a_file_moved_out_of_the_backend_is_named_as_removed(pull_request, tmp_path, capsys, to):
+    pull_request({"hpc_hub/core/b.py": BEFORE})
+    pull_request({"hpc_hub/core/b.py": None, to: BEFORE})  # unchanged: git calls it a rename
+    assert mutation.changed("main") == {to: "hpc_hub/core/b.py"}
+    lines, text = run_targets(capsys, tmp_path)
+    assert lines["python"] == "" and "removed functions: 7" in lines["python_about"]
+    assert "`hpc_hub/core/b.py`: 0 of 0 functions chosen; removed: `hpc_hub.core.b.x_same`, " in text
 
 
 def test_a_renamed_file_is_compared_with_the_one_it_was(pull_request, tmp_path, capsys):
@@ -1160,6 +1211,8 @@ def test_the_first_run_of_the_tests_is_tried_twice(tmp_path, works_at, runs):
     (bin_ / "python").write_text("#!/bin/sh\nexit 0\n")
     for tool in bin_.iterdir():
         tool.chmod(0o755)
+    (tmp_path / "mutants").mkdir()  # one that the pull request holds: it says nothing about this run
+    (tmp_path / "mutants" / "mutmut-stats.json").write_text("{}")
     env = {**os.environ, "PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}", "GITHUB_OUTPUT": str(tmp_path / "out"),
            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary")}
     res = subprocess.run(["bash", "-e", "-c", run_block(job("python-tests"), "The tests of each function")],
@@ -1169,6 +1222,7 @@ def test_the_first_run_of_the_tests_is_tried_twice(tmp_path, works_at, runs):
     first, shards = job("python-tests"), job("python")
     assert "path: mutants/mutmut-stats.json" in first
     assert "name: mutation-python-tests\n          path: mutants\n" in shards
+    assert shards.index("- run: rm -rf mutants") < shards.index("uses: actions/download-artifact@")
 
 
 def test_mutants_of_a_function_that_the_choice_does_not_know_fail(tmp_path, monkeypatch, capsys):
@@ -1185,7 +1239,13 @@ def test_mutants_of_a_function_that_the_choice_does_not_know_fail(tmp_path, monk
 def test_the_weekly_run_goes_through_all_of_the_backend(repository, monkeypatch, capsys):
     files = mutation.python_files(mutation.tracked())
     weeks = [mutation.portion(files, w) for w in range(100, 100 + mutation.PORTIONS)]
-    assert all(weeks) and sorted(f for w in weeks for f in w) == sorted(files)  # each once, no week without any
+    assert sorted(f for w in weeks for f in w) == sorted(files)  # each once
+    assert sum(not w for w in weeks) <= 3  # a week without any tests nothing
+    # a job's tenth of the week must fit in its time, about 460 mutants. 125 kB of code make so many on the average, and
+    # some modules are faster: at 150 kB it is time to choose again
+    size = {f: (mutation.ROOT / f).stat().st_size for f in files}
+    fullest = max(sum(size[f] for f in w) for w in weeks)
+    assert fullest < 150_000, f"{fullest} bytes in one week: choose another number of weeks (PORTIONS)"
     monkeypatch.setattr(mutation.time, "time", lambda: 100.5 * 7 * 24 * 3600)
     assert mutation.main(["portion"]) == 0
     lines = dict(line.split("=", 1) for line in capsys.readouterr().out.splitlines())

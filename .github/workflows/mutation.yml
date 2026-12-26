@@ -10,8 +10,8 @@ name: Mutation
 #
 # mutmut plants no bug outside functions or in most decorated ones: mutation-targets' summary lists such changes.
 # Once a week, at night in New York, the python jobs test whole files on main instead: a portion of hpc_hub/ (by file
-# name), another one each week, so that all of it is gone through in half a year (PORTIONS in mutation.py). That run
-# as a whole is red when a job is.
+# name), another one each week, so that all of it is gone through in a year and seven months (PORTIONS in
+# mutation.py). That run as a whole is red when a job is.
 #
 # Python's mutants are split between 10 jobs (shards, by each mutant's number) so a big module finishes within the
 # job's time (one job before them finds each function's tests), and each job's mutmut run has its own time limit, so
@@ -106,6 +106,7 @@ jobs:
           GIT_CEILING_DIRECTORIES: ${{ github.workspace }}
         run: |
           python .github/ci/mutation.py mutmut-config > setup.cfg
+          rm -rf mutants  # one that the pull request holds is no result of this run
           limit=$((SECONDS + 130 * 60))
           for try in 1 2; do  # a second time when a test failed: without this run nothing at all is tested
             if [ ! -f mutants/mutmut-stats.json ] && [ "$SECONDS" -lt "$limit" ]; then
@@ -147,6 +148,7 @@ jobs:
       # python .github/ci/mutation.py lock)
       - run: |
           pip install --require-hashes --only-binary :all: -r .github/ci/mutation/locks/mutmut-linux.txt
+      - run: rm -rf mutants  # one that the pull request holds is no result of this run
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: mutation-python-tests
