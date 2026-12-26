@@ -25,6 +25,7 @@ from hpc_hub.engine import calls as engine_calls  # noqa: E402
 from hpc_hub.engine import listen  # noqa: E402
 from hpc_hub.engine.hub import EngineHub, EngineSession  # noqa: E402
 from tests.core.test_ssh_turns import Link  # noqa: E402
+from tests.engine.helpers import ROOT  # noqa: E402
 from tests.fake_sshd import PASSWORD  # noqa: E402
 from tests.helpers import until  # noqa: E402
 
@@ -95,6 +96,8 @@ def slurm(tmp_path, monkeypatch):
 def engine(sshd, slurm, monkeypatch):
     monkeypatch.setenv("HPC_HUB_SSH_PERSIST", "0")
     monkeypatch.setattr(ssh_async, "BRIDGE", False)
+    # as in the real engine: tests before this one may have loaded the app's methods, which add their own work here
+    monkeypatch.setattr(app_hub, "CONNECTED", [])
     monkeypatch.setattr(credentials, "keyring_missing", lambda: True)
     monkeypatch.setattr(credentials, "load", lambda _c, kind: Login("jdoe", "") if kind == credentials.SSH else None)
     made = Engine(sshd.port, ClusterConfig(id="fake", name="Fake", host="127.0.0.1", port=sshd.port))
@@ -138,6 +141,18 @@ def test_a_sign_in_whose_answers_cannot_be_read_ends_and_the_next_one_goes_on(en
             engine.connect()
     assert sshd.duo == [] and engine.s.state == State.DISCONNECTED
     assert engine.connect() == {"already": False, "name": "Fake"}
+
+
+def test_the_engine_brings_none_of_the_apps_own_work_to_a_connection():
+    """The app's methods add what runs when a cluster connects, as sharing the list of projects: files and shells on
+    the cluster that nobody asked the engine for."""
+    look = ("import hpc_hub.engine.cli, hpc_hub.engine.serve, hpc_hub.engine.calls\n"
+            "from hpc_hub.api import health, hub\nprint(len(hub.CONNECTED))\n")
+    assert subprocess.run([sys.executable, "-W", "ignore", "-c", look], cwd=ROOT, capture_output=True, text=True,
+                          check=True).stdout == "0\n"
+    more = look.replace("print", "from hpc_hub.api import methods\nmethods.load_all()\nprint")
+    assert subprocess.run([sys.executable, "-W", "ignore", "-c", more], cwd=ROOT, capture_output=True, text=True,
+                          check=True).stdout != "0\n"  # the control: there is something to bring
 
 
 # -- a command goes out once -----------------------------------------------------------------------------------
@@ -231,8 +246,12 @@ def test_a_command_whose_session_did_not_open_in_time_was_not_sent(engine, link,
     link.let(0)  # nothing reaches the server
     got = engine.run(f"echo ran >> {tmp_path}/ran", timeout=1)
     assert (got["ran"], got["exit"], got["late"]) == ("no", None, False) and "no session in 1 s" in got["stderr"]
+    channels = engine.s.ssh._conn._channels
+    late = [c for c in channels.values() if c._open_waiter and c._open_waiter.cancelled()]
+    assert len(late) == 1  # the command's, which nobody waits for any more
     link.let(None)
-    assert until(lambda: not engine.s.ssh._conn._channels) and not until((tmp_path / "ran").exists, 1)
+    assert until(lambda: late[0] not in channels.values()), late[0]._send_state
+    assert not until((tmp_path / "ran").exists, 1)
     assert engine.run("echo ok")["stdout"] == "ok\n"
 
 
