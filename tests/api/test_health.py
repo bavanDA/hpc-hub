@@ -11,6 +11,8 @@ from tests.helpers import until
 
 
 class FakeSession:
+    ssh = None
+
     def __init__(self, cfg, state=State.CONNECTED, ok=True, slow=0.0):
         self.cfg, self.state, self.ok, self.slow, self.calls = cfg, state, ok, slow, []
 
@@ -21,7 +23,7 @@ class FakeSession:
             raise OSError("ssh broke")
         return self.ok
 
-    def mark_lost(self):
+    def mark_lost(self, ssh):
         self.calls.append("lost")
         self.state = State.ERROR
 

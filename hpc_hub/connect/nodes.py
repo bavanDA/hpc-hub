@@ -106,9 +106,10 @@ class NodesMixin:
         return pick or default
 
     def _account(self) -> str:
-        if self.default_account is None and self.ssh:
+        ssh = self.ssh
+        if self.default_account is None and ssh:
             try:
-                self.default_account = slurm.default_account(self.ssh)
+                self.default_account = slurm.default_account(ssh)
             except (SshError, OSError, subprocess.SubprocessError) as e:
                 self._log(f"Couldn't read your default Slurm account: {message(e)}")
                 return ""

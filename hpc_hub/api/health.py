@@ -88,8 +88,9 @@ class Health:
 
     def _check_one(self, s, woke: bool = False) -> None:
         try:
+            ssh = s.ssh
             if not s.healthy():
-                s.mark_lost()
+                s.mark_lost(ssh)
             else:
                 if woke and self.on_awake:
                     self.on_awake(s.cfg.id)

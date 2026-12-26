@@ -506,18 +506,22 @@ class ClusterSession(NodesMixin):
                     if vpn_android.reconnect(self.cfg.id):
                         self._log("Connection check: nudged the VPN tunnel to reconnect")
                 time.sleep(5)
-                if self.ssh is None:  # disconnected while sleeping
-                    return False
-                if self.ssh is not ssh:  # connected again meanwhile: a new login, not a lost one
-                    self._log("Connection check: a new SSH login was made meanwhile, so the connection holds")
-                    return True
+            now = self.ssh  # looked at after each attempt: the second one takes up to 15 s as well
+            if now is None:  # disconnected meanwhile
+                return False
+            if now is not ssh:  # connected again meanwhile: a new login, not a lost one
+                self._log("Connection check: a new SSH login was made meanwhile, so the connection holds")
+                return True
         self._check_why = said
         return False
 
-    def mark_lost(self) -> None:
-        if self.state != State.CONNECTED:
-            return
-        self.lost_why = self._check_why
+    def mark_lost(self, *checked) -> None:
+        """checked: the login (self.ssh) from before the check that failed. One made since then isn't lost; the next
+        check looks at that one."""
+        with self._card():
+            if self.state != State.CONNECTED or (checked and self.ssh is not checked[0]):
+                return
+            self.lost_why = self._check_why
         self._set(State.ERROR, LOST)
         lost = getattr(self.listener, "lost", None)  # the app connects again by itself (api/reconnect.py)
         if lost:
@@ -956,8 +960,9 @@ class ClusterSession(NodesMixin):
 
     def _after_login(self) -> None:
         """Logged in: use a node that is already running before asking Slurm for a new one."""
-        if self.ssh:
-            self.ssh.find_slurm()  # Slurm only on a login shell's PATH: use that one
+        ssh = self.ssh  # read once: the login may end meanwhile
+        if ssh:
+            ssh.find_slurm()  # Slurm only on a login shell's PATH: use that one
             if getattr(self.cfg, "key_login", False):
                 self._limit_phone_key()
         if self.is_server:
@@ -994,8 +999,11 @@ class ClusterSession(NodesMixin):
 
     def _limit_phone_key(self) -> None:
         """A phone key an older HPC Hub added with no limits gets them (ssh_keys.OPTIONS) at the next sign-in."""
+        ssh = self.ssh
+        if ssh is None:  # the login ended meanwhile
+            return
         try:
-            res = self.ssh.run(ssh_keys.restrict_command(), timeout=20)
+            res = ssh.run(ssh_keys.restrict_command(), timeout=20)
         except (subprocess.SubprocessError, OSError) as e:
             self._log(f"Couldn't check the phone's key on the cluster: {type(e).__name__}: {e}")
             return
