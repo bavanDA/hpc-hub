@@ -25,7 +25,7 @@ class FakeSsh:
 
     def fed(self, command, data, timeout=30):  # the line on stdin: recorded with what ran it
         self.ran.append(f"{command}\n{data}")
-        return subprocess.CompletedProcess(command, 0, self.out, "")
+        return subprocess.CompletedProcess(command, 0, self.out or f"{tmux.SAID}{tmux.KILLED} login1\n", "")
 
     def run_on_host(self, node, command, timeout=15):
         self.ran.append((node, command))
@@ -130,7 +130,7 @@ def test_rename_and_stop_run_tmux(ssh):
     terminals.stop("wulver", "1234.work", kind="screen")
     rename, stop = ssh.ran
     assert rename.startswith("ssh") and "n0042" in rename and "@hpchub_label" in rename and "=build:" in rename
-    assert stop == "bash -s\nscreen -S 1234.work -X quit\n"  # on stdin
+    assert stop.startswith("bash -s\n") and "set -- 1234.work;" in stop and "-X quit" in stop  # on stdin
     with pytest.raises(ValueError):
         terminals.rename("wulver", "build", "  ")
     assert len(ssh.ran) == 2
