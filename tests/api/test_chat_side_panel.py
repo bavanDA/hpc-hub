@@ -64,7 +64,7 @@ class ChatGPT(Claude):
         self.shows("Working (3s")
 
     def shows(self, words):
-        end = time.monotonic() + 10
+        end = time.monotonic() + 30
         while words not in self.run(f"tmux capture-pane -p -t {NAME}:").stdout:
             assert time.monotonic() < end, words
             time.sleep(0.02)

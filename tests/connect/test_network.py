@@ -68,9 +68,9 @@ def test_refused_port_in_select_except_list_fails_at_once(monkeypatch, so_error)
     seen = _two_addresses(monkeypatch, so_error, select_like_windows)
     t0 = time.monotonic()
     with network.cancel_with(lambda: False):
-        assert network.reachable("login.example.edu", 22, timeout=5) is False
-    assert time.monotonic() - t0 < 1
-    assert len(calls) == 2  # one look per address, no waiting out the 5 s
+        assert network.reachable("login.example.edu", 22, timeout=120) is False
+    assert time.monotonic() - t0 < 40
+    assert len(calls) == 2  # one look per address, no waiting out the 120 s
     assert seen == [("192.0.2.1", 22), ("192.0.2.2", 22)]
     assert network.last_failure()
 

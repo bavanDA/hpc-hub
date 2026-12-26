@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from hpc_hub.terminals import tmux
+from tests.helpers import until
 
 SCREEN = """There are screens on:
 \t12345.build\t(10/19/2026 01:02:03 PM)\t(Detached)
@@ -88,17 +89,13 @@ def test_real_tmux(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(not shutil.which("tmux"), reason="tmux not installed")
 def test_send_text_pastes_several_lines_as_typed(tmp_path, monkeypatch):
-    import time
 
     monkeypatch.setenv("TMUX_TMPDIR", str(tmp_path))
     got = tmp_path / "got.txt"
     subprocess.run(["bash", "-c", tmux.create("hpchub-agent-1", f"cat > {got}")], check=True)
     text = "In ~/proj/train.py lines 40 to 58:\nwhy is 'lr' \"so\" high? $HOME `x`"
     subprocess.run(["bash", "-c", tmux.send_text("hpchub-agent-1", text)], check=True)
-    for _ in range(50):
-        if got.exists() and got.read_text().endswith("\n") and "high?" in got.read_text():
-            break
-        time.sleep(0.05)
+    until(lambda: got.exists() and got.read_text().endswith("\n") and "high?" in got.read_text())
     subprocess.run(["tmux", "kill-server"], capture_output=True)
     assert got.read_text() == text + "\n"
     with pytest.raises(ValueError, match="too much"):
@@ -255,25 +252,24 @@ def test_nodes_are_read_at_the_same_time_and_listed_in_order():
         def __init__(self, nodes):
             super().__init__(nodes)
             self.now = self.most = 0
-            self.lock = threading.Lock()
+            self.lock = threading.Condition()
 
         def run_on_host(self, node, command, timeout=15):
             with self.lock:
                 self.now += 1
                 self.most = max(self.most, self.now)
-            time.sleep(0.2)
+                self.lock.notify_all()
+                self.lock.wait_for(lambda: self.most >= tmux.NODE_READS, 20)  # one after another it never is
+            time.sleep(0.05)  # one more than that would be seen
             with self.lock:
                 self.now -= 1
             return super().run_on_host(node, command, timeout)
 
     ssh = Slow("n0044\nn0042\nn0043\nn0045\nn0046\nn0047\n")
-    start = time.monotonic()
     got = tmux.list_sessions(ssh)
-    took = time.monotonic() - start
     assert [s.node for s in got.sessions] == ["n0042", "n0043", "n0044", "n0045", "n0046", "n0047"]
     assert got.read == ["", "n0042", "n0043", "n0044", "n0045", "n0046", "n0047"]
     assert ssh.most == tmux.NODE_READS
-    assert took < 6 * 0.2 * 0.75  # one after another would take 1.2 s
 
 
 def test_the_wheel_scrolls_in_the_apps_sessions():

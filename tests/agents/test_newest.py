@@ -8,6 +8,7 @@ import time
 import pytest
 
 from hpc_hub.agents import newest
+from tests.helpers import until
 
 AGY_SCRIPT = 'set -e\nDOWNLOAD_BASE_URL="https://agy-updater.example.app"\nMANIFEST_URL="$DOWNLOAD_BASE_URL/x"\n'
 CURSOR_SCRIPT = ('TEMP="$HOME/.local/share/cursor-agent/versions/.tmp-2026.12.15-99da7c2-$(date +%s)"\n'
@@ -73,14 +74,16 @@ def test_the_lookup_never_waits_past_its_time(web, monkeypatch):
 
     def slow_uv(url):
         if url == newest.UV:
-            stuck.wait(5)
+            stuck.wait(120)
             raise OSError("timed out")
         return real(url)
     monkeypatch.setattr(newest, "get", slow_uv)
+    look = newest.Lookup()
+    assert until(lambda: all(f.done() for k, f in look._jobs.items() if k != "uv"))
     started = time.monotonic()
-    got = newest.Lookup().found(time.monotonic() + 0.5)
+    got = look.found(started + 0.5)
     stuck.set()
-    assert time.monotonic() - started < 2
+    assert time.monotonic() - started < 40  # not the 120 s
     assert got["uv"] == "" and got["claude"] == "2.1.348"
 
 

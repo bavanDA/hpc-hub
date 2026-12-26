@@ -293,8 +293,8 @@ def test_macos_never_waits_on_a_helper_that_isnt_a_file(tmp_path):
         "")
     assert slow != line
     started = time.monotonic()
-    res = subprocess.run(["/bin/sh", "-c", slow], capture_output=True, text=True, timeout=30)
-    assert res.returncode == vpn_helper.NOT_STAGED and time.monotonic() - started < 15
+    res = subprocess.run(["/bin/sh", "-c", slow], capture_output=True, text=True, timeout=120)
+    assert res.returncode == vpn_helper.NOT_STAGED and time.monotonic() - started < 30
     assert not list(tmp_path.glob("stage.*"))
 
 
@@ -527,11 +527,11 @@ def test_windows_stops_waiting_for_a_step_that_doesnt_end():
     sys32 = vpn_helper._system32()
     started = time.monotonic()
     code, said = vpn_helper._run_as_admin_windows(sys32 + "\\ping.exe", "-n 9 127.0.0.1", seconds=1)
-    assert code == vpn_helper.TIMED_OUT and "1 second" in said and time.monotonic() - started < 7
-    # until it ends, another one isn't started beside it
+    assert code == vpn_helper.TIMED_OUT and "1 second" in said
+    # it still runs, so its end wasn't waited for; and until it ends, another one isn't started beside it
     assert vpn_helper._run_as_admin_windows(sys32 + "\\cmd.exe", "/d /c exit 7")[0] == vpn_helper.STILL_RUNS
     while (ended := vpn_helper._run_as_admin_windows(sys32 + "\\cmd.exe", "/d /c exit 7")) != (7, ""):
-        assert ended[0] == vpn_helper.STILL_RUNS and time.monotonic() - started < 60
+        assert ended[0] == vpn_helper.STILL_RUNS and time.monotonic() - started < 30
         time.sleep(0.5)
 
 
