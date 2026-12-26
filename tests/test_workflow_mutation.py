@@ -874,7 +874,7 @@ def mutmut_run(tmp_path, monkeypatch, keys, lines, code, shard=""):
     meta.mkdir(parents=True, exist_ok=True)
     if keys is not None:
         (meta / "a.py.meta").write_text(json.dumps({"exit_code_by_key": dict.fromkeys(keys)}))
-    (tmp_path / "results.txt").write_text("".join(f"    {k}: {v}\n" for k, v in lines.items()))
+    (tmp_path / "results.txt").write_text("".join(f"    {k}: {v}\n" for k, v in lines.items()), encoding="utf-8")
     (tmp_path / "exit").write_text(f"{code}\n")
     return "mutmut", tmp_path / "results.txt", tmp_path / "exit", tmp_path / "mutants"
 
