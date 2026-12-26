@@ -29,9 +29,10 @@ UNREACHABLE = "unreachable"
 # not have its own command line yet, so that is looked at a few times. 1 is never a program of HPC Hub's, and to kill,
 # -1 is all you run.
 # hh_group: "number:start" of all in the group, and "read" when the programs could be listed. The one that was noted
-# may end before those it started. The group is still the same one as long as a program seen in it before is in it, and
-# also when the look just before found one: a new group gets that number only with a new program of that number, so
-# without one in it, these were started by the ones seen before, after that look.
+# may end before those it started. The group is still the same one as long as a program seen in it before is in it. It
+# is taken for the same one too when the look just before found one and no new program with the group's number is in it.
+# That can be wrong in one rare case: between two looks (0.1 to 0.6 s) all of the old group ended, its number came round
+# again, and the new group's first program started another and ended. That other one, yours too, is then asked to end.
 # hh_look: hh_now=hh_group, and where nobody is in it a second look: one that starts another and ends can be missed.
 SH = r'''hh_at() {
   case ${1:-} in ''|0*|1|*[!0-9]*) return 0 ;; esac
