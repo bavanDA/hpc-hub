@@ -1,6 +1,7 @@
 """The engine's hub, session and commands in this process, signed in to the stand-in SSH server (tests/fake_sshd.py):
 what it leaves alone on the cluster, how often a command goes out, and what is left of the password."""
 
+import asyncio
 import gc
 import os
 import subprocess
@@ -135,7 +136,7 @@ def test_a_sign_in_whose_answers_cannot_be_read_ends_and_the_next_one_goes_on(en
         if how == "never":
             raise RuntimeError("can't start new thread")
     with monkeypatch.context() as m:
-        m.setattr(listen, "BEGINS", 0.3)
+        m.setattr(listen, "BEGINS", 0.3 if how == "dies" else 60)
         m.setattr(listen, "_thread", SimpleNamespace(start_new_thread=start))
         with pytest.raises(RuntimeError, match="too little memory"):
             engine.connect()
@@ -194,6 +195,80 @@ def test_an_error_before_the_command_is_sent_says_so(engine, req):
     assert e.value.not_sent
 
 
+@pytest.mark.parametrize("req,says", [
+    ({"command": None}, "no command"), ({"command": ["ls"]}, "no command"), ({"command": " \n"}, "no command"),
+    ({"command": "a\0b"}, "no command"), ({"command": "\ud800"}, "surrogates"),
+    *(({"timeout": x}, "--timeout takes") for x in (
+        None, True, "5", 0, 0.9, float("nan"), float("inf"), engine_calls.LONGEST + 1)),
+    ({"cluster": None}, "no such cluster"), ({"cluster": ["fake"]}, "no such cluster"),
+    ({"cluster": "keys"}, "Keys")])
+def test_what_makes_no_sense_never_goes_to_a_connected_cluster(engine, monkeypatch, req, says):
+    engine.connect()
+    engine.hub.key_only["keys"] = "Keys"
+    monkeypatch.setattr(engine.s.ssh, "once", lambda *_a: pytest.fail("it was sent"))
+    with pytest.raises(ValueError, match=says) as e:
+        engine.calls.run(None, {"cluster": "fake", "command": "true", "timeout": 5, **req})
+    assert e.value.not_sent
+
+
+def test_the_longest_and_the_shortest_time_are_taken(engine):
+    engine.connect()
+    for timeout in (1, engine_calls.LONGEST):
+        assert engine.calls._ready({"cluster": "fake", "command": "true", "timeout": timeout})[2:] == ("true", timeout)
+
+
+def test_output_of_just_the_kept_length_is_whole(engine, monkeypatch):
+    monkeypatch.setattr(engine_calls, "OUTPUT", 200)
+    engine.connect()
+    whole = engine.run("true; printf %0100d 0")
+    assert not whole["cut"] and whole["stdout"] == "0" * 100
+    # letters that are none in UTF-8 break nothing
+    assert engine.run("printf 'a\\377b'")["stdout"] == "a\ufffdb"
+
+
+def test_a_command_without_an_exit_code_never_counts_as_done(engine, monkeypatch):
+    engine.connect()
+
+    sent = []
+
+    async def ended(*_a, **_k):  # the connection closed in good order, and no exit code came
+        sent.append(1)
+        return None, b"half", b""
+    monkeypatch.setattr(engine.s.ssh, "_exec", ended)
+    got = engine.run("true")
+    assert (got["ran"], got["exit"], got["stdout"]) == ("maybe", None, "half") and "no exit code" in got["stderr"]
+    assert sent == [1]  # and it isn't sent again
+
+
+@pytest.mark.parametrize("limit,held,more", [(6, b"123456", False), (5, b"12345", True), (3, b"123", True)])
+def test_only_what_is_over_the_limit_is_cut(limit, held, more):
+    class Out:
+        def __init__(self, *parts):
+            self.parts = list(parts)
+
+        async def read(self, _most):
+            return self.parts.pop(0) if self.parts else b""
+
+    async def closed():
+        """It has ended."""
+    kept = ssh_async.Kept(limit)
+    proc = SimpleNamespace(stdout=Out(b"1234", b"56"), stderr=Out(), wait_closed=closed)
+    assert asyncio.run(ssh_async._up_to(proc, kept)) == (held, b"") and kept.more is more
+
+
+def test_a_connection_that_ends_while_the_command_runs_says_so(engine, sshd, tmp_path):
+    engine.connect()
+    got = []
+    run = threading.Thread(target=lambda: got.append(engine.run(
+        f"touch {tmp_path}/on; until [ -e {tmp_path}/off ]; do sleep 0.1; done", timeout=60)))
+    run.start()
+    assert until((tmp_path / "on").exists)
+    sshd.drop()
+    run.join(30)
+    (tmp_path / "off").touch()
+    assert [(x["ran"], x["exit"], x["late"]) for x in got] == [("maybe", None, False)] and got[0]["stderr"]
+
+
 def test_an_error_after_it_was_sent_does_not_say_that_it_was_not(engine, monkeypatch):
     engine.connect()
 
@@ -215,10 +290,11 @@ def test_a_command_that_breaks_may_have_run_and_is_not_repeated_anywhere(engine,
         raise OSError(f"broke: {command}")
     monkeypatch.setattr(engine.s.ssh, "once", broke)
     got = engine.run("export TOKEN=secret")
-    assert got["ran"] == "maybe" and "secret" not in str(got) + str(lines) and "OSError" in str(lines)
+    unknown = {"ran": "maybe", "exit": None, "late": False, "cut": False, "stdout": "", "stderr": ""}
+    assert got == {**unknown, "stderr": "OSError"} and "secret" not in str(lines) and "OSError" in str(lines)
     monkeypatch.setattr(engine.s.ssh, "once", lambda c, *_a: (_ for _ in ()).throw(subprocess.TimeoutExpired(c, 1)))
     got = engine.run("export TOKEN=secret")
-    assert got["late"] and got["ran"] == "maybe" and "secret" not in str(got)
+    assert got == {**unknown, "late": True}
 
 
 @pytest.fixture
@@ -257,7 +333,7 @@ def test_a_command_whose_session_did_not_open_in_time_was_not_sent(engine, link,
 
 def test_a_command_that_went_out_without_an_answer_may_have_run(engine, link, tmp_path, monkeypatch):
     held(link, monkeypatch)
-    got = engine.run(f"echo ran >> {tmp_path}/ran", timeout=2)
+    got = engine.run(f"echo ran >> {tmp_path}/ran", timeout=5)  # it has to open in this time
     assert (got["ran"], got["late"]) == ("maybe", True)
     link.let(None)
     assert until((tmp_path / "ran").exists)  # it did

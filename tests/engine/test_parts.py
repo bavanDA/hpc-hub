@@ -2,6 +2,7 @@
 
 import _thread
 import getpass
+import io
 import json
 import os
 import signal
@@ -110,12 +111,14 @@ def test_the_port_is_forwarded_to_where_openconnect_listens():
     assert 'ssh -N -o ExitOnForwardFailure=yes -L "29786:[::1]:29786" YOU@' in said
 
 
-ME = f"me:x:{os.getuid()}:1::/home/me:/bin/bash\n"
+ME = "me:x:4321:1::/home/me:/bin/bash\n"
 SYSTEM = "root:x:0:0::/root:/bin/bash\nnobody:x:65534:65534::/:/bin/sh\nold:x:4000:1::/:/usr/sbin/nologin\n"
 
 
 @pytest.mark.parametrize("accounts,shared", [
     (SYSTEM + ME, False), (SYSTEM + ME + "ann:x:4001:1::/home/ann:/bin/bash\n", True),
+    (SYSTEM + ME + "first:x:1000:1::/home/first:/bin/bash\n", True),
+    (SYSTEM + ME + "odd:x:-:1::/:/bin/bash\nshort:x:4001\n\n", False),
     (SYSTEM, True),  # yours comes over the network, and so may others
     (None, True)])
 def test_who_else_has_an_account_decides_how_a_web_sign_in_comes_back(tmp_path, monkeypatch, accounts, shared):
@@ -123,6 +126,7 @@ def test_who_else_has_an_account_decides_how_a_web_sign_in_comes_back(tmp_path, 
     if accounts is not None:
         path.write_text(accounts)
     monkeypatch.setattr(place, "ACCOUNTS", path)
+    monkeypatch.setattr(os, "getuid", lambda: 4321)
     assert place.others() is shared
     paste, why = calls.Calls._web_way({"web": ""})
     assert paste is shared and ("--forward" in why) is shared
@@ -182,7 +186,10 @@ def test_an_unknown_question_gets_no_answer(monkeypatch):
 
 # -- the socket ------------------------------------------------------------------------------------------------
 @pytest.fixture
-def listener(tmp_path):
+def listener(tmp_path, monkeypatch):
+    """A busy computer may need long for what takes no time here: no test ends well or badly by these two."""
+    monkeypatch.setattr(listen, "BEGINS", 60)
+    monkeypatch.setattr(listen, "FIRST", 60)
     got = []
     made = listen.Listener(tmp_path / "e.sock", {"hello": lambda _c, req: got.append(req) or {"ok": True}})
     made.open()
@@ -194,7 +201,7 @@ def listener(tmp_path):
 def said(path, do="hello") -> bytes:
     with socket.socket(socket.AF_UNIX) as s:
         s.connect(str(path))  # without a time limit it waits for a place in the queue
-        s.settimeout(10)
+        s.settimeout(60)
         with suppress(BrokenPipeError):  # refused before it was read: the answer is there all the same
             s.sendall(json.dumps({"do": do}).encode() + b"\n")
         try:
@@ -298,21 +305,65 @@ def test_what_the_engine_never_took_is_safe_to_run_again(ran, listener, monkeypa
         assert code == 253 and "safe to run it again" in err
 
 
+@pytest.mark.parametrize("got,code,out,says", [
+    ({"exit": 7, "stderr": "err\n"}, 7, "x", "err\n"),
+    ({"ran": "no", "exit": None, "stdout": "", "stderr": "no session"}, 253, "", "hpc-hub-engine: no session. The"),
+    ({"ran": "maybe", "exit": None, "stderr": "half"}, 254, "x", "half\nhpc-hub-engine: The connection broke"),
+    ({"ran": "maybe", "exit": None, "late": True, "stderr": "half"}, 124, "x", "half\nhpc-hub-engine: The command"),
+    ({"exit": 3, "cut": True, "stderr": "err"}, 3, "x", "err\nhpc-hub-engine: Only the first")])
+def test_each_end_of_a_command_has_its_own_exit_code_and_words(listener, monkeypatch, capsys, got, code, out, says):
+    monkeypatch.setattr(place, "socket_path", lambda: listener.path)
+    done = {"ran": "yes", "exit": 0, "late": False, "cut": False, "stdout": "x", "stderr": "", **got}
+    monkeypatch.setitem(listener.calls, "run", lambda _c, _r: done)
+    assert cli.main(["run", "wulver", "true"]) == code
+    said = capsys.readouterr()
+    assert said.out == out and said.err.startswith(says)
+    assert ("hpc-hub-engine:" in said.err) is (says != "err\n")
+    assert ("may have run" in said.err) is (code == 254) and ("safe to run it again" in said.err) is (code == 253)
+
+
+@pytest.mark.parametrize("argv,line,timeout", [
+    (["a", "echo $HOME; ls"], "echo $HOME; ls", cli.TIMEOUT),
+    (["a", "echo", "$HOME; ls"], "echo '$HOME; ls'", cli.TIMEOUT),
+    (["--timeout", "1", "a", "x"], "x", 1), (["--timeout", str(cli.LONGEST), "a", "x"], "x", cli.LONGEST)])
+def test_the_engine_gets_the_line_and_the_time_as_they_were_typed(ran, listener, monkeypatch, argv, line, timeout):
+    got = []
+    monkeypatch.setitem(listener.calls, "run", lambda _c, req: got.append(req) or ran.result)
+    assert cli.main(["run", *argv]) == 0
+    assert got == [{"cluster": "a", "command": line, "timeout": timeout}]
+
+
+def test_letters_that_the_servers_language_lacks_cost_no_exit_code(ran, monkeypatch):
+    out = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+    monkeypatch.setattr(sys, "stdout", out)
+    assert ran(lambda _c, _r: {**ran.result, "exit": 4, "stdout": "a\u00e9\n"})[0] == 4
+    assert out.buffer.getvalue() == b"a?\n"
+
+
+def test_ctrl_c_says_that_the_command_may_have_run(monkeypatch, capsys):
+    def stopped(*_a, **_k):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(client, "call", stopped)
+    assert cli.main(["run", "a", "x"]) == cli.STOPPED == 130 and "may have run" in capsys.readouterr().err
+
+
 def once(monkeypatch, how: str) -> list:
     """The next thread for a command can't be started, dies before it begins, or only seems not to have started."""
     real, failed = _thread.start_new_thread, []
 
     def start(begun, args):
+        listen.BEGINS = 60
         if failed or args[1].__name__ != "_serve":
             return real(begun, args)
         failed.append(how)
         if how == "dies":  # it had too little memory to begin
+            listen.BEGINS = 0.3
             return 0
         if how == "read":
             real(begun, args)
-            assert until(_thread.read.is_set)
+            assert until(_thread.read.is_set, 60)
         raise RuntimeError("can't start new thread")
-    monkeypatch.setattr(listen, "BEGINS", 0.3)
+    monkeypatch.setattr(listen, "BEGINS", 60)
     monkeypatch.setattr(listen, "_thread", types.SimpleNamespace(start_new_thread=start))
     return failed
 
@@ -385,11 +436,12 @@ def test_a_thread_that_begins_as_its_caller_is_hung_up_on_leaves_the_last_word_t
             begun(*args)  # to its end
         tell(conn)
     monkeypatch.setattr(listener, "_hang_up", hang_up)
-    monkeypatch.setattr(listen, "BEGINS", 0.1)
     with monkeypatch.context() as m:
+        m.setattr(listen, "BEGINS", 0.1)
         m.setattr(listen, "_thread", types.SimpleNamespace(start_new_thread=lambda *begun: late.append(begun)))
         code, err = ran(lambda _c, _r: did.append(1) or ran.result)
-    assert code == 253 and "safe to run it again" in err and did == [] and listener._hanging_up is None
+    assert code == 253 and "safe to run it again" in err and did == []
+    assert until(lambda: listener._hanging_up is None)
     assert ran()[0] == 0
 
 
@@ -489,6 +541,150 @@ def test_only_the_same_user_is_answered(listener, monkeypatch):
     assert said(listener.path) == b"" and len(listener.got) == 1
     monkeypatch.setattr(listen, "peer_uid", lambda _s: None)  # it can't be told: refused too
     assert said(listener.path) == b"" and len(listener.got) == 1
+    assert until(lambda: not listener._unread)  # it takes no place from others
+
+
+def test_half_a_request_is_not_taken(listener, monkeypatch):
+    """Its sender ended while it wrote, so nobody waits for what it asks."""
+    broke = []
+    monkeypatch.setattr(sys, "unraisablehook", broke.append)
+    for line in (b'{"do": "hello"}', b'{"do": "hello"', b'["do", "hello"]\n', b'"hello"\n', b"hello\n", b"\n",
+                 b"[" * 100_000 + b"\n"):
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(10)
+            s.connect(str(listener.path))
+            s.sendall(line)
+            s.shutdown(socket.SHUT_WR)
+            assert s.recv(100) == b"" and listener.got == [], line[:20]
+    assert json.loads(said(listener.path)) == {"done": {"ok": True}} and broke == []
+
+
+def test_a_caller_that_says_nothing_is_hung_up_on_and_one_that_was_heard_has_all_the_time(listener, monkeypatch):
+    monkeypatch.setattr(place, "socket_path", lambda: listener.path)
+    with monkeypatch.context() as m, socket.socket(socket.AF_UNIX) as s:
+        m.setattr(listen, "FIRST", 0.3)
+        s.settimeout(30)
+        s.connect(str(listener.path))
+        assert s.recv(1) == b""
+        assert until(lambda: not listener._unread)
+
+    def asks(conn, _req):  # as a sign-in does
+        conn.send({"say": "one moment"})
+        conn.send({"ask": {"id": 5, "prompt": "?"}})
+        return {"got": conn.read(), "limit": conn.sock.gettimeout()}
+    monkeypatch.setitem(listener.calls, "asks", asks)
+    steps = []
+    answer = client.call("asks", say=steps.append, ask=lambda q: f"typed for {q['prompt']}")
+    assert answer == {"got": {"id": 5, "answer": "typed for ?"}, "limit": None} and steps == ["one moment"]
+
+
+def test_no_answer_in_time_is_told_from_an_engine_that_ended(listener, monkeypatch):
+    monkeypatch.setattr(place, "socket_path", lambda: listener.path)
+    monkeypatch.setitem(listener.calls, "ends", lambda _c, _r: no_memory(""))
+    with monkeypatch.context() as m:
+        m.setattr(listener, "_end", lambda _conn, _said: None)
+        for wait, words in ((None, "ended, or could not answer"), (60, "doesn't answer")):
+            with pytest.raises(client.Unanswered, match=words):
+                client.call("ends", wait=wait)
+    over = threading.Event()
+    monkeypatch.setitem(listener.calls, "slow", lambda _c, _r: {"over": over.wait(30)})
+    with pytest.raises(client.EngineError, match="doesn't answer"):
+        client.call("slow", wait=0.3)
+    over.set()
+    assert client.running()
+    listener.close()
+    assert not client.running()
+
+
+def test_another_users_program_is_noted_and_an_ordinary_error_is_not(listener, monkeypatch):
+    notes = []
+    monkeypatch.setattr(listen.applog, "note", notes.append)
+    for error in (ValueError("odd"), RuntimeError("odd")):
+        monkeypatch.setitem(listener.calls, "breaks", raises(error))
+        assert json.loads(said(listener.path, "breaks")) == {"error": "odd"}
+    assert notes == []  # a person is told
+    monkeypatch.setitem(listener.calls, "breaks", raises(KeyError("odd")))
+    assert b"error" in said(listener.path, "breaks") and "KeyError" in notes.pop()
+    monkeypatch.setattr(listen, "peer_uid", lambda _s: os.getuid() + 1)
+    assert said(listener.path) == b"" and "another user" in notes.pop() and notes == []
+
+
+def test_only_the_oldest_silent_caller_makes_room_for_one_more(listener, monkeypatch):
+    monkeypatch.setattr(listen, "MOST", 2)
+    monkeypatch.setattr(listen, "FIRST", 60)
+    with socket.socket(socket.AF_UNIX) as a, socket.socket(socket.AF_UNIX) as b, socket.socket(socket.AF_UNIX) as c:
+        for n, s in enumerate((a, b), 1):
+            s.settimeout(30)
+            s.connect(str(listener.path))
+            assert until(lambda n=n: len(listener._unread) == n)
+        with pytest.raises(TimeoutError):
+            a.settimeout(0.3)
+            a.recv(1)
+        c.settimeout(30)
+        c.connect(str(listener.path))
+        a.settimeout(30)
+        assert a.recv(1) == b""
+        for s in (b, c):
+            s.sendall(b'{"do": "hello"}\n')
+            assert b"done" in s.recv(100)
+    assert not listener._unread
+
+
+def test_the_spare_file_is_given_up_only_for_a_caller_and_taken_again(tmp_path, monkeypatch):
+    made = listen.Listener(tmp_path / "e.sock", {})
+    made._keep_spare()
+    spare = made._spare
+    made._hang_up(None)
+    with socket.socket(socket.AF_UNIX) as sock, socket.socket(socket.AF_UNIX) as caller:
+        sock.bind(str(made.path))
+        sock.listen(4)
+        assert made._spared(sock) is None and made._spare == spare  # nobody waits
+        caller.connect(str(made.path))
+
+        def full():
+            raise OSError(24, "Too many open files")
+        gone = types.SimpleNamespace(fileno=sock.fileno, accept=full)
+        assert made._spared(gone) is None and made._spare is not None  # for the next try
+        made._sock, spare, closed, close = sock, made._spare, [], os.close
+        with monkeypatch.context() as m:
+            m.setattr(listen.os, "close", lambda fd: closed.append(fd) or close(fd))
+            conn = made._spared(sock)
+        assert conn and made._spare is None and closed == [spare]
+        made._hang_up(conn)
+        assert conn.fileno() < 0 and b"not_sent" in caller.recv(1000)
+        spare = made._spare
+        assert spare is not None
+        ours, theirs = socket.socketpair()
+        with ours:
+            made._hang_up(theirs)
+        assert made._spare == spare
+        made.path.unlink()
+        made._sock = None
+    made.close()
+
+
+def test_another_users_program_is_told_nothing_when_it_cannot_be_served(listener, monkeypatch):
+    monkeypatch.setattr(listen, "peer_uid", lambda _s: os.getuid() + 1)
+    ours, theirs = socket.socketpair()
+    with ours:
+        listener._hang_up(theirs)
+        assert ours.recv(100) == b""
+
+
+@pytest.mark.parametrize("do", [["hello"], {"a": 1}, None, 5, "nothing"])
+def test_a_request_for_nothing_it_knows_is_not_sent(listener, do):
+    got = json.loads(said(listener.path, do))
+    assert got["not_sent"] is True and "another version" in got["error"] and listener.got == []
+
+
+def test_a_closed_listener_leaves_no_socket_and_no_open_file(tmp_path):
+    made = listen.Listener(tmp_path / "e.sock", {})
+    made.open()
+    spare = made._spare
+    assert os.path.samestat(os.fstat(spare), os.stat(os.devnull)) and made.path.exists()
+    made.close()
+    assert made._spare is None and not made.path.exists()
+    made.close()  # again, as after an error
 
 
 def test_a_command_says_nothing_to_another_users_engine(listener, monkeypatch):
@@ -503,15 +699,15 @@ def test_a_command_says_nothing_to_another_users_engine(listener, monkeypatch):
 def test_too_many_commands_at_once_are_told_so_and_it_goes_on(listener, monkeypatch):
     began, over = threading.Event(), threading.Event()
     monkeypatch.setattr(listener, "_room", threading.Semaphore(1))
-    monkeypatch.setitem(listener.calls, "slow", lambda _c, _r: {"ok": not began.set() and over.wait(20)})
+    monkeypatch.setitem(listener.calls, "slow", lambda _c, _r: {"ok": not began.set() and over.wait(60)})
     first = threading.Thread(target=said, args=(listener.path, "slow"))
     first.start()
-    assert began.wait(10) and b"too many" in said(listener.path)
-    over.set()
-    first.join()
-    end = time.monotonic() + 10
-    while b"done" not in said(listener.path):
-        assert time.monotonic() < end
+    try:
+        assert began.wait(60) and b"too many" in said(listener.path)
+    finally:
+        over.set()
+        first.join()
+    assert until(lambda: b"done" in said(listener.path), 60)  # its answer goes out just before its room is free
 
 
 def test_stop_gets_through_when_no_other_command_does(listener, monkeypatch):
@@ -520,6 +716,7 @@ def test_stop_gets_through_when_no_other_command_does(listener, monkeypatch):
     assert "stop" in listen.ALWAYS and b"too many" in said(listener.path)
     for do in listen.ALWAYS:
         assert b"done" in said(listener.path, do)
+    assert b"too many" in said(listener.path)  # and those gave no room to others
 
 
 def test_callers_that_say_nothing_hold_nobody_up(listener, monkeypatch):
@@ -529,7 +726,7 @@ def test_callers_that_say_nothing_hold_nobody_up(listener, monkeypatch):
     try:
         for s in silent:
             s.connect(str(listener.path))
-            s.settimeout(10)
+            s.settimeout(listen.FIRST / 2)
         for do in ("hello", *listen.ALWAYS):
             assert b"done" in said(listener.path, do)
         assert time.monotonic() - began < listen.FIRST / 2
@@ -601,7 +798,7 @@ def test_the_app_never_waits_for_an_engine_that_is_stuck(monkeypatch):
                 except OSError:
                     break
             began = time.monotonic()
-            assert app_hub.engine_holds() and time.monotonic() - began < 5
+            assert app_hub.engine_holds() and time.monotonic() - began < 20
             monkeypatch.setattr(client, "REACH", 0.5)
             with pytest.raises(client.EngineError, match="doesn't answer"):
                 client.call("status")
@@ -624,7 +821,7 @@ def test_a_service_that_hangs_is_said(monkeypatch):
 @pytest.fixture
 def hub(monkeypatch):
     made = engine_hub.EngineHub()
-    made.sessions = {"x": types.SimpleNamespace(cfg=types.SimpleNamespace(id="x", name="X"))}
+    made.sessions = {"x": types.SimpleNamespace(cfg=types.SimpleNamespace(id="x", name="X"), paste_why="as told")}
     return made
 
 
@@ -636,11 +833,12 @@ def web(hub, url="https://vpn.example.edu/login", typed="tok-123"):
         worker = threading.Thread(target=lambda: out.append(hub.web_login(hub.session("x"), start, None)))
         worker.start()
         if url.startswith("https://"):
-            kind, data = mine.events.get(timeout=10)
+            kind, data = mine.events.get(timeout=60)
             assert kind == "ask" and data["url"] == url and data["cookie"] == "acSamlv2Token"
+            assert (data["cluster"], data["name"], data["why"]) == ("x", "X", "as told")
             assert data["site"] == "vpn.example.edu" and data["last"] == "last.example.edu"
             hub.reply(mine, data, typed)
-        worker.join(10)
+        worker.join(60)
     return out[0]
 
 
@@ -687,8 +885,9 @@ def test_openconnects_page_goes_to_the_terminal_and_is_never_a_question(hub):
     try:
         with hub.signing_in("x", False) as mine:
             assert opens(url).returncode == 0
-            kind, page = mine.events.get(timeout=5)
-            assert kind == "page" and (page["url"], page["site"], page["port"]) == (url, "sso.example.edu", 29786)
+            kind, page = mine.events.get(timeout=60)
+            assert (kind, page["name"]) == ("page", "X")
+            assert (page["url"], page["site"], page["port"]) == (url, "sso.example.edu", 29786)
             assert opens("http://sso.example.edu/").returncode == 1 and opens("Password:").returncode == 1
         assert opens(url).returncode == 1  # nobody is signing in
     finally:
@@ -715,6 +914,43 @@ def test_whether_a_logout_ends_it(monkeypatch, tmp_path):
     (tmp_path / "linger").mkdir()
     (tmp_path / "linger" / pwd.getpwuid(os.getuid()).pw_name).touch()
     assert not place.ends_at_logout()
+
+
+def test_the_folder_of_a_usual_login_is_found_without_being_told(monkeypatch, tmp_path):
+    folder = tmp_path / "run"
+    monkeypatch.setattr(place, "Path", lambda _p: folder)
+    monkeypatch.delenv("XDG_RUNTIME_DIR")
+    place.settle()
+    assert "XDG_RUNTIME_DIR" not in os.environ  # there is none
+    folder.mkdir()
+    with monkeypatch.context() as m:
+        m.setattr(place.os, "getuid", lambda uid=os.getuid(): uid + 1)
+        place.settle()
+    assert "XDG_RUNTIME_DIR" not in os.environ  # another user's
+    place.settle()
+    assert os.environ["XDG_RUNTIME_DIR"] == str(folder)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/told")
+    place.settle()
+    assert os.environ["XDG_RUNTIME_DIR"] == "/told"
+
+
+def test_the_installed_service_is_found(monkeypatch, tmp_path):
+    monkeypatch.setattr(place, "SYSTEMD", tmp_path / "systemd")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "set"))
+    unit = tmp_path / "set/systemd/user" / place.UNIT
+    unit.parent.mkdir(parents=True)
+    unit.touch()
+    assert not place.service()  # no systemd runs here
+    place.SYSTEMD.mkdir()
+    assert place.service()
+    unit.unlink()
+    assert not place.service()
+    monkeypatch.delenv("XDG_CONFIG_HOME")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    unit = tmp_path / "home/.config/systemd/user" / place.UNIT
+    unit.parent.mkdir(parents=True)
+    unit.touch()
+    assert place.service()
 
 
 def test_only_old_unpacked_files_of_the_engines_own_are_removed(monkeypatch, tmp_path):

@@ -20,6 +20,7 @@ import resource  # noqa: E402 - not on Windows
 
 from tests import fake_sshd  # noqa: E402
 from tests.engine.helpers import ROOT, Server  # noqa: E402
+from tests.helpers import until  # noqa: E402
 
 PASSWORD = "horse-" + secrets.token_hex(8)  # of this run, so what is found with it is from this run
 
@@ -69,6 +70,23 @@ def test_the_password_is_nowhere(server):
     if os.getuid():  # root may read any program's memory
         with pytest.raises(PermissionError):  # closed to other programs of the same user
             Path(f"/proc/{pid}/environ").read_bytes()
+
+
+def test_the_engine_holds_the_login_itself_whatever_the_environment_says(server, sshd):
+    """No keeper and no OpenSSH socket, which other programs of the same user could use: with the engine, all of it
+    ends."""
+    server.env.update(HPC_HUB_SSH="openssh", HPC_HUB_SSH_PERSIST="1")
+    connected(server)
+    assert server("run", "wulver", "echo on").stdout == "on\n"
+    pid = server.status()["engine"]["pid"]
+    limits = Path(f"/proc/{pid}/limits").read_text()
+    assert [x.split()[4:6] for x in limits.splitlines() if x.startswith("Max core file size")] == [["0", "0"]]
+    assert "Umask:\t0077\n" in Path(f"/proc/{pid}/status").read_text()
+    assert Path(f"/proc/{pid}/task/{pid}/children").read_text() == ""
+    conns = list(sshd.conns)
+    assert len(conns) == 1 and not conns[0].is_closed()
+    os.kill(pid, signal.SIGKILL)
+    assert until(conns[0].is_closed)
 
 
 RECORD = """import os, sys
@@ -144,8 +162,8 @@ def test_remember_without_a_keyring_is_refused_before_anything_is_asked(server, 
 
 def test_a_command_that_takes_too_long(server):
     connected(server)
-    got = server("run", "wulver", "--timeout", "1", "sleep 5")
-    assert got.returncode == 124 and "didn't end in 1 seconds" in got.stderr and "check before" in got.stderr
+    got = server("run", "wulver", "--timeout", "5", "sleep 60")
+    assert got.returncode == 124 and "didn't end in 5 seconds" in got.stderr and "check before" in got.stderr
     assert server("run", "wulver", "echo on").stdout == "on\n"
 
 
@@ -156,6 +174,17 @@ def test_a_restart_means_not_connected(server, sshd):
     server("forget", "sdsc")  # starts it again
     assert server.status()["engine"]["running"] and not server.wulver()["connected"]
     assert len(sshd.users) == 1
+
+
+def test_a_closed_terminal_ends_no_engine_and_an_ended_one_leaves_no_socket(server, sshd):
+    connected(server)
+    pid, sock = server.status()["engine"]["pid"], server.run_dir / "hpc-hub" / "engine.sock"
+    os.kill(pid, signal.SIGHUP)
+    time.sleep(0.5)
+    assert server("run", "wulver", "echo on").stdout == "on\n" and server.status()["engine"]["pid"] == pid
+    conn = sshd.conns[-1]
+    os.kill(pid, signal.SIGTERM)  # as systemd ends it
+    assert until(conn.is_closed) and until(lambda: not sock.exists())
 
 
 def test_the_app_and_the_engine_never_hold_the_clusters_together(server):
@@ -231,12 +260,12 @@ def test_an_exit_code_of_the_commands_own_is_passed_on(server):
     assert (got.returncode, got.stderr) == (255, "")
 
 
-def test_an_engine_that_ends_during_a_command_leaves_it_open_whether_it_ran(server):
+def test_an_engine_that_ends_during_a_command_leaves_it_open_whether_it_ran(server, tmp_path):
     connected(server)
     pid = server.status()["engine"]["pid"]
-    got = subprocess.Popen(server.command("run", "wulver", "sleep 30"), env=server.env, cwd=ROOT,
+    got = subprocess.Popen(server.command("run", "wulver", f"touch {tmp_path}/on; sleep 30"), env=server.env, cwd=ROOT,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
-    time.sleep(1.5)
+    assert until((tmp_path / "on").exists, 60)
     os.kill(pid, signal.SIGKILL)
     _, err = got.communicate(timeout=60)
     assert got.returncode == 254 and "may have run" in err
