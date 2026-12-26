@@ -23,7 +23,7 @@ import mutation  # noqa: E402
 @pytest.fixture(autouse=True)
 def _not_the_jobs_own_settings(monkeypatch):
     """These tests also run inside the mutation job: what its steps set must not reach mutation.main here."""
-    for name in ("SHARD", "FILES", "FUNCTIONS", "TESTS", "LEFT", "ABOUT"):
+    for name in ("SHARD", "SHARDS", "FILES", "FUNCTIONS", "TESTS", "LEFT", "ABOUT"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -171,15 +171,49 @@ def test_the_mutmut_config_names_the_files_and_tests(repository):
     assert "packaging/" in m["also_copy"] and "bin/" in m["also_copy"]
 
 
-def test_mutmut_leaves_out_the_tests_that_read_the_backends_source(repository):
+def test_mutmut_leaves_out_the_tests_that_cant_judge_a_mutant(repository):
     """mutmut's copy of a module holds every mutant beside the original under other names: a test that reads the
-    module's source (keys, imports, flags) finds them there and fails before any mutant is tested."""
+    module's source (keys, imports, flags) finds them there and fails before any mutant is tested. One that goes by
+    the clock fails beside three others for that alone, and each such failure would count as a bug noticed."""
     cfg = configparser.ConfigParser()
     cfg.read_string(mutation.mutmut_config(["hpc_hub/core/stall.py"], ["tests/core/"]))
     args = [a for a in cfg["mutmut"]["pytest_add_cli_args"].split("\n") if a]
-    assert args[args.index("-m") + 1] == "not source_scan"
+    assert args[args.index("-m") + 1] == "not source_scan and not by_the_clock"
     conftest = (mutation.ROOT / "tests" / "conftest.py").read_text(encoding="utf-8")
-    assert '"markers", "source_scan:' in conftest
+    assert '"markers", "source_scan:' in conftest and '"markers", "by_the_clock:' in conftest
+
+
+def test_the_tests_that_go_by_the_clock_run_everywhere_else(repository):
+    for wf in (mutation.ROOT / ".github" / "workflows").glob("*.yml"):
+        assert "by_the_clock" not in wf.read_text(encoding="utf-8"), wf.name
+    said = mutation.unfit(["tests/"])
+    for mark, why in mutation.UNFIT.items():  # each use is a decorator of one test, which is what unfit counts
+        uses = sum(len(re.findall(rf"\bmark\.{mark}\b", f.read_text(encoding="utf-8")))
+                   for f in (mutation.ROOT / "tests").rglob("*.py") if f != Path(__file__).resolve())
+        assert uses and f"{uses} that {why}" in said, (mark, uses, said)
+
+
+def test_the_summary_says_how_many_tests_are_left_out(repository, tmp_path, monkeypatch):
+    clock = "@pytest.mark.by_the_clock\ndef test_{}():\n    pass\n\n\n"
+    _py(tmp_path, "tests/core/test_a.py", clock.format("a") + '@pytest.mark.parametrize("x", [1, 2])\n'
+        + clock.format("b").replace("()", "(x)") + "@pytest.mark.source_scan\ndef test_c():\n    pass\n")
+    _py(tmp_path, "tests/api/test_other.py", clock.format("d"))
+    says = "Tests left out, so a bug that only they notice counts as not caught: "
+    one = f"{says}1 that read the backend's source files, 2 that go by the clock."
+    assert mutation.unfit(["tests/core/test_a.py"], tmp_path) == mutation.unfit(["tests/core/"], tmp_path) == one
+    assert mutation.unfit(["tests/api/"], tmp_path) == f"{says}1 that go by the clock."
+    _py(tmp_path, "tests/api/test_other.py", "def test_d():\n    pass\n")
+    assert mutation.unfit(["tests/api/"], tmp_path) == mutation.unfit([], tmp_path) == ""
+    # every job's summary starts with python_about, on a pull request and in the weekly run
+    monkeypatch.setattr(mutation, "unfit", lambda tests: f"left out of {len(tests)}")
+    weekly = dict(line.split("=", 1) for line in mutation.weekly(0).splitlines())
+    assert weekly["python_about"].endswith(f" left out of {len(weekly['python_tests'].split())}")
+    monkeypatch.setattr(mutation, "changed", lambda base, kinds="AMR": {} if kinds == "D" else {
+        "hpc_hub/core/stall.py": ""})
+    monkeypatch.setattr(mutation, "_git", lambda *args: b"")
+    lines, text, _ = mutation.targets("main")
+    about = re.search("python_about=(.*)", lines)[1]
+    assert re.search(r" left out of [1-9]\d*$", about) and about in text
 
 
 @pytest.fixture
@@ -302,6 +336,7 @@ def chosen(after: str, before: str = BEFORE) -> tuple[list[str], list[str], list
     ("size = 3", "size = 4", ([], [], ["32"])),
     ("class Box:", "class Box(dict):", ([], [], ["31"])),
     ("OLD = 1\n", "", ([], [], ["removed lines"])),
+    ("LIMIT = 5\nOLD = 1\n", "LIMIT = 5\nOLD = 1\nLIMIT = 5\n", ([], [], ["4"])),
     ("OLD = 1\n", "OLD = 1\nif OLD:\n    def late():\n        return 1\n", ([], [], ["4-6"])),
     ("    b += 1\n", "    # why\n\n    b += 1  # so\n", ([], [], [])),  # only comments
     ("import os\n", '"""What it is."""\nimport os\n', ([], [], ["1"])),  # a docstring can be printed
@@ -310,6 +345,12 @@ def chosen(after: str, before: str = BEFORE) -> tuple[list[str], list[str], list
 def test_a_change_chooses_the_functions_whose_code_it_touches(old, new, want):
     assert BEFORE.count(old) == 1
     assert chosen(BEFORE.replace(old, new)) == want
+
+
+def test_one_of_two_equal_statements_that_is_gone_is_said():
+    twice = BEFORE + "\n\nrun(1)\nrun(1)\n"
+    assert chosen(BEFORE + "\n\nrun(1)\n", twice) == ([], [], ["removed lines"])
+    assert chosen(twice, twice) == ([], [], [])
 
 
 def test_a_new_file_chooses_all_its_functions_and_a_moved_function_none():
@@ -445,6 +486,16 @@ def test_what_mutmut_cant_test_is_listed_and_starts_no_job(pull_request, tmp_pat
     assert "; changed, but mutmut leaves out: `hpc_hub.core.c.x_wrapped` (decorator)\n" in text
     assert "plants no bug in (decorated ones and others): 1," in text
     assert "`hpc_hub/core/b.py`: 0 of 0 functions chosen; removed: `hpc_hub.core.b.x_same`, " in text  # a deleted file
+
+
+@pytest.mark.parametrize("to", ["tools/b.py", "hpc_hub/vendor/b.py", "hpc_hub/core/b.txt"])
+def test_a_file_moved_out_of_the_backend_is_named_as_removed(pull_request, tmp_path, capsys, to):
+    pull_request({"hpc_hub/core/b.py": BEFORE})
+    pull_request({"hpc_hub/core/b.py": None, to: BEFORE})  # unchanged: git calls it a rename
+    assert mutation.changed("main") == {to: "hpc_hub/core/b.py"}
+    lines, text = run_targets(capsys, tmp_path)
+    assert lines["python"] == "" and "removed functions: 7" in lines["python_about"]
+    assert "`hpc_hub/core/b.py`: 0 of 0 functions chosen; removed: `hpc_hub.core.b.x_same`, " in text
 
 
 def test_a_renamed_file_is_compared_with_the_one_it_was(pull_request, tmp_path, capsys):
@@ -898,10 +949,10 @@ def test_the_real_selection_is_never_smaller_than_the_folder_rule():
         assert got == ["tests/"] or folder in got, (f, got)
 
 
-@pytest.mark.parametrize("shards", [1, 2, 5, 10])
+@pytest.mark.parametrize("shards", mutation.SHARDS)
 def test_the_shards_split_the_mutants_between_them_once_each(shards):
     import fnmatch
-    names = [f"hpc_hub.core.x.x_f__mutmut_{n}" for n in range(1, 60)] + ["hpc_hub.core.x.xǁCǁm__mutmut_7"]
+    names = [f"hpc_hub.core.x.x_f__mutmut_{n}" for n in range(1, 230)] + ["hpc_hub.core.x.xǁCǁm__mutmut_7"]
     for name in names:
         mine = [k for k in range(shards) if mutation.in_shard(name, (k, shards))]
         globbed = [k for k in range(shards)
@@ -950,13 +1001,19 @@ def test_a_shards_summary_counts_only_its_mutants_and_says_how_many_of_how_many(
 
 def test_the_python_job_runs_its_mutants_in_shards_within_a_time_limit():
     python = job("python")
-    assert 10 % mutation.SHARDS == 0  # by the last digit: any other number gives uneven shards and wrong counts
-    assert f"shard: {list(range(mutation.SHARDS))}" in python and "fail-fast: false" in python
-    assert python.count(f'SHARD: "${{{{ matrix.shard }}}}/{mutation.SHARDS}"') == 2  # the globs' step, the summary's
+    assert not [n for n in mutation.SHARDS if 100 % n]  # by the last two digits: any other number gives uneven shards
+    split = "needs.python-tests.outputs"  # by the first job's times (plan)
+    assert f"shard: ${{{{ fromJSON({split}.shards) }}}}" in python and "fail-fast: false" in python
+    assert python.count(f'SHARD: "${{{{ matrix.shard }}}}/${{{{ {split}.count }}}}"') == 2  # the globs' step, summary's
+    assert all(f"      {name}: ${{{{ steps.first.outputs.{name} }}}}\n" in job("python-tests")
+               for name in ("ready", "count", "shards"))
+    # the account runs 20 jobs at once, and the other checks need some of them
+    assert int(re.search(r"max-parallel: (\d+)", python)[1]) <= 10
     run = code(python)
     assert 'mapfile -t globs < <(python .github/ci/mutation.py shard-globs)' in run
     limit = int(re.search(r"limit=\$\(\(SECONDS \+ (\d+) \* 60\)\)", run)[1])
     kill = int(re.search(r'timeout --signal=INT --kill-after=(\d+)m "\$\(\(limit - SECONDS\)\)s"', run)[1])
+    assert mutation.GOAL + 20 <= mutation.LIMIT == limit  # what a shard is expected to take leaves some to spare
     assert limit + kill + 10 <= int(re.search(r"timeout-minutes: (\d+)", python)[1])  # the summary still runs
 
 
@@ -1060,7 +1117,7 @@ def test_a_shard_with_no_mutant_of_its_own_tests_them_all(tmp_path, monkeypatch,
 CHOSEN = "hpc_hub.a.x_f hpc_hub.a.xǁCǁm hpc_hub.a.x_g"
 
 
-@pytest.mark.parametrize("shards", [1, 2, 5, 10])
+@pytest.mark.parametrize("shards", mutation.SHARDS)
 def test_the_shards_split_only_the_chosen_functions_mutants_evenly(shards):
     import fnmatch
     chosen = mutation.functions(CHOSEN)
@@ -1079,7 +1136,7 @@ def test_the_shards_split_only_the_chosen_functions_mutants_evenly(shards):
     assert sum(count.values()) == 30
     small = mutation.functions(" ".join(f"hpc_hub.a.x_f{i}" for i in range(20)))  # 20 functions of 1 mutant each
     split = [sum(mutation.in_shard(f"{f}__mutmut_1", (k, shards), small) for f in small) for k in count]
-    assert set(split) == {20 // shards}
+    assert sum(split) == 20 and max(split) - min(split) <= 1
 
 
 def test_the_summary_counts_the_chosen_functions_mutants_by_what_became_of_them(tmp_path, monkeypatch, capsys):
@@ -1129,6 +1186,105 @@ def test_chosen_functions_without_a_mutant_pass_and_are_named(tmp_path, monkeypa
     assert code != 0 and "Nothing to mutate" not in text, text  # no record: it stopped before
 
 
+def stats(seconds: dict[str, float]) -> dict:
+    """mutmut's record of a first run: one test for each function, which takes so many seconds."""
+    return {"tests_by_mangled_function_name": {f: [f"tests/test_a.py::test_{f}"] for f in seconds},
+            "duration_by_test": {f"tests/test_a.py::test_{f}": s for f, s in seconds.items()}}
+
+
+def test_the_number_of_shards_follows_the_time_the_mutants_should_take():
+    def plan(seconds, each):
+        return mutation.plan(stats(seconds), [f"{f}__mutmut_{n}" for f in seconds for n in range(1, each + 1)],
+                             mutation.functions(" ".join(seconds)))
+    assert plan({"m.x_f": 2}, 20).count == 1  # a small change
+    slow = {f"m.x_{n}": 100 for n in range(10)}  # the clean run takes 1000 s
+    counts = [plan(slow, each).count for each in (10, 60, 140, 300)]
+    assert counts == [1, 2, 5, 10]  # more mutants, more jobs, each with some time to spare
+    assert all(plan(slow, each).hung <= mutation.GOAL for each in (10, 60, 140, 300))
+    assert plan({f: 5 for f in slow}, 300).count < 10  # as many mutants, but quick tests
+    too_much = plan(slow, 3000)
+    assert too_much.count == 25 and too_much.hung > mutation.LIMIT  # it runs, says so, and ends red
+    # one slow function has its mutants in a few of many shards: the time is that of the fullest
+    uneven = mutation.plan(stats({"m.x_f": 1500}), ["m.x_f__mutmut_1", "m.x_f__mutmut_101"])
+    assert uneven.minutes == round(3 + 25 + 2 * (5 + 600) / 4 / 60) and uneven.count == 1
+    assert mutation.plan({"tests_by_mangled_function_name": {}, "duration_by_test": {}}, ["m.x_f__mutmut_1"]).count == 1
+
+
+@pytest.mark.parametrize("seconds,functions,each", [(1300, 1, 3), (2000, 8, 10), (1300, 3, 1), (5, 1, 1)])
+def test_only_shards_with_a_mutant_start_and_no_more_than_help(seconds, functions, each, tmp_path, monkeypatch, capsys):
+    """Tests of 1300 s are over the goal in any number of shards: three mutants then had 25 jobs, 22 with none."""
+    names = [f"hpc_hub.a.x_f{i}" for i in range(functions)]
+    keys = [f"{f}__mutmut_{n}" for f in names for n in range(1, each + 1)]
+    monkeypatch.setenv("FUNCTIONS", " ".join(names))
+    run = mutmut_run(tmp_path, monkeypatch, keys, {}, 1)
+    (run[3] / "mutmut-stats.json").write_text(json.dumps(stats(dict.fromkeys(names, seconds))))
+    assert mutation.main(["first", str(run[3]), str(tmp_path / "summary")]) == 0
+    out = dict(line.split("=", 1) for line in capsys.readouterr().out.splitlines())
+    count, shards, chosen = int(out["count"]), json.loads(out["shards"]), mutation.functions(" ".join(names))
+
+    def sizes(n):
+        return [sum(mutation.in_shard(key, (k, n), chosen) for key in keys) for k in range(n)]
+    assert shards == [k for k, size in enumerate(sizes(count)) if size] and sum(sizes(count)) == len(keys)
+    if seconds > 1000:  # as each mutant takes as long as any other, the fullest shard is the one with the most
+        assert count == min(n for n in mutation.SHARDS if max(sizes(n)) == min(max(sizes(m)) for m in mutation.SHARDS))
+    else:
+        assert count == 1
+    assert f"split between {len(shards)} job" in (tmp_path / "summary").read_text("utf-8")
+
+
+def test_a_mutant_in_a_shard_that_was_not_started_fails_every_summary(tmp_path, monkeypatch, capsys):
+    names = [f"hpc_hub.a.x_f__mutmut_{n}" for n in range(1, 4)]
+    run = mutmut_run(tmp_path, monkeypatch, names, dict.fromkeys(names, "killed"), 0, "1/5")
+    monkeypatch.setenv("SHARDS", "[1, 2, 3]")  # the others have no mutant, so they need no job
+    code, text = run_summary(capsys, *run)
+    assert code == 0 and "not started" not in text, text
+    for started, lost in (("[1]", 2), ("[1, 2]", 1), ("[]", 3)):
+        monkeypatch.setenv("SHARDS", started)
+        code, text = run_summary(capsys, *run)
+        assert code != 0 and f"{lost} of the 3 mutants are in a shard that was not started" in text, text
+    summary = job("python")[job("python").index("- if: always()"):]
+    assert "\n          SHARDS: ${{ needs.python-tests.outputs.shards }}  #" in summary
+    assert "shard: ${{ fromJSON(needs.python-tests.outputs.shards) }}\n" in job("python")  # the same list
+
+
+@pytest.mark.parametrize("statuses,passes", [
+    (["timeout"], True), (["timeout"] * 2, True),  # each can be an endless loop, which is a fair catch
+    (["timeout"] * 3, False), (["timeout"] * 3 + ["no tests"], False),  # more likely the tests are too slow
+    (["timeout"] * 3 + ["killed"], True), (["timeout"] * 3 + ["survived"], True)])
+def test_a_shard_whose_mutants_all_timed_out_proves_nothing(statuses, passes, tmp_path, monkeypatch, capsys):
+    """A test that checks nothing, with a slow fixture, was "All 4 mutants were caught by a test"."""
+    lines = {f"hpc_hub.a.x_f__mutmut_{n}": status for n, status in enumerate(statuses, 1)}
+    code, text = run_summary(capsys, *mutmut_run(tmp_path, monkeypatch, lines, lines, 0))
+    assert (code == 0) == passes and "caught by a test" not in text, text
+    assert ("so this says nothing about the tests" in text) != passes, text
+    if not {"survived", "no tests"} & set(statuses):
+        assert f"All {len(statuses)} mutants were caught or timed out." in text, text
+
+
+def test_the_first_job_says_when_there_is_too_much_for_all_the_shards(tmp_path, monkeypatch, capsys):
+    keys = [f"hpc_hub.a.x_f__mutmut_{n}" for n in range(1, 9000)]
+    monkeypatch.setenv("FUNCTIONS", "hpc_hub.a.x_f")
+    run = mutmut_run(tmp_path, monkeypatch, keys, {}, 1)
+    (run[3] / "mutmut-stats.json").write_text(json.dumps(stats({"hpc_hub.a.x_f": 300})))
+    summary = tmp_path / "summary"
+    assert mutation.main(["first", str(run[3]), str(summary)]) == 0
+    assert "count=25\nshards=[0, 1, " in capsys.readouterr().out
+    assert "some mutants may not be reached: that job is then red" in summary.read_text("utf-8")
+
+
+def test_a_mutant_that_hangs_is_given_up_after_a_few_times_its_tests_time(repository, tmp_path, monkeypatch, capsys):
+    """Three that hung in a function with 5 minutes of tests held three jobs up for 80 minutes each (15 times)."""
+    m = configparser.ConfigParser()
+    m.read_string(mutation.mutmut_config(["hpc_hub/core/stall.py"], ["tests/core/"]))
+    more, spare = float(m["mutmut"]["timeout_multiplier"]), float(m["mutmut"]["timeout_constant"])
+    assert (325 + spare) * more < 25 * 60
+    assert more >= 4 and spare * more >= 30  # but not one that is only slow, beside three others
+    lines = {"hpc_hub.a.x_f__mutmut_1": "timeout", "hpc_hub.a.x_f__mutmut_2": "killed"}
+    code, text = run_summary(capsys, *mutmut_run(tmp_path, monkeypatch, lines, lines, 0))
+    assert code == 0 and "1 timed out (counted as caught)" in text
+    assert "a bug that only makes the code slow can be among them: `hpc_hub.a.x_f__mutmut_1`." in text  # you can look
+
+
 def test_the_shards_start_only_after_a_first_run_that_worked(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("FUNCTIONS", "hpc_hub.a.x_f")
     summary, mutants = tmp_path / "summary", tmp_path / "mutants"
@@ -1140,8 +1296,10 @@ def test_the_shards_start_only_after_a_first_run_that_worked(tmp_path, monkeypat
         return code, capsys.readouterr().out, summary.read_text("utf-8")
     code, out, text = first(["hpc_hub.a.x_f__mutmut_1"])
     assert code == 1 and out == "ready=false\n" and "No mutant was tested" in text  # mutmut kept no stats: it failed
-    (mutants / "mutmut-stats.json").write_text("{}")
-    assert first(["hpc_hub.a.x_f__mutmut_1"]) == (0, "ready=true\n", "")
+    (mutants / "mutmut-stats.json").write_text(json.dumps(stats({"hpc_hub.a.x_f": 60})))
+    code, out, text = first(["hpc_hub.a.x_f__mutmut_1"])
+    assert code == 0 and out == "ready=true\ncount=1\nshards=[0]\n"
+    assert "1 mutants, split between 1 job. The fullest should take about 4 minutes, or 9 when a mutant hangs." in text
     code, out, text = first([])
     assert code == 0 and out == "ready=false\n" and "Nothing to mutate" in text and "`hpc_hub.a.x_f`" in text
     (mutants / "hpc_hub" / "a.py.meta").unlink()
@@ -1160,6 +1318,8 @@ def test_the_first_run_of_the_tests_is_tried_twice(tmp_path, works_at, runs):
     (bin_ / "python").write_text("#!/bin/sh\nexit 0\n")
     for tool in bin_.iterdir():
         tool.chmod(0o755)
+    (tmp_path / "mutants").mkdir()  # one that the pull request holds: it says nothing about this run
+    (tmp_path / "mutants" / "mutmut-stats.json").write_text("{}")
     env = {**os.environ, "PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}", "GITHUB_OUTPUT": str(tmp_path / "out"),
            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary")}
     res = subprocess.run(["bash", "-e", "-c", run_block(job("python-tests"), "The tests of each function")],
@@ -1169,6 +1329,7 @@ def test_the_first_run_of_the_tests_is_tried_twice(tmp_path, works_at, runs):
     first, shards = job("python-tests"), job("python")
     assert "path: mutants/mutmut-stats.json" in first
     assert "name: mutation-python-tests\n          path: mutants\n" in shards
+    assert shards.index("- run: rm -rf mutants") < shards.index("uses: actions/download-artifact@")
 
 
 def test_mutants_of_a_function_that_the_choice_does_not_know_fail(tmp_path, monkeypatch, capsys):
@@ -1186,13 +1347,29 @@ def test_the_weekly_run_goes_through_all_of_the_backend(repository, monkeypatch,
     files = mutation.python_files(mutation.tracked())
     weeks = [mutation.portion(files, w) for w in range(100, 100 + mutation.PORTIONS)]
     assert all(weeks) and sorted(f for w in weeks for f in w) == sorted(files)  # each once, no week without any
+    # the fullest week must fit in a night: 170 kB of code make some 240 mutants in the fullest of 25 jobs, which on the
+    # slowest modules is all that a job can test in its time
+    size = {f: (mutation.ROOT / f).stat().st_size for f in files}
+    fullest = max(sum(size[f] for f in w) for w in weeks)
+    assert fullest < 170_000, f"{fullest} bytes in one week: try other numbers for DEAL, or more weeks (PORTIONS)"
     monkeypatch.setattr(mutation.time, "time", lambda: 100.5 * 7 * 24 * 3600)
     assert mutation.main(["portion"]) == 0
     lines = dict(line.split("=", 1) for line in capsys.readouterr().out.splitlines())
-    assert lines["python"].split() == weeks[0] and lines["python_tests"] and "python_functions" not in lines
+    assert lines["python"].split() == weeks[0] and lines["python_tests"]
+    every = [n for f in weeks[0] for n in mutation.choose(f, (mutation.ROOT / f).read_bytes(), b"").chosen]
+    assert lines["python_functions"].split() == every and every  # by name, or the shards would be uneven
     assert f"every function of {len(weeks[0])} files" in lines["python_about"]
     assert "mutation.py portion" in job("targets")
-    assert mutation.SHARDS <= 10  # the account runs 20 jobs at once
+
+
+def test_the_weekly_run_is_over_by_the_morning():
+    minute, hour = map(int, re.search(r'cron: "(\d+) (\d+) \* \* 6"', WORKFLOW).groups())
+    morning = 12 * 60 - (hour * 60 + minute)  # 8 in New York is 12:00 UTC in summer, an hour later in winter
+    at_once = int(re.search(r"max-parallel: (\d+)", job("python"))[1])
+    rounds = -(-mutation.SHARDS[-1] // at_once)
+    first = 50  # minutes for the first job (48 on 2026-12-26)
+    late = 30  # GitHub starts a schedule late when it is busy
+    assert late + first + rounds * mutation.GOAL <= morning  # GOAL has room for a mutant that hangs in each job
 
 
 def code_of_the_mutants_step() -> str:

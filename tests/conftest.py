@@ -413,6 +413,9 @@ def pytest_configure(config):
                                        "(the test stands in for the vault modules itself)")
     config.addinivalue_line("markers", "source_scan: reads the backend's source files rather than running them "
                                        "(left out of mutation runs: mutmut's copy holds every mutant beside the code)")
+    config.addinivalue_line("markers", "by_the_clock: fails on a slow computer though the code is right, as it has "
+                                       "little time to spare (left out of mutation runs: four at once are slow, and "
+                                       "a failure there counts as a bug noticed)")
 
 
 def pytest_report_header(config):
