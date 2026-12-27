@@ -397,7 +397,7 @@ hh_left() {
 hh_any() { hh_l=$(hh_left "$1"); [ -n "$hh_l" ] || hh_l=$(hh_left "$1"); [ -n "$hh_l" ]; }
 hh_first=$(hh_tab "$1" | awk '$1 == $2 && $4 > 0 {print $2, $4; exit}')
 hh_w1=${hh_first% *}; hh_front1=${hh_first#* }
-hh_any "$1" || hh_say gone
+[ -n "$hh_first" ] || hh_any "$1" || hh_say gone  # an open tab's shell was just found: no need to look again
 hh_p=$(hh_tab "$1" | awk '$1 == $2 {print $1}'); [ -z "$hh_p" ] || kill -HUP $hh_p 2>/dev/null
 SECONDS=0; hh_asked=
 while :; do

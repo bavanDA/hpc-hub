@@ -230,14 +230,14 @@ def test_an_agent_that_ends_while_stop_looks_for_the_last_time_is_not_told(clust
     sleeps = f"trap '' HUP TERM; echo $$ > {cluster.root}/agent; exec sleep 300"
     tab = Tab(cluster, shlex.join(["bash", "-c", sleeps]), ready="agent")
     pid, ps, calls = noted(cluster, "agent"), cluster.node_bin / "ps", cluster.root / "calls"
-    # Stop asks ps three times before it closes the terminal, once in each look, and once before it asks to end
+    # Stop asks ps twice before it closes the terminal, once in each look, and once before it asks to end
     ps.write_text(ps.read_text().replace("#!/bin/bash\n", f"""#!/bin/bash
 echo >> {calls}
-case $(wc -l < {calls}) in 4) sleep 2.1;; 6) sleep 3.1; kill -KILL {pid}
+case $(wc -l < {calls}) in 3) sleep 2.1;; 5) sleep 3.1; kill -KILL {pid}
   until grep -q ') Z ' /proc/{tab.pid}/stat; do sleep 0.1; done;; esac
 """))
     terminals.stop("t", NAME, NODE)
-    assert not runs(pid) and tab.ended() and len(calls.read_text()) == 8  # nothing is left: two looks
+    assert not runs(pid) and tab.ended() and len(calls.read_text()) == 7  # nothing is left: two looks
 
 
 @pytest.mark.parametrize("look", [2, 4])  # the one before Stop does anything, and the first one after
