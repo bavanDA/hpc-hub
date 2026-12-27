@@ -18,7 +18,7 @@ from . import place
 
 LOCK_WAIT = 5.0  # seconds for an engine or an app that just ended to let go of the lock
 GATE = 5.0  # seconds a sign-in may take to begin: it reads the keyring, which can hang
-SIGN_IN = 8.0  # seconds a sign-in that is cut off then gets to end by itself, before its VPN is logged out
+SIGN_IN = 7.0  # seconds a sign-in that is cut off then gets to end by itself, before its VPN is logged out
 END = 28.0  # seconds for all connections to close, SIGN_IN with it (the service's TimeoutStopSec is longer than both)
 REFUSED = 3  # exit code: something else holds the connections, or the socket can't be made
 LEFT_BEHIND = 2 * 24 * 3600.0  # seconds: longer than any command runs (calls.LONGEST)

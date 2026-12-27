@@ -198,6 +198,8 @@ def mark(name):
     (marks / name).touch()
 def disconnect(self):
     time.sleep(1)
+    while how == "late" and not (marks.parent / "told").exists():  # the engine is there until the caller has its answer
+        time.sleep(0.01)
     mark("disconnected")
     real_disconnect(self)
 def until_it_ends():
@@ -256,6 +258,7 @@ def test_an_engine_that_ends_closes_everything_first(server, tmp_path, monkeypat
             client.call("connect", {"cluster": "wulver", "user": "jdoe"})
         except client.EngineError as e:
             told.append(str(e))
+            (tmp_path / "told").touch()
     with subprocess.Popen([sys.executable, "-c", ENDS, how, str(marks)], env=server.env, cwd=ROOT) as engine:
         try:
             assert until(client.running, 60)
@@ -315,7 +318,7 @@ def test_a_signal_ends_the_engine_whenever_it_comes(server, monkeypatch, when):
 def test_the_service_gives_the_engine_the_time_it_takes_to_end():
     unit = (ROOT / "packaging" / "install-engine.sh").read_text()
     assert serve.GATE + serve.END + 5 <= int(unit.split("TimeoutStopSec=")[1].split()[0])
-    assert serve.SIGN_IN + 15 + 5 <= serve.END  # the SSH login and the VPN, each with its own limit (ssh_async.py)
+    assert serve.SIGN_IN + 15 + 5 < serve.END  # the SSH login and the VPN, each with its own limit (ssh_async.py)
 
 
 def test_the_app_and_the_engine_never_hold_the_clusters_together(server):

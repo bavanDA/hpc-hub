@@ -4,6 +4,8 @@ kept and told. Nothing here signs in: the session's own sign-in is a stand-in.""
 import contextlib
 import os
 import queue
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -15,8 +17,9 @@ if not sys.platform.startswith("linux"):
     pytest.skip("the engine is for Linux servers", allow_module_level=True)
 
 from hpc_hub.api import hub as app_hub  # noqa: E402
-from hpc_hub.connect import vpn_local  # noqa: E402
+from hpc_hub.connect import vpn_android, vpn_local  # noqa: E402
 from hpc_hub.connect.state import State  # noqa: E402
+from hpc_hub.connect.vpn import VpnError  # noqa: E402
 from hpc_hub.core import config, credentials  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from hpc_hub.core.credentials import Login  # noqa: E402
@@ -359,22 +362,76 @@ def test_a_disconnect_that_hangs_is_said(engine, monkeypatch):
         late.cancel()
 
 
-@pytest.mark.parametrize("enabled,up,noted,downs", [
-    (True, True, False, 1), (True, True, True, 1), (True, False, False, 0), (False, True, False, 0)])
-def test_a_vpn_of_a_sign_in_that_does_not_end_is_logged_out(engine, monkeypatch, enabled, up, noted, downs):
-    """Such a sign-in may have started the VPN without having noted it: nobody would log it out later."""
-    calls_, stuck = [], threading.Event()
-    vpn = SimpleNamespace(is_active=lambda: up, down=lambda: calls_.append("down"))
+class Runs:
+    """An openconnect that this engine started."""
+
+    def poll(self):
+        return None
+
+
+class Ended:
+    def poll(self):
+        return 1
+
+
+@pytest.mark.parametrize("began,noted,stuck,downs", [
+    (Runs(), False, True, 1),  # the sign-in hadn't said yet that it is up
+    (Runs(), True, True, 1), (None, True, False, 1),  # the sign-in used it, whoever started it
+    (None, False, False, 0),  # nobody signed in here: it is the app's, which left it up
+    (None, False, True, 0),  # a sign-in that is stuck before its VPN: still the app's
+    (Ended(), False, True, 0)])
+def test_only_a_vpn_of_the_engines_own_is_logged_out(engine, monkeypatch, began, noted, stuck, downs):
+    ended, go = [], threading.Event()
+    vpn = SimpleNamespace(is_active=lambda: True, down=lambda: ended.append("down"))
     monkeypatch.setattr(engine_hub.ClusterSession, "vpn", vpn)
+    monkeypatch.setattr(vpn_android, "_started", {"other": Runs(), **({"fake": began} if began else {})})
     monkeypatch.setattr("hpc_hub.connect.session.END_WAIT", 0.05)
-    engine.cfg.vpn.enabled, engine.s.vpn_used, engine.s.state = enabled, noted, State.VPN
-    engine.s._thread = threading.Thread(target=stuck.wait, daemon=True)
-    engine.s._thread.start()
+    engine.cfg.vpn.enabled, engine.s.vpn_used = True, noted
+    if stuck:
+        engine.s.state, engine.s._thread = State.VPN, threading.Thread(target=go.wait, daemon=True)
+        engine.s._thread.start()
     try:
         assert calls.let_go(engine.s, 60)
-        assert calls_ == ["down"] * downs and engine.s.state == State.DISCONNECTED and engine.s._thread.is_alive()
+        assert ended == ["down"] * downs and engine.s.state == State.DISCONNECTED
+        assert not stuck or engine.s._thread.is_alive()
     finally:
-        stuck.set()
+        go.set()
+
+
+def test_an_openconnect_that_a_stuck_sign_in_started_is_ended(engine, monkeypatch):
+    """With a program that really runs, in the real up(): it is known as the engine's own from its start."""
+    inside, go, made = threading.Event(), threading.Event(), []
+    vpn = vpn_android.AndroidVpn(engine.cfg, lambda _line: None)
+
+    def spawn(_argv):
+        made.append(subprocess.Popen(["sleep", "300"], stdin=subprocess.PIPE, stderr=subprocess.PIPE))
+        return made[-1]
+
+    def answers(*_a, **_k):
+        inside.set()
+        go.wait()
+        return False
+    monkeypatch.setattr(vpn, "_spawn", spawn)
+    monkeypatch.setattr(vpn_android, "ssh_answers", answers)
+    monkeypatch.setattr(engine_hub.ClusterSession, "vpn", vpn)
+    monkeypatch.setattr("hpc_hub.connect.session.END_WAIT", 0.05)
+
+    def signs_in():
+        with contextlib.suppress(VpnError):
+            vpn.up({"COOKIE": "not-a-real-one", "HOST": "127.0.0.1", "FINGERPRINT": "pin-sha256:" + "A" * 43 + "="},
+                   cancelled=go.is_set)
+    engine.cfg.vpn.enabled, engine.s.state = True, State.VPN
+    engine.s._thread = threading.Thread(target=signs_in, daemon=True)
+    engine.s._thread.start()
+    try:
+        assert inside.wait(60) and made[0].poll() is None and not engine.s.vpn_used
+        assert calls.let_go(engine.s, 60)
+        assert made[0].wait(60) == -signal.SIGTERM and engine.s._thread.is_alive()
+    finally:
+        go.set()
+        engine.s._thread.join(60)
+        for proc in made:
+            proc.kill()
 
 
 def test_no_node_is_taken_up_or_waited_for(engine):
