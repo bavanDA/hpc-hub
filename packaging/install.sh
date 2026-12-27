@@ -8,6 +8,8 @@
 # HPCHUB_NOSTART=1 doesn't start the app, HPCHUB_APPDIR puts the app in another folder.
 set -eu
 
+# all of it is one function, called on the last line: a download that was cut off does nothing
+install_hpc_hub() {
 REPO=bavanDA/hpc-hub
 BYHAND="Download it from https://github.com/$REPO/releases instead."
 say() { printf '%s\n' "$*"; }
@@ -139,3 +141,6 @@ fi
 if [ -z "${HPCHUB_NOSTART:-}" ]; then
   (nohup "$app" >/dev/null 2>&1 &) || true
 fi
+}
+
+install_hpc_hub
