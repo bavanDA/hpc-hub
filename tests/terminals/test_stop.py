@@ -223,8 +223,10 @@ def test_an_agent_that_does_not_end_is_told(cluster):
     assert f"bash ({pid})" in refused(NODE) and runs(pid)
 
 
-def test_an_agent_that_ends_while_stop_looks_for_the_last_time_is_not_told(cluster):
+def test_an_agent_that_ends_while_stop_looks_for_the_last_time_is_not_told(cluster, monkeypatch):
     """On a slow computer a look takes long, and what it saw may have ended by its end."""
+    assert "$SECONDS -ge 10 " in tmux._STOP  # out of the way here, so the speed of the looks doesn't matter
+    monkeypatch.setattr(tmux, "_STOP", tmux._STOP.replace("$SECONDS -ge 10 ", "$SECONDS -ge 25 "))
     sleeps = f"trap '' HUP TERM; echo $$ > {cluster.root}/agent; exec sleep 300"
     tab = Tab(cluster, shlex.join(["bash", "-c", sleeps]), ready="agent")
     pid, ps, calls = noted(cluster, "agent"), cluster.node_bin / "ps", cluster.root / "calls"
@@ -235,7 +237,30 @@ case $(wc -l < {calls}) in 4) sleep 2.1;; 6) sleep 3.1; kill -KILL {pid}
   until grep -q ') Z ' /proc/{tab.pid}/stat; do sleep 0.1; done;; esac
 """))
     terminals.stop("t", NAME, NODE)
-    assert not runs(pid) and tab.ended() and len(calls.read_text()) == 7
+    assert not runs(pid) and tab.ended() and len(calls.read_text()) == 8  # nothing is left: two looks
+
+
+@pytest.mark.parametrize("look", [2, 4])  # the one before Stop does anything, and the first one after
+def test_a_program_that_one_look_misses_is_not_called_ended(cluster, look):
+    """It had just started its successor and ended, so its old number was gone and the new one not in the list yet."""
+    tab = Tab(cluster, agent(cluster, "HUP TERM"), ready="agent")
+    pid, ps, calls = noted(cluster, "agent"), cluster.node_bin / "ps", cluster.root / "calls"
+    tab.close()
+    assert until(tab.ended)
+    ps.write_text(ps.read_text().replace("#!/bin/bash\n", f"""#!/bin/bash
+echo >> {calls}
+[ $(wc -l < {calls}) != {look} ] || {{ echo "1 ? S init"; exit; }}
+"""))
+    assert f"bash ({pid})" in refused(NODE) and runs(pid)
+
+
+def test_stop_does_not_look_for_ever(cluster):
+    """A tab that always has a program just ending: Stop answers before the app gives up waiting for it."""
+    check, grep = "grep -q ') [^ZX] '", cluster.node_bin / "grep"
+    assert check in tmux._STOP  # whether what the look saw still runs: here it never does
+    grep.write_text(grep.read_text().replace("#!/bin/bash\n", "#!/bin/bash\n[ \"$*\" != '-q ) [^ZX] ' ] || exit 1\n"))
+    Tab(cluster, agent(cluster, "HUP TERM"), ready="agent")
+    assert f"bash ({noted(cluster, 'agent')})" in refused(NODE)
 
 
 def test_an_agent_that_goes_on_after_its_tab_closed_is_told(cluster):

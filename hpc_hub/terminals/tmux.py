@@ -393,14 +393,16 @@ hh_left() {
   fi
   hh_tab "$1" | awk -v g="$hh_front1" '$1 == $2 || ($5 != "none" && $3 != g) {print $1}'
 }
+# One look can miss a program that just starts its successor and ends: only two empty ones in a row say none is left
+hh_any() { hh_l=$(hh_left "$1"); [ -n "$hh_l" ] || hh_l=$(hh_left "$1"); [ -n "$hh_l" ]; }
 hh_first=$(hh_tab "$1" | awk '$1 == $2 && $4 > 0 {print $2, $4; exit}')
 hh_w1=${hh_first% *}; hh_front1=${hh_first#* }
-[ -n "$(hh_left "$1")" ] || hh_say gone
+hh_any "$1" || hh_say gone
 hh_p=$(hh_tab "$1" | awk '$1 == $2 {print $1}'); [ -z "$hh_p" ] || kill -HUP $hh_p 2>/dev/null
 SECONDS=0; hh_asked=
 while :; do
   sleep 0.2
-  hh_l=$(hh_left "$1"); [ -n "$hh_l" ] || hh_say killed
+  hh_any "$1" || hh_say killed
   if [ -n "$hh_front1" ] && [ -z "$hh_asked" ] && [ $SECONDS -ge 2 ]; then
     # an agent that takes no notice of a closed terminal. Only what surely used it: any other is told, not ended
     hh_asked=1; hh_p=$(hh_tab "$1" | awk -v g="$hh_front1" '$3 == g && ($5 == "in" || ($1 == g && $5 == "out")) {
