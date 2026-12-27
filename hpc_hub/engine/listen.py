@@ -121,7 +121,16 @@ class Listener:
             if not self._sock:  # close()
                 return
             if not waits or self._not_read(conn):
-                self._hang_up(conn or self._spared(sock))
+                try:
+                    self._hang_up(conn or self._spared(sock))
+                finally:  # it does so itself, unless there was no memory even to begin it
+                    self._hanging_up = None
+                    if conn:
+                        try:
+                            conn.shutdown(socket.SHUT_RDWR)
+                        except OSError:  # quiet: it is closed, or gone
+                            pass
+                        conn.close()
             if not self._said:
                 self._said = True
                 applog.note(f"engine: its socket couldn't take a command: {type(e).__name__}: {e}")
@@ -166,7 +175,6 @@ class Listener:
             with suppress(OSError):  # it is gone already
                 conn.shutdown(socket.SHUT_RDWR)
             conn.close()
-            self._hanging_up = None
             if self._spare is None and self._sock:
                 self._keep_spare()
 

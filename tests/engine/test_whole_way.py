@@ -8,6 +8,7 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -18,6 +19,7 @@ if not sys.platform.startswith("linux"):
 
 import resource  # noqa: E402 - not on Windows
 
+from hpc_hub.engine import client, place, serve  # noqa: E402
 from tests import fake_sshd  # noqa: E402
 from tests.engine.helpers import ROOT, Server  # noqa: E402
 from tests.helpers import until  # noqa: E402
@@ -187,6 +189,86 @@ def test_a_closed_terminal_ends_no_engine_and_an_ended_one_leaves_no_socket(serv
     assert until(conn.is_closed) and until(lambda: not sock.exists())
 
 
+ENDS = """import sys, threading, time
+from pathlib import Path
+from hpc_hub.engine import calls, serve
+from hpc_hub.engine.hub import EngineSession
+how, marks = sys.argv[1], Path(sys.argv[2])
+def mark(name):
+    (marks / name).touch()
+def disconnect(self):
+    time.sleep(1)
+    mark("disconnected")
+    real_disconnect(self)
+def for_connect(cfg):
+    mark("begins")
+    if how == "hangs":
+        threading.Event().wait()
+    while not ended.is_set():
+        time.sleep(0.01)
+    time.sleep(1)
+    return real_logins(cfg)
+def connect(self, *logins):
+    mark("signs-in")
+    self._cancel.wait()
+    mark("cancelled")
+def waits():  # until the main thread sleeps in ended.wait()
+    while not ended._cond._waiters:
+        time.sleep(0.01)
+    with ended._cond:
+        mark("waits")
+def made(hub, end):
+    global ended
+    ended = end
+    threading.Thread(target=waits, daemon=True).start()
+    return Calls(hub, end)
+real_disconnect, EngineSession._disconnect = EngineSession._disconnect, disconnect
+Calls, calls.Calls = calls.Calls, made
+if how != "idle":
+    real_logins, calls.logins.for_connect = calls.logins.for_connect, for_connect
+    EngineSession._connect = connect
+if how == "hangs":
+    serve.GATE = 0.5
+serve.main()
+"""
+
+
+@pytest.mark.parametrize("how,left", [
+    ("idle", ["disconnected"]),  # it waits until each connection is closed
+    ("begins", ["begins", "cancelled", "disconnected", "signs-in"]),  # a sign-in that has just begun is one of them
+    ("hangs", ["begins", "disconnected"])])  # a keyring that never answers keeps no VPN from its log-out
+def test_an_engine_that_ends_closes_everything_first(server, tmp_path, monkeypatch, how, left):
+    marks, sock, told = tmp_path / "marks", server.run_dir / "hpc-hub" / "engine.sock", []
+    marks.mkdir()
+    monkeypatch.setattr(place, "socket_path", lambda: sock)
+
+    def signs_in():
+        try:
+            client.call("connect", {"cluster": "wulver", "user": "jdoe"})
+        except client.EngineError as e:
+            told.append(str(e))
+    with subprocess.Popen([sys.executable, "-c", ENDS, how, str(marks)], env=server.env, cwd=ROOT) as engine:
+        try:
+            assert until((marks / "waits").exists, 60)
+            person = threading.Thread(target=signs_in, daemon=True)
+            if how != "idle":
+                person.start()
+                assert until((marks / "begins").exists, 60)
+            engine.terminate()
+            assert engine.wait(60) == 0
+        finally:
+            engine.kill()
+    assert sorted(x.name for x in marks.iterdir()) == [*left, "waits"]
+    if how != "idle":
+        person.join(60)
+        assert told
+
+
+def test_the_service_gives_the_engine_the_time_it_takes_to_end():
+    unit = (ROOT / "packaging" / "install-engine.sh").read_text()
+    assert serve.GATE + serve.END + 5 <= int(unit.split("TimeoutStopSec=")[1].split()[0])
+
+
 def test_the_app_and_the_engine_never_hold_the_clusters_together(server):
     hold = "from hpc_hub.core import single; import time; print(single.take(), flush=True); time.sleep(60)"
     app = subprocess.Popen([sys.executable, "-c", hold], env=server.env, stdout=subprocess.PIPE, text=True)
@@ -235,8 +317,10 @@ def test_a_connection_that_breaks_during_a_command_is_no_never_sent(server, sshd
 def test_a_command_whose_output_the_engine_has_no_memory_for_is_no_never_sent(server, tmp_path):
     connected(server)
     pid, did, codes = server.status()["engine"]["pid"], tmp_path / "did", []
+    rest = len(os.listdir(f"/proc/{pid}/task"))
     used = int(Path(f"/proc/{pid}/statm").read_text().split()[0]) * os.sysconf("SC_PAGE_SIZE")
     for n, left in enumerate((400, 100, 60), 1):  # MB. Zeros take six times their size in the answer
+        until(lambda: len(os.listdir(f"/proc/{pid}/task")) <= rest)  # the thread before, which holds its output, ended
         resource.prlimit(pid, resource.RLIMIT_AS, (used + left * 2**20, resource.RLIM_INFINITY))
         got = server("run", "wulver", f"echo x >> {did}; head -c 9000000 /dev/zero; head -c 9000000 /dev/zero >&2")
         codes.append(got.returncode)

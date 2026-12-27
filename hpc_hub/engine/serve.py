@@ -17,7 +17,8 @@ from ..core.text import t
 from . import place
 
 LOCK_WAIT = 5.0  # seconds for an engine or an app that just ended to let go of the lock
-END = 25.0  # seconds for all connections to close (the service's TimeoutStopSec is longer)
+GATE = 5.0  # seconds a sign-in may take to begin: it reads the keyring, which can hang
+END = 25.0  # seconds for all connections to close (the service's TimeoutStopSec is longer than both)
 REFUSED = 3  # exit code: something else holds the connections, or the socket can't be made
 LEFT_BEHIND = 2 * 24 * 3600.0  # seconds: longer than any command runs (calls.LONGEST)
 PR_SET_DUMPABLE = 4
@@ -79,8 +80,8 @@ def main() -> int:
     ended.wait()
 
     applog.note("engine: stopping")
-    with calls.gate:  # a sign-in that had just begun is among those that end now, and none begins any more
-        pass
+    if calls.gate.acquire(timeout=GATE):  # a sign-in that had just begun is among those that end now, and none begins
+        calls.gate.release()
     deadline = time.monotonic() + END
     closing = [threading.Thread(target=let_go, args=(s, END), daemon=True) for s in h.sessions.values()]
     for thread in closing:

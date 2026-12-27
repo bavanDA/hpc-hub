@@ -445,6 +445,29 @@ def test_a_thread_that_begins_as_its_caller_is_hung_up_on_leaves_the_last_word_t
     assert ran()[0] == 0
 
 
+@pytest.mark.parametrize("reading", [False, True])
+def test_a_caller_is_hung_up_on_when_there_is_no_memory_even_to_begin_that(ran, listener, monkeypatch, reading):
+    """reading: its thread began after all, and waits for the request at that moment."""
+    in_read, begun = threading.Event(), []
+    if reading:
+        real = listen.Conn.read
+        monkeypatch.setattr(listen.Conn, "read", lambda c, *a: (in_read.set(), real(c, *a))[1])
+
+    def start(call, args):
+        if reading:
+            begun.append(_thread.start_new_thread(call, args))
+            assert in_read.wait(60)
+        raise RuntimeError("can't start new thread")
+    with monkeypatch.context() as m, socket.socket(socket.AF_UNIX) as s:
+        m.setattr(listen, "_thread", types.SimpleNamespace(start_new_thread=start))
+        m.setattr(listener, "_hang_up", no_memory)
+        s.settimeout(30)
+        s.connect(str(listener.path))
+        assert s.recv(100) == b""
+        assert until(lambda: listener._hanging_up is None) and not listener._unread
+    assert ran()[0] == 0 and listener.got == []
+
+
 def test_a_request_that_was_hung_up_on_while_it_was_read_is_not_taken(listener):
     ours, theirs = socket.socketpair()
     with ours, theirs:
@@ -473,8 +496,11 @@ def test_a_caller_that_can_be_told_nothing_is_hung_up_on(ran, monkeypatch):
     assert ran()[0] == 0
 
 
+# Linux puts a file number by for the next caller when accept begins to wait, not when the caller comes. So "fill" is
+# done once every earlier caller's thread has ended and one number is neither open nor to be had: until then the
+# engine is still on its way back to accept, or between two tries, and all the numbers would be taken from it.
 FULL = """
-import os, resource, sys, threading, time
+import _thread, os, resource, sys, threading, time
 from pathlib import Path
 from hpc_hub.engine import listen
 ran, free = [], threading.Event()
@@ -484,16 +510,34 @@ def hold(conn, _req):
 made = listen.Listener(Path(sys.argv[1]), {"run": lambda _c, _r: ran.append(1) or {"ran": len(ran)}, "hold": hold})
 made.open()
 resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
+threads = _thread._count()
 print("ready", flush=True)
+def closed(n):
+    try:
+        os.fstat(n)
+    except OSError:
+        return True
+def fill():
+    try:
+        while True:
+            files.append(os.open("/dev/null", os.O_RDONLY))
+    except OSError:
+        return
 for line in sys.stdin:
     if line == "fill\\n":
-        files = []
         free.clear()
-        try:
-            while True:
-                files.append(os.open("/dev/null", os.O_RDONLY))
-        except OSError:
-            pass
+        while True:
+            files = []
+            if _thread._count() == threads:
+                fill()
+                if len([n for n in range(64) if closed(n)]) == 1:
+                    had = len(files)
+                    fill()
+                    if len(files) == had:
+                        break
+            for f in files:
+                os.close(f)
+            time.sleep(0.01)
     else:
         for f in files:
             os.close(f)
@@ -513,23 +557,23 @@ def test_an_engine_without_file_numbers_says_so_and_goes_on(tmp_path, monkeypatc
             return engine.stdout.readline().split()
         try:
             assert engine.stdout.readline() == "ready\n"
-            assert client.call("run", wait=20) == {"ran": 1}
+            assert client.call("run", wait=60) == {"ran": 1}
             for _ in range(2):
                 began = float(asks("fill")[1])
-                held, freed = threading.Event(), []  # the system had put one number by for the next caller: this one
+                held, freed = threading.Event(), []  # this caller gets the number that is put by
                 last = threading.Thread(target=lambda h=held, f=freed: f.append(
                     client.call("hold", say=lambda _s: h.set())), daemon=True)
                 last.start()
-                assert held.wait(20)
+                assert held.wait(60)
                 for _ in range(3):  # its spare file number is there again each time
                     with pytest.raises(client.NotSent, match="too many open files"):
-                        client.call("run", wait=20)
+                        client.call("run", wait=60)
                 time.sleep(1)
                 ran, now = asks("free")
                 assert float(now) - began < 0.5  # it waits between its tries
-                last.join(20)
+                last.join(60)
                 assert freed == [{"freed": True}]
-            assert ran == "1" and client.call("run", wait=20) == {"ran": 2}
+            assert ran == "1" and client.call("run", wait=60) == {"ran": 2}
         finally:
             engine.kill()
 
@@ -797,8 +841,15 @@ def test_the_app_never_waits_for_an_engine_that_is_stuck(monkeypatch):
                     s.connect(str(path))
                 except OSError:
                     break
-            began = time.monotonic()
-            assert app_hub.engine_holds() and time.monotonic() - began < 20
+            limits = []
+
+            class Seen(socket.socket):
+                def settimeout(self, seconds):
+                    limits.append(seconds)
+                    super().settimeout(seconds)
+            with monkeypatch.context() as m:
+                m.setattr(socket, "socket", Seen)
+                assert app_hub.engine_holds() and limits == [1]
             monkeypatch.setattr(client, "REACH", 0.5)
             with pytest.raises(client.EngineError, match="doesn't answer"):
                 client.call("status")
