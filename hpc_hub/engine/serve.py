@@ -61,7 +61,7 @@ def main() -> int:
     tidy()
     from ..api import health, hub  # after hostenv: they load what opens TLS
     from ..core import ssh_async
-    from .calls import Calls, let_go
+    from .calls import Calls, Ended, let_go
     from .hub import EngineHub
     from .listen import Listener
     ssh_async.BRIDGE = False
@@ -70,7 +70,7 @@ def main() -> int:
         print(h.why, file=sys.stderr)
         return REFUSED
     health.start()
-    ended = threading.Event()
+    ended = Ended()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: ended.set())
     signal.signal(signal.SIGHUP, signal.SIG_IGN)  # the terminal it was started from closed

@@ -212,15 +212,9 @@ def connect(self, *logins):
     mark("signs-in")
     self._cancel.wait()
     mark("cancelled")
-def waits():  # until the main thread sleeps in ended.wait()
-    while not ended._cond._waiters:
-        time.sleep(0.01)
-    with ended._cond:
-        mark("waits")
 def made(hub, end):
     global ended
     ended = end
-    threading.Thread(target=waits, daemon=True).start()
     return Calls(hub, end)
 real_disconnect, EngineSession._disconnect = EngineSession._disconnect, disconnect
 Calls, calls.Calls = calls.Calls, made
@@ -249,7 +243,7 @@ def test_an_engine_that_ends_closes_everything_first(server, tmp_path, monkeypat
             told.append(str(e))
     with subprocess.Popen([sys.executable, "-c", ENDS, how, str(marks)], env=server.env, cwd=ROOT) as engine:
         try:
-            assert until((marks / "waits").exists, 60)
+            assert until(client.running, 60)
             person = threading.Thread(target=signs_in, daemon=True)
             if how != "idle":
                 person.start()
@@ -258,10 +252,49 @@ def test_an_engine_that_ends_closes_everything_first(server, tmp_path, monkeypat
             assert engine.wait(60) == 0
         finally:
             engine.kill()
-    assert sorted(x.name for x in marks.iterdir()) == [*left, "waits"]
+    assert sorted(x.name for x in marks.iterdir()) == left
     if how != "idle":
         person.join(60)
         assert told
+
+
+MOMENT = """import os, signal, sys, threading
+from hpc_hub.engine import listen, serve
+# the first signal comes while the main thread, on its way to sleep, holds the lock of an Event that it waits for
+real, sent, main = threading.Condition.wait, [], threading.main_thread()
+def wait(self, timeout=None):
+    if threading.current_thread() is main and sys._getframe(2).f_code is serve.main.__code__:
+        sent.append(1)
+        os.kill(os.getpid(), signal.SIGTERM)
+    return real(self, timeout)
+threading.Condition.wait = wait
+opens = listen.Listener.open
+def opened(self):  # and one before it waits at all
+    opens(self)
+    if sys.argv[1] == "before":
+        os.kill(os.getpid(), signal.SIGTERM)
+    elif sys.argv[1] == "asleep":
+        threading.Timer(1, os.kill, (os.getpid(), signal.SIGTERM)).start()
+    elif sys.argv[1] == "unnoticed":  # as one that comes just before the main thread sleeps: nothing wakes it
+        threading.Timer(1, lambda: signal.pthread_kill(threading.get_ident(), signal.SIGTERM)).start()
+    print("open", flush=True)
+listen.Listener.open = opened
+serve.main()
+"""
+
+
+@pytest.mark.parametrize("when", ["before", "asleep", "unnoticed", "stop"])
+def test_a_signal_ends_the_engine_whenever_it_comes(server, monkeypatch, when):
+    monkeypatch.setattr(place, "socket_path", lambda: server.run_dir / "hpc-hub" / "engine.sock")
+    with subprocess.Popen([sys.executable, "-c", MOMENT, when], env=server.env, cwd=ROOT, stdout=subprocess.PIPE,
+                          text=True) as engine:
+        try:
+            assert engine.stdout.readline() == "open\n"
+            if when == "stop":
+                assert client.call("stop", wait=30) == {}
+            assert engine.wait(40) == 0
+        finally:
+            engine.kill()
 
 
 def test_the_service_gives_the_engine_the_time_it_takes_to_end():

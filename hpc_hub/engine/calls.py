@@ -6,6 +6,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable
+from contextlib import suppress
 
 from ..api.methods import clusters, logins
 from ..connect import vpn_local
@@ -27,8 +28,32 @@ LET_GO = 60.0  # seconds a disconnect may take: the VPN logs out
 STOPPED = 10.0  # seconds for a sign-in whose terminal closed to end
 
 
+class Ended:
+    """The engine is to end: a command or a signal says so. A signal's handler runs in the main thread, also in the
+    middle of its wait, and an Event's set() would then need the lock that this wait holds. A SimpleQueue's put() is
+    made for that."""
+
+    def __init__(self):
+        self._said: queue.SimpleQueue[None] = queue.SimpleQueue()
+        self._set = False
+
+    def set(self) -> None:
+        self._set = True
+        self._said.put(None)
+
+    def is_set(self) -> bool:
+        return self._set
+
+    def wait(self) -> None:
+        """It looks up each second: a signal that comes just before the thread sleeps doesn't wake it, and its handler
+        runs only once it is awake."""
+        while not self._set:
+            with suppress(queue.Empty):  # nobody said it yet
+                self._said.get(timeout=1)
+
+
 class Calls:
-    def __init__(self, hub: EngineHub, ended: threading.Event):
+    def __init__(self, hub: EngineHub, ended: Ended | threading.Event):
         self.hub, self.ended = hub, ended
         self.gate = threading.Lock()  # a sign-in begins, or the engine ends: never the one in the other
         self.since = time.time()
