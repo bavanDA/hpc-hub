@@ -370,6 +370,19 @@ def test_keys_that_never_reached_the_node_take_the_hop():
     assert ssh.hops == [(f"{tmux.NODE_SSH} n0042 bash -s", f"{tmux.FIND}tmux send-keys -t 's:' Enter\n")]
 
 
+@pytest.mark.parametrize("said, told", [
+    ("vim (4711), my agent (4712)", ": vim (4711), my agent (4712). End it"),
+    ("a\x1b[31mb\u202ec (7)", ": a[31mbc (7). End it"),
+    ("x" * 119 + "yz", ": " + "x" * 119 + "y. End it"),
+    ("", " on n0042. End it"), ("\x07", " on n0042. End it")])
+def test_what_still_runs_after_stop_is_named_in_plain_letters(said, told):
+    ssh = KeysSsh(subprocess.CompletedProcess("", 0, f"{tmux.SAID}{tmux.LEFT} node42 {said}\n", ""))
+    with pytest.raises(RuntimeError) as e:
+        tmux.stop(ssh, tmux.Session("hpchub-claude-1700001-ab12cd34", node="n0042"))
+    assert told in str(e.value) and str(e.value).startswith("The tab is closed, but a program from it is still running")
+    assert len(ssh.kept) == 1 and ssh.hops == []
+
+
 @pytest.mark.parametrize("node", ["n0042", ""])
 def test_a_message_never_goes_in_a_command_line_on_the_cluster(node):
     """What you type to an agent goes on stdin, through the hop to a node too: ps shows command lines to every
