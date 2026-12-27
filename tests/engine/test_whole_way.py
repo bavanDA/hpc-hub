@@ -200,16 +200,27 @@ def disconnect(self):
     time.sleep(1)
     mark("disconnected")
     real_disconnect(self)
-def for_connect(cfg):
+def until_it_ends():
     mark("begins")
-    if how == "hangs":
-        threading.Event().wait()
     while not ended.is_set():
         time.sleep(0.01)
     time.sleep(1)
+def for_connect(cfg):
+    if how == "hangs":
+        mark("begins")
+        threading.Event().wait()
+    if how == "late":
+        until_it_ends()
     return real_logins(cfg)
 def connect(self, *logins):
+    if how == "begins":
+        until_it_ends()
+    real_connect(self, *logins)
+def sign_in(self, *logins):
     mark("signs-in")
+    if how == "ignores":
+        mark("begins")
+        threading.Event().wait()
     self._cancel.wait()
     mark("cancelled")
 def made(hub, end):
@@ -220,9 +231,11 @@ real_disconnect, EngineSession._disconnect = EngineSession._disconnect, disconne
 Calls, calls.Calls = calls.Calls, made
 if how != "idle":
     real_logins, calls.logins.for_connect = calls.logins.for_connect, for_connect
-    EngineSession._connect = connect
-if how == "hangs":
-    serve.GATE = 0.5
+    real_connect, EngineSession.connect = EngineSession.connect, connect
+    EngineSession._connect = sign_in
+if how in ("hangs", "late"):
+    serve.GATE = 0.3
+serve.SIGN_IN = 2
 serve.main()
 """
 
@@ -230,6 +243,8 @@ serve.main()
 @pytest.mark.parametrize("how,left", [
     ("idle", ["disconnected"]),  # it waits until each connection is closed
     ("begins", ["begins", "cancelled", "disconnected", "signs-in"]),  # a sign-in that has just begun is one of them
+    ("ignores", ["begins", "disconnected", "signs-in"]),  # also when it doesn't end: its VPN is logged out
+    ("late", ["begins", "disconnected"]),  # a keyring that answers now begins no sign-in, and sends no push
     ("hangs", ["begins", "disconnected"])])  # a keyring that never answers keeps no VPN from its log-out
 def test_an_engine_that_ends_closes_everything_first(server, tmp_path, monkeypatch, how, left):
     marks, sock, told = tmp_path / "marks", server.run_dir / "hpc-hub" / "engine.sock", []
@@ -255,7 +270,7 @@ def test_an_engine_that_ends_closes_everything_first(server, tmp_path, monkeypat
     assert sorted(x.name for x in marks.iterdir()) == left
     if how != "idle":
         person.join(60)
-        assert told
+        assert told and (how != "late" or "The engine is stopping" in told[0])
 
 
 MOMENT = """import os, signal, sys, threading
@@ -300,6 +315,7 @@ def test_a_signal_ends_the_engine_whenever_it_comes(server, monkeypatch, when):
 def test_the_service_gives_the_engine_the_time_it_takes_to_end():
     unit = (ROOT / "packaging" / "install-engine.sh").read_text()
     assert serve.GATE + serve.END + 5 <= int(unit.split("TimeoutStopSec=")[1].split()[0])
+    assert serve.SIGN_IN + 15 + 5 <= serve.END  # the SSH login and the VPN, each with its own limit (ssh_async.py)
 
 
 def test_the_app_and_the_engine_never_hold_the_clusters_together(server):

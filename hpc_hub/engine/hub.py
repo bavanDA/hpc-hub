@@ -117,6 +117,11 @@ class EngineSession(ClusterSession):
                 if ssh := self.ssh:  # read once, as above
                     ssh.ask = None
 
+    def _disconnect(self) -> None:
+        """Its VPN too when the sign-in didn't end in time and hadn't noted yet that it is up."""
+        self.vpn_used = self.vpn_used or self.cfg.vpn.enabled and self.vpn.is_active()
+        super()._disconnect()
+
 
 class SignIn:
     """The command that started a sign-in: what it is told and asked waits in events for its thread."""
