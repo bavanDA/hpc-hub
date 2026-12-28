@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { t } from '../../i18n'
+import { useMenuFocus } from '../ui/menuFocus'
 
 const MENU_HEIGHT = 82
 
@@ -37,6 +38,7 @@ export function RowMenu({ open, setOpen, onDetails, onCancel }: {
       window.removeEventListener('resize', close)
     }
   }, [open, setOpen])
+  useMenuFocus(open && !!at, menu, () => setOpen(false), button)
   const pick = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); setOpen(false); fn() }
   return (
     <div className="inline-block" onClick={(e) => e.stopPropagation()}>
