@@ -83,12 +83,18 @@ class FakeHub:
         self.events.append((name, data))
 
 
+RUN_DIR = "/home/jdoe/.hpc-hub/ask-runs/Ab12Cd34Ef"
+
+
 @pytest.fixture
 def env(monkeypatch):
     ssh = FakeSsh({"type -t": "@t=file\n@node=/usr/bin/node\n", 'printf %s "$HOME"': "/home/jdoe"})
     s = FakeSession(ssh, Allocation("123", "n0042"))
     h = FakeHub(s)
     monkeypatch.setattr(tools, "hub", lambda: h)
+    h.piped = []  # what would go to the cluster on stdin (a tab's task, Ask all's run.sh)
+    monkeypatch.setattr(tools.remote_fs, "pipe", lambda ssh, script, args, data, timeout=300: h.piped.append(
+        (script, args, data)) or (RUN_DIR + "\n" if "ask-runs" in script else ""))
     return h
 
 
@@ -110,7 +116,7 @@ def test_chats_of_a_folder_follow_links(env):
     found = [{"id": "a1", "cwd": "/mmfs1/project/thesis", "title": "Fix plots", "mtime": 5},
              {"id": "b2", "cwd": "/home/jdoe/other", "first": "hello", "mtime": 4},
              {"id": "c3", "cwd": "/home/jdoe/thesis/src", "first": "sub", "mtime": 3}]
-    env.s.ssh.answers.update({"python3 -c": json.dumps(found), "readlink -f": "/mmfs1/project/thesis\n"})
+    env.s.ssh.answers.update({"python3 -I -c": json.dumps(found), "readlink -f": "/mmfs1/project/thesis\n"})
     got = tools.chats("wulver", "claude", "~/thesis")
     assert [c["id"] for c in got["chats"]] == ["a1", "c3"] and got["home"] == "/home/jdoe"
     assert got["chats"][0]["name"] == "Fix plots"
@@ -140,6 +146,10 @@ def test_agent_on_the_same_node_saves_choices(env):
     assert any(".local/bin/hpchub-size" in c and "CLAUDE.md" in c for c in env.s.ssh.ran)
     assert env.s.asked == [("main", None)]
     assert any(e[0] == "tools-progress" for e in env.events)
+    # the task waits in a private file the agent is told to read: not on its command line
+    [(script, [name], data)] = env.piped
+    assert data == b"Fix the plots" and script == tools.TASK_WRITE and "Fix the plots" not in line
+    assert f".hpc-hub/agent-tasks/{name}" in line
 
 
 def test_a_new_cursor_chat_gets_its_id_in_the_tab_name(env):
@@ -218,13 +228,21 @@ def test_ask_all_asks_for_a_node_with_your_choice(env):
     env.s.allocation = None
     got = tools.ask_start("wulver", "~/thesis", "~/thesis/.hpc-hub/ask/1", "Which plot is best?\nmore",
                           ["claude", "cursor"], discuss=True, profile={"cpus": 4}, remember=True)
-    assert got["node"] == "n0100" and got["title"] == "Ask all · Which plot is best?" and got["out"].endswith("/1")
+    assert got["node"] == "n0100" and got["title"] == "Ask all · thesis" and got["out"].endswith("/1")
     assert env.s.cfg.profile.cpus == 4 and env.s.asked[0][1].cpus == 4
-    assert "base64 -d" in got["argv"][-1] and got["color"] == "#9141ac"
+    assert f"{RUN_DIR}/run.sh" in got["argv"][-1] and "Which plot" not in got["argv"][-1] and got["color"] == "#9141ac"
+    assert "~/thesis/.hpc-hub/ask/1" not in env.piped[0][0]  # run.sh waits in a private folder of its own
+    assert "base64 -d" in env.piped[0][2].decode()  # run.sh, sent on stdin
     with pytest.raises(ValueError):
         tools.ask_start("wulver", "~", "~/a", "  ", ["claude"])
     with pytest.raises(ValueError):
         tools.ask_start("wulver", "~", "~/a", "hi", [])
+
+
+def test_ask_all_refuses_a_run_folder_it_did_not_make(env, monkeypatch):
+    monkeypatch.setattr(tools.remote_fs, "pipe", lambda *a, **k: "/tmp/x; touch y\n")
+    with pytest.raises(RuntimeError):
+        tools.ask_start("wulver", "~", "~/a", "hi", ["claude"])
 
 
 def test_install_opens_the_official_installer_on_the_login_node(env):
@@ -287,6 +305,28 @@ def test_a_chat_saved_under_its_tabs_title_isnt_named_claude_twice(env, label):
     assert got["title"] == "Claude · survey"
 
 
+@pytest.fixture
+def one_second(monkeypatch):
+    """Every clock reading in the same second (two clicks, or the laptop and the phone, which share the cluster's
+    tmux)."""
+    monkeypatch.setattr(time, "strftime", lambda fmt, *a: "141500")
+
+
+def test_two_codex_tabs_started_in_one_second_are_two_sessions(env, one_second):
+    """Each new Codex chat gets its own tag and tmux session."""
+    a, b = tools.agent_start("wulver", "codex"), tools.agent_start("wulver", "codex")
+    assert a["name"] != b["name"]
+    assert all(tools.AGENT_TAB.match(x["name"]) for x in (a, b))  # Restart and the Chat view still know them
+
+
+def test_two_installs_or_asks_started_in_one_second_are_two_sessions(env, one_second):
+    """Install and Ask all tabs started in the same second get different names."""
+    a, b = tools.agent_install("wulver", "codex"), tools.agent_install("wulver", "codex")
+    assert a["name"] != b["name"]
+    x = tools.ask_start("wulver", "~", "~/a", "hi", ["claude"])
+    y = tools.ask_start("wulver", "~", "~/b", "hi", ["claude"])
+    assert x["name"] != y["name"]
+    assert all(re.fullmatch(r"hpchub-ask-123-[0-9a-z]+", n["name"]) for n in (x, y))  # nodeJob.ts reads the job
 def test_tabs_started_in_the_same_second_are_two_sessions(env, monkeypatch):
     monkeypatch.setattr(time, "strftime", lambda fmt, *a: "141500")  # every clock reading in one second
     a = tools.agent_start("wulver", "codex", "~/survey")

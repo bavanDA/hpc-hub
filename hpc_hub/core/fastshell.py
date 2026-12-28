@@ -11,11 +11,28 @@ import uuid
 
 from . import applog
 from .paths import no_window
+from .remote_shell import TOOLS
 
 SLOTS = 4  # commands one shell runs at once on the login node, which allows little CPU; more wait their turn
 NODE_SLOTS = 16  # the same on a compute node: most of these wait on the disk or Slurm, not the CPU
-START = ('T=$(mktemp -d /dev/shm/hpchub.XXXXXX 2>/dev/null || mktemp -d); trap \'rm -rf "$T"\' EXIT; '
-         'stop() { for c in $(pgrep -P "$1"); do stop "$c"; done; kill "$1" 2>/dev/null; }; '
+START = (TOOLS + '; T=$(mktemp -d /dev/shm/hpchub.XXXXXX 2>/dev/null || mktemp -d); trap \'rm -rf "$T"\' EXIT; '
+         # held still, it and all it started, before any of them ends: with the one it waited for gone, it went on to
+         # its next step. Looks again until nothing is new, 20 times at most: root's programs (sudo) can't be held,
+         # and start others. One that ignores TERM goes on, as ever
+         'stop() { hh_t=$1 hh_i=0; kill -STOP "$1" 2>/dev/null; '
+         'while hh_n=; [ $((hh_i+=1)) -le 20 ] && hh_n=$(ps -A -o pid= -o ppid= 2>/dev/null | '
+         'awk -v p="$1" -v t="$hh_t" \'{ kid[$2] = kid[$2] " " $1 } '
+         'END { n = split(t, a, " "); for (i = 1; i <= n; i++) old[a[i]]; m = 1; go[1] = p; seen[p]; '
+         'for (i = 1; i <= m; i++) { k = split(kid[go[i]], b, " "); for (j = 1; j <= k; j++) { '
+         'if (b[j] in seen) continue; seen[b[j]]; go[++m] = b[j]; if (!(b[j] in old)) printf " %s", b[j] } } }\' '
+         '2>/dev/null); [ -n "$hh_n" ]; do '
+         'kill -STOP $hh_n 2>/dev/null; hh_t="$hh_t$hh_n"; done; '
+         'kill $hh_t 2>/dev/null; kill -CONT $hh_t 2>/dev/null; }; '
+         # when a program started, in $hh_b ("" without /proc, and in Git for Windows' bash, which has a /proc of its
+         # own and ends at this read), with the shell's own words: no program runs for it
+         'hh_began() { hh_b=; case ${OSTYPE-} in msys*|cygwin*) return 0;; esac; '
+         '[ -r "/proc/$1/stat" ] || return 0; { read -r hh_b <"/proc/$1/stat"; } 2>/dev/null; '
+         'hh_b=${hh_b##*) }; set -- $hh_b; hh_b=${20-}; }; '
          'echo "$1"\n')
 
 
@@ -32,17 +49,21 @@ def wrap(command: str, token: str) -> str:
     folder goes (a killed shell runs no trap) and the wait ends: it went on for ever, one busy loop for each command
     that a dropped connection cut off (2026-12-21: 53 of them filled the job's two CPUs). The command goes in quoted,
     for eval: one with an open quote or here-document fails by itself, where as shell text it took in every command
-    after it."""
+    after it. Sizes by wc -c, which every system has: macOS's stat has no -c, and every output came back empty.
+    Its number and start are kept (.p) for stop_line only until it was waited for: then the number can be another's."""
     o, e, p = f'"$T/{token}.o"', f'"$T/{token}.e"', f'"$T/{token}.p"'
-    return (f"{{ ( eval {shlex.quote(command)} ) >{o} 2>{e} </dev/null & c=$!; echo $c >{p}; wait $c; rc=$?; "
+    return (f"{{ ( eval {shlex.quote(command)} ) >{o} 2>{e} </dev/null & c=$!; hh_began $c; echo $c $hh_b >{p}; "
+            f"wait $c; rc=$?; : >{p}; "
             f'while :; do [ -d "$T" ] && kill -0 $$ 2>/dev/null || {{ rm -rf "$T"; exit; }}; '
             'mkdir "$T/l" 2>/dev/null && break; sleep 0.01; done; '
-            f"printf '%s %d %d %d\\n' {token} \"$rc\" \"$(stat -c%s {o})\" \"$(stat -c%s {e})\"; "
+            f"printf '%s %d %d %d\\n' {token} \"$rc\" $(($(wc -c <{o}))) $(($(wc -c <{e}))); "
             f'cat {o} {e}; rm -f {o} {e} {p}; rmdir "$T/l"; }} &\n')
 
 
 def stop_line(token: str) -> str:
-    return f'[ -f "$T/{token}.p" ] && stop "$(cat "$T/{token}.p")"\n'
+    """Stop that command, while it is still the one .p names. Not cut off half way: programs would stay held still."""
+    return (f'[ -s "$T/{token}.p" ] && ( trap "" HUP INT TERM; read -r c b <"$T/{token}.p"; hh_began "$c"; '
+            '[ -n "$c" ] && [ "$hh_b" = "$b" ] && stop "$c" )\n')
 
 
 class _Waiter:

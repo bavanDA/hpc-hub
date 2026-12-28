@@ -4,6 +4,7 @@ import re
 import shlex
 from dataclasses import dataclass
 
+from ..core import hub_dir
 from ..core.config import AgentSettings
 from ..core.text import t
 from .notes import NOTE
@@ -195,9 +196,13 @@ def codex_start(base: str, line: str) -> str:
             f"echo {shlex.quote(CODEX_UPDATED)}; {line}; fi; }}")
 
 
-def command(agent: Agent, s: AgentSettings, chat_id: str = "", task: str = "", session_id: str = "",
+TASKS = ".hpc-hub/agent-tasks"  # under $HOME: a tab's first task, 0600 (tools.agent_start writes it from stdin)
+
+
+def command(agent: Agent, s: AgentSettings, chat_id: str = "", task_file: str = "", session_id: str = "",
             tag: str = "") -> str:
-    """Shell line that starts (or resumes) the agent; task is a first prompt it starts working on. session_id: a
+    """Shell line that starts (or resumes) the agent; task_file (a shell word) holds a first prompt it starts working
+    on: the agent is told to read it, so the text is not passed as a command-line argument. session_id: a
     new Claude or Cursor chat's id, chosen here so the Chat view finds its file (agents/chat_view.py, chat_cursor.py).
     tag: the end of an Antigravity tab's tmux name; agy logs to ~/.hpc-hub/agy/<tag>.log, where the Chat view reads
     which chat it shows (agents/chat_agy.py). Logs a month old go.
@@ -210,7 +215,7 @@ def command(agent: Agent, s: AgentSettings, chat_id: str = "", task: str = "", s
         # --no-daemon: Codex's shared background server keeps its socket in the job's private /tmp,
         # so from any other job it is unreachable ("app server did not become ready").
         args = ["resume", "--no-daemon", chat, *opts] if chat else ["--no-daemon", *opts]
-        line = codex_start(base, CODEX_NOTE_SET + " ".join([base, *args, *CODEX_NOTE, *_task(agent, task)]))
+        line = codex_start(base, CODEX_NOTE_SET + " ".join([base, *args, *CODEX_NOTE, *_task(agent, task_file)]))
         if s.remote:
             # one remote server per account: stop the old one, start it in this job (tmux keeps it alive)
             line = (f"{base} remote-control stop >/dev/null 2>&1; "
@@ -227,7 +232,7 @@ def command(agent: Agent, s: AgentSettings, chat_id: str = "", task: str = "", s
     elif session_id and agent is CURSOR:  # the Chat view finds the new chat's file by this id (chat_cursor.py)
         # the Cursor CLI starts a new chat by an id it hasn't seen given to --resume; Grok Build, which Cursor's CLI
         # moved itself to, would open its session picker for one and pick an id of its own: it takes --session-id
-        line = " ".join([base, *args, "$hpchub_new", shlex.quote(session_id), *_task(agent, task)])
+        line = " ".join([base, *args, "$hpchub_new", shlex.quote(session_id), *_task(agent, task_file)])
         return ("{ hpchub_new=--resume; if " + is_grok(base) + "; then hpchub_new=--session-id; fi; "
                 + line + "; }")
     if agent is CLAUDE:
@@ -235,14 +240,20 @@ def command(agent: Agent, s: AgentSettings, chat_id: str = "", task: str = "", s
     keep = ""
     if agent is AGY and re.fullmatch(r"[0-9a-f]{8}", tag):
         args += ["--log-file", f"{AGY_LOGS}/{tag}.log"]
-        keep = (f"mkdir -p {AGY_LOGS} && chmod 700 {AGY_LOGS} && "
+        keep = (f"{hub_dir.PRIVATE} && mkdir -p {AGY_LOGS} && chmod 700 {AGY_LOGS} && "
                 f"{{ find {AGY_LOGS} -name '*.log' -mtime +30 -delete 2>/dev/null; true; }} && ")
-    line = keep + " ".join([base, *args, *_task(agent, task)])
+    line = keep + " ".join([base, *args, *_task(agent, task_file)])
     return claude_start(base) + CLAUDE_NOTE_SET + line if agent is CLAUDE else line
 
 
-def _task(agent: Agent, task: str) -> list[str]:
-    task = task.strip()
-    if not task:
+def task_pointer(task_file: str) -> str:
+    """A shell word: the first prompt that names the file the task is in."""
+    return (shlex.quote("Your task is in the file ") + task_file
+            + shlex.quote(". Read that file and do what it asks."))
+
+
+def _task(agent: Agent, task_file: str) -> list[str]:
+    if not task_file.strip():
         return []
-    return [agent.task_flag, shlex.quote(task)] if agent.task_flag else [shlex.quote(task)]
+    word = task_pointer(task_file)
+    return [agent.task_flag, word] if agent.task_flag else [word]

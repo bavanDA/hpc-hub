@@ -6,6 +6,7 @@ Every report runs through scrub() before it is shown or sent (api/methods/report
 what leaves. Running it twice changes nothing: placeholders are never matched again."""
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 HIDDEN = "<hidden>"
@@ -23,8 +24,42 @@ class Known:
 
 
 _KEY_BLOCK = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)")
-_PUBLIC_KEY = re.compile(r"\b(ssh-(?:rsa|ed25519|dss)|ecdsa-sha2-[\w-]+|sk-[\w.@-]+openssh\.com)[ \t]+"
-                         r"[A-Za-z0-9+/=]{20,}")
+
+
+@dataclass(frozen=True)
+class _Kind:
+    """A pattern in two parts: word, which goes on to the end of a word, and what stands right after it (then) or
+    somewhere in it (has). Where the second part is wrong it is wrong for each later start in that word as well, so
+    the search goes on behind it: as one pattern, a long word full of starts was read once for each of them."""
+    word: re.Pattern
+    then: re.Pattern = re.compile("")
+    has: tuple[re.Pattern, ...] = ()
+
+    def find(self, text: str, at: int) -> tuple[int, int, int] | None:
+        """The next one from at on: its start, the end of its word, its end."""
+        while m := self.word.search(text, at):
+            at = m.end()
+            if (rest := self.then.match(text, at)) and all(p.search(m.group(0)) for p in self.has):
+                return m.start(), at, rest.end()
+        return None
+
+
+def _replace(text: str, kinds: tuple[_Kind, ...], put: Callable[[str], str]) -> str:
+    """text with put(word) for each of these kinds, found as "one|other" finds them: the first in the text, and the
+    first of the kinds where two start together."""
+    out, at = [], 0
+    found = [k.find(text, 0) for k in kinds]
+    while here := min((f for f in found if f), key=lambda f: f[0], default=None):
+        out += [text[at:here[0]], put(text[here[0]:here[1]])]
+        at = here[2]
+        found = [k.find(text, at) if f and f[0] < at else f for k, f in zip(kinds, found)]
+    return "".join(out) + text[at:]
+
+
+_KEY = r"[ \t]+[A-Za-z0-9+/=]{20,}"
+_PUBLIC_KEY = (_Kind(re.compile(r"\bssh-(?:rsa|ed25519|dss)"), re.compile(_KEY)),
+               _Kind(re.compile(r"\becdsa-sha2-[\w-]+"), re.compile(_KEY)),
+               _Kind(re.compile(r"\bsk-(?!openssh\.com[ \t])[\w.@-]+"), re.compile(r"(?<=openssh\.com)" + _KEY)))
 _HEADER = re.compile(r"(?im)^([ \t]*(?:proxy-)?(?:authorization|cookie|set-cookie|x-api-key|x-auth-token)"
                      r"[ \t]*:[ \t]*).+$")
 _BEARER = re.compile(r"(?i)\b(bearer|basic)[ \t]+[A-Za-z0-9._~+/=-]{8,}")
@@ -40,14 +75,15 @@ _KEY_VALUE = re.compile(
     r"""|cookie|session[_-]?id)[\w.-]{0,256}|-{0,2}(?:pass|pwd|pw|otp|totp|pin))["']?[ \t]*[:=][ \t]*)"""
     # a quoted value up to its closing quote (a backslash escapes one), or to the line's end when it has none (cut)
     r"""(?:(")(?:[^"\\\n]|\\.)*\\?("|(?=\n)|\Z)|(')(?:[^'\\\n]|\\.)*\\?('|(?=\n)|\Z)|[^\s,;&"'}\]]+)""")
-_TOKENS = re.compile(
-    r"\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*"  # a JWT
-    r"|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|sk-[\w-]{20,}|xox[abpr]-[\w-]{10,}|AKIA[0-9A-Z]{16}"
-    r"|AIza[\w-]{35})"
-    r"|\b[0-9a-fA-F]{32,}\b"  # long hex: session ids, digests
+_TOKENS = (
+    _Kind(re.compile(r"\beyJ[\w-]{10,}"), re.compile(r"\.[\w-]{10,}\.[\w-]*")),  # a JWT
+    _Kind(re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|sk-[\w-]{20,}|xox[abpr]-[\w-]{10,}"
+                     r"|AKIA[0-9A-Z]{16}|AIza[\w-]{35})"
+                     r"|\b[0-9a-fA-F]{32,}\b")),  # long hex: session ids, digests
     # long opaque strings with digits and both cases: base64 tokens (a path's slashes break them into words)
-    r"|(?<![\w/.<-])(?=[\w+=-]*\d)(?=[\w+=-]*[a-z])(?=[\w+=-]*[A-Z])[\w+=-]{32,}")
-_EMAIL = re.compile(r"(?<![\w.+-])[\w.%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b")
+    _Kind(re.compile(r"(?<![\w/.<-])[\w+=-]{32,}"), has=(re.compile(r"\d"), re.compile("[a-z]"), re.compile("[A-Z]"))))
+_EMAIL = (_Kind(re.compile(r"(?<![\w.+-])[\w.%+-]+"),
+                re.compile(r"@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b")),)
 _OTHER_HOME = re.compile(r"(?i)(?:/mnt/home|/home|/Users|[a-z]:[\\/]+Users)[\\/]+(?!<)[^\\/\s\"':;,)\]]+")
 _IPV4 = re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])")
 _HEX = r"[0-9a-fA-F]{1,4}"
@@ -105,13 +141,13 @@ def scrub(text: str, known: Known | None = None) -> str:
     for secret in sorted((s for s in known.secrets if len(s) >= 4), key=len, reverse=True):
         text = text.replace(secret, HIDDEN)
     text = _KEY_BLOCK.sub(HIDDEN, text)
-    text = _PUBLIC_KEY.sub(lambda m: f"{m.group(1)} {HIDDEN}", text)
+    text = _replace(text, _PUBLIC_KEY, lambda name: f"{name} {HIDDEN}")
     text = _HEADER.sub(lambda m: m.group(1) + HIDDEN, text)
     text = _BEARER.sub(lambda m: f"{m.group(1)} {HIDDEN}", text)
     text = _URL_LOGIN.sub(lambda m: f"{m.group(1)}<user>:{HIDDEN}@", text)
     text = _KEY_VALUE.sub(_key_value, text)
-    text = _TOKENS.sub(HIDDEN, text)
-    text = _EMAIL.sub("<email>", text)
+    text = _replace(text, _TOKENS, lambda _: HIDDEN)
+    text = _replace(text, _EMAIL, lambda _: "<email>")
     for home in sorted((h.rstrip("/\\") for h in known.homes if len(h) > 1), key=len, reverse=True):
         for spelled in {home, home.replace("\\", "/")}:
             text = re.sub(re.escape(spelled) + r"(?![\w.-])", "<home>", text, flags=re.I)

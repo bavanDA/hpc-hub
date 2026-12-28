@@ -251,6 +251,8 @@ function CommitRows({ state, commits, saved, sel, query, pulled, all, onAll, asi
           counts={state.changes.length ? <Counts added={changed[0]} removed={changed[1]} /> : null} />
         {fold('now', saved.filter((v) => v.base === state.head),
           t('phone.history.list.since', { time: clock(saved.filter((v) => v.base === state.head).slice(-1)[0]?.time ?? 0) }), 3)}
+        {state.saved_why === 'filter' && state.saved !== 'off' && (
+          <p className="px-4 py-2 text-sm text-dim">{t('phone.history.list.noneByItself')}</p>)}
       </>}
       {shown.map((c) => {
         const i = commits.indexOf(c)

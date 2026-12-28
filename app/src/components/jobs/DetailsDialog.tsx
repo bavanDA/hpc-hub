@@ -17,6 +17,7 @@ import { StatusPill } from '../ui/StatusPill'
 import { useToast } from '../useToast'
 import { detailGroups, isGroup, isWorkFolder } from './details'
 import { reasonText, stateName, timeShare } from './format'
+import { shortId } from './tasks'
 
 export function DetailsDialog({ cluster, job: j, onClose, onCancel }:
   { cluster: string; job: Job; onClose: () => void; onCancel: () => void }) {
@@ -41,7 +42,8 @@ export function DetailsDialog({ cluster, job: j, onClose, onCancel }:
   }
 
   return (
-    <EDialog title={j.name || t('clusters.jobs.detailsDialog.title', { id: j.job_id })} onClose={onClose} width={600}
+    <EDialog title={j.name || t('clusters.jobs.detailsDialog.title', { id: shortId(j.job_id) })} onClose={onClose}
+      width={600}
       actions={j.cancellable && <Button kind="danger-solid" size="lg" className="ml-auto" onClick={onCancel}>
         {t('clusters.jobs.detailsDialog.cancelJob')}</Button>}>
       <div className="flex flex-col gap-2 px-5">
@@ -63,7 +65,8 @@ export function DetailsDialog({ cluster, job: j, onClose, onCancel }:
                 <IconButton icon={Copy} label={t('clusters.jobs.detailsDialog.copyPath')} small
                   onClick={() => copy(r.value)} />
               </Row>
-            : <Row key={r.label} label={r.label} value={<span className="font-normal select-text">{r.value}</span>} />)}
+            : <Row key={r.label} label={r.label}
+                value={<span className="font-normal [overflow-wrap:anywhere] select-text">{r.value}</span>} />)}
         </Section>
       ))}
       {error && <p className="px-5 py-3 text-bad">{error} <ReportLink className="ml-1" error={error} /></p>}

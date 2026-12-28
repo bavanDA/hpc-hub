@@ -120,47 +120,50 @@ def uninstall_step() -> tuple[list[Path], list[str]]:
 
 
 def remove_vpn_helper(log) -> None:
-    """The VPN helper (Windows and macOS) runs as a system service: removing it asks for permission, like setting
-    it up did. Refused or failed, the rest still goes ahead."""
+    """For an uninstall. The VPN helper (Windows and macOS) runs as a system service: removing it asks for permission,
+    like setting it up did. A No, or no answer in time, is a ResetError: the uninstall stops there. A helper that
+    couldn't be removed for another reason stays, and the rest goes ahead."""
     from ..connect import vpn_helper
-    from ..connect.vpn import VpnError
     if not vpn_helper.needs_helper():
         return
     if vpn_helper.installed_version() is None:
-        remove_vpn_setups(log)
-        return
-    try:  # the shipped helper's "uninstall", run as admin only from a checked copy (vpn_helper.run_elevated)
-        code, said = vpn_helper.run_elevated(["uninstall"])
-    except VpnError as e:  # not a refusal: say what it was (2026-12-06)
-        log(f"The VPN helper was left in place: {message(e)}")
-        return
-    if code == 0:
-        log("VPN helper removed")
-    elif vpn_helper.declined(code, said):
-        log("The VPN helper was left in place (permission was not given)")
-    else:  # the last line says why, so a Reset's summary shows it
-        log(f"The VPN helper was left in place (exit code {code})" + (f": {said}" if said else ""))
+        code, said = remove_vpn_setups(log)
+    else:  # the shipped helper's "uninstall", run as admin only from a checked copy (vpn_helper.run_elevated)
+        code, said = _elevated("uninstall", log, "VPN helper removed", "The VPN helper was left in place")
+    if vpn_helper.declined(code, said):
+        raise ResetError(t("backend.core.uninstallDeclined"))
+    if code == vpn_helper.TIMED_OUT:
+        raise ResetError(t("backend.core.uninstallLate"))
+    if code == vpn_helper.STILL_RUNS:
+        raise ResetError(t("backend.vpn.helperStillRuns"))
 
 
-def remove_vpn_setups(log) -> None:
+def remove_vpn_setups(log) -> tuple[int, str]:
     """The admin-only folders of VPN setups that were stopped part way (vpn_helper.setups_left), which only an
     administrator can remove: asks for permission, only when there is one. The helper, if set up, stays."""
     from ..connect import vpn_helper
-    from ..connect.vpn import VpnError
     if not vpn_helper.needs_helper() or not vpn_helper.setups_left():
-        return
-    left = "Files left by a stopped VPN setup were left in place"
+        return 0, ""
+    return _elevated("clean", log, "Files left by a stopped VPN setup removed",
+                     "Files left by a stopped VPN setup were left in place")
+
+
+def _elevated(command: str, log, done: str, left: str) -> tuple[int, str]:
+    """Run the helper's `command` as admin and log how it went: (exit code, what it said) of run_elevated."""
+    from ..connect import vpn_helper
+    from ..connect.vpn import VpnError
     try:
-        code, said = vpn_helper.run_elevated(["clean"])
-    except VpnError as e:
+        code, said = vpn_helper.run_elevated([command])
+    except VpnError as e:  # not a refusal: say what it was (2026-12-06)
         log(f"{left}: {message(e)}")
-        return
+        return 1, str(e)
     if code == 0:
-        log("Files left by a stopped VPN setup removed")
+        log(done)
     elif vpn_helper.declined(code, said):
         log(f"{left} (permission was not given)")
-    else:
+    else:  # the last line says why, so a Reset's summary shows it
         log(f"{left} (exit code {code})" + (f": {said}" if said else ""))
+    return code, said
 
 
 # -- after the app quits --------------------------------------------------------------------------------
@@ -169,6 +172,8 @@ def remove_vpn_setups(log) -> None:
 # runs anything (2026-11-22: Reset HPC Hub on Windows removed nothing for that reason). CREATE_NO_WINDOW gives it a
 # hidden console of its own instead; breaking away from the app's job keeps it alive when the app's processes end.
 NO_WINDOW, NEW_GROUP, BREAKAWAY = 0x08000000, 0x00000200, 0x01000000
+QUIT_WAIT = 120  # seconds the remover waits for the app to quit; still open then, it stops and changes nothing
+STILL_OPEN = 3  # the remover's exit code for that
 REMOVE_TRIES = 30  # seconds a locked file (a WebView2 process still closing) gets before the remover gives up
 
 
@@ -223,13 +228,20 @@ def app_processes() -> list[int]:
 
 def windows_script(paths: list[Path], then: list[str], wait: list[int]) -> str:
     """The PowerShell that waits for the app (and its WebView2 processes, which hold its browser data open) to end,
-    removes paths, trying again while files are still locked, and then runs then. What it couldn't remove is
-    written to %TEMP%\\hpc-hub-reset.log."""
+    stops without touching anything if the app is still open after QUIT_WAIT, removes paths, trying again while files
+    are still locked, and then runs then. What it couldn't remove is written to %TEMP%\\hpc-hub-reset.log."""
     quoted = ", ".join("'" + str(p).replace("'", "''") + "'" for p in paths)
     ids = ", ".join(str(int(p)) for p in wait)
     lines = [
-        # one at a time: those already gone are skipped, the rest still waited for
-        f"foreach ($id in @({ids})) {{ Wait-Process -Id $id -Timeout 120 -ErrorAction SilentlyContinue }}",
+        "$log = Join-Path $env:TEMP 'hpc-hub-reset.log'",
+        f"$ids = @({ids})",  # those already gone are skipped, the rest waited for
+        f"$deadline = (Get-Date).AddSeconds({QUIT_WAIT})",
+        "while ((Get-Date) -lt $deadline -and (Get-Process -Id $ids -ErrorAction SilentlyContinue)) "
+        "{ Start-Sleep -Milliseconds 500 }",
+        "if (Get-Process -Id $ids -ErrorAction SilentlyContinue) {",
+        "  \"$(Get-Date -Format s) nothing removed: HPC Hub is still open\" | Add-Content -LiteralPath $log",
+        f"  exit {STILL_OPEN}",
+        "}",
         # the window's WebView2 processes close a moment after it; they name its data folder on their command line
         "$deadline = (Get-Date).AddSeconds(20)",
         "while ((Get-Date) -lt $deadline -and (Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" "
@@ -247,7 +259,6 @@ def windows_script(paths: list[Path], then: list[str], wait: list[int]) -> str:
             "  if (@($paths | Where-Object { Test-Path -LiteralPath $_ })) { Start-Sleep -Seconds 1 }",
             "}",
             "$left = @($paths | Where-Object { Test-Path -LiteralPath $_ })",
-            "$log = Join-Path $env:TEMP 'hpc-hub-reset.log'",
             "if ($left) { \"$(Get-Date -Format s) not removed: $($left -join ', ')\" | Add-Content -LiteralPath $log } "
             "else { \"$(Get-Date -Format s) removed: $($paths -join ', ')\" | Add-Content -LiteralPath $log }",
         ]
@@ -256,37 +267,37 @@ def windows_script(paths: list[Path], then: list[str], wait: list[int]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _start_windows(script: str) -> None:
+def _start_windows(script: str) -> subprocess.Popen:
     """PowerShell, hidden, apart from the app: out of its job when Windows allows that."""
     import base64
     argv = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
             "-EncodedCommand", base64.b64encode(script.encode("utf-16-le")).decode()]
     for flags in (NO_WINDOW | NEW_GROUP | BREAKAWAY, NO_WINDOW | NEW_GROUP):
         try:
-            subprocess.Popen(argv, creationflags=flags, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, env=ssh_bridge.clean_env())
-            return
+            return subprocess.Popen(argv, creationflags=flags, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, env=ssh_bridge.clean_env())
         except OSError:  # the job allows no breakaway: started inside it, which still outlives the app's quit
             if not flags & BREAKAWAY:
                 raise
 
 
-def after_quit(paths: list[Path], then: list[str], app_pid: int | None = None) -> None:
-    """Start a process, apart from the app, that waits for it to quit, then removes paths and runs then."""
+def after_quit(paths: list[Path], then: list[str], app_pid: int | None = None) -> subprocess.Popen:
+    """Start a process, apart from the app, that waits for it to quit, then removes paths and runs then. An app still
+    open after QUIT_WAIT: it ends with STILL_OPEN and has changed nothing. The process, so it can be ended before."""
     for p in paths:
         if not (_ours(p) or p.suffix == ".AppImage" or p.name in ("hpc-hub.desktop", "hpc-hub.png",
                                                                     ".hpc-hub-version")):
             raise ResetError(t("backend.core.notOursToRemove", path=str(p)))
     wait = [app_pid] if app_pid is not None else app_processes()
     if WINDOWS:
-        _start_windows(windows_script(paths, then, wait))
-        return
+        return _start_windows(windows_script(paths, then, wait))
     alive = " || ".join(f"kill -0 {int(p)} 2>/dev/null" for p in wait) or "false"
-    script = (f"i=0; while {{ {alive}; }} && [ $i -lt 240 ]; do sleep 0.5; i=$((i+1)); done; sleep 1; "
+    script = (f"i=0; while {{ {alive}; }} && [ $i -lt {QUIT_WAIT * 2} ]; do sleep 0.5; i=$((i+1)); done; "
+              f"if {{ {alive}; }}; then exit {STILL_OPEN}; fi; sleep 1; "
               + (f"rm -rf -- {shlex.join(str(p) for p in paths)}; " if paths else "")
               + (shlex.join(then) if then else "true"))
-    subprocess.Popen(["/bin/sh", "-c", script], start_new_session=True, stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=ssh_bridge.clean_env())
+    return subprocess.Popen(["/bin/sh", "-c", script], start_new_session=True, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=ssh_bridge.clean_env())
 
 
 def shown(p: Path) -> str:

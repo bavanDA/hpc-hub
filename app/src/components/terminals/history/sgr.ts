@@ -77,6 +77,16 @@ const SGR = /\x1b\[([0-9;:]*)m/g
 // eslint-disable-next-line no-control-regex
 const OTHER = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[@-_])|[\x00-\x08\x0b-\x1f\x7f]/g
 
+// the same without an operating system command (ESC ] … BEL), for a text with no end of one in it
+// eslint-disable-next-line no-control-regex
+const SHORT = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|[@-_])|[\x00-\x08\x0b-\x1f\x7f]/g
+
+function clean(text: string): string {
+  const ends = Math.max(text.lastIndexOf('\x07') + 1, text.lastIndexOf('\x1b\\') + 2)
+  if (ends < 2) return text.replace(SHORT, '')
+  return text.slice(0, ends).replace(OTHER, '') + text.slice(ends).replace(SHORT, '')
+}
+
 /** Parse lines as tmux gave them, in order, a style running on from one to the next. */
 export function parseRows(lines: string[], palette: Palette): Row[] {
   let state = fresh()
@@ -84,8 +94,8 @@ export function parseRows(lines: string[], palette: Palette): Row[] {
     const spans: Span[] = []
     let last = 0
     const push = (text: string) => {
-      const clean = text.replace(OTHER, '')
-      if (clean) spans.push({ text: clean, style: styleOf(state) })
+      const shown = clean(text)
+      if (shown) spans.push({ text: shown, style: styleOf(state) })
     }
     SGR.lastIndex = 0
     for (let m = SGR.exec(line); m; m = SGR.exec(line)) {
@@ -99,4 +109,4 @@ export function parseRows(lines: string[], palette: Palette): Row[] {
 }
 
 /** The line as plain text: what a mark saves and Copy gives. */
-export const stripped = (line: string) => line.replace(SGR, '').replace(OTHER, '')
+export const stripped = (line: string) => clean(line.replace(SGR, ''))

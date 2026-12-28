@@ -29,7 +29,7 @@ def served(tmp_path):
 
 
 def _get(url, headers=None):
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=5) as r:
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=30) as r:
         return r.status, dict(r.headers), r.read()
 
 

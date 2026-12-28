@@ -51,7 +51,9 @@ def write_inputs(out, files, rules, horizon, scope):
 
 def listed(out, name):
     data = (out / name).read_bytes()
-    return [os.fsdecode(p) for p in data.split(b"\0") if p]
+    names = [os.fsdecode(p) for p in data.split(b"\0") if p]
+    assert all(n.startswith("/") for n in names)  # rsync passes over a line that begins with # or ;
+    return [n[1:] for n in names]
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="the copy's file list is made on the cluster, which runs Linux "

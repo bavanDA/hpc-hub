@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from ...agents import chat_copy
 from ...agents import chats as chat_list
 from ...core import applog, config, text
-from ...files import remote_fs, transfer
+from ...files import place, remote_fs, transfer
 from ...files.status import size_text, task_line
 from ...globus import api as globus
 from ..hub import hub
@@ -164,7 +164,8 @@ def _start(title: str, work) -> str:
             applog.note(f"projects: copy {tid} stopped: {type(e).__name__}: {e}")
             p.finished = True
             if p.cancelled.is_set():
-                msg = text.t("backend.files.cancelled")
+                msg = p.error or (_error(e) if isinstance(e, transfer.TransferError)
+                                  else text.t("backend.files.cancelled"))
                 report(msg, error=msg)
             else:
                 msg = _error(e)
@@ -176,31 +177,36 @@ def _start(title: str, work) -> str:
 
 
 def _copying(report: _Report):
-    return lambda pr: pr.finished or report(text.t("backend.projects.copying"), now=False)
+    return lambda pr: pr.finished or report(
+        transfer.placing_line(pr) or text.t("backend.projects.copying"), now=False)
 
 
-def _laptop(src, path: str, dst, parent: str, skip: list[str], size: int):
+def _laptop(src, path: str, dst, parent: str, skip: list[str], size: int, spot: place.Spot):
     def work(p: transfer.Progress, report: _Report):
-        transfer.copy(src.ssh, path, dst.ssh, parent, p, _copying(report), skip, size)
-        report(text.t("backend.files.doneSize", size=size_text(p.done)))
+        transfer.copy(src.ssh, path, dst.ssh, parent, p, _copying(report), skip, size, spot.name, spot.answer)
+        report(transfer.links_note(src.ssh, path, skip, False)
+               or text.t("backend.files.doneSize", size=size_text(p.done)))
     return work
 
 
-def _here(s, path: str, parent: str, skip: list[str], size: int, job: str):
+def _here(s, path: str, parent: str, skip: list[str], size: int, job: str, spot: place.Spot):
     def work(p: transfer.Progress, report: _Report):
-        transfer.copy_here(s.ssh, path, parent, p, _copying(report), skip, size, job)
-        report(text.t("backend.files.doneSize", size=size_text(p.done)))
+        transfer.copy_here(s.ssh, path, parent, p, _copying(report), skip, size, job, spot.name, spot.answer)
+        report(transfer.links_note(s.ssh, path, skip, True)
+               or text.t("backend.files.doneSize", size=size_text(p.done)))
     return work
 
 
 def _globus(client: globus.Globus, src: config.ClusterConfig, path: str, dst: config.ClusterConfig, dest: str,
-            skip: list[str]):
+            skip: list[str], answer: str = "", ssh=None):
     def work(p: transfer.Progress, report: _Report):
         report(text.t("backend.projects.sendingToGlobus"))
         a, b = src.globus.collection_id, dst.globus.collection_id
-        task = client.submit(a, globus_methods.named_path(client, src.id, a, path), b,
+        source = globus_methods.named_path(client, src.id, a, path)
+        task = client.submit(a, source, b,
                              globus_methods.named_path(client, dst.id, b, dest),
-                             f"{posixpath.basename(path.rstrip('/'))} to {dst.name}", True, sync_level=2, skip=skip)
+                             f"{posixpath.basename(path.rstrip('/'))} to {dst.name}", True,
+                             sync_level=globus.SYNC[answer], skip=skip)
         asked, fails = False, 0
         while not p.finished:
             if p.cancelled.is_set() and not asked:
@@ -217,7 +223,14 @@ def _globus(client: globus.Globus, src: config.ClusterConfig, path: str, dst: co
                 fails = 0
                 p.done, p.total, p.finished = info.files_done, info.files, info.finished
                 line = text.t("backend.projects.cancelling") if asked and not p.finished else task_line(info)
+                links = ""
+                if info.status == "SUCCEEDED" and ssh:
+                    links = transfer.links_note(ssh, path, skip, False, via_globus=True)
+                    line = links or line
                 report(line, error=line if info.status == "FAILED" else "")
+                if info.status == "SUCCEEDED" and (
+                        note := globus_methods.more_note(links, client, a, source, skip)):
+                    report(note)
             if not p.finished:
                 p.cancelled.wait(GLOBUS_POLL)  # wakes at once on cancel
     return work
@@ -233,7 +246,7 @@ def _chats(src, picked: list[str], dst, dest: str):
 
             def update(pr, base=base):
                 p.done = base + pr.done
-                report(text.t("backend.projects.copying"), now=False)
+                report(transfer.placing_line(pr) or text.t("backend.projects.copying"), now=False)
             chat_copy.copy(src.ssh, c, dst.ssh, dest, part, update)
             p.done = base + part.done
         p.finished = True
@@ -241,10 +254,15 @@ def _chats(src, picked: list[str], dst, dest: str):
     return work
 
 
-def _same_cluster_work(src, path: str, parent: str, skip: list[str], size: int):
-    """rsync on the cluster into another group's folder, on your compute node."""
-    real = src.ssh.run(f"readlink -f {remote_fs.q(path)} {remote_fs.q(parent)}", timeout=30).stdout.split()
-    here, there = real if len(real) == 2 else (path, parent)
+def _same_cluster_job(src, path: str, parent: str) -> str:
+    """The job whose node copies the project into another group's folder; refused into itself or where it is."""
+    # each real path ended by a NUL: a folder's name can hold a space or a newline
+    real = src.ssh.run(f"{place.NEEDS_GNU_SH}for p in {remote_fs.q(path)} {remote_fs.q(parent)}; do "
+                       "readlink -m -- \"$p\" && printf '\\0' || exit 1; done", timeout=30)
+    ends = [x.removesuffix("\n") for x in real.stdout.split("\0")[:-1]]
+    if real.returncode != 0 or len(ends) != 2:  # never copied unchecked
+        raise RuntimeError(real.stderr.strip() or text.t("backend.files.commandFailed"))
+    here, there = ends
     if there == here or there.startswith(here.rstrip("/") + "/"):
         raise ValueError(text.t("backend.projects.pickOutside"))
     if posixpath.dirname(here.rstrip("/")) == there.rstrip("/"):
@@ -252,14 +270,27 @@ def _same_cluster_work(src, path: str, parent: str, skip: list[str], size: int):
     alloc = getattr(src, "allocation", None)
     if not alloc:  # real work never runs on the login node
         raise RuntimeError(text.t("backend.projects.needsComputeNode", cluster=src.cfg.short_name))
-    return _here(src, path, parent, skip, size, alloc.job_id)
+    return alloc.job_id
+
+
+@method("projects.copy_taken")
+def copy_taken(id: str, to: str, into: str = "~") -> list[dict]:
+    """The project's folder when it is in into already (as files.taken), to ask before copying."""
+    p = _find(_load(), id)
+    src, dst = hub().connected(p.cluster), hub().connected(to)
+    parent = remote_fs.expand(dst.ssh, into.strip() or "~").rstrip("/") or "/"
+    if src is dst:
+        _same_cluster_job(src, p.path, parent)
+    found = place.taken(dst.ssh, parent, [posixpath.basename(p.path.rstrip("/"))])
+    return [{"name": x.name, "folder": x.folder} for x in found]
 
 
 @method("projects.copy")
 def copy(id: str, to: str, into: str = "~", how: str = "laptop", skip: list[str] | None = None,
-         chats: list[str] | None = None, size: int = 0) -> dict:
+         chats: list[str] | None = None, size: int = 0, exists: str = "") -> dict:
     """Start copying (laptop), syncing (globus) or, on the same cluster, rsyncing the project into a folder, leaving
-    out skip (names directly inside it), plus the picked Claude chats. Answers the transfer ids at once."""
+    out skip (names directly inside it), plus the picked Claude chats. exists: replace, keep (both) or skip (only what
+    is missing) when its folder is there already; without one that is refused. Answers the transfer ids at once."""
     into = into.strip() or "~"
     skip = skip or []
     with _lock:
@@ -275,19 +306,23 @@ def copy(id: str, to: str, into: str = "~", how: str = "laptop", skip: list[str]
         p.copy_to, p.copy_into = to, into
         _save(items)
     parent = remote_fs.expand(dst.ssh, into).rstrip("/") or "/"
-    dest = posixpath.join(parent, posixpath.basename(p.path.rstrip("/")))
+    job = _same_cluster_job(src, p.path, parent) if how == "here" else ""
+    spot = place.settle(dst.ssh, parent, posixpath.basename(p.path.rstrip("/")), True, exists)
+    if spot.skipped:  # a file has the project's name: there is no folder to add to
+        raise ValueError(text.t("backend.files.fileThere", name=spot.name))
+    dest = posixpath.join(parent, spot.name)
     if client:  # both ends inside their collections, or say so now instead of after it started
         for cfg, path in ((src.cfg, p.path), (dst.cfg, dest)):
             if cant := _globus_cant(client, cfg, path):
                 raise RuntimeError(cant)
     title = f"{p.name}: {src.cfg.short_name} → {dst.cfg.short_name}:{dest}"
     if how == "here":
-        files = _start(f"{p.name} → {dest}", _same_cluster_work(src, p.path, parent, skip, size))
+        files = _start(f"{p.name} → {dest}", _here(src, p.path, parent, skip, size, job, spot))
     elif client:
         files = _start(text.t("backend.files.globusTitle", title=title),
-                       _globus(client, src.cfg, p.path, dst.cfg, dest, skip))
+                       _globus(client, src.cfg, p.path, dst.cfg, dest, skip, spot.answer, src.ssh))
     else:
-        files = _start(title, _laptop(src, p.path, dst, parent, skip, size))
+        files = _start(title, _laptop(src, p.path, dst, parent, skip, size, spot))
     talk = _start(text.tn("backend.projects.chatsTitle", len(chats), name=p.name, cluster=dst.cfg.short_name),
                   _chats(src, chats, dst, dest)) if chats else ""
     return {"id": files, "chats": talk}

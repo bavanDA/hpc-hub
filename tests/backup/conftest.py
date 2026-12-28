@@ -52,8 +52,8 @@ class Cluster:
                               env=self.env)
     on_login = run
 
-    def argv(self, command, tty=False):
-        return ["bash", "-c", command]
+    def argv(self, command, tty=False):  # with the fake HOME and PATH, as run (a command fed on stdin goes here)
+        return ["env", f"HOME={self.env['HOME']}", f"PATH={self.env['PATH']}", "bash", "-c", command]
     node_argv = argv
 
 

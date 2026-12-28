@@ -1,8 +1,9 @@
 import time
 from dataclasses import asdict, fields
 
-from ...compute import gpus, job_size, job_text, jobs, sbatch, slurm
+from ...compute import gpus, job_ids, job_size, job_text, jobs, sbatch, slurm
 from ...compute.jobs import JobInfo
+from ...compute.sizing import size_measure
 from ...compute.usage.accounts import account_usage
 from ...connect.session import ClusterSession, say
 from ...core import applog
@@ -11,8 +12,7 @@ from ...terminals import tmux
 from ..hub import hub
 from ..server import method
 
-ACTIVE = ("RUNNING", "PENDING", "SUSPENDED", "REQUEUED", "COMPLETING")
-CANCELLABLE = ("RUNNING", "PENDING", "SUSPENDED", "REQUEUED")
+ACTIVE, CANCELLABLE = slurm.STILL_ON, slurm.NOT_OVER
 USAGE_SECONDS = 300  # account totals change slowly
 _usage: dict[str, tuple[float, list[dict]]] = {}  # cluster -> (when, accounts)
 _usage_said: dict[str, str] = {}  # cluster -> why its totals couldn't be read, as the log said it last
@@ -73,17 +73,18 @@ def list_jobs(cluster: str, scope: str = jobs.MINE, account: str = "") -> dict:
     if scope not in jobs.SCOPES:
         raise ValueError(t("backend.jobs.noScope", scope=scope))
     s = hub().connected(cluster)
+    ssh = s.ssh
     try:
-        found = jobs.list_jobs(s.ssh, scope, account=account.strip(), per_su=s.cfg.billing_per_su)
+        found = jobs.list_jobs(ssh, scope, account=account.strip(), per_su=s.cfg.billing_per_su)
     except Exception:
         try:
             lost = not s.healthy()  # the link died, not Slurm: let the cluster card say so
         except Exception:  # noqa: BLE001 # quiet: can't tell, so not marked lost; the first error goes to the UI
             lost = False
         if lost:
-            s.mark_lost()
+            s.mark_lost(ssh)
         raise
-    me = s.ssh.username
+    me = ssh.username
     lim = getattr(s, "limits", None)
     groups = sorted(lim.account_qos) if lim else []
     return {"jobs": [job_json(j, me, s.cfg.id) for j in found], "user": me, "accounts": su_totals(s), "groups": groups,
@@ -100,7 +101,9 @@ def details(cluster: str, job_id: str) -> dict:
     groups = job_text.detail_groups(fields, cluster)
     if fields.get("JobState", fields.get("State", "")).split(" ")[0] not in ACTIVE:
         try:
-            used = job_size.usage_rows(ssh.read(job_size.usage_command(job_id), timeout=30).stdout)
+            sep = size_measure.separator()
+            command = job_size.usage_command(job_ids.parse(job_id).last, sep)
+            used = job_size.usage_rows(ssh.read(command, timeout=30).stdout, sep)
         except Exception as e:  # noqa: BLE001 - the rest of the details still help
             applog.note(f"jobs: {cluster}: what job {job_id} used couldn't be read: {type(e).__name__}: {e}")
             used = []
@@ -141,7 +144,8 @@ def submit(cluster: str, path: str) -> dict:
 
 @method("jobs.cancel", slurm=True)
 def cancel(cluster: str, job_id: str) -> dict:
-    """scancel, then wait a little for Slurm to drop it. gone False: still stopping."""
+    """scancel (of an array's waiting tasks: exactly those in job_id), then wait a little for Slurm to drop it. gone
+    False: still stopping."""
     s = hub().connected(cluster)
     jobs.cancel_job(s.ssh, job_id)
     if s.allocation and s.allocation.job_id == job_id:

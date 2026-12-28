@@ -1,13 +1,14 @@
 """hpchub and its skill on the cluster: in ~/.local/bin and the agents' skills folders of a made-up home, by the same
 shell line HPC Hub runs there, written only when they changed."""
 
+import hashlib
 import os
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from hpc_hub.agents import notes, skills
+from hpc_hub.agents import notes, shipped, skills
 from hpc_hub.multirun import install
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="a make-believe Linux cluster in bash")
@@ -38,13 +39,14 @@ def test_other_agents_get_the_skill_only_where_they_are_set_up(tmp_path):
     assert not (tmp_path / ".gemini").exists()
 
 
-def test_a_second_install_changes_nothing(tmp_path):
+def test_a_second_install_changes_nothing(tmp_path, monkeypatch):
     _sh(install.install_line(), tmp_path)
     tool = tmp_path / ".local/bin/hpchub"
     os.utime(tool, (1_000_000, 1_000_000))
     _sh(install.install_line(), tmp_path)
     assert tool.stat().st_mtime == 1_000_000
     tool.write_text("old")
+    monkeypatch.setitem(shipped.SUMS, "hpchub", (*shipped.SUMS["hpchub"], hashlib.sha256(b"old").hexdigest()))
     _sh(install.install_line(), tmp_path)
     assert tool.read_text() == install.COMMAND.read_text() and os.access(tool, os.X_OK)
 

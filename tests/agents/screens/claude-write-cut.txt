@@ -1,0 +1,23 @@
+  [2m17 [0m[39m[49mline 17
+  [2m18 [0m[39m[49mline 18
+  [2m19 [0m[39m[49mline 19
+  [2m20 [0m[39m[49mline 20
+  [2m21 [0m[39m[49mline 21
+  [2m22 [0m[39m[49mline 22
+  [2m23 [0m[39m[49mline 23
+  [2m24 [0m[39m[49mline 24
+  [2m25 [0m[39m[49mline 25
+  [2m26 [0m[39m[49mline 26
+  [2m27 [0m[39m[49mline 27
+  [2m28 [0m[39m[49mline 28
+  [2m29 [0m[39m[49mline 29
+  [2m30 [0m[39m[49mline 30
+[30m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m Do you want to create [1mhello2.txt[0m[39m[49m?
+ [97m❯ [2m[37m1. [0m[97m[49mYes[39m
+   [2m[37m2. [0m[39m[49mYes, and switch to [1maccept edits (auto-approve file edits and common file[0m[39m[49m
+      [1mcommands) [0m[39m[49mfor this session [1m(shift+tab)[0m[39m[49m
+   [2m[37m3. [0m[39m[49mNo
+ [93m↑ 20 more lines[39m
+ [2m[37mtab to amend · ctrl+x r to report unwanted prompt · esc to cancel[0m[39m[49m
+

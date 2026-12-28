@@ -1,7 +1,7 @@
 // The backup flow's words, read from the text file (clusters.backup.*) each time they are used, so they follow the
 // language; the getters keep the old shape (start.check, risk.headline(n, d)) for the desktop and the phone.
 import { t, tn, type TextKey } from '../../i18n'
-import type { Purge } from '../../types/backup'
+import type { CopyResult, Purge, Unseen } from '../../types/backup'
 import { count, gb, when } from './format'
 
 export const start = {
@@ -30,9 +30,10 @@ const BASIS: Record<Purge['basis'], TextKey> = {
 }
 
 export const risk = {
-  headline: (files: number, horizon: number) => files
-    ? t('clusters.backup.risk.headline', { count: count(files), days: horizon })
-    : t('clusters.backup.risk.headlineNothing', { days: horizon }),
+  headline: (files: number, horizon: number, partial = false) => files
+    ? t(partial ? 'clusters.backup.risk.headlineAtLeast' : 'clusters.backup.risk.headline',
+      { count: count(files), days: horizon })
+    : partial ? t('clusters.backup.risk.headlinePart') : t('clusters.backup.risk.headlineNothing', { days: horizon }),
   sub: (bytes: number, folders: number, soonest: number | null) => {
     const size = tn('clusters.backup.risk.size', folders, { size: gb(bytes) })
     if (soonest == null) return size
@@ -44,11 +45,17 @@ export const risk = {
     [14, 'clusters.backup.risk.groups.twoWeeks'], [Infinity, 'clusters.backup.risk.groups.later']] as const,
   basis: (_cluster: string, p: Purge) => t(BASIS[p.basis]),
   full: (pct: number, cluster: string, days: number) => t('clusters.backup.risk.full', { pct, cluster, days }),
-  get partial() { return t('clusters.backup.risk.partial') },
+  unseen: (why: Unseen) => t(why === 'time' ? 'clusters.backup.risk.partial' : why === 'old'
+    ? 'clusters.backup.risk.old' : 'clusters.backup.risk.stopped'),
+  unread: (n: number) => tn('clusters.backup.risk.unread', n),
+  /** Why the check didn't read a place: the cluster's own words, or summarize.py's OTHER_DISK. */
+  whyUnread: (why: string) => why === 'another disk' ? t('clusters.backup.risk.otherDisk') : why,
   get busy() { return t('clusters.backup.risk.busy') },
   get plan() { return t('clusters.backup.risk.plan') },
   get again() { return t('clusters.backup.risk.again') },
-  get nothing() { return t('clusters.backup.risk.nothing') },
+  nothing: (partial: boolean, unread: number, horizon: number) =>
+    partial ? t('clusters.backup.risk.nothingPart', { days: horizon })
+      : t(unread > 0 ? 'clusters.backup.risk.nothingUnread' : 'clusters.backup.risk.nothing'),
 }
 
 export const plan = {
@@ -89,6 +96,9 @@ export const space = {
     ? t('clusters.backup.space.replaced', { count: count(n), folder: '.hpc-hub-replaced' })
     : t('clusters.backup.space.replacedNone'),
   busy: (n: number) => tn('clusters.backup.space.busy', n),
+  gone: (n: number) => tn('clusters.backup.space.gone', n),
+  unread: (n: number) => tn('clusters.backup.space.unread', n),
+  firstTime: (n: number) => tn('clusters.backup.space.firstTime', n),
   copy: (bytes: string) => t('clusters.backup.space.copy', { size: bytes }),
   get back() { return t('clusters.backup.space.back') },
 }
@@ -103,10 +113,28 @@ export const copying = {
   get verifying() { return t('clusters.backup.copying.verifying') },
 }
 
+/** The files of a copy that aren't in project: how many of each kind there are, the names that came along, and how many
+    names didn't. A job of an older version gives no counts. */
+export function missing(r: CopyResult) {
+  const kinds = [
+    { names: r.busy.map((p) => [p, t('clusters.backup.done.jobWriting')]), count: r.busy_count },
+    { names: r.failed.map((x) => [x.path, x.why]), count: r.failed_count },
+    { names: (r.differ ?? []).map((p) => [p, t('clusters.backup.done.differs')]), count: r.differ_count },
+    { names: (r.gone ?? []).map((p) => [p, t('clusters.backup.done.noLonger')]), count: r.gone_count },
+  ]
+  const [busy, failed, differ, gone] = kinds.map((k) => Math.max(k.count ?? 0, k.names.length))
+  const rows = kinds.flatMap((k) => k.names)
+  return { busy, failed, differ, gone, rows, more: busy + failed + differ + gone - rows.length }
+}
+
 export const done = {
-  title: (files: number) => t('clusters.backup.done.title', { count: count(files) }),
-  checked: (how: string) =>
-    t(how === 'checksum' ? 'clusters.backup.done.checkedChecksum' : 'clusters.backup.done.checkedSize'),
+  title: (files: number) => tn('clusters.backup.done.title', files),
+  checked: ({ verified, by_date_count: dated = 0, scratch_empty: empty }: Pick<CopyResult, 'verified' | 'by_date_count' | 'scratch_empty'>) =>
+    empty ? t('clusters.backup.done.scratchEmpty')
+      : verified !== 'checksum' ? dated ? tn('clusters.backup.done.checkedSizePartly', dated) : t('clusters.backup.done.checkedSize')
+        : dated ? tn('clusters.backup.done.checkedPartly', dated) : t('clusters.backup.done.checkedChecksum'),
+  some: (files: number) => files ? tn('clusters.backup.done.some', files) : t('clusters.backup.done.none'),
+  unread: (n: number) => tn('clusters.backup.done.unread', n),
   get notes() { return t('clusters.backup.done.notes') },
   get open() { return t('clusters.backup.done.open') },
   get weekly() { return t('clusters.backup.done.weekly') },
@@ -114,6 +142,8 @@ export const done = {
     t('clusters.backup.done.partial', { copied: count(copied), total: count(total) }),
   busy: (n: number) => tn('clusters.backup.done.busy', n),
   failed: (n: number) => tn('clusters.backup.done.failed', n),
+  gone: (n: number) => tn('clusters.backup.done.gone', n),
+  more: (n: number) => tn('clusters.backup.done.more', n),
   mismatch: (n: number) => tn('clusters.backup.done.mismatch', n),
   mismatchHelp: (help: string) => t('clusters.backup.done.mismatchHelp', { help }),
   get again() { return t('clusters.backup.done.again') },
@@ -135,7 +165,7 @@ export const reminders = {
 export const notices = {
   atRisk: (cluster: string) => t('clusters.backup.notices.atRisk', { cluster }),
   get done() { return t('clusters.backup.notices.done') },
-  doneText: (files: number) => t('clusters.backup.notices.doneText', { count: count(files) }),
+  doneText: (files: number) => tn('clusters.backup.notices.doneText', files),
 }
 
 export const banner = {

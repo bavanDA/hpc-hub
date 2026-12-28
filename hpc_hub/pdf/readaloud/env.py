@@ -79,7 +79,7 @@ def _step(argv: list[str], what: str, timeout: float) -> None:
 
 def install() -> Path:
     d = folder()
-    _step([*_system_python(), "-m", "venv", str(d)], "making its Python environment", 300)
+    _step([*_system_python(), "-I", "-m", "venv", str(d)], "making its Python environment", 300)
     _step([str(_program("pip")), "install", "-q", *PACKAGES], "installing edge-tts and PyMuPDF", 600)
     (d / _marker()).touch()
     return _program("python")

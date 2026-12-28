@@ -12,6 +12,10 @@ describe('finishedMessage', () => {
   it('says a cancel plainly', () => expect(finishedMessage(transfer('Cancelled', true))).toBe('Copy cancelled'))
   it('knows a cancel by its flag, not its words (they come in the app\'s language)', () =>
     expect(finishedMessage(transfer('Abgebrochen', true))).toBe('Copy cancelled'))
+  it('says what a stopped copy had done already', () => {
+    const note = 'Cancelled. Already done before that: 3 replaced, 1 added'
+    expect(finishedMessage({ ...transfer(note, true), note })).toBe(note)
+  })
   it('passes other errors on', () => expect(finishedMessage(transfer('disk full'))).toBe('Copy failed: disk full'))
 })
 

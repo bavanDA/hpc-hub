@@ -5,7 +5,8 @@ import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..core import applog
+from ..core import applog, hub_dir
+from ..core.file_names import quote, unpack
 from ..core.ssh import SshMaster
 from ..core.text import t
 from ..files import remote_fs
@@ -17,13 +18,17 @@ MANAGED = ("/synced/", "/.system/")
 REPOS = ".hpc-hub/skill-repos"
 DEFAULT_REPO = "https://github.com/mattpocock/skills.git"
 
-# prints: path|name|description for every SKILL.md under the given folders
+# prints for every SKILL.md under the given folders: its folder, NUL, its name and description on a line each, NUL
 SCAN = r"""for base in "$@"; do
   [ -d "$base" ] || continue
-  find -L "$base" -maxdepth 6 -name SKILL.md -not -path '*/.git/*' 2>/dev/null | sort | while IFS= read -r f; do
-    awk -v path="$(dirname "$f")" 'NR==1 && $0!="---" {bad=1; exit} /^---/ {n++; if (n==2) exit; next}
+  find -L "$base" -maxdepth 6 -name SKILL.md -not -path '*/.git/*' -print0 2>/dev/null |
+  while LC_ALL=C IFS= read -r -d '' f; do
+    printf '%s\0' "${f%/*}"
+    awk '{sub(/\r$/, "")} NR==1 && $0!="---" {bad=1; exit} /^---/ {n++; if (n==2) exit; next}
       /^name:/ {sub(/^name: */, ""); name=$0} /^description:/ {sub(/^description: */, ""); desc=$0}
-      END {if (!bad) {gsub(/^"|"$/, "", desc); print path "|" name "|" desc}}' "$f"
+      END {if (!bad) {gsub(/^"|"$/, "", desc); print name; print desc}}' "$f" |
+      tr -d '\000'  # a file's own text never begins another entry
+    printf '\0'
   done
 done"""
 
@@ -42,23 +47,22 @@ class Skill:
 
 
 def parse(text: str, target: str = "") -> list[Skill]:
-    out = []
-    for line in text.splitlines():
-        parts = line.split("|", 2)
-        if len(parts) == 3 and parts[0].startswith("/"):
-            path, name, desc = parts
+    out, parts = [], text.split("\0")
+    for path, said in sorted(zip(parts[::2], parts[1::2])):
+        name, line_end, desc = said.partition("\n")
+        if line_end and path.startswith("/"):  # nothing is said of a file that doesn't begin as a skill
             out.append(Skill(path, name or path.rsplit("/", 1)[-1], desc.strip(), target,
                              any(m in path + "/" for m in MANAGED)))
     return out
 
 
 def _scan(ssh: SshMaster, folders: list[str]) -> str:
-    res = ssh.run(f"bash -c {shlex.quote(SCAN)} _ " + " ".join(folders), timeout=60)
+    res = ssh.run(f"set -o pipefail; bash -c {shlex.quote(SCAN)} _ {' '.join(folders)} | base64", timeout=60)
     if res.returncode != 0 and not res.stdout.strip():  # the page then lists none: say why
         said = res.stderr.strip()
         getattr(ssh, "log", applog.note)(f"Skills: looking for skills failed (exit code {res.returncode})"
                                          + (f": {said.splitlines()[-1]}" if said else ""))
-    return res.stdout
+    return unpack(res.stdout)
 
 
 def installed(ssh: SshMaster) -> list[Skill]:
@@ -77,7 +81,7 @@ def browse(ssh: SshMaster, url: str) -> list[Skill]:
     if not re.match(r"^(https://|git@)[\w.@:/~-]+$", url.strip()):
         raise ValueError(t("backend.skills.badAddress"))
     d = repo_folder(url)
-    get = (f"if [ -d {d}/.git ]; then git -C {d} pull -q --ff-only; "
+    get = (f"{hub_dir.PRIVATE} && if [ -d {d}/.git ]; then git -C {d} pull -q --ff-only; "
            f"else mkdir -p \"$HOME\"/{REPOS} && git clone -q --depth 1 {shlex.quote(url.strip())} {d}; fi")
     res = ssh.run(f"timeout 120 bash -c {shlex.quote(get)}", timeout=150, fast=True)
     if res.returncode != 0:
@@ -85,15 +89,29 @@ def browse(ssh: SshMaster, url: str) -> list[Skill]:
     return parse(_scan(ssh, [d]))
 
 
+def _aside(names: list[str]) -> str:
+    """Shell: skill folders already there go to ~/.hpc-hub/old-skills (you may have changed them)."""
+    return (f'{hub_dir.PRIVATE} && old="$HOME/.hpc-hub/old-skills/$(date +%F-%H%M%S)-$$" && '
+            f"for d in {' '.join(names)}; do [ ! -e \"$d\" ] && [ ! -L \"$d\" ] || {{ "
+            'mkdir -p "$old" && mv -- "$d" "$(mktemp -d "$old/XXXX")"; } || exit 1; done')
+
+
+def own_folder(name: str) -> str:
+    """name, when it is a folder in an agent's skills folder, and not that folder itself or the one around it."""
+    if name in ("", ".", "..") or "/" in name:
+        raise ValueError(t("backend.skills.noSkill", folder=name or "/"))
+    return name
+
+
 def install_command(skills: list[Skill], targets: list[str]) -> str:
-    """Copy each skill folder into each agent's skills folder (replacing an older copy)."""
+    """Copy each skill folder into each agent's skills folder (an older copy goes to ~/.hpc-hub/old-skills)."""
     steps = []
     for target in targets:
         dest = f'"$HOME"/{TARGETS[target][1]}'
         steps.append(f"mkdir -p {dest}")
         for sk in skills:
-            name = shlex.quote(sk.folder)
-            steps.append(f"rm -rf {dest}/{name} && cp -r {shlex.quote(sk.path)} {dest}/{name}")
+            name = quote(own_folder(sk.folder))
+            steps.append(f"{_aside([f'{dest}/{name}'])} && cp -r {quote(sk.path)} {dest}/{name}")
     return " && ".join(steps)
 
 
@@ -127,8 +145,8 @@ def install_local(ssh: SshMaster, picked: list[Skill], targets: list[str]) -> No
             getattr(ssh, "log", applog.note)("Skills: the cluster didn't say where your home folder is")
             raise ValueError(t("backend.skills.couldNotPrepare", folder=f"~/{TARGETS[target][1]}"))
         dest = f"{home}/{TARGETS[target][1]}"
-        names = " ".join(shlex.quote(f"{dest}/{Path(sk.path).name}") for sk in picked)
-        res = ssh.run(f"mkdir -p {shlex.quote(dest)} && rm -rf {names}")
+        names = [shlex.quote(f"{dest}/{own_folder(Path(sk.path).name)}") for sk in picked]
+        res = ssh.run(f"mkdir -p {shlex.quote(dest)} && {_aside(names)}")
         if res.returncode != 0:
             raise ValueError(res.stderr.strip() or t("backend.skills.couldNotPrepare", folder=dest))
         for sk in picked:
@@ -138,4 +156,4 @@ def install_local(ssh: SshMaster, picked: list[Skill], targets: list[str]) -> No
 def remove_command(skill: Skill) -> str:
     if skill.managed or not skill.target:
         raise ValueError(t("backend.skills.managedByAgent", name=skill.name))
-    return f'rm -rf "$HOME"/{TARGETS[skill.target][1]}/{shlex.quote(skill.folder)}'
+    return f'rm -rf "$HOME"/{TARGETS[skill.target][1]}/{quote(own_folder(skill.folder))}'

@@ -6,12 +6,12 @@ export type PromptSpot = { id: string; top: number }
 export const PROMPT_PAD = 16
 const SLOP = 8  // a prompt within this many pixels of the top counts as current, not above or below
 
-/** Measure every user prompt in the chat list, in conversation order, as offsets in the list's scroll coordinates. */
-export function promptSpots(list: HTMLElement, content: HTMLElement): { spot: PromptSpot; el: HTMLElement }[] {
+/** The user prompts in the page, in conversation order, as offsets in the list's scroll coordinates (the ones that are
+ * not in the page: Rows.tsx's prompts). */
+export function promptSpots(list: HTMLElement, content: HTMLElement): PromptSpot[] {
   const origin = list.getBoundingClientRect().top - list.scrollTop
   return Array.from(content.querySelectorAll<HTMLElement>('[data-prompt]'), (el) => ({
-    spot: { id: el.dataset.prompt ?? '', top: el.getBoundingClientRect().top - origin },
-    el,
+    id: el.dataset.prompt ?? '', top: el.getBoundingClientRect().top - origin,
   }))
 }
 

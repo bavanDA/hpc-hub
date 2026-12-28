@@ -232,6 +232,7 @@ export const answers: Record<string, unknown> = {
   'files.transfers': transfers, 'files.copy': { id: 'demo3' }, 'files.mkdir': null,
   'files.rename': null, 'files.delete': null, 'files.move': [], 'files.copied_here': [], 'files.open_here': null, 'files.open_page': null,
   'files.show_here': null,
-  'files.here_folder': '/home/jdoe/Downloads/HPC Hub/wulver', 'files.zip': null, 'files.extract': null,
+  'files.here_folder': '/home/jdoe/Downloads/HPC Hub/wulver', 'files.zip': 'results.zip',
+  'files.zip_many': 'files.zip', 'files.extract': null, 'files.taken': [], 'files.taken_inside': { names: [], count: 0 },
   'files.cancel_transfer': null,
 }

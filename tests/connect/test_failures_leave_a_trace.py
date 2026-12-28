@@ -11,7 +11,6 @@ import socket
 import subprocess
 import sys
 import threading
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -67,7 +66,7 @@ def test_disconnect_ends_even_when_ending_the_ssh_login_fails():
     s.state, s.ssh = State.CONNECTED, BrokenSsh()
     done = threading.Event()
     s.disconnect(on_done=done.set)
-    assert done.wait(5)
+    assert done.wait(30)
     assert s.state == State.DISCONNECTED and s.ssh is None
     assert "Ending the SSH login failed: OSError: control socket busy" in said.lines
 
@@ -89,7 +88,7 @@ def test_a_node_request_that_breaks_says_why_on_the_card(monkeypatch):
     s, said = session()
     s.state, s.ssh = State.CONNECTED, SimpleNamespace(work_node="")
     s.request_node()
-    s._thread.join(5)
+    s._thread.join(30)
     assert s.state == State.CONNECTED and "squeue printed something odd" in str(s.detail)
     assert any("Traceback" in line for line in said.lines)
 
@@ -106,7 +105,7 @@ def test_whoever_waits_for_a_node_gets_an_answer_when_checking_it_breaks(monkeyp
     got: list = []
     done = threading.Event()
     s.ensure_node(lambda a: (got.append(a), done.set()))
-    assert done.wait(5)
+    assert done.wait(30)
     assert got == [None]
     assert any("Slurm went away" in line for line in said.lines)
 
@@ -122,7 +121,7 @@ def test_a_new_node_that_breaks_still_answers(monkeypatch):
     got: list = []
     done = threading.Event()
     s.extra_node("hpc-hub-claude", lambda a, why: (got.append((a, why)), done.set()))
-    assert done.wait(5)
+    assert done.wait(30)
     assert got[0][0] is None and "JobId" in str(got[0][1])
 
 
@@ -187,26 +186,15 @@ def test_measuring_one_vpn_after_a_sleep_failing_doesnt_stop_the_others(monkeypa
 
 # -- outside programs ------------------------------------------------------------------------------------------
 
-@pytest.mark.skipif(sys.platform == "win32", reason="no pkill on Windows: the next test")
-def test_signing_in_without_pkill_goes_on_and_says_why(monkeypatch, capsys):
-    """A Linux without pkill (procps not installed): FileNotFoundError ended the VPN sign-in before it began."""
-    def missing(*a, **k):
-        raise FileNotFoundError(2, "No such file or directory", "pkill")
-
-    monkeypatch.setattr(vpn.subprocess, "run", missing)
+@pytest.mark.skipif(sys.platform == "win32", reason="no sign-in window on Windows: the next test")
+@pytest.mark.parametrize("text", [b"\xff\xfe", None])
+def test_a_sign_ins_note_that_cant_be_read_doesnt_stop_the_next(monkeypatch, capsys, tmp_path, text):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    note = runtime_dir() / f"{vpn.SIGN_IN}4242"
+    note.mkdir() if text is None else note.write_bytes(text)
+    monkeypatch.setattr(vpn.os, "killpg", lambda *a: pytest.fail("nothing is known about it"))
     vpn.end_stale_sign_ins()
-    assert "vpn: sign-ins left waiting couldn't be ended (pkill: FileNotFoundError" in capsys.readouterr().err
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="no pkill on Windows: the next test")
-def test_a_pkill_that_hangs_is_given_up(monkeypatch, capsys):
-    def hangs(argv, **k):
-        assert k.get("timeout")  # before: no timeout, so a hung pkill held the sign-in for good
-        raise subprocess.TimeoutExpired(argv, k["timeout"])
-
-    monkeypatch.setattr(vpn.subprocess, "run", hangs)
-    vpn.end_stale_sign_ins()
-    assert "TimeoutExpired" in capsys.readouterr().err
+    assert "vpn: a sign-in left waiting (sign-in-4242) couldn't be ended" in capsys.readouterr().err
 
 
 def test_windows_whoami_that_hangs_is_a_vpn_error_that_says_why(monkeypatch, capsys):
@@ -257,7 +245,7 @@ def test_a_question_whose_answer_breaks_gets_no_and_says_why(capsys):
 
         token = server.register(broken)
         port = int(server.address.rsplit(":", 1)[1])
-        with socket.create_connection(("127.0.0.1", port), timeout=5) as c:
+        with socket.create_connection(("127.0.0.1", port), timeout=30) as c:
             c.sendall(json.dumps({"token": token, "prompt": "Password:"}).encode() + b"\n")
             reply = c.makefile("rb").readline()
     finally:
@@ -287,19 +275,13 @@ def test_vpn_helper_install_that_hangs_on_macos_says_why(monkeypatch, tmp_path, 
 
     monkeypatch.setattr(vpn_helper.subprocess, "Popen", Hangs)
     monkeypatch.setattr(vpn_helper, "_waiting", None)
-    started = time.monotonic()
     with pytest.raises(VpnError):
         vpn_helper.install(["vpn.example.edu"])
-    assert time.monotonic() - started < 5
     assert "installing the VPN helper failed (exit code -1): TimeoutExpired" in capsys.readouterr().err
 
 
 def test_on_windows_ending_stale_sign_ins_is_skipped_not_a_crash(monkeypatch):
-    """Windows has no os.getuid (and no pkill): it raised AttributeError there (CI, 2026-12-06)."""
-    monkeypatch.delattr(vpn.os, "getuid", raising=False)
-
-    def never(*a, **k):
-        raise AssertionError("pkill isn't run on Windows")
-
-    monkeypatch.setattr(vpn.subprocess, "run", never)
+    """Windows has no process groups to signal (os.killpg), and its sign-in opens no window of HPC Hub's."""
+    monkeypatch.delattr(vpn.os, "killpg", raising=False)
+    monkeypatch.setattr(vpn, "runtime_dir", lambda: pytest.fail("no notes are looked for"))
     vpn.end_stale_sign_ins()

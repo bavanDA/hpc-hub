@@ -2,7 +2,9 @@
 (tests/fake_sshd.py)."""
 
 import asyncio
+import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -18,9 +20,10 @@ import pytest
 asyncssh = pytest.importorskip("asyncssh")
 
 from hpc_hub.connect import prompts  # noqa: E402
-from hpc_hub.core import loopback, ssh, ssh_async, ssh_bridge  # noqa: E402
+from hpc_hub.core import loopback, remote_shell, ssh, ssh_async, ssh_bridge  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from tests import fake_sshd  # noqa: E402
+from tests.helpers import until, when_all_are_here  # noqa: E402
 
 
 def answers(asked: list[str]):
@@ -324,12 +327,11 @@ def test_commands(master):
     assert master.run("echo again").stdout == "again\n"
 
 
-def test_commands_run_at_the_same_time(master):
+def test_commands_run_at_the_same_time(master, tmp_path):
     master.run("true")  # one shell open, so all three share it
-    start = time.monotonic()
     with ThreadPoolExecutor(3) as pool:
-        got = list(pool.map(lambda i: master.run(f"sleep 0.6; echo {i}").stdout, range(3)))
-    assert got == ["0\n", "1\n", "2\n"] and time.monotonic() - start < 1.5
+        got = list(pool.map(lambda i: master.run(when_all_are_here(tmp_path, 3, i), timeout=20).stdout, range(3)))
+    assert got == ["0\n", "1\n", "2\n"]
     assert len(master._open) == 1  # all in one shell
 
 
@@ -343,12 +345,13 @@ def test_a_timeout_stops_only_that_command(master, tmp_path):
     master.run("true")  # one shell open, so both share it
     mark = tmp_path / "ran"
     with ThreadPoolExecutor(2) as pool:
-        slow = pool.submit(master.run, "sleep 1; echo slow", 10)
+        slow = pool.submit(master.run, "sleep 1; echo slow", 20)
+        end = time.monotonic() + 3.5
         with pytest.raises(subprocess.TimeoutExpired):
-            master.run(f"sleep 1; touch {mark}", timeout=0.3, fast=True)
-        assert slow.result(5).stdout == "slow\n"
+            master.run(f"sleep 3; touch {mark}", timeout=0.3, fast=True)
+        assert slow.result(20).stdout == "slow\n"
     assert len(master._open) == 1 and master.run("echo again").stdout == "again\n"
-    time.sleep(1)
+    time.sleep(max(0.5, end - time.monotonic()))
     assert not mark.exists()
 
 
@@ -436,7 +439,7 @@ def test_a_stream_without_a_connection_says_so(master):
         master.open_stream("cat")
 
 
-def read_to_end(stream, seconds: float = 10) -> bytes:
+def read_to_end(stream, seconds: float = 30) -> bytes:
     with stream:
         stream.settimeout(seconds)
         stream.shutdown(socket.SHUT_WR)
@@ -456,17 +459,30 @@ def free_sessions(master) -> int:
     return taken
 
 
-def sessions_back(master, want: int, seconds: float = 10) -> bool:
+def wait_until(ready, seconds: float = 30) -> bool:
+    end = time.monotonic() + seconds
+    while not ready() and time.monotonic() < end:
+        time.sleep(0.05)
+    return bool(ready())
+
+
+def sessions_back(master, want: int, seconds: float = 30) -> bool:
     end = time.monotonic() + seconds
     while free_sessions(master) != want and time.monotonic() < end:
         time.sleep(0.05)
     return free_sessions(master) == want
 
 
+@pytest.fixture(autouse=True)
+def streams_end_by_themselves(monkeypatch):
+    """A stream that is only closed after STREAM_ENDS (15 s) is seen: no test here waits that long."""
+    monkeypatch.setattr(ssh_async, "STREAM_ENDS", 120)
+
+
 def test_a_stream_holds_one_of_the_plain_sessions_until_it_ends(master, monkeypatch):
     monkeypatch.setattr(ssh, "STREAM_WAIT", 0.2, raising=False)
     for _ in range(ssh.PLAIN_SESSIONS - 1):
-        assert master._plain.acquire(timeout=1)
+        assert master._plain.acquire(blocking=False)
     try:
         stream = master.open_stream("cat")  # the last free one
         assert free_sessions(master) == 0
@@ -535,7 +551,7 @@ def test_a_stream_reset_with_bytes_unread_ends_its_quiet_command_at_once(master)
     """The command says nothing more, so only the end of its input can end it: STREAM_ENDS is for one that hangs."""
     for _ in range(ssh.STREAM_SESSIONS + 1):
         close_with_bytes_unread(master.open_stream("echo hello; cat"))
-        assert sessions_back(master, ssh.PLAIN_SESSIONS, 5)
+        assert sessions_back(master, ssh.PLAIN_SESSIONS)
     assert not any("didn't end" in line for line in master.lines), master.lines
 
 
@@ -547,7 +563,7 @@ def test_streams_closed_while_their_command_talks_leave_the_login_open(master):
         stream.settimeout(10)
         assert stream.recv(1000)
         stream.close()
-        assert sessions_back(master, ssh.PLAIN_SESSIONS, 5)
+        assert sessions_back(master, ssh.PLAIN_SESSIONS)
     time.sleep(0.5)
     assert master.alive() and master._run_plain("echo still here", 20).stdout.strip() == "still here"
 
@@ -590,24 +606,24 @@ def test_terminal_channel(master):
     ch = master.open_channel("tmux attach -t x", 100, 30, out.extend, lambda code: (codes.append(code), ended.set()))
 
     def wait_for(text: bytes):
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while text not in out and time.monotonic() < deadline:
             time.sleep(0.02)
         assert text in out, bytes(out)
 
-    wait_for(b"pty xterm-256color 100x30 tmux attach -t x")
+    wait_for(f"pty xterm-256color 100x30 {remote_shell.line('tmux attach -t x')}".encode())
     ch.resize(120, 40)
     wait_for(b"size 120x40")
     ch.write("héllo\n")
     wait_for("echo héllo".encode())
     ch.write("exit\n")
-    assert ended.wait(10) and codes == [3]
+    assert ended.wait(30) and codes == [3]
 
 
 def test_lost_connection(master, sshd):
     sshd.stop()
-    master._conn.abort()
-    deadline = time.monotonic() + 5
+    ssh_async.soon(master._conn.abort)  # on its own thread, as all that touches the connection
+    deadline = time.monotonic() + 30
     while master.alive() and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not master.alive()
@@ -623,7 +639,7 @@ def _noted(monkeypatch) -> list[str]:
     return lines
 
 
-def _until(found, seconds: float = 10) -> None:
+def _until(found, seconds: float = 30) -> None:
     deadline = time.monotonic() + seconds
     while not found() and time.monotonic() < deadline:
         time.sleep(0.02)
@@ -839,9 +855,88 @@ def test_a_program_of_an_older_hpc_hub_is_told_to_reopen_it(master):
     assert any("older HPC Hub" in line for line in master.lines), master.lines
 
 
+# -- the bridge's last words arrive: a program still sending its input when the bridge ends must not be reset ----------
+# On Windows a reset drops what the program had not read yet: once the refusal above never arrived (2026-12-22).
+
+def _ask_bridge(port: int, token: str, op: str, *args: str) -> socket.socket:
+    s = socket.create_connection(("127.0.0.1", port), timeout=20)
+    s.sendall(json.dumps({"token": token, "op": op, "args": args}).encode() + b"\n")
+    return s
+
+
+def _sends_on(s: socket.socket) -> bool:
+    """Input sent after the bridge answered, for a moment: whether the connection takes it, without a reset."""
+    try:
+        for _ in range(10):
+            s.sendall(ssh_bridge.frame(b"i", b"more"))
+            time.sleep(0.02)
+    except OSError:
+        return False
+    return True
+
+
+def _rest(s: socket.socket) -> bytes:
+    got = b""
+    while data := s.recv(65536):
+        got += data
+    return got
+
+
+@pytest.mark.parametrize(("what", "says", "code"), [
+    ("older app", b"open it again", b"255"), ("not connected", b"Not connected", b"255"),
+    ("unknown", b"Unknown request what", b"2"), ("done", b"hi", b"3"), ("refused", ssh.REFUSED.encode(), b"255")])
+def test_the_bridges_last_words_arrive_while_a_program_still_sends(master, monkeypatch, what, says, code):
+    token = ssh_async.TOKEN if what == "older app" else ssh_bridge.one_time(ssh_async.TOKEN)
+    real = master._conn
+    if what == "not connected":
+        monkeypatch.setattr(master, "_conn", None)
+    if what == "refused":
+        async def no(*_a, **_k):
+            raise asyncssh.ChannelOpenError(asyncssh.OPEN_ADMINISTRATIVELY_PROHIBITED, "open failed")
+        monkeypatch.setattr(ssh_async, "_process", no)
+    with _ask_bridge(master._port, token, *(("what",) if what == "unknown" else ("exec", "echo hi; exit 3"))) as s:
+        first = s.recv(1)  # it answered, so it is about to end
+        time.sleep(0.5)
+        assert _sends_on(s), "the bridge reset the connection"
+        got = first + _rest(s)
+    monkeypatch.setattr(master, "_conn", real)
+    assert says in got and got.endswith(ssh_bridge.frame(b"x", code)), got
+
+
+def test_the_bridge_waits_only_a_while_for_a_program_that_never_ends(master, monkeypatch):
+    monkeypatch.setattr(ssh_async, "LAST_WORDS_S", 0.5)
+    with _ask_bridge(master._port, ssh_bridge.one_time(ssh_async.TOKEN), "what") as s:
+        s.recv(1)
+        began = time.monotonic()
+        while _sends_on(s) and time.monotonic() - began < 60:
+            pass
+        assert time.monotonic() - began < 60
+
+
+def test_the_bridge_ends_its_side_before_the_program_ends_its_own(master, monkeypatch):
+    """A program that reads to the end before it closes must not wait for the bridge, which waits for it."""
+    monkeypatch.setattr(ssh_async, "LAST_WORDS_S", 3600.0)
+    with _ask_bridge(master._port, ssh_bridge.one_time(ssh_async.TOKEN), "what") as s:
+        s.settimeout(60)  # only reached when the end never comes
+        assert _rest(s).endswith(ssh_bridge.frame(b"x", b"2"))
+
+
+def test_a_program_without_a_token_gets_nothing_and_isnt_waited_for(master, monkeypatch):
+    monkeypatch.setattr(ssh_async, "LAST_WORDS_S", 120)
+    with _ask_bridge(master._port, "x" * 64, "exec", "echo hi") as s:
+        began = time.monotonic()
+        try:
+            got = _rest(s)
+        except ConnectionError:  # closed with its request unread
+            got = b""
+        assert got == b"" and time.monotonic() - began < 40
+        assert until(lambda: not _sends_on(s), 40)  # closed, not only its sending side
+
+
 # -- a busy login: the server refuses a session past its MaxSessions (2026-12-21 report) -----------------------------
-# OpenSSH's sshd answers a session past MaxSessions (10 by default) with "open failed"; asyncssh raises it as
-# ChannelOpenError. Nothing ran and the connection is fine, so wait for a free session as the OpenSSH path does.
+# OpenSSH's sshd answers a session past MaxSessions (10 by default) with OPEN_CONNECT_FAILED, "open failed"
+# (test_ssh_sessions.py asks a real one); asyncssh raises it as ChannelOpenError. Nothing ran and the connection is
+# fine, so wait for a free session as the OpenSSH path does.
 
 class _Out:
     async def read(self, _n: int = -1) -> bytes:
@@ -869,7 +964,7 @@ class _Busy:
     """A connection whose server refuses the first `refusals` sessions (every one with refusals=-1)."""
 
     def __init__(self, refusals: int = 0, hold: float = 0.0,
-                 code: int = asyncssh.OPEN_ADMINISTRATIVELY_PROHIBITED, reason: str = "open failed"):
+                 code: int = asyncssh.OPEN_CONNECT_FAILED, reason: str = "open failed"):
         self.refusals, self.hold, self.code, self.reason = refusals, hold, code, reason
         self.tries = self.now = self.most = 0
         self.lock = threading.Lock()
@@ -910,9 +1005,32 @@ def test_a_session_refused_every_time_says_so_and_keeps_the_connection(busy):
 
 
 def test_a_closed_connection_is_not_waited_for(busy):
-    busy._conn = _Busy(refusals=-1, code=asyncssh.OPEN_CONNECT_FAILED, reason="SSH connection closed")
+    busy._conn = _Busy(refusals=-1, reason="SSH connection closed")
     res = busy._run_plain("true", 30)
     assert res.returncode == 255 and ssh.REFUSED not in res.stderr and busy._conn.tries == 1
+
+
+@pytest.mark.parametrize("code,again", [
+    (asyncssh.OPEN_ADMINISTRATIVELY_PROHIBITED, True), (asyncssh.OPEN_CONNECT_FAILED, True),
+    (asyncssh.OPEN_RESOURCE_SHORTAGE, True), (asyncssh.OPEN_UNKNOWN_CHANNEL_TYPE, False),
+    (0xffffffff, False),  # asyncssh's own: the session opened, and no yes came for the command, which may have run
+])
+def test_only_a_session_that_never_opened_is_asked_for_again(busy, code, again):
+    busy._conn = _Busy(refusals=1, code=code, reason="no")
+    res = busy._run_plain("true", 30)
+    assert (busy._conn.tries, res.returncode) == ((2, 0) if again else (1, 255))
+
+
+def test_what_asyncssh_says_when_the_connection_closes_is_no_refusal(master):
+    """The closing connection's own words are what tells it from a server's refusal with the same number."""
+    async def go():
+        conn = master._conn
+        conn.abort()
+        await conn.wait_closed()
+        await conn.create_process("true")
+    with pytest.raises(asyncssh.ChannelOpenError) as e:
+        ssh_async.call(go(), 10)
+    assert e.value.code == asyncssh.OPEN_CONNECT_FAILED and not ssh_async._refused(e.value)
 
 
 def test_a_burst_of_plain_commands_waits_its_turn(busy):
@@ -931,6 +1049,9 @@ class _Writer:
 
     async def drain(self) -> None:
         pass
+
+    def is_closing(self) -> bool:
+        return False
 
 
 def _bridge(conn: "_Busy") -> tuple[int, bytes]:
@@ -957,6 +1078,51 @@ def test_a_terminal_waits_for_a_free_session(busy):
     ended = threading.Event()
     busy.open_channel("", 80, 24, lambda _data: None, lambda _code: ended.set())
     assert ended.wait(10) and busy._conn.tries == 3
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the login shells of a server")
+@pytest.mark.parametrize("shell", ["bash", "tcsh", "zsh"])
+def test_a_login_shell_that_greets_or_isnt_bash_changes_nothing(sshd, tmp_path, shell):
+    """What the shell's start file prints isn't the command's output, and bash reads the command."""
+    if not shutil.which(shell):
+        pytest.skip(f"no {shell} here")
+    greets = tmp_path / "greets"
+    options = "-f -c" if shell != "bash" else "-c"
+    greets.write_text(f"#!/bin/sh\necho 'Welcome to the lab!'\necho noise >&2\nexec {shell} {options} \"$1\"\n")
+    greets.chmod(0o755)
+    sshd.login_shell = [str(greets)]
+    command = "x=(a 'b!'); if [[ ${x[1]} == b* ]]; then\n printf '%s\\n' \"${x[1]}\"\nfi; echo bad >&2; exit 5"
+    m = login(sshd, answers([]))
+    try:
+        for fast in (True, False):
+            res = m.on_login(command, fast=fast)
+            assert (res.returncode, res.stdout) == (5, "b!\n") and res.stderr.strip() == "bad", res
+        res = _bridged(m.argv("cat; echo bad >&2; exit 5"), input=b"\0data\xff", capture_output=True)
+        assert (res.returncode, res.stdout, res.stderr.strip()) == (5, b"\0data\xff", b"bad")
+        (tmp_path / "f.bin").write_bytes(b"\0\xff\r\n" * 50_000)
+        res = _bridged(m.argv(f"cat {tmp_path}/f.bin"), capture_output=True)
+        assert res.stdout == (tmp_path / "f.bin").read_bytes()
+        stream_both_ways(m.open_stream("cat"))  # the desktop's: only VNC's own bytes, from the first one
+        m.lines.clear()
+        assert read_to_end(m.open_stream("x=(a 'b!'); printf %s \"${x[1]}\"; echo bad >&2")) == b"b!"
+        assert wait_until(lambda: any("command said: bad" in line for line in m.lines)), m.lines
+        assert not any("noise" in line for line in m.lines), m.lines
+    finally:
+        m.stop()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the login shells of a server")
+def test_a_stream_whose_shell_never_starts_the_command_gives_what_it_said(sshd, tmp_path):
+    """No mark came, so what the login shell printed is the only reason there is."""
+    closed = tmp_path / "closed"
+    closed.write_text("#!/bin/sh\necho 'This account is closed'\nexit 1\n")
+    closed.chmod(0o755)
+    sshd.login_shell = [str(closed)]
+    m = login(sshd, answers([]))
+    try:
+        assert read_to_end(m.open_stream("cat")) == b"This account is closed\n"
+    finally:
+        m.stop()
 
 
 # -- a new key exchange on a connection that is open (every 1 GB or hour, and whenever the cluster likes) --------------
@@ -1046,7 +1212,8 @@ def test_another_key_at_a_new_key_exchange_is_always_refused(sshd, exchanges, ki
         text = known.read_text() if known.exists() else None
         exchange_again(exchanges[0], [other])
         assert not goes_on(m) and not m.alive()
-        why = ("Host key is not trusted", "No matching host key algorithm")  # the second: it knew another kind of key
+        # the last two: it knew another kind of key, said by this end or by the cluster's (asyncssh before 2.25)
+        why = ("Host key is not trusted", "No matching host key algorithm", "Unable to find compatible server host key")
         assert any(w in line for line in m.lines for w in why), m.lines
         assert (known.read_text() if known.exists() else None) == text  # and never remembered
     finally:

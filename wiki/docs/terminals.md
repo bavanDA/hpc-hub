@@ -71,6 +71,9 @@ Under **Fonts** on the same page, pick the font for terminals and code from the 
 
 ## Reading back in a chat
 
+Press **Esc** in the message box to stop the agent while it works. Press **Ctrl+F** (⌘F on a Mac) to find words in the chat. Find searches the messages read so far, and says so while
+there are earlier ones: select **Read earlier ones** to search further back.
+
 A Claude chat opens at its end, with your latest messages. Scroll to the top and the messages before them are read
 in above, as far back as the conversation goes; a note at the top says when more is coming. While you read further
 up, a button at the bottom takes you back to the end, and says when new messages came in the meantime.
@@ -89,8 +92,9 @@ image into a terminal, HPC Hub saves it on the cluster and types its path, and t
 1. Copy an image or take a screenshot.
 2. In the terminal, press **Ctrl+V** or **Ctrl+Shift+V**, or right-click and select **Paste**.
 
-In the **Chat** view, select the message box and press **Ctrl+V**: the image's path goes into your message, where
-the cursor is. Add your question and send it.
+In the **Chat** view, select the message box and press **Ctrl+V**: the images show small above your message, all of
+them when you copied several. Add your question and send it. Images, files and text you didn't send yet stay with the
+chat while you look at the terminal or another page.
 
 The image is saved in `~/.hpc-hub/pastes` on the cluster, where only you can read it. Images older than 7 days are
 deleted the next time you paste one. PNG, JPEG, GIF and WebP work, up to 20 MB.

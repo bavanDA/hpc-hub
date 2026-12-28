@@ -1,3 +1,4 @@
+import { replaceBraced, upToLast } from '../../../text'
 import type { Block, Doc, Inline } from '../model'
 import { bibitems } from './bib'
 import { defEnd, envSpan, LETTER, splitTop, Src } from './scan'
@@ -160,7 +161,7 @@ export class Paper {
       if (name === 'maketitle') {
         flush()
         if (this.title) {
-          const by = this.author.replace(/\\thanks\s*\{/g, '\\thanks{').replace(/\s*\\(and|AND)\b\s*/g, ', ')
+          const by = this.author.replace(/\\thanks\s*\{/g, '\\thanks{').replace(/(?:(?<!\s)\s+)?\\(and|AND)\b\s*/g, ', ')
             .replace(/\\\\/g, ', ')
           out.push({ t: 'title', c: this.inline(this.title.replace(/\\\\/g, ' ')), by: this.inline(by) })
         }
@@ -215,8 +216,10 @@ export class Paper {
     }
     if (/^(quote|quotation|verse)$/.test(env)) return [{ t: 'box', kind: 'quote', label: [], c: this.blocks(body) }]
     if (CODE.includes(env)) {
-      const code = env === 'minted' ? body.replace(/^\s*(\[[^\]]*\])?\s*\{[^}]*\}/, '') : body.replace(/^\s*\[[^\]]*\]/, '')
-      return [{ t: 'code', s: code.replace(/^\n|\n\s*$/g, '') }]
+      const code = env === 'minted' ? body.replace(/^\s*(?:\[[^\]]*\]\s*)?\{[^}]*\}/, '') : body.replace(/^\s*\[[^\]]*\]/, '')
+      // without the line break it starts with, and without the empty lines at its end
+      const from = code.startsWith('\n') ? 1 : 0, empty = code.indexOf('\n', Math.max(from, code.trimEnd().length))
+      return [{ t: 'code', s: code.slice(from, empty < 0 ? undefined : empty) }]
     }
     if (env in FLOATS) return this.float(FLOATS[env], body)
     if (env === 'thebibliography') { this.bib = bibitems(body); return [this.refs()] }
@@ -247,7 +250,7 @@ export class Paper {
     const num = String(this.step(kind))
     this.current = { num, kind }
     const at = body.search(/\\caption\b/)
-    for (const m of body.matchAll(/\\label\s*\{([^}]*)\}/g)) this.label(m[1], num, kind)
+    for (const m of upToLast(body, '}').matchAll(/\\label\s*\{([^}]*)\}/g)) this.label(m[1], num, kind)
     if (at < 0) return []
     const S = new Src(body)
     S.i = at + '\\caption'.length
@@ -274,13 +277,14 @@ export class Paper {
     const rows = multi ? splitTop(body, '\\\\') : [body]
     const free = (t: string) => numbered && !/\\no(number|tag)\b/.test(t)
     const tags = (base === 'multline' ? [body] : rows).map((row) => {
-      const tag = row.match(/\\tag\*?\s*\{([^}]*)\}/)?.[1]
+      const braced = upToLast(row, '}')
+      const tag = braced.match(/\\tag\*?\s*\{([^}]*)\}/)?.[1]
       const num = tag ?? (free(row) && (rows.length === 1 || row.trim()) ? this.equation() : '')
-      const label = row.match(/\\label\s*\{([^}]*)\}/)?.[1]
+      const label = braced.match(/\\label\s*\{([^}]*)\}/)?.[1]
       if (label) this.label(label, num, 'Equation')
       return num
     })
-    let tex = body.replace(/\\(label|tag\*?)\s*\{[^}]*\}/g, '').replace(/\\no(number|tag)\b/g, '')
+    let tex = replaceBraced(body, /\\(label|tag\*?)\s*\{[^}]*\}/g, '').replace(/\\no(number|tag)\b/g, '')
       .replace(/\\begin\{split\}/g, '\\begin{aligned}').replace(/\\end\{split\}/g, '\\end{aligned}')
     if (base === 'alignat') {
       const S = new Src(tex)
@@ -297,9 +301,12 @@ export class Paper {
 
   inline(src: string): Inline[] {
     const out: Inline[] = []
-    let text = ''
+    let before = '', text = ''  // before: the text up to its last space, so that only what follows is looked at again
+    let spaced = false          // before ends in a space
     const put = (...xs: Inline[]) => {
-      if (text) { out.push({ t: 'text', s: text }); text = '' }
+      if (before || text) out.push({ t: 'text', s: before + text })
+      before = text = ''
+      spaced = false
       out.push(...xs)
     }
     const S = new Src(src)
@@ -323,7 +330,13 @@ export class Paper {
       S.i++
       if (ch === '}') continue
       if (ch === '~') { text += ' '; continue }
-      if (/\s/.test(ch)) { if (!/\s$/.test(text)) text += ' '; continue }
+      if (/\s/.test(ch)) {
+        if (text) spaced = /\s/.test(text.at(-1)!)
+        before += spaced ? text : text + ' '
+        text = ''
+        spaced = true
+        continue
+      }
       if (ch === '-') {
         if (S.s.startsWith('--', S.i)) { text += '—'; S.i += 2 } else if (S.s[S.i] === '-') { text += '–'; S.i++ }
         else text += '-'
@@ -406,6 +419,6 @@ function trim(c: Inline[]): Inline[] {
   const out = [...c]
   const first = out[0], last = out[out.length - 1]
   if (first?.t === 'text') out[0] = { t: 'text', s: first.s.replace(/^\s+/, '') }
-  if (last?.t === 'text') out[out.length - 1] = { t: 'text', s: (out[out.length - 1] as { s: string }).s.replace(/\s+$/, '') }
+  if (last?.t === 'text') out[out.length - 1] = { t: 'text', s: (out[out.length - 1] as { s: string }).s.trimEnd() }
   return out.filter((x) => x.t !== 'text' || x.s)
 }

@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from ....agents import catalog
-from ....core import applog, config
+from ....core import applog, config, noted
 from ....core.text import Text, message, t
 from ....files import remote_fs
 from ....latex import assist, history
@@ -122,8 +122,8 @@ def start(kind: str, cluster: str, folder: str, override: dict | None, build: Ca
             if job.cancelled:
                 emit(done=True, ok=False, cancelled=True)
                 return
-            remote_fs.pipe(s.ssh, assist.prepare_script(job.id, assist.run_script(job.id, agent, command, c)), [],
-                           prompt.encode())
+            remote_fs.pipe(s.ssh, assist.prepare_script(job.id), [],
+                           assist.prepare_input(assist.run_script(job.id, agent, command, c), prompt))
             emit(stage="running", about=about)
             res = s.ssh.run(tmux.on(job.node, assist.start_line(job.id)), timeout=assist.TIMEOUT + 60)
             if job.cancelled:
@@ -141,7 +141,7 @@ def start(kind: str, cluster: str, folder: str, override: dict | None, build: Ca
     return {"id": job.id, "node": job.node, "label": job.label, "agent": c.agent}
 
 
-@method("latex.agent_cancel")
+@method("latex.agent_cancel", slow=True)
 def agent_cancel(id: str) -> bool:  # noqa: A002 - the contract's name
     assist.check_id(id)
     with _lock:
@@ -149,8 +149,14 @@ def agent_cancel(id: str) -> bool:  # noqa: A002 - the contract's name
     if not job:
         return False
     job.cancelled = True
+    word = ""
     try:
-        hub().connected(job.cluster).ssh.run(tmux.on(job.node, assist.cancel_line(id)), timeout=30)
+        got = noted.ask(hub().connected(job.cluster).ssh, assist.cancel_line(id), timeout=30, node=job.node)
+        word = got.word
+        if got.unreachable:
+            applog.note(f"latex: the writing agent {id} runs on {got.host}, which can't be reached to stop it")
     except Exception as e:  # noqa: BLE001 - the job ends as cancelled anyway; the agent on the node may run on
         applog.note(f"latex: couldn't tell the writing agent {id} on {job.node} to stop: {message(e)}")
+    if word == noted.RUNNING:
+        raise RuntimeError(t("backend.latex.assist.stillRuns", node=job.node))
     return True

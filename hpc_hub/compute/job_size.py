@@ -7,6 +7,7 @@ import json
 import shlex
 from pathlib import Path
 
+from ..agents import shipped
 from ..core import applog, hub_dir
 from ..core.ssh import SshMaster
 from ..core.text import t, tn
@@ -17,7 +18,7 @@ SIZING = Path(__file__).parent / "sizing"
 SOURCES = ("hpchub_size.py", "size_advise.py", "size_measure.py")
 FOLDER = ".hpc-hub/size"
 BIN = ".local/bin/hpchub-size"
-LAUNCHER = f'#!/bin/sh\nexec python3 "$HOME/{FOLDER}/hpchub_size.py" "$@"\n'
+LAUNCHER = f'#!/bin/sh\nexec python3 -I "$HOME/{FOLDER}/hpchub_size.py" "$@"\n'
 
 
 def _put(path: str, text: str, mode: str = "") -> str:
@@ -32,8 +33,8 @@ def _put(path: str, text: str, mode: str = "") -> str:
 def install_line() -> str:
     """Puts hpchub-size (or a newer copy) on the cluster: its files in ~/.hpc-hub/size, the command in ~/.local/bin."""
     steps = [hub_dir.PRIVATE, f'mkdir -p "$HOME/{FOLDER}" "$HOME/.local/bin"']
-    steps += [_put(f"{FOLDER}/{name}", (SIZING / name).read_text()) for name in SOURCES]
-    steps.append(_put(BIN, LAUNCHER, "+x"))
+    steps += [_put(f"{FOLDER}/{name}", (SIZING / name).read_text(encoding="utf-8")) for name in SOURCES]
+    steps.append(shipped.put("size", LAUNCHER, "+x"))
     return " && ".join(steps)
 
 
@@ -47,7 +48,7 @@ def check_command(path: str, text: str = "") -> str:
     editor has it (maybe not saved yet)."""
     extra = f" --text-b64 {base64.b64encode(text.encode()).decode()}" if text else ""
     return (f'{install_line()} && f={_word(path)} && cd "$(dirname -- "$f")" && '
-            f'python3 "$HOME/{FOLDER}/hpchub_size.py" --json{extra} -- "$f"')
+            f'python3 -I "$HOME/{FOLDER}/hpchub_size.py" --json{extra} -- "$f"')
 
 
 def check(ssh: SshMaster, path: str, text: str = "") -> dict:
@@ -67,18 +68,19 @@ def check(ssh: SshMaster, path: str, text: str = "") -> dict:
 CORES = "@@HPCHUB_CORES@@"
 
 
-def usage_command(job_id: str) -> str:
-    """sacct for the job, then the cores of its nodes: a job with all of them blocked nobody with its memory."""
+def usage_command(job_id: str, sep: str) -> str:
+    """sacct for the job, then the cores of its nodes: a job with all of them blocked nobody with its memory. sep: a
+    size_measure.separator, which usage_rows needs too."""
     j = shlex.quote(job_id)
     nodes = f'"$(sacct -n -X -P -j {j} -o NodeList 2>/dev/null | head -n 1)"'
-    return (f"sacct -n -P -j {j} -o {size_measure.FIELDS}; echo {CORES}; "
+    return (f"sacct -n -p --delimiter={shlex.quote(sep)} -j {j} -o {size_measure.FIELDS}; echo {CORES}; "
             f"sinfo -h -N -n {nodes} -o '%N|%c' 2>/dev/null | head -n 50")
 
 
-def usage_rows(text: str) -> list[dict]:
+def usage_rows(text: str, sep: str = "") -> list[dict]:
     """A finished job's "What it used" rows: memory used of what it asked for, cores busy, and a hint."""
     acct, _, cores = text.partition(CORES)
-    runs = size_measure.parse_sacct(acct, submit=False, kinds=False)
+    runs = size_measure.parse_sacct(acct, submit=False, kinds=False, sep=sep)
     if not runs:
         return []
     size_measure.mark_whole(runs, lambda argv: (0, cores.strip()))

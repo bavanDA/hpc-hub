@@ -5,6 +5,7 @@ import shlex
 from collections.abc import Callable
 
 from ..core import applog
+from ..core.file_names import quote, unpack
 from ..core.ssh import SshMaster
 from ..core.text import t, tn
 from . import github, saved
@@ -47,11 +48,13 @@ def check(ssh: SshMaster, folder: str, target: str) -> dict:
     tg = _target(ssh, folder, target)
     G, qref, mk = g(folder), shlex.quote(tg["ref"]), marks()
     p = mk.parts(run(ssh, f"{G} branch --show-current; echo {mk.sep}; "
-                          f"{G} diff HEAD --numstat -z --no-color -- . {saved.SKIP}; echo {mk.sep}; "
-                          f"cd {shlex.quote(folder)} && {ENV} git ls-files --full-name -o --exclude-standard "
-                          f"-- . {saved.SKIP} | head -n 300; echo {mk.sep}; {G} diff --name-only HEAD {qref} -- :/"), 4)
+                          f"{G} diff HEAD --numstat -z --no-color -- . {saved.SKIP} | base64; "
+                          f"echo {mk.sep}; cd {shlex.quote(folder)} && "
+                          f"{ENV} git ls-files --full-name -o --exclude-standard -- . {saved.SKIP} | head -n 300; "
+                          f"echo {mk.sep}; {G} diff --name-only HEAD {qref} -- :/"), 4)
     # names as git prints them: quoted when they hold letters beyond ASCII, a quote, a TAB or a newline
-    changes = [{"path": c["path"], "added": c["added"], "removed": c["removed"], "new": False} for c in numstat(p[1])]
+    changes = [{"path": c["path"], "added": c["added"], "removed": c["removed"], "new": False}
+               for c in numstat(unpack(p[1]))]
     new = names(p[2])
     differs = set(names(p[3]))
     clash = [c["path"] for c in changes if c["path"] in differs]
@@ -69,7 +72,7 @@ def check(ssh: SshMaster, folder: str, target: str) -> dict:
     spots = []
     for path in clash:
         d = ssh.run(f"{G} diff -U0 --no-color --no-ext-diff HEAD {qref} -- "
-                    f"{shlex.quote(':(top,literal)' + path)} | head -c 20000", timeout=30).stdout
+                    f"{quote(':(top,literal)' + path)} | head -c 20000", timeout=30).stdout
         m = HUNK_RE.search(d)
         spots.append({"path": path, "line": int(m.group(1)) if m else 0})
     return {"from": p[0].strip(), "target": tg["name"], "remote_only": tg["remote_only"], "files": len(differs),

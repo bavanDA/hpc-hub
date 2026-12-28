@@ -6,12 +6,19 @@ import os
 import re
 import sys
 
-cmd = (json.load(sys.stdin).get("tool_input") or {}).get("command", "")
+event = json.load(sys.stdin)
+tool = event.get("tool_input") if isinstance(event, dict) else None
+cmd = tool.get("command") if isinstance(tool, dict) else ""
+cmd = cmd if isinstance(cmd, str) else ""
 try:
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "guard.json")) as f:
         on = json.load(f)
-except (OSError, ValueError):  # quiet: no guard.json: the safe defaults (trash on, asks on)
+except (OSError, ValueError):  # quiet: no guard.json: the safe defaults below
+    on = None
+if not isinstance(on, dict):  # none, or not an object (a hand edit): the safe defaults (trash on, asks on)
     on = {"trash": True, "ask": ["scancel", "force_push", "discard"]}
+asks = on.get("ask", [])
+asks = [asks] if isinstance(asks, str) else asks if isinstance(asks, list) else []  # one ask is that ask
 START = (r"(?:^|[;&|(`{]|\$\(|\b(?:xargs|sudo|exec|env|nohup|command|nice)(?:\s+-\S+)*\s+|\btimeout\s+\S+\s+"
          r"|-exec(?:dir)?\s+)\s*(?:\w+=\S*\s+)*")
 ASK = {
@@ -30,10 +37,10 @@ def answer(decision, reason):
     sys.exit(0)
 
 
-if on.get("trash") and (re.search(START + r"(?:/usr)?(?:/bin/)?rm\s", cmd + " ")
+if on.get("trash", True) is not False and (re.search(START + r"(?:/usr)?(?:/bin/)?rm\s", cmd + " ")
                         or re.search(r"\bfind\b.*\s-delete\b", cmd)):
     answer("deny", "rm is turned off here. Use `trash <paths>` instead (same flags as rm, can be undone for 7 days).")
-for key in on.get("ask", []):
-    if key in ASK and re.search(ASK[key][0], cmd):
+for key in asks:
+    if isinstance(key, str) and key in ASK and re.search(ASK[key][0], cmd):
         answer("ask", ASK[key][1])
 sys.exit(0)

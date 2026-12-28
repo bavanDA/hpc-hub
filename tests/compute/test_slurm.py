@@ -1,8 +1,14 @@
 import re
+import sys
 from pathlib import Path
+
+import pytest
 
 from hpc_hub.compute import job_log, salloc, sbatch, slurm, slurm_args
 from hpc_hub.core.config import ComputeProfile
+from tests.helpers import LocalShell
+
+needs_gnu_date = pytest.mark.skipif(sys.platform != "linux", reason="its stand-in for squeue needs GNU date")
 
 
 def test_salloc_command():
@@ -65,10 +71,6 @@ def test_tunnel_link(tmp_path):
 
 
 def test_submit_a_script_from_its_folder(tmp_path, monkeypatch):
-    import pytest
-
-    from tests.helpers import LocalShell
-
     bin_dir, jobs = tmp_path / "bin", tmp_path / "home" / "proj"
     bin_dir.mkdir()
     jobs.mkdir(parents=True)
@@ -85,6 +87,75 @@ def test_submit_a_script_from_its_folder(tmp_path, monkeypatch):
         sbatch.submit_file(LocalShell(), "~/proj/run2.sbatch")
     with pytest.raises(slurm.SlurmError, match="Open a job script"):
         sbatch.submit_file(LocalShell(), " ")
+
+
+class _NoAnswer(LocalShell):
+    """sbatch does its work, but its answer never comes."""
+
+    def __init__(self, end):
+        self.end = end
+
+    def run(self, command, timeout=60, fast=None):
+        import subprocess
+        res = super().run(command, timeout)
+        if "sbatch" not in command.replace("run.sbatch", ""):
+            return res
+        if self.end == "timeout":
+            raise subprocess.TimeoutExpired(command, timeout)
+        return subprocess.CompletedProcess(command, 255, "", "connection to the cluster broke: ConnectionLost")
+
+
+@pytest.fixture
+def quiet_slurm(tmp_path, monkeypatch):
+    """A cluster with an sbatch that counts its runs, and a squeue whose rows the test gives: number, seconds ago,
+    script, folder, name."""
+    (tmp_path / "bin").mkdir()
+    jobs = tmp_path / "home" / "my proj"
+    jobs.mkdir(parents=True)
+    (tmp_path / "link").symlink_to(jobs)
+    (jobs / "run.sbatch").write_text("#!/bin/bash\n")
+    rows = tmp_path / "rows"
+    rows.write_text("")
+    for name, text in (("sbatch", f"echo x >> {tmp_path}/runs"), ("squeue", (
+            f"while IFS='|' read -r job ago file folder name; do printf '%s\\x1f%s\\x1f%s\\x1f%s\\x1f%s\\n' \"$job\" "
+            f"\"$(date -d \"$ago seconds ago\" +%FT%T)\" \"$file\" \"$folder\" \"$name\"; done < {rows}"))):
+        (tmp_path / "bin" / name).write_text(f"#!/bin/bash\n{text}\n")
+        (tmp_path / "bin" / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(sbatch, "LOOKS", (0, 0))
+    yield jobs, lambda *jobs: rows.write_text("".join(f"{job}\n" for job in jobs))
+    assert (tmp_path / "runs").read_text() == "x\n"  # never submitted twice
+
+
+@needs_gnu_date
+@pytest.mark.parametrize("end", ["timeout", "broke"])
+@pytest.mark.parametrize("path", ["~/my proj/run.sbatch", "link/run.sbatch"])
+def test_a_submit_without_an_answer_finds_its_job_in_the_queue(quiet_slurm, tmp_path, end, path):
+    jobs, queue = quiet_slurm
+    file = f"{jobs}/run.sbatch"
+    queue(f"11|900|{file}|{jobs}|run.sbatch", f"12|1|{file}|/elsewhere|named|so",
+          f"13|1|{jobs}/run2.sbatch|{jobs}|run.sbatch",
+          f"14|1|(null)|{jobs}|run.sbatch")
+    path = path if path.startswith("~") else str(tmp_path / path)
+    assert sbatch.submit_file(_NoAnswer(end), path) == "12"
+
+
+@needs_gnu_date
+@pytest.mark.parametrize("ago", [(), (900,), (1, 2)])
+def test_a_submit_without_an_answer_says_to_look_when_the_queue_doesnt_tell(quiet_slurm, ago):
+    jobs, queue = quiet_slurm
+    queue(*(f"{n}|{seconds}|{jobs}/run.sbatch|{jobs}|run.sbatch" for n, seconds in enumerate(ago, 20)))
+    with pytest.raises(slurm.SlurmError, match="may be submitted. Look on the Jobs page"):
+        sbatch.submit_file(_NoAnswer("timeout"), "~/my proj/run.sbatch")
+
+
+@needs_gnu_date
+def test_a_job_of_hpc_hub_without_an_answer_is_found_by_its_name_and_folder(quiet_slurm, tmp_path):
+    folder = tmp_path / "home" / sbatch.BATCH_DIR
+    quiet_slurm[1](f"31|1|(null)|{folder}|hpc-hub-vscode", f"32|1|(null)|{folder}|hpc-hub-desktop",
+                   "33|1|(null)|/elsewhere|hpc-hub-vscode")
+    assert sbatch.submit(_NoAnswer("timeout"), ComputeProfile(), "hpc-hub-vscode", "true") == "31"
 
 
 def test_only_hpc_hubs_own_jobs_are_ours():
@@ -108,8 +179,6 @@ def test_a_squeue_with_no_answer_is_never_read_as_an_empty_queue(tmp_path, monke
     """The estimated start look adds `date` after squeue: squeue's failure must still raise. Read as "no job", a
     busy Slurm would end the wait as "left the queue" and put a second node request in the queue."""
     import subprocess
-
-    import pytest
 
     from tests.helpers import LocalShell
 

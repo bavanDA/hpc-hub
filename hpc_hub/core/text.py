@@ -13,6 +13,7 @@ is plain English from then on: put it in as a value instead, t("backend.x", erro
 Only words people see go through t(): errors, a card's line, a notice. Log lines and what goes to a cluster stay
 plain."""
 
+import errno
 import json
 import re
 from functools import cache
@@ -88,10 +89,17 @@ def tn(key: str, n: int, **values) -> Text:
     return Text(key, values, n)
 
 
+def disk_full(error: BaseException) -> bool:
+    """This computer's disk is full, or your quota on it is used up."""
+    return isinstance(error, OSError) and error.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}
+
+
 def message(error: BaseException) -> str:
     """What an error says: its Text when it was raised with one (so the app can translate it), else its words."""
     if len(error.args) == 1 and isinstance(error.args[0], Text):
         return error.args[0]
+    if disk_full(error):  # "[Errno 28] No space left on device" doesn't say whose, or what to do
+        return t("backend.core.diskFull")
     return str(error) or type(error).__name__
 
 

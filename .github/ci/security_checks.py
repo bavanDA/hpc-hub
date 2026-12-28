@@ -15,8 +15,13 @@ CODEQL = ".github/workflows/codeql.yml"
 DEPS = ".github/workflows/dependency-review.yml"
 # test.yml's jobs, in the order shown; a job name the pull request made up is not shown
 JOBS = [("python", "Linux"), ("python-windows", "Windows"), ("python-macos", "macOS"), ("python-fedora", "Fedora"),
+        ("python-lint", "Lint"), *((f"{job}-part ({n})", f"{system} part {n}") for job, system, parts in (
+            ("python", "Linux", 4), ("python-windows", "Windows", 3), ("python-macos", "macOS", 4),
+            ("python-fedora", "Fedora", 4)) for n in range(1, parts + 1)),
         ("app", "App"), ("mobile", "Mobile"), ("rust (windows-latest)", "Rust on Windows"),
         ("rust (macos-15)", "Rust on macOS")]
+# a job that only reports, and passes whatever it found: the comment says where to read it, never how it ended
+REPORTS = {"test-choice": "Which tests the change needs, a report: on the run's page"}
 WORDS = {"success": "passed", "failure": "failed", "cancelled": "cancelled", "skipped": "skipped",
          "timed_out": "timed out", "action_required": "waiting for approval", "neutral": "finished",
          "startup_failure": "failed to start", "stale": "stale"}
@@ -44,7 +49,7 @@ def find_pr(api: Api, run: dict) -> dict | None:
 
 
 def latest(runs: list[dict], path: str) -> dict | None:
-    """The newest run of one workflow, its pull_request run first (Test also runs on the push)."""
+    """The newest run of one workflow, its pull_request run first (one started by hand can be on the same commit)."""
     mine = [r for r in runs if r.get("path", "").split("@")[0] == path]
     mine.sort(key=lambda r: (r.get("event") == "pull_request", r.get("created_at", "")), reverse=True)
     return mine[0] if mine else None
@@ -99,6 +104,7 @@ def render(sha: str, codeql: dict | None, alerts: list[dict] | None, deps: dict 
         by_name = {j.get("name"): j for j in jobs}
         parts = [f"{label} {state(by_name[name])}" for name, label in JOBS if name in by_name]
         out.append(f"- Tests: {state(test)}" + (f" ({', '.join(parts)})" if parts else ""))
+        out += [f"- {text}" for name, text in REPORTS.items() if name in by_name]
     out += ["", MARKER, ""]
     return "\n".join(out)
 

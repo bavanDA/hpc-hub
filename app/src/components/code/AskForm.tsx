@@ -19,6 +19,7 @@ type Props = {
   fileKey?: string          // the open file, so a running agent's change to it can be undone
   onStarted: (askId: string) => void
   onSent?: (to: RunningAgent) => void
+  onRefused?: () => void    // a running agent didn't get it: look again which ones still run
 }
 
 const SHORTCUTS = [
@@ -37,7 +38,7 @@ const chip = (on: boolean) => `${CHIP} ${on ? 'bg-text text-window' : 'bg-contro
 
 /** What to ask an agent about some code: one-shot on the cluster, or sent to an agent already running there. */
 export function AskForm({ context, kind: firstKind = 'free', errorText = '', errorSources = [], running = [],
-  fileKey, onStarted, onSent }: Props) {
+  fileKey, onStarted, onSent, onRefused }: Props) {
   const { sessions } = useClusters()
   const [agents, setAgents] = useState<string[] | null>(null)
   const [agent, setAgent] = useState(remembered())
@@ -62,6 +63,9 @@ export function AskForm({ context, kind: firstKind = 'free', errorText = '', err
       })
       .catch((e: Error) => { setLookFailed(e.message); setAgents([]) })
   }, [context.cluster, look])
+
+  // the agent you picked is gone from the list: say no more that it is picked
+  useEffect(() => { if (to && !running.some((r) => r.session === to)) setTo('') }, [to, running])
 
   const ctx: AskContext = whole ? { cluster: context.cluster, path: context.path } : context
   const target = running.find((r) => r.session === to)
@@ -88,6 +92,7 @@ export function AskForm({ context, kind: firstKind = 'free', errorText = '', err
       }
     } catch (e) {
       setProblem((e as Error).message)
+      if (target) onRefused?.()
     } finally {
       setBusy(false)
     }

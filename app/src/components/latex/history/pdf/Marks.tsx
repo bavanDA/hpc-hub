@@ -62,7 +62,7 @@ export function Marks({ where, main, root, current, changes, zoom, onSource, not
             const near = (n: number) => {
               for (let d = 0; d < 400; d++) {
                 const i = n - 1 + (d % 2 ? -(d + 1) / 2 : d / 2)
-                if (text[i] === r.t) return i
+                if (text[i] === r.t.replace(/\r$/, '')) return i
               }
             }
             const i = near(r.n ?? 1)

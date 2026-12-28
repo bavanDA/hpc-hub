@@ -2,6 +2,7 @@
 
 import shlex
 
+from ...core.file_names import quote
 from ...core.ssh import SshMaster
 from ..git import ENV
 from ..git_shell import g, run
@@ -23,7 +24,7 @@ def stop(ssh: SshMaster, folder: str) -> dict:
               "aside": ssh.run(f"{G} rev-parse -q --verify {ASIDE}", timeout=30).stdout.strip()}
     G, root = g(st["root"]), shlex.quote(st["root"])
     if st["stage"] == "back":
-        run(ssh, f"{G} checkout -q -- {' '.join(shlex.quote(f) for f in st.get('files', []))}"
+        run(ssh, f"{G} checkout -q -- {' '.join(quote(f) for f in st.get('files', []))}"
             if st.get("files") else "true")
         clear(ssh, st)
         return {"stopped": True, "kept": True}

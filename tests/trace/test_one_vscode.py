@@ -44,6 +44,17 @@ def test_a_second_start_while_one_runs_is_refused(cluster):
     assert len(slurm.jobs) == 1
 
 
+@pytest.mark.parametrize("state", ["PENDING", "CONFIGURING", "SUSPENDED"])
+def test_a_second_start_is_refused_while_the_first_has_no_node_yet_or_is_paused(cluster, state):
+    """CONFIGURING: its node powers up, which can take minutes."""
+    slurm, job = cluster
+    slurm.jobs[job]["state"] = state
+    assert vscode.vscode_find("t")["job"]["id"] == job
+    with slurm.intent_of("vscode"), pytest.raises(RuntimeError, match=job):
+        vscode.vscode_start("t", "", "browser")
+    assert len(slurm.jobs) == 1
+
+
 def test_slurm_busy_never_starts_a_second_vscode_job(cluster, trace):
     slurm, job = cluster
     slurm.next_polls(BUSY)

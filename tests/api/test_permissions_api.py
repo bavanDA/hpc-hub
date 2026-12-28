@@ -76,3 +76,49 @@ def test_lock_setup_configure_and_off(home):
     m.lock_reset("wulver")
     m.lock_off("wulver")
     assert not m.get("wulver")["lock"]["set_up"]
+
+
+OLD = {"permissions": {"allow": [f"Bash({c}:*)" for c in sorted(m.permissions.OLD_DEFAULT)]},
+       "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command",
+                                                               "command": "python3 ~/.claude/hooks/guard.py"}]}]}}
+
+
+def test_the_page_opens_when_narrowing_the_old_list_cant_be_saved(home, monkeypatch):
+    (home / ".claude").mkdir()
+    (home / ".claude" / "settings.json").write_text(json.dumps(OLD))
+
+    def full(ssh, p, expect=None):
+        raise OSError("Disk quota exceeded")
+    monkeypatch.setattr(m.permissions, "save", full)
+    got = m.get("wulver")
+    assert "bash" not in got["allowed"] and "grep" in got["allowed"]  # shown narrowed: Save writes it
+
+
+def test_narrowing_never_overwrites_a_change_made_meanwhile(home):
+    """Saved only when settings.json is still what was read, and one save at a time."""
+    (home / ".claude").mkdir()
+    path = home / ".claude" / "settings.json"
+    path.write_text(json.dumps(OLD))
+    ssh = Shell()
+    p = m.permissions.read(ssh)
+    assert p.migrated
+    path.write_text(json.dumps({**OLD, "theme": "dark"}))  # Claude, or another HPC Hub, wrote it meanwhile
+    with pytest.raises(OSError):
+        m.permissions.save(ssh, p, expect=p.read_as)
+    assert json.loads(path.read_text())["theme"] == "dark"
+    assert m.permissions.migrate(ssh) is True  # read again: narrowed, the change kept
+    s = json.loads(path.read_text())
+    assert s["theme"] == "dark" and "Bash(bash:*)" not in s["permissions"]["allow"]
+
+
+def test_the_page_is_told_of_a_trash_command_that_is_your_own(home):
+    assert m.save("wulver", ["git"])["own_files"] == []
+    trash = home / ".local" / "bin" / "trash"
+    trash.write_text(trash.read_text().replace("KEEP_DAYS=7", "KEEP_DAYS=60"))
+    for said in (m.get("wulver"), m.save("wulver", ["git"])):
+        assert [f["file"] for f in said["own_files"]] == ["~/.local/bin/trash"]
+        assert "another name" in said["own_files"][0]["note"]
+    assert "KEEP_DAYS=60" in trash.read_text()
+    trash.rename(trash.with_name("my-trash"))  # what the page tells you to do for HPC Hub's own
+    assert m.get("wulver")["own_files"] == [] and "KEEP_DAYS=7\n" in trash.read_text()
+    assert m.save("wulver", ["git"], trash=False)["own_files"] == []

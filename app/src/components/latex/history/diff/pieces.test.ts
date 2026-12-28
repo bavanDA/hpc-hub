@@ -22,7 +22,27 @@ describe('diff pieces', () => {
   it('inline puts old and new on their own rows, and put back follows the block', () => {
     const p = pieces(file(rows), 'inline', true, [], true)
     expect(p.map((x) => x.kind)).toEqual(['gap', 'row', 'row', 'row', 'back', 'row'])
-    expect(p[4]).toEqual({ kind: 'back', put: { path: 'main.tex', line: 11, expect: ['B'], lines: ['b'] } })
+    expect(p[4]).toEqual({ kind: 'back', put: { path: 'main.tex', line: 11, expect: ['B'], lines: ['b'],
+      before: ['a'], after: ['c'] } })
+  })
+  it('put back sends up to three lines now on each side, and none that are gone or shown from elsewhere', () => {
+    const gone = [...['a', 'b', 'c', 'd'].map((t, i) => row(' ', 10 + i, 10 + i, t)), row('-', 14, null, 'x'),
+      { ...row('-', 40, null, 'from below'), mv: 1, src: true }, { ...row('+', null, 14, 'moved in'), mv: 1 },
+      row(' ', 15, 15, 'e'), row('-', 16, null, 'y'), row(' ', 17, 16, 'f')]
+    const move: Move = { id: 1, lines: 1, changes: 0, from: { path: 'main.tex', line: 40, end: 40 },
+      to: { path: 'main.tex', line: 14, end: 14 } }
+    const back = pieces(file(gone), 'inline', true, [move], true).flatMap((x) => x.kind === 'back' ? [x.put] : [])
+    expect(back).toEqual([
+      { path: 'main.tex', line: 14, expect: [], lines: ['x'], before: ['b', 'c', 'd'], after: ['moved in', 'e', 'f'] },
+      { path: 'main.tex', line: 16, expect: [], lines: ['y'], before: ['d', 'moved in', 'e'], after: ['f'] }])
+  })
+  it('lines go back after text that was moved in before them', () => {
+    const rows = [row(' ', 10, 10, 'a'), { ...row('+', null, 11, 'moved in'), mv: 1 }, row('-', 11, null, 'x'),
+      row(' ', 12, 12, 'b')]
+    const move: Move = { id: 1, lines: 1, changes: 0, from: { path: 'b.tex', line: 1, end: 1 },
+      to: { path: 'main.tex', line: 11, end: 11 } }
+    const back = pieces(file(rows), 'inline', true, [move], true).flatMap((x) => x.kind === 'back' ? [x.put] : [])
+    expect(back).toEqual([{ path: 'main.tex', line: 12, expect: [], lines: ['x'], before: ['a', 'moved in'], after: ['b'] }])
   })
   it('anchorOf: the line now, or the old line of a removed row', () => {
     expect(anchorOf('a.tex', { kind: 'row', right: row('+', null, 4, 'x') })).toBe('a.tex#n4')

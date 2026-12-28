@@ -16,6 +16,7 @@ from hpc_hub.connect import session as session_mod
 from hpc_hub.connect.session import LOST, ClusterSession, State
 from hpc_hub.core.config import ClusterConfig
 from hpc_hub.core.credentials import Login
+from tests.helpers import until
 
 
 @pytest.fixture
@@ -75,6 +76,8 @@ def test_the_methods_reach_it(phone):
 # -- the health check --------------------------------------------------------------------------------------------
 
 class Checked:
+    ssh = None
+
     def __init__(self, cid="wulver"):
         self.cfg, self.state, self.checks = SimpleNamespace(id=cid), State.CONNECTED, 0
 
@@ -82,7 +85,7 @@ class Checked:
         self.checks += 1
         return True
 
-    def mark_lost(self):
+    def mark_lost(self, ssh):
         pass
 
     def check_node(self):
@@ -93,13 +96,6 @@ def running(h):
     t = threading.Thread(target=h.run, daemon=True)
     t.start()
     return t
-
-
-def until(fn, timeout=3.0):
-    end = time.monotonic() + timeout
-    while not fn() and time.monotonic() < end:
-        time.sleep(0.01)
-    return fn()
 
 
 def test_out_of_sight_there_are_no_checks_every_30_s():
@@ -120,7 +116,7 @@ def test_coming_back_checks_at_once_not_after_the_laptops_wake_delay():
     h.set_away(True)
     running(h)
     h.set_away(False)
-    assert until(lambda: awake == ["wulver"], timeout=2)
+    assert until(lambda: awake == ["wulver"])
     h.stop.set()
 
 
@@ -185,7 +181,7 @@ def test_out_of_sight_the_wait_looks_rarely_but_a_network_change_wakes_it(monkey
     time.sleep(0.2)
     assert len(looks) == 1  # out of sight: no look every 10 s
     reconnect.kick()  # Android: the phone is on a network again
-    assert s.done.wait(3)
+    assert s.done.wait(20)
     assert s.connects == [(True, True)]  # a quiet try: nothing that asks for Duo
 
 
@@ -196,7 +192,7 @@ def test_in_sight_the_phones_try_may_sign_in(monkeypatch):
     s = Dropped()
     reconnect.start(s, lambda cfg: (Login("jdoe", "pw"), None), lambda s: None, on=lambda: True,
                     back=lambda cfg: True, poll=0.01, quiet=lambda: False)
-    assert s.done.wait(3)
+    assert s.done.wait(20)
     assert s.connects == [(True, False)]
 
 
@@ -329,7 +325,7 @@ def test_on_the_computer_a_try_by_itself_is_always_quiet(monkeypatch):
     s = Dropped()
     reconnect.start(s, lambda cfg: (Login("jdoe", "pw"), None), lambda s: None, on=lambda: True,
                     back=lambda cfg: True, poll=0.01)
-    assert s.done.wait(3)
+    assert s.done.wait(20)
     assert s.connects == [(True, True)]
 
 
@@ -354,7 +350,7 @@ def test_on_the_computer_a_wait_still_looks_at_the_network_often(monkeypatch):
 
     reconnect.start(s, lambda cfg: (Login("jdoe", "pw"), None), lambda s: None, on=lambda: True, back=back,
                     poll=0.01)
-    assert s.done.wait(3) and len(looks) == 3
+    assert s.done.wait(20) and len(looks) == 3
 
 
 def test_on_the_computer_a_held_cluster_waits_for_reconnect_not_a_loop(monkeypatch):
@@ -470,12 +466,12 @@ def test_healthy_nudges_local_vpn_tunnel_on_first_failure(monkeypatch, platform,
 def test_coming_back_right_after_network_change_waits_briefly_to_settle():
     s, awake = Checked(), []
     h = Health(lambda: [s], every=60, tick=0.01, after_wake=0.0, on_awake=awake.append)
-    h.settle = 0.25
+    h.settle = 1.0  # far longer than the sleep below
     h.set_away(True)
     running(h)
     h.network_changed()
     h.set_away(False)
     time.sleep(0.08)
     assert s.checks == 0  # waiting briefly for openconnect's SIGUSR2 reconnect
-    assert until(lambda: awake == ["wulver"], timeout=2)
+    assert until(lambda: awake == ["wulver"])
     h.stop.set()

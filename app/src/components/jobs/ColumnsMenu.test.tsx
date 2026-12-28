@@ -3,7 +3,11 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
 import { en, t } from '../../i18n'
+import menu from '../ui/PickMenu.tsx?raw'  // the popover, shared with Usage's Queues list
 import { COLUMNS } from './columns'
+import columns from './columns.ts?raw'
+import { ColumnsMenu } from './ColumnsMenu'
+import columnsMenu from './ColumnsMenu.tsx?raw'
 import type { SortKey } from './format'
 import { JobTable } from './JobTable'
 import type { Job } from '../../types/jobs'
@@ -31,7 +35,6 @@ describe('the Jobs table', () => {
   // 2026-12-14: "there is hour (su) in columns of jobs that can be added or deleted, but I don't see that column":
   // the narrower columns also went under a container width; now the tick is the only say
   it('shows a ticked column whatever the width of the window', async () => {
-    const columns = (await import('./columns.ts?raw')).default
     expect(columns).not.toContain('hide:')
     expect(columns).not.toContain('@max-[')
     expect(table(new Set()).split('<tbody')[0]).not.toContain('@max-[')  // the headings; a cell may still wrap
@@ -48,17 +51,14 @@ describe('the Jobs table', () => {
 
 describe('the Columns button', () => {
   it('lists a tick box per column, the hidden ones unticked, the name always ticked', async () => {
-    const { ColumnsMenu } = await import('./ColumnsMenu')
-    const src = (await import('./ColumnsMenu.tsx?raw')).default
     // closed: the button alone
     const closed = renderToStaticMarkup(<ColumnsMenu hidden={new Set(['su'])} showUser onToggle={noop} />)
     expect(closed).toContain(`aria-label="${en.clusters.jobs.page.columns}"`)
     expect(closed).not.toContain('type="checkbox"')
     // 2026-12-12, tried: in My jobs the User box changed nothing, as that view has no User column (JobTable)
-    expect(src).toContain("  const items = COLUMNS.filter((c) => c.key !== 'user' || showUser)")
+    expect(columnsMenu).toContain("  const items = COLUMNS.filter((c) => c.key !== 'user' || showUser)")
     // the list, as the button opens it (the markup of the open state, drawn by hand from the same parts)
-    expect(src).toContain(".map((c) => ({ key: c.key, title: t(c.title), always: c.key === ALWAYS }))")
-    const menu = (await import('../ui/PickMenu.tsx?raw')).default  // the popover, shared with Usage's Queues list
+    expect(columnsMenu).toContain(".map((c) => ({ key: c.key, title: t(c.title), always: c.key === ALWAYS }))")
     expect(menu).toContain("<Tick label={i.title} checked={!hidden.has(i.key)} onChange={() => onToggle(i.key)} />")
     expect(menu).toContain('<input type="checkbox" checked disabled aria-label={i.title}')
   })

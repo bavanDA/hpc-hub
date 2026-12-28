@@ -113,6 +113,7 @@ export const answers: Record<string, unknown> = {
           globus_missing: c.id === 'sdsc' && c.id !== p.cluster ? 'a Globus collection for SDSC Expanse' : '' })) }
   },
   'projects.copy_plan': () => new Promise((done) => setTimeout(() => done(plan), 600)),
+  'projects.copy_taken': [],
   'projects.copy': ({ id, to }: { id: string; to: string }) => {
     const p = projects.find((x) => x.id === id)!
     const tid = `project-demo-${Date.now()}`

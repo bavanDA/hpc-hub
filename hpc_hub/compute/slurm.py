@@ -15,6 +15,8 @@ MAIN_JOB = "hpc-hub"  # the node the app asks for on connect
 # one of these while squeue says nothing means squeue failed, not that the job ended.
 STILL_ON = ("PENDING", "REQUEUED", "REQUEUE_FED", "REQUEUE_HOLD", "RESV_DEL_HOLD", "SPECIAL_EXIT", "RUNNING",
             "CONFIGURING", "COMPLETING", "SUSPENDED", "STOPPED", "RESIZING", "SIGNALING", "STAGE_OUT")
+# those of them not over yet: there is still something to cancel, and no end or exit code to tell
+NOT_OVER = tuple(s for s in STILL_ON if s not in ("COMPLETING", "STAGE_OUT"))
 
 
 class SlurmError(Exception):
@@ -40,7 +42,9 @@ JOBS_FORMAT = "%i|%j|%N|%P"
 
 
 def find_job(ssh: SshMaster, names: list[str]) -> Job | None:
-    res = ssh.run(f'squeue -h -u "$USER" -t PENDING,RUNNING -n {shlex.quote(",".join(names))} '
+    """Your newest job with one of these names. Also one whose node still powers up (CONFIGURING, which can take
+    minutes) or that is paused: without them the app asked for a second one."""
+    res = ssh.run(f'squeue -h -u "$USER" -t PENDING,CONFIGURING,RUNNING,SUSPENDED -n {shlex.quote(",".join(names))} '
                   f"-o {shlex.quote(JOBS_FORMAT)}")
     if res.returncode != 0:  # Slurm busy (Socket timed out): not "none", or a second one gets submitted
         raise SlurmError(t("backend.jobs.queueUnread", why=_last(res.stderr) or f"exit code {res.returncode}"))
@@ -180,9 +184,11 @@ class Waiting:
 
 
 def waiting_job(ssh: SshMaster, name: str = MAIN_JOB) -> Waiting | None:
-    """Your newest job of this name still waiting in the queue: a node asked for earlier, maybe over a connection
-    that dropped since (salloc on the login node doesn't notice while it waits, so the job stays queued)."""
-    res = ssh.run(f'squeue -h -u "$USER" -t PENDING -n {shlex.quote(name)} -o "%i|%r|%S" && '  # && as in job_status
+    """Your newest job of this name still waiting in the queue, or for its node to power up: asked for earlier, maybe
+    over a connection that dropped since (salloc on the login node doesn't notice while it waits, so the job stays
+    queued)."""
+    res = ssh.run(f'squeue -h -u "$USER" -t PENDING,CONFIGURING -n {shlex.quote(name)} '
+                  '-o "%i|%r|%S" && '  # && as in job_status
                   f'printf "{TZ_PREFIX}%s\\n" "$(date +%z 2>/dev/null)"')
     if res.returncode != 0:
         raise subprocess.CalledProcessError(res.returncode, "squeue", res.stdout, res.stderr)

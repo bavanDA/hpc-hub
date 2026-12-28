@@ -16,6 +16,7 @@ import { memory } from '@shared/components/files/memory'
 import { menuFor } from '@shared/components/files/menu'
 import { NameDialog } from '@shared/components/files/NameDialog'
 import { PathBar } from '@shared/components/files/PathBar'
+import { copyInto, extractHere } from '@shared/components/files/taken'
 import { useListing } from '@shared/components/files/useListing'
 import { useTransfers } from '@shared/components/files/useTransfers'
 import { isMarkdown } from '@shared/components/markdown/viewMode'
@@ -69,7 +70,7 @@ export function FilesManager({ tabs }: { tabs?: ReactNode }) {
   const transfers = useTransfers((x) => {
     if (!x.error && path) refresh()  // it may have landed here
     if (x.error || x.title.includes('this computer')) return  // uploads and downloads speak for themselves (local.ts)
-    toast(t('phone.files.copyDone', { name: x.title.split(':')[0] }))
+    toast(x.note || t('phone.files.copyDone', { name: x.title.split(':')[0] }))
   })
   const running = transfers.items.filter((t) => !t.finished)
   const [stopCopy, stopDialog] = useStopCopy(transfers.x)
@@ -103,10 +104,11 @@ export function FilesManager({ tabs }: { tabs?: ReactNode }) {
     const p = join(path, e.name)
     if (kind(e) === 'archive') {
       toast(t('phone.files.extracting', { name: e.name }))
-      call('files.extract', { cluster, path: p }).then(done(t('phone.files.extracted', { name: e.name }))).catch(failed)
+      extractHere(cluster, p).then((went) => went && done(t('phone.files.extracted', { name: e.name }))()).catch(failed)
     } else {
       toast(t('phone.files.zipping', { name: e.name, cluster: here }))
-      call('files.zip', { cluster, path: p }).then(done(t('phone.files.zipped', { name: e.name }))).catch(failed)
+      call<string>('files.zip', { cluster, path: p })
+        .then((zip) => done(t('phone.files.zipped', { name: e.name, zip }))()).catch(failed)
     }
   }
   const copyPath = (e: Entry | null) => {
@@ -121,12 +123,12 @@ export function FilesManager({ tabs }: { tabs?: ReactNode }) {
   const startCopy = (skip: string[], how: How, total: number) => {
     const c = clip
     if (!c) return
-    setClip(null)
-    call('files.copy', { src_cluster: c.cluster, src_path: c.path, dst_cluster: cluster, dst_dir: path, skip, how,
-      folder: c.folder, total })
-      .then(() => toast(c.cluster === cluster ? t('phone.files.copying', { name: c.name })
-        : how === 'globus' ? t('phone.files.sentToGlobus') : t('phone.files.copyingBelow')))
-      .catch((e: Error) => toast(t('phone.files.couldNotStart', { error: e.message })))
+    void copyInto({ cluster, dir: path }, [c], { skip, how, total }, {
+      started: () => toast(c.cluster === cluster ? t('phone.files.copying', { name: c.name })
+        : how === 'globus' ? t('phone.files.sentToGlobus') : t('phone.files.copyingBelow')),
+      failed: (e) => toast(t('phone.files.couldNotStart', { error: e.message })),
+      none: toast,
+    }).then((went) => { if (went) setClip(null) })  // closing the question keeps it aside
   }
   const paste = () => {
     if (!clip) return

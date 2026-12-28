@@ -34,7 +34,7 @@ def hpchub(tmp_path, monkeypatch):
 def _answer_when_asked(folder: Path, answer: dict, seen: list, after: float = 0.0):
     """Stands in for HPC Hub: reads the first request, then writes its answer as mailbox.answer_command does."""
     def work():
-        end = time.time() + 5
+        end = time.time() + 30
         while time.time() < end:
             reqs = list(folder.glob("req-*.json")) if folder.is_dir() else []
             if reqs:

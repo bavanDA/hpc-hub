@@ -42,7 +42,7 @@ def test_jobs_command():
     assert "-u" not in jobs.jobs_command(jobs.ALL).split(";")[0]
     assert "-A mygroup" in jobs.jobs_command(jobs.GROUP, account="mygroup")
     assert "sacctmgr" in jobs.jobs_command(jobs.GROUP)  # no group picked: all of yours
-    assert jobs.jobs_command(jobs.HISTORY, 3).startswith('{ sacct -n -P -X -u "$USER" -S now-3days')
+    assert jobs.jobs_command(jobs.HISTORY, 3).startswith('{ SLURM_BITSTR_LEN=0 sacct -n -P -X -u "$USER" -S now-3days')
 
 
 def test_wait_gone(monkeypatch):
@@ -90,7 +90,7 @@ def test_parse_details():
     assert d["JobState"] == "RUNNING" and d["AllocTRES"] == "cpu=16,mem=64G,node=1,billing=16"
     assert d["UserId"] == "jdoe(12345)" and d["StdOut"] == "/home/x/out-1.out" and d["StdErr"] == ""
     assert d["AllocNode:Sid"] == "login02:3010257"
-    assert jobs.parse_details("JobID|State\n5|COMPLETED\n") == {"JobID": "5", "State": "COMPLETED"}
+    assert jobs.parse_details("JobID=5\nState=COMPLETED\n") == {"JobID": "5", "State": "COMPLETED"}
 
 
 def test_group_scope_lists_my_accounts_jobs():

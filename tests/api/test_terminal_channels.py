@@ -49,7 +49,7 @@ def hub(sshd, monkeypatch):
 
 
 def wait_for(h, cid, text: bytes):
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 30
     while text not in h.output(cid) and time.monotonic() < deadline:
         time.sleep(0.02)
     assert text in h.output(cid), h.output(cid)
@@ -89,21 +89,21 @@ def test_output_goes_out_merged_in_order_and_the_end_after_it():
 
 
 def test_a_slow_window_never_holds_up_the_ssh_loop(hub):
-    slow = threading.Event()
+    slow, goes_on = threading.Event(), threading.Event()
 
-    def emit(name, data):  # the window takes its time with every event
+    def emit(name, data):  # the window takes this one only once all the keys are out
         FakeHub.emit(hub, name, data)
         if name == "term-data":
             slow.set()
-            time.sleep(0.3)
+            goes_on.wait(120)
     hub.emit = emit
     cid = terminals.open_channel(terminals.command("t", session="build")["argv"], 90, 20)
-    assert slow.wait(10)
+    assert slow.wait(30)
     for n in range(5):  # keys typed while the window is busy go out at once
-        start = time.monotonic()
         terminals.write(cid, f"echo {n}\n")
-        ssh_async.call(asyncio.sleep(0), 5)  # the loop answers: it isn't stuck writing to the window
-        assert time.monotonic() - start < 0.2
+        ssh_async.call(asyncio.sleep(0), 30)  # the loop answers: it isn't stuck writing to the window
+    assert not goes_on.is_set()
+    goes_on.set()
     wait_for(hub, cid, b"echo 4")  # and everything shows, in order
     out = hub.output(cid)
     assert out.index(b"echo 0") < out.index(b"echo 4")

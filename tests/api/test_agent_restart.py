@@ -56,8 +56,10 @@ def inner(line: str) -> str:
 ])
 def test_restart_resumes_the_same_chat_in_the_same_session(env, agent, resume):
     session, _ = TABS[agent]
+    chat_methods._held[session] = ("ask", 0.0)  # the mode you chose last, for the agent that ran before
     got = tools.agent_restart("wulver", session, node="n0042", title="Claude · thesis")
     assert got == {"restarted": True, "resumed": True}
+    assert session not in chat_methods._held
     [line] = env.ran
     assert line.startswith("ssh") and " n0042 " in line  # on the tab's own node
     # the pane's program, hung or not (or the shell it left), replaced in the same session
@@ -79,8 +81,9 @@ def test_a_chat_with_no_folder_saved_restarts_where_its_pane_is(env):
 def test_a_chat_with_nothing_saved_starts_as_it_first_did(env):
     """No message went to it: nothing to resume, so the pane's first command runs again (the same new chat id)."""
     env.where = chat_view.NotSaved("never saved")
+    chat_methods._keys[TABS["claude"][0]] = "a question", 0.0, "answer"  # a key the old one never took
     got = tools.agent_restart("wulver", TABS["claude"][0], node="n0042")
-    assert got == {"restarted": True, "resumed": False}
+    assert got == {"restarted": True, "resumed": False} and TABS["claude"][0] not in chat_methods._keys
     there = shlex.split(shlex.split(env.ran[0])[-1])
     assert there == ["tmux", "respawn-pane", "-k", "-t", "=hpchub-claude-123-3f2a9c1e:"]
 
@@ -88,7 +91,7 @@ def test_a_chat_with_nothing_saved_starts_as_it_first_did(env):
 @pytest.mark.parametrize("where", [chat_view.where, chat_cursor.where, chat_agy.where])
 def test_every_agents_where_says_nothing_saved_the_same_way(where):
     """So Restart tells "nothing to resume" from a failed look; callers that caught RuntimeError still do."""
-    ssh = FakeSsh({"python3 -c": '{"chat_id": "", "folder": ""}\n'})
+    ssh = FakeSsh({"python3 -I -c": '{"chat_id": "", "folder": ""}\n'})
     session = {chat_view.where: TABS["claude"][0], chat_cursor.where: TABS["cursor"][0],
                chat_agy.where: TABS["agy"][0]}[where]
     with pytest.raises(chat_view.NotSaved):

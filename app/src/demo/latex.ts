@@ -1,4 +1,5 @@
 // Demo LaTeX paper: a made-up paper that really builds into a PDF in the browser, with SyncTeX and a git history.
+import type { OpenedFile, SaveResult } from '../types/code'
 import type {
   BuildDone, GitInfo, LatexProject, Opened, Paper, Picker, Settings, SourceSpot, Spot, TreeEntry,
 } from '../types/latex'
@@ -227,12 +228,20 @@ export const answers: Record<string, unknown> = {
   'latex.open': opened,
   'latex.set_main': null,
   'latex.tree': () => tree,
-  'latex.read': ({ path }: { path: string }) => {
+  'latex.read': ({ path }: { path: string }): OpenedFile => {
     const text = files[rel(path)]
     if (text === undefined) throw new Error('Not a text file')
-    return { text }
+    return { path, text, sha: text, mtime: now, size: text.length, eol: 'lf', writable: true, readonly_reason: '',
+      lossy: false }  // the demo's sha of a text is the text
   },
-  'latex.write': ({ path, text }: { path: string; text: string }) => { files[rel(path)] = text; retree(); return null },
+  // base_sha: the app always sends it; the demo's own changes (an agent, a push) don't
+  'latex.write': ({ path, text, base_sha }: { path: string; text: string; base_sha?: string }): SaveResult => {
+    const there = files[rel(path)] ?? ''
+    if (base_sha !== undefined && base_sha !== there) return { saved: false, conflict: true, sha: there, mtime: now }
+    files[rel(path)] = text
+    retree()
+    return { saved: true, sha: text, mtime: now }
+  },
   'latex.new_file': ({ into, name }: { into: string; name: string }) => {
     const r = [into === FOLDER ? '' : rel(into), name].filter(Boolean).join('/')
     files[r] = ''

@@ -17,17 +17,14 @@ from hpc_hub.agents import skills
 from tests.helpers import CASES
 
 posix = pytest.mark.skipif(sys.platform == "win32", reason="the cluster's bash runs the skills' lines")
-SAVE_FAILS = pytest.mark.xfail(strict=True, reason="permissions.apply uses what settings.json holds without "
-                               "checking its type (.get on a list, re.match on a number, .append on an object, "
-                               "iterating null), so Save fails with Python's words for settings the page itself read")
 
 
 @pytest.mark.parametrize("settings", [
-    pytest.param('{"permissions": ["Bash(ls:*)"]}', marks=SAVE_FAILS, id="permissions-a-list"),
-    pytest.param('{"permissions": {"allow": [1, "Bash(ls:*)"]}}', marks=SAVE_FAILS, id="allow-a-number"),
-    pytest.param('{"hooks": []}', marks=SAVE_FAILS, id="hooks-a-list"),
-    pytest.param('{"hooks": {"PreToolUse": {}}}', marks=SAVE_FAILS, id="pretooluse-an-object"),
-    pytest.param('{"permissions": {"deny": null}}', marks=SAVE_FAILS, id="deny-null"),
+    pytest.param('{"permissions": ["Bash(ls:*)"]}', id="permissions-a-list"),
+    pytest.param('{"permissions": {"allow": [1, "Bash(ls:*)"]}}', id="allow-a-number"),
+    pytest.param('{"hooks": []}', id="hooks-a-list"),
+    pytest.param('{"hooks": {"PreToolUse": {}}}', id="pretooluse-an-object"),
+    pytest.param('{"permissions": {"deny": null}}', id="deny-null"),
     pytest.param('{"permissions": {"allow": "Bash(ls:*)"}}', id="allow-a-string"),
     pytest.param('{"env": {"ANTHROPIC_API_KEY": "sk-test"}, "permissions": {}}', id="other-keys"),
 ])
@@ -139,27 +136,40 @@ def test_installing_a_skill_with_an_odd_folder_name_copies_it_there(tmp_path, fo
 
 
 @posix
-@pytest.mark.parametrize("neighbour, folder", [("notes", "notes|old"), ("backslash", "back\\slash")])
-@pytest.mark.xfail(strict=True, reason="skills.SCAN hands the folder to awk -v, which reads backslash escapes "
-                   "('back\\slash' becomes 'backslash'), and prints path|name|description, which parse splits on the "
-                   "first | ('notes|old' becomes 'notes'): the folder is listed as its neighbour, so Remove on it "
-                   "deletes the neighbour, and the real folder is never listed")
-def test_a_skill_folder_with_a_bar_or_backslash_lists_as_itself(tmp_path, neighbour, folder):
+@pytest.mark.parametrize("neighbour, folder", [("notes", "notes|old"), ("backslash", "back\\slash"),
+                                               ("two", "two\nlines")])
+def test_a_skill_folder_with_a_bar_backslash_or_line_end_lists_as_itself(tmp_path, neighbour, folder):
     skill(tmp_path, neighbour)
     skill(tmp_path, folder)
     assert sorted(s.path for s in scan(tmp_path)) == sorted(str(tmp_path / ".claude" / "skills" / f)
                                                             for f in (neighbour, folder))
+    found = next(s for s in scan(tmp_path) if s.folder == folder)
+    subprocess.run(["bash", "-c", skills.remove_command(found)], env={**os.environ, "HOME": str(tmp_path)}, check=True)
+    assert [s.folder for s in scan(tmp_path)] == [neighbour]
 
 
 @posix
-@pytest.mark.xfail(strict=True, reason="skills.SCAN's awk takes a first line that isn't exactly '---' as no front "
-                   "matter, so a SKILL.md with Windows line ends ('---\\r') is never listed: the catalog's own files "
-                   "on a Windows checkout (no eol attribute for them in .gitattributes, core.autocrlf), sent by "
-                   "skills.install_local, never show as added")
 def test_a_skill_file_with_windows_line_ends_lists_as_added(tmp_path):
     skill(tmp_path, "tdd", "---\r\nname: tdd\r\ndescription: Test first.\r\n---\r\nbody\r\n")
     [found] = scan(tmp_path)
     assert (found.folder, found.name, found.description) == ("tdd", "tdd", "Test first.")
+
+
+@posix
+def test_a_skill_whose_name_or_description_holds_a_bar_lists_as_written(tmp_path):
+    """A name or description holding | lists as written."""
+    skill(tmp_path, "pipes", "---\nname: a|b\ndescription: grep x | wc -l\n---\nbody\n")
+    [found] = scan(tmp_path)
+    assert (found.folder, found.name, found.description) == ("pipes", "a|b", "grep x | wc -l")
+
+
+@posix
+def test_a_skill_folder_with_a_line_break_never_lists_as_another(tmp_path):
+    """A folder name holding a line break lists whole, and its neighbour as itself."""
+    skill(tmp_path, "notes")
+    skill(tmp_path, "notes\n/etc|x|y")
+    home = tmp_path / ".claude" / "skills"
+    assert [s.path for s in scan(tmp_path)] == [str(home / "notes"), str(home / "notes\n/etc|x|y")]
 
 
 def test_the_apps_skill_catalog_reads_the_same_with_windows_line_ends(tmp_path):

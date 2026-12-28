@@ -1,0 +1,17 @@
+❯ ask me
+
+────────────────────────────────
+  Ask · Colour
+
+  Which colours?
+    1. [ ] Red
+           warm
+    2. [✔] Blue
+           cold
+    3. [ ] Green
+           leaf
+    4. [ ] Type something else
+  ❯    Submit
+
+  enter to confirm · esc to
+  cancel

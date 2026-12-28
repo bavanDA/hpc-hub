@@ -9,6 +9,7 @@ on:
       - "hpc_hub/compute/**"
       - "hpc_hub/connect/**"
       - "hpc_hub/core/ssh.py"
+      - "hpc_hub/engine/**"
       - "tests/cluster/**"
       - ".github/workflows/fake-cluster.yml"
   workflow_dispatch:

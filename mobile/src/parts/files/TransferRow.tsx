@@ -13,6 +13,8 @@ export function TransferRow({ t: copy, onX, flush = false }: { t: Transfer; onX:
   const { clusters } = useClusters()
   const fraction = copy.total ? Math.min(1, copy.done / copy.total) : 0
   const failed = copy.finished && !!copy.error
+  // what it waits for, or why it failed, shows whole
+  const fit = copy.finished && !failed ? 'truncate' : '[overflow-wrap:anywhere]'
   const Icon = copy.finished ? (failed ? CircleX : CircleCheck) : copy.how === 'globus' ? Globe
     : copy.how === 'laptop' ? Smartphone : ArrowRightLeft
   const cancelling = !!copy.cancelling
@@ -26,7 +28,7 @@ export function TransferRow({ t: copy, onX, flush = false }: { t: Transfer; onX:
             !copy.finished && !copy.total ? 'w-1/3 animate-pulse' : ''}`}
             style={copy.finished ? { width: '100%' } : copy.total ? { width: `${fraction * 100}%` } : undefined} />
         </div>
-        <div className="mt-1 truncate text-sm text-dim">{line(copy)}</div>
+        <div className={`mt-1 ${fit} text-sm text-dim`}>{line(copy)}</div>
       </div>
       <button type="button" onClick={() => onX(copy)} disabled={cancelling}
         aria-label={copy.finished ? t('phone.files.transfer.remove') : t('common.cancel')}

@@ -605,7 +605,7 @@ class LocalVpn(vpn_android.AndroidVpn):
         """Windows: end the forwarder, so openconnect logs out and exits by itself; end openconnect after 5 s if
         it hasn't. Elsewhere SIGTERM does the same (openconnect logs out, and hangs up on the forwarder)."""
         if not WINDOWS:
-            vpn_android.stop(pid, proc, running=self._running)
+            vpn_android.stop(pid, proc, running=self._running, since=self._since)
         else:
             self._end_tunnel(trusted=True)
             deadline = time.monotonic() + 5

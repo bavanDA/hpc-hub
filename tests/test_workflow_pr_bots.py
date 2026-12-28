@@ -7,6 +7,8 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 sys.path.insert(0, str(ROOT / ".github" / "ci"))
@@ -211,7 +213,7 @@ def test_the_workflow_names_match_the_ones_it_follows():
 def test_every_test_job_has_a_label():
     test = (WORKFLOWS / "test.yml").read_text(encoding="utf-8")
     jobs = re.findall(r"\n  ([a-z][\w-]*):\n", test[test.index("\njobs:"):])
-    names = {n for n, _ in security_checks.JOBS}
+    names = {n for n, _ in security_checks.JOBS} | set(security_checks.REPORTS)
     for j in jobs:
         assert j in names or any(n.startswith(j + " (") for n in names), j
 
@@ -245,6 +247,16 @@ def test_the_summary_lists_each_check():
     assert "CodeQL (actions, C/C++, JavaScript/TypeScript, Python, Rust): not run for this commit; no new alerts" \
         in quiet and "- Tests: not run for this commit" in quiet
     assert "alerts not readable yet" in security_checks.render("abc", None, None, None, "x", None, [])
+
+
+@pytest.mark.parametrize("status, conclusion", [("completed", "success"), ("completed", "failure"),
+                                                ("in_progress", None)])
+def test_a_job_that_only_reports_is_never_said_to_have_passed(status, conclusion):
+    """It passes whatever it found, and also when the report could not be made."""
+    text = security_checks.render("abc", None, [], None, "x", run("completed", "success"), [
+        {"name": "python", "status": "completed", "conclusion": "success"},
+        {"name": "test-choice", "status": status, "conclusion": conclusion}])
+    assert "- Tests: passed (Linux passed)\n- Which tests the change needs, a report: on the run's page\n" in text
 
 
 def test_the_newest_pull_request_run_wins():

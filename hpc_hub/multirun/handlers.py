@@ -3,7 +3,9 @@
 
 Part A's modules do the work: plan.make_plan, ops.setup/submit/status/stop/runs (see their docstrings)."""
 
+import hashlib
 import importlib
+import json
 import posixpath
 import time
 from collections.abc import Callable
@@ -194,7 +196,10 @@ def new_run(args: dict, cid: str, req: Request, clusters: list[dict]) -> dict:
             "project": str(args.get("project") or posixpath.basename(folder)), "created": int(time.time()),
             "clusters": [{**c, "folder": str(c.get("folder") or folder_on(c["id"], cid, folder, req.home))}
                          for c in clusters],
-            "jobs": _jobs(args), **{k: args[k] for k in ("fix_tries", "apply_fixes_to_waiting") if k in args}}
+            "jobs": _jobs(args), **{k: args[k] for k in ("fix_tries",) if k in args},
+            # a yes or no read now, before the question: "false" is no
+            **({"apply_fixes_to_waiting": picks.flag(args["apply_fixes_to_waiting"], True, "apply_fixes_to_waiting")}
+               if "apply_fixes_to_waiting" in args else {})}
 
 
 def _agent_text(run: dict) -> str:
@@ -266,7 +271,7 @@ def setup(req: Request, cid: str, ctx: Context) -> dict:
     clusters, left_out = _eligible(args, cid, ctx, _picked(req, cid))
     run = new_run(args, cid, req, clusters)
     sessions = connected(ctx, [c["id"] for c in run["clusters"]])
-    chats = bool(args.get("copy_chats", False))
+    chats = picks.flag(args.get("copy_chats"), False, "copy_chats")
     text = t("backend.multirun.mailbox.setupText", project=run["project"], clusters=_names(run),
              data=t(f"backend.multirun.mailbox.data.{data}"),
              chats=t("backend.multirun.mailbox.chatsYes" if chats else "backend.multirun.mailbox.chatsNo"))
@@ -322,6 +327,10 @@ def core_hours(run: dict) -> float:
     return sum(int(j.get("cores") or 1) * _hours(j.get("time", "")) for j in run.get("jobs", []))
 
 
+def _digest(run: dict) -> str:
+    return hashlib.sha256(json.dumps(run, sort_keys=True, default=str).encode()).hexdigest()
+
+
 def submit(req: Request, cid: str, ctx: Context) -> dict:
     run = _run(req, cid, ctx)
     if busy := ctx.copying(run["id"]):  # the jobs would start without their data
@@ -335,7 +344,13 @@ def submit(req: Request, cid: str, ctx: Context) -> dict:
     text = _no_jobs(text, run)
     if hours:
         text = t("backend.multirun.mailbox.withHours", text=text, hours=f"{hours:,.0f}")
+    # the exact command of each job, and the run read again after your yes: what is sent is what you saw
+    commands = "; ".join(f"{j.get('name', '')}: {_a('run_files').job_command(j)}" for j in run.get("jobs", []))
+    text = t("backend.multirun.mailbox.submitCommands", text=text, commands=commands)
+    seen = _digest(run)
     _asked(req, cid, ctx, t("backend.multirun.mailbox.submitTitle"), text, t("backend.multirun.mailbox.submit"))
+    if _digest(_run(req, cid, ctx)) != seen:
+        raise RuntimeError(t("backend.multirun.mailbox.runChanged", run=run["id"]))
     done = _a("ops").submit(sessions, run, lambda line: ctx.say(cid, line))
     visits.add(run, done)
     ctx.sent()
@@ -440,6 +455,24 @@ def _assert_safe_agent_path(real: str, home: str, *, allow_home_root: bool) -> N
         raise ValueError(t("backend.multirun.mailbox.wholeHome", path=clean))
 
 
+def _project_folders(req: Request, cid: str, target: str, ssh, here) -> list[str]:
+    """The project's folder on cluster target, as it really is there, when HPC Hub itself knows it: from the clusters
+    you picked for this project in the chat's Clusters window (the folder picked there, else the same place under
+    home). The request only says which of your projects it is about, never a folder: the agent writes the request, its
+    folder, cwd and home too. Your home, and anything above it, is never a project's folder. here: cid's SSH."""
+    top, picked = picks.project(cid, str((req.args or {}).get("folder") or req.cwd))
+    mine = next((p for p in picked if p.get("id") == target), None)
+    if mine is None:
+        return []
+    named = str(mine.get("folder") or "") or folder_on(target, cid, top, remote_fs.home(here))
+    try:
+        real = _canonical(ssh, remote_fs.expand(ssh, named), existing=False)
+        home = _canonical(ssh, remote_fs.home(ssh), existing=False)
+    except ValueError:  # quiet: then it just isn't a folder the agent may see without asking
+        return []
+    return [] if (home + "/").startswith(real.rstrip("/") + "/") else [real]
+
+
 def ls_files(req: Request, cid: str, ctx: Context) -> dict:
     """List storage places (when path is empty) or non-hidden directory entries on a connected cluster."""
     args = req.args or {}
@@ -456,6 +489,12 @@ def ls_files(req: Request, cid: str, ctx: Context) -> dict:
     _assert_safe_agent_path(expanded, home, allow_home_root=True)
     real = _canonical(s.ssh, expanded, existing=True)
     _assert_safe_agent_path(real, home, allow_home_root=True)
+    if target != cid:  # another cluster, where the agent has no shell: the folder you picked there, else your yes
+        folders = _project_folders(req, cid, target, s.ssh, ctx.sessions()[cid].ssh)
+        if not any(real == f or real.startswith(f.rstrip("/") + "/") for f in folders):
+            _asked(req, cid, ctx, t("backend.multirun.mailbox.lsTitle"),
+                   t("backend.multirun.mailbox.lsText", path=real, cluster=s.cfg.name,
+                     folder=", ".join(folders) or "-"), t("backend.multirun.mailbox.lsBtn"))
     entries = [e for e in remote_fs.list_dir(s.ssh, real) if not e.name.startswith(".")]
     return {"cluster": target, "name": s.cfg.name, "path": real,
             "items": [{"name": e.name, "is_dir": e.is_dir, "size": e.size} for e in entries[:200]],
@@ -511,7 +550,7 @@ def copy_files(req: Request, cid: str, ctx: Context) -> dict:
     for name in skip:
         if "/" in name or name in (".", "..") or name.startswith("-") or _bad_chars(name):
             raise ValueError(t("backend.multirun.mailbox.badSkip", name=name))
-    wait = bool(args.get("wait", True))
+    wait = picks.flag(args.get("wait"), True, "wait")
     sessions = connected(ctx, list(dict.fromkeys([src_cid, dst_cid])))
     src, dst = sessions[src_cid], sessions[dst_cid]
     src_expanded = remote_fs.expand(src.ssh, raw_path)

@@ -23,6 +23,7 @@ export function CopyView({ plan, progress, job, onStop }: {
       <div className="px-5"><Bar value={share} label={t('clusters.backup.copying.copied')} /></div>
       <p className="px-5 text-dim tabular-nums">
         {progress?.state === 'verifying' ? copying.verifying : progress?.detail || t('clusters.backup.copying.starting')}</p>
+      <p className="px-5 font-semibold">{t('clusters.backup.copying.wait')}</p>
       {job && <p className="px-5 text-sm text-dim">{copying.job(job)}</p>}
       <Actions><EButton onClick={() => setAsking(true)}>{copying.stop}</EButton></Actions>
       {asking && <Confirm title={copying.stopTitle} keep={copying.keep} act={copying.stop}

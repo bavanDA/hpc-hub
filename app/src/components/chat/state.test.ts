@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import real from './fixtures/stop-and-rewind.json'
 import { items, type ReadAnswer, type Screen } from './model'
 import { empty, merge, older, sameScreen } from './state'
+import { en } from '../../i18n'
+import view from './ChatView.tsx?raw'
 
 const F = '~/.claude/projects/-home-jdoe-proj/3f2a9c1e.jsonl'
 
@@ -31,6 +33,18 @@ describe('reads add up', () => {
     expect([s.events[0].id, s.start, s.trimmed]).toEqual(['a0', 0, false])
     const stuck = older(s, { start: 100, trimmed: true, events: [], links: [] }, { file: F, before: 0 })  // nothing, and no further: asks no more
     expect([stuck.start, stuck.trimmed]).toEqual([0, true])
+  })
+
+  it('a chat begun by /clear comes after what the view holds; one taken up again takes its place', () => {
+    const G = F.replace('3f2a9c1e', '9b9b9b9b')
+    const held = { ...merge(empty(), { file: F, offset: 100, events: [{ kind: 'user', id: 'u1', text: 'hi' }] }), since: 5 }
+    const cleared = merge(held, { file: G, offset: 10, start: 0, events: [{ kind: 'user', id: 'u2', text: 'new' }] })
+    expect(cleared.events.map((e) => e.kind + (e.kind === 'user' ? e.text : ''))).toEqual(['userhi', 'note', 'usernew'])
+    expect(cleared.since).toBe(0)  // found: it is looked for no longer
+    const back = merge(cleared, { file: F, offset: 900, start: 700, trimmed: true, reset: true,
+      events: [{ kind: 'user', id: 'u1', text: 'hi' }] })
+    expect(back.events.map((e) => e.id)).toEqual(['u1'])
+    expect([back.start, back.trimmed, back.offset]).toEqual([700, true, 900])
   })
 
   it('a read back that lands after the chat moved on (a /clear, a file started over, a newer read back) is dropped', () => {
@@ -141,5 +155,22 @@ describe('a look that found nothing new', () => {  // 2026-12-21: a long chat wa
     const was: Screen = { busy: false, mode: 'auto', ask: null, agents: [] }
     expect(sameScreen(was, { ...was, agents: [] })).toBe(was)
     expect(sameScreen(was, { ...was, busy: true })).toEqual({ ...was, busy: true })
+  })
+})
+
+describe('a tab whose screen shows another chat than the one read', () => {
+  const read = { file: 'a.jsonl', offset: 9, events: [], links: [] }
+  it('is said while it is so, and no longer', () => {
+    const held = merge(empty(), read)
+    expect(held.apart).toBe('')
+    const apart = merge(held, { ...read, apart: 'unsure' })
+    expect(apart.apart).toBe('unsure')
+    expect(merge(apart, { ...read, apart: 'unsure' })).toBe(apart)
+    expect(merge(apart, { ...read, file: 'b.jsonl' }).apart).toBe('')
+  })
+  it('has words for both, and the terminal is named where it helps', () => {
+    expect(view).toMatch(/state\.apart && [\s\S]{0,300}apartNew[\s\S]{0,60}apartUnsure/)
+    expect(en.terminals.chat.view.apartNew).toContain('new chat')
+    expect(en.terminals.chat.view.apartUnsure).toContain('terminal')
   })
 })

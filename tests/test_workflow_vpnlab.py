@@ -39,3 +39,9 @@ def test_actions_are_the_versions_the_other_workflows_use():
 
 def test_the_lab_is_asked_for_so_missing_pieces_fail_instead_of_skipping():
     assert 'HPC_HUB_VPNLAB: "1"' in LAB and "python -m pytest tests/vpnlab" in LAB
+
+
+def test_the_labs_image_starts_from_one_exact_version():
+    dockerfile = (ROOT / "tests" / "vpnlab" / "image" / "Dockerfile").read_text(encoding="utf-8")
+    froms = re.findall(r"^FROM (.+)$", dockerfile, re.M)
+    assert froms and all(re.search(r":[\w.-]+@sha256:[0-9a-f]{64}$", f) for f in froms), froms

@@ -87,12 +87,16 @@ export function History({ where, clusterName, main, pdf, active, ask, guard, onB
     try {
       const done = await call<{ left_out?: string[]; committed?: boolean }>('latex.git_commit', { ...where, message, main })
       leftOut(done.left_out)
-      if (done.committed === false) return false  // only such files are left: nothing to commit
+      if (done.committed === false) {  // only such files are left: nothing to commit
+        switcher.committed('nothing left')
+        return false
+      }
       toast(t('latex.history.history.committed'))
       await refresh()
-      if (!switcher.committed() && push) void sync.start(true)
+      if (!switcher.committed('made') && push) void sync.start(true)
       return true
     } catch (e) {
+      switcher.committed('failed')
       toast(t('latex.history.history.couldNotCommit', { error: lastLine((e as Error).message) }), { kind: 'error' })
       return false
     }
@@ -105,9 +109,10 @@ export function History({ where, clusterName, main, pdf, active, ask, guard, onB
       toast(tn('latex.history.history.madeCommits', r.commits))
       leftOut(r.left_out)
       await refresh()
-      if (push) void sync.start(true)
+      if (!switcher.committed('made') && push) void sync.start(true)
       return true
     } catch (e) {
+      switcher.committed('failed')
       toast(t('latex.history.history.couldNotCommit', { error: lastLine((e as Error).message) }), { kind: 'error' })
       await refresh()
       return false

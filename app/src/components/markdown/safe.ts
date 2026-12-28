@@ -23,7 +23,9 @@ export type Target =
 export function filePath(href: string, dir?: string): { path: string; line?: number } | null {
   const hash = href.indexOf('#')
   const frag = hash >= 0 ? href.slice(hash + 1) : ''
-  let rest = (hash >= 0 ? href.slice(0, hash) : href).replace(/\?.*$/, '')
+  let rest = hash >= 0 ? href.slice(0, hash) : href
+  const tail = rest.split(/[\n\r\u2028\u2029]/).at(-1)!, query = tail.indexOf('?')
+  if (query >= 0) rest = rest.slice(0, rest.length - tail.length + query)
   try { rest = decodeURIComponent(rest) } catch { /* quiet: a stray % stays as written */ }
   if (!rest) return null
   const absolute = rest.startsWith('/') || rest === '~' || rest.startsWith('~/')

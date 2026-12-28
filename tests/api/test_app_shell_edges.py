@@ -17,7 +17,7 @@ from hpc_hub.api import hub as hub_mod
 from hpc_hub.api.hub import Hub
 from hpc_hub.api.methods import cluster_settings as cs
 from hpc_hub.api.methods import preferences
-from hpc_hub.core import applog, browser, config, single
+from hpc_hub.core import applog, browser, config, settings_file, single
 from hpc_hub.core.text import Text
 from tests.helpers import CASES
 
@@ -37,12 +37,14 @@ def app_file(tmp_path, monkeypatch):
 @pytest.mark.parametrize("damaged", [b'[app]\nappearance = "dark"\nmenu_bar = tr', b"\xff\xfe[\x00a\x00", b"app = 5\n",
                                      b'[[app]]\nappearance = "dark"\n', b'[app\nappearance = "dark"\n'])
 def test_preferences_on_a_damaged_app_toml_say_so_and_never_write_over_it(app_file, damaged):
-    """Cross-cutting check "damaged state files": never read as empty and written over. A Settings change on a
-    damaged app.toml must fail and leave the file as it was, so nothing the person set is lost."""
+    """Cross-cutting check "damaged state files": never read as empty and written over. A damaged app.toml is kept
+    byte for byte beside the new one, and said (setup.notices), so nothing the person set is lost, and Settings
+    still works (it failed at every change, and HPC Hub didn't start)."""
     app_file.write_bytes(damaged)
-    with pytest.raises(Exception):  # noqa: B017 - which error is the app's to say; the file is the point
-        preferences.set_(menu_bar=True)
-    assert app_file.read_bytes() == damaged
+    preferences.set_(menu_bar=True)
+    assert app_file.with_name("app.toml.damaged").read_bytes() == damaged
+    assert any(str(app_file.with_name("app.toml.damaged")) in line for line in settings_file.notices())
+    assert preferences.get()["menu_bar"] is True
 
 
 @pytest.mark.parametrize("written", ['"false"', '"no"', '"off"', '"0"'])

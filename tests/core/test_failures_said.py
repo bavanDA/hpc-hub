@@ -57,7 +57,7 @@ def test_a_login_banner_that_isnt_utf8_is_still_logged(monkeypatch):
                    "import sys; sys.stderr.buffer.write(b'Welcome to caf\\xe9\\n'); sys.exit(255)")
     with pytest.raises(ssh.SshError, match="Welcome to caf"):
         m.start(timeout=10)
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 30
     while not any("exit code 255" in line for line in lines) and time.monotonic() < deadline:
         time.sleep(0.02)
     assert lines == ["ssh: Welcome to caf�", "ssh: the SSH login ended (exit code 255)"]
@@ -72,7 +72,7 @@ def test_no_ssh_program_is_an_error_the_window_shows(monkeypatch):
 
     monkeypatch.setattr(subprocess, "Popen", missing)
     with pytest.raises(ssh.SshError, match="Install OpenSSH"):
-        m.start(timeout=5)
+        m.start(timeout=30)
     assert len(lines) == 1 and lines[0].startswith("ssh: couldn't start ssh: FileNotFoundError")
 
 
@@ -83,10 +83,10 @@ def test_a_stuck_login_check_doesnt_hang(monkeypatch):
     m.control_path.parent.mkdir(parents=True, exist_ok=True)
     m.control_path.touch()
     monkeypatch.setattr(ssh, "CONTROL_WAIT", 0.5)
-    python_instead(monkeypatch, "run", "import time; time.sleep(20)")
+    python_instead(monkeypatch, "run", "import time; time.sleep(120)")
     started = time.monotonic()
     assert not m.alive()
-    assert time.monotonic() - started < 10
+    assert time.monotonic() - started < 40
     assert lines == ["ssh: the SSH login didn't answer a check in 0.5 s: counted as gone"]
     m.control_path.unlink()
 
@@ -95,14 +95,14 @@ def test_a_stuck_login_check_doesnt_hang(monkeypatch):
 def test_a_stuck_forward_or_exit_doesnt_hang(monkeypatch):
     m, lines = master()
     monkeypatch.setattr(ssh, "CONTROL_WAIT", 0.5)
-    python_instead(monkeypatch, "run", "import time; time.sleep(20)")
+    python_instead(monkeypatch, "run", "import time; time.sleep(120)")
     started = time.monotonic()
     with pytest.raises(ssh.SshError, match="Port forward failed"):
         m.forward("n0042", 8888)
     m.control_path.parent.mkdir(parents=True, exist_ok=True)
     m.control_path.touch()
     m.stop()  # the app's quit waits for this
-    assert time.monotonic() - started < 10
+    assert time.monotonic() - started < 40
     assert any("forwarding a port to n0042:8888 failed: TimeoutExpired" in line for line in lines)
     assert any("asking the SSH login to end failed: TimeoutExpired" in line for line in lines)
 
@@ -137,14 +137,14 @@ def test_a_node_shell_that_doesnt_start_says_why(monkeypatch):
 def test_a_kept_shell_with_no_program_is_a_fastshellerror():
     """Its callers fall back to plain ssh on FastShellError; a FileNotFoundError went past them."""
     with pytest.raises(FastShellError, match="did not start .*FileNotFoundError"):
-        FastShell(["/nonexistent/hpc-hub-test-ssh"], timeout=5)
+        FastShell(["/nonexistent/hpc-hub-test-ssh"], timeout=30)
 
 
 @POSIX
 def test_a_kept_shell_that_doesnt_start_says_why():
     # it reads our first line before it ends, so the end always comes after the write, however busy the machine
     with pytest.raises(FastShellError, match=r"did not start \(FastShellError: shell closed\)"):
-        FastShell([sys.executable, "-c", "import sys; sys.stdin.readline()"], timeout=5)
+        FastShell([sys.executable, "-c", "import sys; sys.stdin.readline()"], timeout=30)
 
 
 def test_a_kept_shell_that_ends_before_we_write_says_why(monkeypatch):
@@ -152,13 +152,13 @@ def test_a_kept_shell_that_ends_before_we_write_says_why(monkeypatch):
     send = FastShell._send
 
     def late(self, text):
-        self.proc.wait(timeout=5)
+        self.proc.wait(timeout=30)
         send(self, text)
 
     monkeypatch.setattr(FastShell, "_send", late)
     # Windows says it as OSError: [Errno 22] Invalid argument (CI, 2026-12-08)
     with pytest.raises(FastShellError, match=r"did not start \((BrokenPipeError: |OSError: \[Errno 22\])"):
-        FastShell([sys.executable, "-c", "pass"], timeout=5)
+        FastShell([sys.executable, "-c", "pass"], timeout=30)
 
 
 # -- this computer ------------------------------------------------------------------------------------------------

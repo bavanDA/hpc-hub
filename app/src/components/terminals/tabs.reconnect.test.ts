@@ -39,6 +39,8 @@ vi.mock('./makeTab', () => ({
   },
 }))
 
+import { call } from '../../rpc'
+import { ptyWrite } from './pty'
 import { getState } from './tabStore'
 import { openSession } from './tabs'
 import type { TmuxSession } from '../../types/terminals'
@@ -83,7 +85,6 @@ describe('a tab that loses its cluster', () => {
   })
 
   it('types each key once after attaching again', async () => {
-    const { ptyWrite } = await import('./pty')
     vi.mocked(ptyWrite).mockClear()
     const tab = await opened()
     vi.mocked(Date.now).mockReturnValue(60_000)
@@ -108,7 +109,6 @@ describe('a tab that loses its cluster', () => {
   })
 
   it('does not call a session ended when its node did not answer', async () => {
-    const { call } = await import('../../rpc')
     const tab = await opened()
     vi.mocked(Date.now).mockReturnValue(60_000)
     vi.mocked(call).mockClear()

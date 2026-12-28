@@ -4,12 +4,12 @@ import os
 import shutil
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 
 import pytest
 
 from hpc_hub.terminals import history, marks, tmux
+from tests.helpers import until
 
 
 class Ssh:
@@ -68,10 +68,8 @@ def _show(name, fmt):
 
 
 def _wait(check, what):
-    for _ in range(200):
-        if check():
-            return
-        time.sleep(0.03)
+    if until(check):
+        return
     raise AssertionError(f"timed out: {what}")
 
 
@@ -86,9 +84,11 @@ def test_create_keeps_tags_and_a_single_pane(real):
     subprocess.run(["bash", "-c", tmux.create("hpchub-term-2", "sleep 30", label="Run", color="#2ec27e", cwd="/tmp")],
                    check=True)
     # the placeholder is gone, the session is its one real pane, labelled, in its folder
-    panes = subprocess.run(["tmux", "list-panes", "-t", "=hpchub-term-2:", "-F", "#{pane_current_command}"],
-                           capture_output=True, text=True).stdout.split()
-    assert panes == ["sleep"]
+    def panes():
+        return subprocess.run(["tmux", "list-panes", "-t", "=hpchub-term-2:", "-F", "#{pane_current_command}"],
+                              capture_output=True, text=True).stdout.split()
+    until(lambda: panes() == ["sleep"])  # the shell that starts it is there first
+    assert panes() == ["sleep"]
     assert _show("hpchub-term-2", "#{@hpchub_label}") == "Run"
     assert _show("hpchub-term-2", "#{pane_current_path}") == os.path.realpath("/tmp")  # macOS: /private/tmp
 

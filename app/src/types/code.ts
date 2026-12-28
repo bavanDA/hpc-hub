@@ -65,4 +65,9 @@ export type AskResult = {
   answer: string          // plain Markdown
   files: ProposedFile[]
   chat_id: string         // to keep talking in a terminal (tools.agent_start); '' when the agent has none
+  state: string
+  put_back: string[]      // files the agent changed in place, put back as they were
+  left: string[]          // files that changed after Stop, while the agent still ran: left as they are
+  notes: string[]         // what HPC Hub couldn't do
+  folder: string          // the ask's own, on the cluster
 }

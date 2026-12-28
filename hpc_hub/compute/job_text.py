@@ -6,6 +6,7 @@ from datetime import datetime
 from ..core.text import Text, t, tn
 from . import gpus
 from .jobs import JobInfo, seconds
+from .slurm import NOT_OVER
 
 # (prefix of the pending reason, what it means: its text in hpc_hub/locales/en.json, backend.jobs.reason.*)
 REASONS = [
@@ -17,6 +18,8 @@ REASONS = [
     ("JobHeldUser", "heldByYou"),
     ("JobHeldAdmin", "heldByAdmins"),
     ("launch failed requeued held", "heldAfterFailedStart"),
+    ("job requeued in held state", "requeuedHeld"),
+    ("JobArrayTaskLimit", "arrayLimit"),  # --array=1-10%2
     ("ReqNodeNotAvail, Reserved for maintenance", "maintenance"),
     ("ReqNodeNotAvail", "nodesNotAvailable"),
     ("Reservation", "reservation"),
@@ -49,6 +52,7 @@ REASONS = [
 STATES = {"RUNNING": "running", "COMPLETED": "completed", "COMPLETING": "completing", "FAILED": "failed",
           "CANCELLED": "cancelled", "TIMEOUT": "timeout", "OUT_OF_MEMORY": "outOfMemory", "NODE_FAIL": "nodeFail",
           "PREEMPTED": "preempted", "SUSPENDED": "suspended", "REQUEUED": "requeued", "BOOT_FAIL": "bootFail",
+          "CONFIGURING": "configuring",
           "DEADLINE": "deadline"}
 
 EMPTY = ("(null)", "None", "N/A", "Unknown")
@@ -153,7 +157,7 @@ def date_text(v: str) -> str:
 
 def mem_text(v: str) -> str:
     """"64 GB" for "64G", "500 MB" for "500M", "1.5 TB" for "1536G"."""
-    m = re.fullmatch(r"([\d.]+)([KMGT]?)\w*", v.strip())
+    m = re.fullmatch(r"([\d.]+)(?![\d.])([KMGT]?)\w*", v.strip())
     if not m:
         return v
     mb = float(m.group(1)) * {"K": 1 / 1024, "M": 1, "G": 1024, "T": 1024 ** 2, "": 1}[m.group(2)]
@@ -175,7 +179,7 @@ def detail_groups(d: dict[str, str], cluster_id: str = "") -> list[dict]:
     tres = get("AllocTRES", "ReqTRES")
     mem = re.search(r"mem=([^,]+)", tres)
     state, reason = get("JobState", "State"), get("Reason")
-    active = state in ("RUNNING", "PENDING")
+    active = state in NOT_OVER
     ran, limit = seconds(get("RunTime", "Elapsed")), seconds(get("TimeLimit", "Timelimit"))
     if state == "PENDING":
         run_time = t("backend.jobs.details.asked", time=duration_text(limit)) if limit else ""

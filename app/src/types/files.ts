@@ -37,6 +37,7 @@ export type Transfer = {
   error: string
   cancelling?: boolean  // a cancel is asked and the copy still runs (status and error come in the app's language)
   cancelled?: boolean  // it ended by a cancel
+  note?: string  // what a finished copy left out, to say instead of "Copied"
 }
 
 /** What Copy put aside, to paste on any cluster. */

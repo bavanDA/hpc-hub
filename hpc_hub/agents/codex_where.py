@@ -156,7 +156,7 @@ def find(ssh: SshMaster, session: str, title: str = "", tz: tzinfo | None = None
     """The chat of a ChatGPT tab (running or ended), or None while Codex has saved none for it. title: the tab's,
     which names its folder."""
     job, tag = parse_tab(session)
-    res = ssh.run(f"python3 -c {shlex.quote(SCRIPT)} {shlex.quote(tag)} {shlex.quote(job)}", timeout=60)
+    res = ssh.run(f"python3 -I -c {shlex.quote(SCRIPT)} {shlex.quote(tag)} {shlex.quote(job)}", timeout=60)
     try:
         data = json.loads(res.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):

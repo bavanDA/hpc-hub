@@ -75,6 +75,22 @@ def test_it_finds_the_chat_by_the_tab_and_reads_on_from_where_it_stopped(home):
     assert more["lines"][0]["_at"] == len(USER + TOOL) and more["offset"] == chat.stat().st_size
 
 
+def test_what_you_and_cursor_say_is_never_cut_and_a_huge_output_is(home):
+    h, chat = home
+    long = "x" * (chat_cursor.STRING_MAX + 50)
+    cut = long[:chat_cursor.STRING_MAX] + "\n[50 more characters]"
+    said = {"role": "assistant", "message": {"content": [
+        {"type": "text", "text": long}, {"type": "tool_use", "name": "Shell", "input": {"command": long}}]}}
+    grok = {"sessionUpdate": "tool_call", "kind": "execute", "rawInput": {"command": long},
+            "content": [{"type": "content", "content": {"type": "text", "text": long}}]}
+    chat.write_text(line(**said) + line(update=grok))
+    first, second = run(h)["lines"]
+    assert first["message"]["content"][0]["text"] == long
+    assert first["message"]["content"][1]["input"]["command"] == long
+    assert second["update"]["rawInput"]["command"] == long
+    assert second["update"]["content"][0]["content"]["text"] == cut
+
+
 def test_a_long_chat_shows_its_end_first(home, monkeypatch):
     h, chat = home
     monkeypatch.setattr(chat_cursor, "READ_MAX", len(USER + TOOL + ANSWER) - 10)
@@ -107,11 +123,12 @@ def test_cursor_data_dir_moves_the_transcripts(tmp_path):
 def test_after_clear_it_follows_the_newer_chat_in_the_folder(home):
     h, chat = home
     chat.write_text(USER)
+    os.utime(chat, (chat.stat().st_mtime - 900,) * 2)
     first = run(h)
     newer = chat.parent.parent / "7a56f1b4-0000-4000-8000-000000000002"
     newer.mkdir()
     (newer / f"{newer.name}.jsonl").write_text(ANSWER)
-    got = run(h, file=first["file"], offset=first["offset"], since=chat.stat().st_mtime - 1)
+    got = run(h, file=first["file"], offset=first["offset"], ago=30)
     assert got["file"].endswith(f"{newer.name}.jsonl") and got["lines"][0]["role"] == "assistant"
 
 
@@ -215,18 +232,15 @@ def test_still_starting_is_not_ready():
     assert (got["ready"], got["box"], got["ask"]) == (False, False, None)
 
 
-def test_a_command_waiting_for_approval_with_cursors_keys():
+def test_a_command_waiting_for_approval_is_left_to_the_terminal():
     text = screen("  Run the tests, then say DONE.", "  $ pytest -q Waiting for approval...", "─" * W,
                   " $  pytest -q in .", " Run this command?", " Shell allowlist is empty",
                   "  → Run (once) (y)", "    Add Shell(pytest) to allowlist? (tab)", "    Run Everything (shift+tab)",
                   "    Skip & tell the agent what to do instead (esc or n)")
     got = chat_cursor.parse_screen(text)
-    assert got["ask"] == {"question": "Run this command?", "detail": "$  pytest -q in .\nShell allowlist is empty",
-                          "options": [{"key": "y", "label": "Run (once)"},
-                                      {"key": "tab", "label": "Add Shell(pytest) to allowlist?"},
-                                      {"key": "btab", "label": "Run Everything"},
-                                      {"key": "n", "label": "Skip & tell the agent what to do instead"}],
-                          "permission": True}
+    assert got["ask"].pop("pane").endswith("(esc or n)")
+    assert got["ask"] == {"question": "Cursor is waiting for you in the terminal", "detail": "", "options": [],
+                          "permission": False, "menu": True}
     assert got["ready"] and not got["box"] and not got["busy"]
 
 
@@ -236,9 +250,8 @@ def test_the_workspace_trust_question():
             "  │  ▶ [a] Trust this workspace   │", "  │    [q] Quit   │",
             "  │  Use arrow keys to navigate, Enter to select   │", "  ╰" + "─" * W + "╯"]
     got = chat_cursor.parse_screen(screen(*rows))
-    assert got["ask"]["question"] == "Do you trust the contents of this directory?"
-    assert got["ask"]["options"] == [{"key": "a", "label": "Trust this workspace"}, {"key": "q", "label": "Quit"}]
-    assert not got["ask"]["permission"]
+    assert got["ask"]["question"] == "Cursor is waiting for you in the terminal"
+    assert got["ask"]["options"] == [] and not got["ask"]["permission"] and not got["box"]
 
 
 def test_a_numbered_list_in_an_answer_is_no_question():

@@ -2,6 +2,7 @@
 shared list from another version, odd names in the list file, a save that can't finish, and paths in a copied chat."""
 
 import json
+import os
 import random
 import time
 from dataclasses import asdict
@@ -11,6 +12,7 @@ import pytest
 from hpc_hub.agents import chat_copy
 from hpc_hub.api import hub as hub_mod
 from hpc_hub.api.methods import projects as api
+from hpc_hub.core import toml_file
 from hpc_hub.core.config import ClusterConfig
 from hpc_hub.projects import store, sync
 from hpc_hub.projects.store import Project
@@ -110,7 +112,6 @@ def cluster(tmp_path, monkeypatch):
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(store, "PROJECTS_FILE", tmp_path / "projects.toml")
-    monkeypatch.setattr(api, "_homes", {})
     monkeypatch.setattr(api, "_synced", {})
     monkeypatch.setattr(api, "sync_soon", lambda cluster: None)
     monkeypatch.setattr(hub_mod, "_hub", FakeHub(FakeSession("wulver", "Wulver")))
@@ -177,12 +178,11 @@ def test_a_save_that_cant_finish_leaves_the_old_list(tmp_path, monkeypatch):
     path = tmp_path / "p.toml"
     store.save([Project("thesis", "wulver", "/home/jdoe/thesis")], path)
     before = path.read_bytes()
-    real = type(path).write_text
 
-    def full(self, data, *a, **kw):
-        real(self, data[: len(data) // 2], *a, **kw)
+    def full(fd):
+        os.ftruncate(fd, os.fstat(fd).st_size // 2)  # half of it got there
         raise OSError(28, "No space left on device")
-    monkeypatch.setattr(type(path), "write_text", full)
+    monkeypatch.setattr(toml_file.os, "fsync", full)
     with pytest.raises(OSError, match="No space"):
         store.save([Project("thesis", "wulver", "/home/jdoe/thesis"), Project("b", "wulver", "/b")], path)
     monkeypatch.undo()

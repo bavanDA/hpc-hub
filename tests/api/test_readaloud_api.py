@@ -21,7 +21,7 @@ class FakeHub:
         self.events.append((name, data))
 
 
-def said(h, state, seconds=5):
+def said(h, state, seconds=30):
     """The first readaloud event in that state (waits for the thread)."""
     end = time.time() + seconds
     while time.time() < end:

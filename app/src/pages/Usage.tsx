@@ -2,6 +2,7 @@ import { CircleAlert, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { useActiveCluster } from '../components/clusters/active'
+import { ClustersWait } from '../components/clusters/ClustersWait'
 import { useAllClusters, useOfferAllClusters } from '../components/clusters/allClusters'
 import { NoSlurm } from '../components/clusters/NoSlurm'
 import { NotConnected } from '../components/clusters/NotConnected'
@@ -63,7 +64,7 @@ export function Usage() {
 
   if (clustersError) return <EmptyState icon={CircleAlert} title={t('clusters.usage.page.couldNotLoadClusters')}
     text={clustersError} report />
-  if (!clusters || !cluster) return <div className="grid h-full place-items-center"><Spinner size={24} /></div>
+  if (!clusters || !cluster) return <ClustersWait clusters={clusters} />
 
   const open = (to: string, view: View, group?: string) => {
     setAll(false)

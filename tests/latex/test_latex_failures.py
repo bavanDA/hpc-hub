@@ -3,10 +3,10 @@ that isn't HPC Hub's, a GitHub look that fails, a sync that can't be cleared."""
 
 import base64
 import subprocess
-import time
 
 from hpc_hub.latex import github, notes, saved
 from hpc_hub.latex.sync import record
+from tests.helpers import until
 
 
 class Said:
@@ -38,11 +38,8 @@ def test_a_background_version_that_fails_is_logged(monkeypatch):
     monkeypatch.setattr(saved, "save", broken)
     monkeypatch.setattr(saved, "_last", {})
     saved.auto(ssh, "/home/jdoe/thesis/main.tex", "save")
-    for _ in range(100):
-        if ssh.lines:
-            break
-        time.sleep(0.02)
-    assert ssh.lines and ssh.lines[0].startswith("Saved versions: keeping a version of /home/jdoe/thesis failed:")
+    assert until(lambda: ssh.lines)
+    assert ssh.lines[0].startswith("Saved versions: keeping a version of /home/jdoe/thesis failed:")
     assert "OSError: disk quota exceeded" in ssh.lines[0]
 
 

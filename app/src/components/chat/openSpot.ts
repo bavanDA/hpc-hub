@@ -2,13 +2,14 @@
 import type { Go } from '../../nav'
 import { t } from '../../i18n'
 import { call } from '../../rpc'
+import { dropEnd } from '../../text'
 import type { FileState, FoundFile } from '../../types/code'
 import { resolve, type Spot } from './paths'
 
 /** ~/a.html as /home/jdoe/a.html; as it was if the cluster can't say. */
 const whole = (cluster: string, path: string) => call<string>('files.real_path', { cluster, path }).catch(() => path)
 
-const relSuffix = (raw: string) => raw.replace(/^(\.\/)+/, '').replace(/\/+$/, '')
+const relSuffix = (raw: string) => dropEnd(raw.replace(/^(\.\/)+/, ''), /\//)
 
 /** Pick the best matching file from code.find_files for a relative path like "main.tex" or "paper/main.tex". */
 export function matchFoundFile(files: FoundFile[], rawPath: string): string | null {

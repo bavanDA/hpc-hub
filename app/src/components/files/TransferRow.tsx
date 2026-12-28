@@ -8,6 +8,8 @@ export function TransferRow({ t: x, onX, compact = false }: { t: Transfer; onX: 
   const fraction = x.total ? Math.min(1, x.done / x.total) : 0
   const pct = x.total ? Math.round(fraction * 100) : 0
   const failed = x.finished && !!x.error
+  // what it waits for, or why it failed, shows whole
+  const fit = x.finished && !failed ? 'truncate' : '[overflow-wrap:anywhere]'
   const Icon = x.finished ? (failed ? CircleX : CircleCheck) : x.how === 'globus' ? Globe
     : x.how === 'laptop' ? Laptop : ArrowRightLeft
   const cancelling = !!x.cancelling
@@ -25,7 +27,7 @@ export function TransferRow({ t: x, onX, compact = false }: { t: Transfer; onX: 
             !x.finished && !x.total ? 'w-1/3 animate-pulse' : ''}`}
             style={x.finished ? { width: '100%' } : x.total ? { width: `${fraction * 100}%` } : undefined} />
         </div>
-        <div className={`mt-1 truncate tabular-nums text-dim ${compact ? 'text-xs' : 'text-sm'}`}>{line(x)}</div>
+        <div className={`mt-1 ${fit} tabular-nums text-dim ${compact ? 'text-xs' : 'text-sm'}`}>{line(x)}</div>
       </div>
       <button onClick={onX} disabled={cancelling} title={x.finished ? t('code.files.transfer.remove') : t('common.cancel')}
         aria-label={x.finished ? t('code.files.transfer.remove') : t('common.cancel')}

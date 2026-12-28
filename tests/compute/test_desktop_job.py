@@ -76,6 +76,19 @@ def test_a_desktop_folder_already_there_is_made_private(node, tmp_path):
 
 
 @on_linux_cluster
+def test_a_home_folder_too_deep_for_the_socket_is_said(node, tmp_path):
+    """A Unix socket's path has room for 107 bytes: one more, and the desktop only said that its gate did not start."""
+    room = 107 - len("/.hpc-hub/desktop/777/vnc.sock")
+    for length, fits in ((room, True), (room + 1, False)):
+        home = tmp_path / ("h" * (length - len(str(tmp_path)) - 1))
+        home.mkdir()
+        run = subprocess.run(["bash", "-c", body(tmp_path)], capture_output=True, text=True, timeout=30,
+                             env={"HOME": str(home), "PATH": f"{node[1]}:/usr/bin:/bin", "SLURM_JOB_ID": "777"})
+        assert ("@@ready" in run.stdout) is fits, run.stdout + run.stderr
+        assert (f"@@error The path of your home folder is too long for the desktop: {home}" in run.stdout) is not fits
+
+
+@on_linux_cluster
 def test_no_vnc_server_says_so(tmp_path):
     run = subprocess.run(["bash", "-c", body(tmp_path)], capture_output=True, text=True, timeout=30,
                          env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "SLURM_JOB_ID": "1"})

@@ -3,6 +3,10 @@
 from enum import Enum
 
 
+class GivenUp(Exception):
+    """This sign-in is no longer the one the card is about: Disconnect was pressed, or another one began."""
+
+
 class State(Enum):
     DISCONNECTED = "Disconnected"
     VPN = "Connecting VPN"

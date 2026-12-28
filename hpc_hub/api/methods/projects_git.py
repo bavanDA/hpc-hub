@@ -1,19 +1,22 @@
 """Branch and changed files of each git project on a cluster, for the project list."""
 
+from ...core import git_look
 from ...files import remote_fs
 from ..hub import hub
 from ..server import method
 from .projects import _home, _load
 
 GIT_SECONDS = 10  # each git call; a slow folder only loses its own count
+# git's settings for the project list, the same as Papers' (latex/git.py)
+GIT = "git -c core.fsmonitor= -c safe.bareRepository=explicit"
 
 # prints "<path>\t<branch>\t<changed files>" (-1: status too slow), nothing when it isn't git
 _GIT_ONE = (
-    'b=$(timeout {t} git -C "$1" symbolic-ref --short -q HEAD 2>/dev/null'
-    ' || timeout {t} git -C "$1" rev-parse --short HEAD 2>/dev/null) || return 0; '
-    'if s=$(timeout {t} git -C "$1" status --porcelain 2>/dev/null); then n=$(printf %s "$s" | grep -c .); '
+    'b=$(timeout {t} {git} -C "$1" symbolic-ref --short -q HEAD 2>/dev/null'
+    ' || timeout {t} {git} -C "$1" rev-parse --short HEAD 2>/dev/null) || return 0; '
+    'if s=$(timeout {t} {look} "$1" status --porcelain {only} 2>/dev/null); then n=$(printf %s "$s" | grep -c .); '
     'else n=-1; fi; printf "%s\\t%s\\t%s\\n" "$1" "$b" "$n"'
-).format(t=GIT_SECONDS)
+).format(t=GIT_SECONDS, git=GIT, look=git_look.LOOK, only=git_look.NOT_IN_SUBMODULES)
 
 
 def git_command(paths: list[str]) -> str:

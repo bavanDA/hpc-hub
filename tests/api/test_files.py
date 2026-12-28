@@ -85,7 +85,7 @@ def test_mkdir_rename_delete(h, tmp_path):
     with pytest.raises(ValueError):
         files.mkdir("wulver", str(tmp_path), "a/b")
     assert files.rename("wulver", str(tmp_path / "notes.md"), "readme.md") == str(tmp_path / "readme.md")
-    with pytest.raises(Exception, match="already exists"):
+    with pytest.raises(Exception, match="results is already there"):
         files.rename("wulver", str(tmp_path / "readme.md"), "results")
     files.delete("wulver", str(tmp_path / "readme.md"))
     assert not (tmp_path / "readme.md").exists()

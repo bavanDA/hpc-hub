@@ -10,12 +10,14 @@ import itertools
 import queue
 import re
 import shlex
+import subprocess
 import threading
 import time
 import traceback
 from dataclasses import asdict
 from pathlib import Path
 
+from ...agents import chat_agents
 from ...core import applog, downloads, hub_dir, remote
 from ...core.ssh import CHANNEL
 from ...core.text import t
@@ -23,6 +25,7 @@ from ...files import remote_fs
 from ...terminals import links, pages, tmux
 from ..hub import hub
 from ..server import method
+from . import chat as chat_methods
 
 
 def _session_json(x: tmux.Session) -> dict:
@@ -37,6 +40,9 @@ def _target(session: str, node: str = "", kind: str = "tmux") -> tmux.Session:
     return tmux.Session(session, kind=kind, node=node)
 
 
+_login_of: dict[tuple[str, str], str] = {}  # (cluster, session) -> the login node it was last listed on
+
+
 @method("terminals.list")
 def sessions(cluster: str, node: str = "") -> dict:
     """tmux (and screen) sessions on the cluster and on your running jobs' nodes; node: look there too (a tab whose
@@ -44,6 +50,7 @@ def sessions(cluster: str, node: str = "") -> dict:
     session on a node not in it may still run."""
     s = hub().connected(cluster)
     listing = tmux.list_sessions(s.ssh, s.allocation.node if s.allocation else "", node)
+    _login_of.update({(cluster, x.name): listing.host for x in listing.sessions if not x.node and listing.host})
     return {"host": listing.host, "has_tmux": listing.has_tmux, "nodes": listing.nodes, "read": listing.read,
             "homes": listing.homes, "sessions": [_session_json(x) for x in listing.sessions]}
 
@@ -73,9 +80,10 @@ CHAT_RENAME = {"claude": "/rename"}  # agents whose chat takes a new name from i
 
 
 @method("terminals.rename")
-def rename(cluster: str, session: str, label: str, node: str = "", kind: str = "tmux", chat: bool = False) -> None:
+def rename(cluster: str, session: str, label: str, node: str = "", kind: str = "tmux", chat: bool = False) -> dict:
     """The session's name in HPC Hub. chat: also the agent's own name for the chat in it (Claude's /rename, which
-    its resume list shows), typed into the session."""
+    its resume list shows), sent to the agent as a message is. {note}: why the chat kept its name, "" when it didn't:
+    the session has its new one then all the same."""
     label = " ".join(label.split())  # one line: it is typed into the agent too
     if not label:
         raise ValueError(t("backend.terminals.giveName"))
@@ -83,36 +91,52 @@ def rename(cluster: str, session: str, label: str, node: str = "", kind: str = "
     x = _target(session, node, kind)
     tmux.run(ssh, tmux.set_label(x, label))
     if chat and (command := CHAT_RENAME.get(x.agent)) and kind == "tmux":
-        tmux.run(ssh, tmux.send_text(x.name, f"{command} {label}", node))
+        try:
+            chat_methods.say(cluster, x.name, f"{command} {label}", node)
+        except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as e:
+            return {"note": t("backend.terminals.chatKeptName", why=str(e))}
+    return {"note": ""}
 
 
 @method("terminals.stop")
-def stop(cluster: str, session: str, node: str = "", kind: str = "tmux") -> None:
-    """Ends the session and everything running in it."""
-    tmux.run(hub().connected(cluster).ssh, tmux.kill(_target(session, node, kind)))
+def stop(cluster: str, session: str, node: str = "", kind: str = "tmux") -> dict:
+    """Ends the session and everything running in it. One that has ended already is what you wanted: no error. {note}:
+    what to say about it all the same (its job had ended), "" for nothing."""
+    x = _target(session, node, kind)
+    note = tmux.stop(hub().connected(cluster).ssh, x, "" if node else _login_of.get((cluster, session), ""))
+    _login_of.pop((cluster, session), None)
+    return {"note": note}
 
 
 @method("terminals.send")
-def send(cluster: str, session: str, text: str, node: str = "", enter: bool = True) -> None:
-    """Type text into a running tmux session (an agent waiting for you) as one paste, then Enter."""
+def send(cluster: str, session: str, text: str, node: str = "") -> None:
+    """A message to the agent of a running tab (the code editor's Ask), as the Chat view sends one. Only to an agent's
+    tab."""
     if not text.strip():
         raise ValueError(t("backend.terminals.nothingToSend"))
-    tmux.run(hub().connected(cluster).ssh, tmux.send_text(_target(session, node).name, text, node, enter))
+    x = _target(session, node)
+    if not any(x.name.startswith(a.prefix) for a in chat_agents.AGENTS):
+        raise ValueError(t("backend.terminals.noAgentThere"))
+    try:
+        chat_methods.say(cluster, x.name, text, node)
+    except chat_methods.ProgramEnded:  # there is no Continue where this was asked
+        raise RuntimeError(t("backend.terminals.agentEnded", agent=chat_agents.agent(x.name).name)) from None
 
 
 PASTE_MAX = 20 * 1024 * 1024  # bytes of one pasted image
 PASTE_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
 # Saves stdin as a new file in ~/.hpc-hub/pastes (only you can read it), forgets pastes over 7 days old, prints its path
-PASTE_SH = r"""
+PASTE_SH = remote_fs.WHOLE_SH + r"""
 set -e
 """ + hub_dir.PRIVATE + r"""
 dir="$HOME/.hpc-hub/pastes"
 mkdir -p -- "$dir"
-chmod 700 -- "$dir"
+chmod -- 700 "$dir"
 find "$dir" -maxdepth 1 -type f -mtime +7 -delete 2>/dev/null || true
 umask 077
 file=$(mktemp -- "$dir/paste-$(date +%Y%m%d-%H%M%S)-XXXXXX")
-cat > "$file"
+trap 'rm -f -- "$file"' EXIT
+whole "$file" "$2" "$3"
 mv -f -- "$file" "$file.$1"
 printf '%s' "$file.$1"
 """
@@ -133,14 +157,15 @@ def paste_image(cluster: str, data: str, kind: str) -> str:
         raise ValueError(t("backend.terminals.imageUnread")) from e
     if len(raw) > PASTE_MAX:
         raise ValueError(t("backend.terminals.imageTooBig", mb=PASTE_MAX // 1024 // 1024))
-    return remote_fs.pipe(hub().connected(cluster).ssh, PASTE_SH, [ext], raw, timeout=120)
+    return remote_fs.pipe(hub().connected(cluster).ssh, PASTE_SH, [ext, *remote_fs.sizes(raw)], raw, timeout=120)
 
 
 PASTE_FILE_MAX = 500 * 1024 * 1024  # bytes of one copied file
 BAD_IN_PASTED = re.compile(r"[^\w.+@%-]+")  # the path goes into a message: no spaces, quotes or shell characters
-# Saves stdin as $2 in $1/tmp/pasted, which git leaves alone (its own .gitignore), or in ~/.hpc-hub/pasted when that
-# folder is missing, read-only or someone else's. A taken name gets -2, -3...: nothing is written over. Prints the path
-PASTE_FILE_SH = r"""
+# Saves stdin ($3 bytes) as $2 in $1/tmp/pasted, which git leaves alone (its own .gitignore), or in
+# ~/.hpc-hub/pasted when that folder is missing, read-only or someone else's. A taken name gets -2, -3...: nothing is
+# written over. Prints the path
+PASTE_FILE_SH = remote_fs.WHOLE_SH + r"""
 set -e
 want=$1; name=$2; dir=
 if [ -n "$want" ] && [ -d "$want" ] && mkdir -p -- "$want/tmp/pasted" 2>/dev/null \
@@ -156,7 +181,7 @@ fi
 umask 077
 part=$(mktemp -- "$dir/.part-XXXXXX")
 trap 'rm -f -- "$part"' EXIT
-cat > "$part"
+whole "$part" "$3"
 stem=$name; ext=
 case $name in ?*.*) stem=${name%.*}; ext=.${name##*.};; esac
 file=$dir/$name; n=1
@@ -195,14 +220,15 @@ def paste_file(cluster: str, folder: str, name: str = "", data: str = "", path: 
         if size > PASTE_FILE_MAX:
             raise ValueError(t("backend.terminals.fileTooBig", name=here.name, mb=PASTE_FILE_MAX // 1024 // 1024))
         with here.open("rb") as f:
-            return remote_fs.pipe_file(ssh, PASTE_FILE_SH, [folder, pasted_name(here.name)], f, _percent(id, size))
+            return remote_fs.pipe_file(ssh, PASTE_FILE_SH, [folder, pasted_name(here.name), str(size)], f,
+                                       _percent(id, size))
     try:
         raw = base64.b64decode(data, validate=True)
     except ValueError as e:
         raise ValueError(t("backend.terminals.fileUnread", name=name)) from e
     if len(raw) > PASTE_MAX:
         raise ValueError(t("backend.terminals.fileTooBig", name=name, mb=PASTE_MAX // 1024 // 1024))
-    return remote_fs.pipe_file(ssh, PASTE_FILE_SH, [folder, pasted_name(name)], io.BytesIO(raw),
+    return remote_fs.pipe_file(ssh, PASTE_FILE_SH, [folder, pasted_name(name), str(len(raw))], io.BytesIO(raw),
                                _percent(id, len(raw)), timeout=300)
 
 

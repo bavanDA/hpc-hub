@@ -10,6 +10,7 @@ from hpc_hub.compute.slurm import Allocation, StopFailed
 from hpc_hub.core.ssh import REFUSED, SshError
 from hpc_hub.core.text import t
 from tests.compute.test_vnc_bridge import upgrade
+from tests.helpers import closed_port
 
 from .test_tools import FakeHub, FakeSession, FakeSsh
 from .test_vscode import BusySlurm
@@ -280,29 +281,31 @@ def test_viewers_straight_to_vnc_are_capped_and_the_next_goes_through_the_gate(e
 
 def test_open_looks_for_the_way_in_without_holding_up_the_other_desktops(env):
     ready(env)
-    go = threading.Event()
+    go, looks = threading.Event(), threading.Event()
 
     def slow():
-        go.wait(15)
+        looks.set()
+        go.wait(120)
         return VNC()
     env.s.ssh.stream = slow
     opening = threading.Thread(target=desktop.open_, args=("wulver", "787"), daemon=True)
     opening.start()
-    time.sleep(0.5)
+    assert looks.wait(30)
     try:
-        assert desktop._lock.acquire(timeout=2), "another desktop's open or stop would wait for this one"
+        assert desktop._lock.acquire(timeout=30), "another desktop's open or stop would wait for this one"
         desktop._lock.release()
     finally:
         go.set()
-        opening.join(20)
+        opening.join(30)
 
 
 def test_a_desktop_stopped_while_it_opens_leaves_no_bridge(env):
     ready(env)
-    go, failed = threading.Event(), []
+    go, looks, failed = threading.Event(), threading.Event(), []
 
     def slow():
-        go.wait(15)
+        looks.set()
+        go.wait(120)
         return VNC()
 
     def open_it():
@@ -313,14 +316,14 @@ def test_a_desktop_stopped_while_it_opens_leaves_no_bridge(env):
     env.s.ssh.stream = slow
     opening = threading.Thread(target=open_it, daemon=True)
     opening.start()
-    time.sleep(0.5)
+    assert looks.wait(30)
     stopping = threading.Thread(target=desktop.stop, args=("wulver", "788"), daemon=True)
     stopping.start()
-    stopping.join(5)
+    stopping.join(30)
     stopped = not stopping.is_alive()
     go.set()
-    opening.join(20)
-    stopping.join(20)
+    opening.join(30)
+    stopping.join(30)
     assert stopped, "stop didn't wait for the open"
     assert failed == [t("backend.desktop.notReady")] and "wulver/788" not in desktop._bridges
 
@@ -328,8 +331,7 @@ def test_a_desktop_stopped_while_it_opens_leaves_no_bridge(env):
 def test_the_gates_port_is_forwarded_again_when_the_first_one_ended(env):
     ready(env)
     gate = gate_at(env)
-    with socket.create_server(("127.0.0.1", 0)) as srv:
-        ended = srv.getsockname()[1]
+    ended = closed_port()
     ports = [ended, gate.port]
     env.s.ssh.forward = lambda host, port: ports.pop(0)
     env.s.ssh.stream = ENDS
@@ -340,8 +342,7 @@ def test_the_gates_port_is_forwarded_again_when_the_first_one_ended(env):
 @pytest.mark.parametrize("way", [VNC, ENDS])  # ENDS: the gate's port was forwarded, and ended with the login
 def test_a_viewer_that_comes_while_the_login_is_gone_is_told_and_the_log_says_why(env, monkeypatch, way):
     ready(env)
-    with socket.create_server(("127.0.0.1", 0)) as srv:
-        ended = srv.getsockname()[1]
+    ended = closed_port()
     env.s.ssh.forward = lambda host, port: ended
     env.s.ssh.stream = way
     desktop.open_("wulver", "790")

@@ -7,17 +7,27 @@ from dataclasses import dataclass
 from ..core import applog
 from ..core.ssh import SshMaster
 from ..core.text import t
+from .chat_view import OWN
 
 LIMIT = 60
 
 # Runs on the cluster (python3 3.6+). Reads only the head and tail of each chat file.
 SCRIPT = r'''
-import glob, json, os, sys
+import glob, json, os, re, sys
+OWN = re.compile(__OWN__ + "|Caveat:")
+def aged(paths):  # (mtime, path), oldest first; one gone since it was listed (or a link to nothing) is left out
+    out = []
+    for p in paths:
+        try:
+            out.append((os.path.getmtime(p), p))
+        except OSError:  # quiet: gone since glob listed it, or a link to nothing: not a chat to show
+            pass
+    return sorted(out)
 CHUNK = 262144
 def chunk(f, size, end):
     if end:
         f.seek(max(0, size - CHUNK))
-    return f.read(CHUNK).decode("utf-8", "replace").splitlines()
+    return f.read(CHUNK).decode("utf-8", "replace").split("\n")  # a message may hold other line separators
 def tree(p):
     total = 0
     for root, _, names in os.walk(p):
@@ -29,14 +39,17 @@ def tree(p):
     return total
 def text(c):
     if isinstance(c, list):
-        c = " ".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text")
+        c = " ".join(b.get("text") or "" for b in c if isinstance(b, dict) and b.get("type") == "text")
     return c.strip() if isinstance(c, str) else ""
 def claude(limit):
     files = glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))
-    files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+    files = [p for _, p in reversed(aged(files))]
     out = []
     for path in files[:limit]:
-        st = os.stat(path)
+        try:
+            st = os.stat(path)
+        except OSError:  # quiet: the chat went away while listed
+            continue
         cid = os.path.basename(path)[:-6]
         # size: the conversation, its subagents and saved tool output, and its edit history
         size = st.st_size
@@ -58,7 +71,10 @@ def claude(limit):
                     chat["cwd"] = chat["cwd"] or d.get("cwd", "")
                     if d.get("type") == "user" and not d.get("isMeta") and not chat["first"]:
                         t = text((d.get("message") or {}).get("content"))
-                        if t and not t.startswith(("<", "Caveat:")):
+                        end = t.rfind(">") + 1  # up to here every tag has its end, so none is looked for in vain
+                        t = (re.sub(r"</?pasted_content(?: [^>]*)?>", "", t[:end]) + t[end:]).strip()
+                        whose = d["origin"].get("kind") if isinstance(d.get("origin"), dict) else ""
+                        if t and (whose == "human" or not (t.startswith("<") if whose else OWN.match(t))):
                             chat["first"] = t[:300]
                 for line in chunk(f, st.st_size, True):
                     if "-title" not in line and "last-prompt" not in line:
@@ -93,10 +109,13 @@ def codex(limit):
     except OSError:  # quiet: no Claude history file: no titles from it
         pass
     files = glob.glob(os.path.expanduser("~/.codex/sessions/*/*/*/rollout-*.jsonl"))
-    files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+    files = [p for _, p in reversed(aged(files))]
     out = []
     for path in files[:limit]:
-        st = os.stat(path)
+        try:
+            st = os.stat(path)
+        except OSError:  # quiet: the chat went away while listed
+            continue
         cid = os.path.basename(path)[-42:-6]
         chat = {"id": cid, "mtime": int(st.st_mtime), "size": st.st_size, "cwd": "", "first": "",
                 "title": names.get(cid, ""), "last": ""}
@@ -151,7 +170,7 @@ except Exception as e:
     sys.stderr.write("hpc-hub chats: %s: %s\n" % (type(e).__name__, e))
     out = []
 print(json.dumps(out))
-'''
+'''.replace("__OWN__", repr(OWN))
 
 
 @dataclass
@@ -183,7 +202,7 @@ def parse(text: str) -> list[Chat]:
 
 def command(agent: str = "claude", limit: int = LIMIT, full_size: bool = False) -> str:
     """full_size: add the chat's subagents, saved tool output and edit history to its size (for copying)."""
-    return f"python3 -c {shlex.quote(SCRIPT)} {shlex.quote(agent)} {int(limit)}" + (" full" if full_size else "")
+    return f"python3 -I -c {shlex.quote(SCRIPT)} {shlex.quote(agent)} {int(limit)}" + (" full" if full_size else "")
 
 
 def list_chats(ssh: SshMaster, agent: str = "claude", limit: int = LIMIT, full_size: bool = False) -> list[Chat]:

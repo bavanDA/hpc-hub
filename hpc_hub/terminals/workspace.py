@@ -189,7 +189,7 @@ def classify(data: dict, alive: dict[str, dict], read: list[str], running: dict[
     A tab whose session runs is live (its folder and job brought up to date). One that is gone from the list:
     - its job still runs, or it ran on the login node: it ended by itself;
     - its job is not running: it died with its node, gone;
-    - else (its job runs but its node didn't answer): left as it was.
+    - else (its node or the login node didn't answer): left as it was.
     A tab already ended or gone stays so. Answers the jobs that are newly gone (for sacct)."""
     now = int(time.time()) if now is None else now
     newly: list[str] = []
@@ -206,7 +206,8 @@ def classify(data: dict, alive: dict[str, dict], read: list[str], running: dict[
             continue
         node, job = tab["node"], tab["job"]
         if not node:
-            tab["state"], tab["ended"] = ENDED, now
+            if "" in read:  # else the login node, or tmux on it, didn't answer: it may still run
+                tab["state"], tab["ended"] = ENDED, now
         elif running is None:
             continue  # can't tell whether its job runs
         elif (job and job in running) or (not job and node in nodes_of):

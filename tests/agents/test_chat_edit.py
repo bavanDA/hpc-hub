@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from hpc_hub.agents import chat_view
+from hpc_hub.agents import chat_ask, chat_view
 from hpc_hub.api.methods import chat
 
 HERE = Path(__file__).parent
@@ -93,12 +93,14 @@ def test_the_screen_is_read_with_its_colours():
 # -- sending over a draft --------------------------------------------------------------------------------------
 
 def test_clearing_never_presses_escape_or_ctrl_c():
-    keys = chat_view.clear_keys("a\nb\nc").split()
+    keys = chat_view.clear_keys("a\nb\nc")
+    assert len(keys) <= chat_view.WHOLE_MAX
+    keys = " ".join(keys).split()
     assert "Escape" not in keys and "C-c" not in keys
     # both ways from wherever the cursor is: the lines below it, then those above
     assert keys.count("Delete") == keys.count("BSpace") >= 4
     assert keys.index("Delete") < keys.index("BSpace")
-    assert chat_view.clear_keys("x\n" * 500).split().count("Delete") == chat_view.CLEAR_MAX  # a bounded command
+    assert " ".join(chat_view.clear_keys("x\n" * 500)).count("Delete") == chat_view.CLEAR_MAX  # a bounded command
 
 
 def test_a_draft_is_cleared_before_the_message_is_pasted():
@@ -108,6 +110,12 @@ def test_a_draft_is_cleared_before_the_message_is_pasted():
     assert "C-u" not in plain and "paste-buffer" in plain
     on_node = chat_view.send_command("hpchub-claude-1-ab12cd34", "hi", draft="x", node="n0042")
     assert on_node.startswith("ssh") and "n0042" in on_node and "C-u" in on_node
+
+
+def test_a_draft_goes_whole_in_one_press_or_not_at_all():
+    assert chat_view.clear_whole("hpchub-claude-1-ab12cd34", "a\nb\nc").count("send-keys -t") == 1
+    assert chat_view.clear_whole("hpchub-claude-1-ab12cd34", "x\n" * 12) == ""  # Claude takes no more keys at once
+    assert chat_view.clear_command("hpchub-claude-1-ab12cd34", "x\n" * 12).count("send-keys -t") > 5
 
 
 class Fake:
@@ -126,14 +134,26 @@ def session(monkeypatch):
     hub = type("H", (), {"connected": lambda self, c: type("S", (), {"ssh": fake})(),
                          "log": lambda self, s, line: fake.logged.append(line)})()
     monkeypatch.setattr(chat, "hub", lambda: hub)
-    monkeypatch.setattr(chat.tmux, "run", lambda ssh, line: fake.ran.append(line))
+
+    def ran(ssh, line):
+        fake.ran.append(line)
+        if "C-u" in line:
+            fake.screen = HINT  # it is empty then
+    monkeypatch.setattr(chat.tmux, "run", ran)
     return fake
 
 
 def test_chat_send_replaces_what_claude_gave_back(session):
-    assert chat.send("demo", "hpchub-claude-1-ab12cd34", "Just say OK.") == {"replaced": True}
-    (line,) = session.ran
-    assert "C-u" in line and "paste-buffer" in line
+    over = chat.screen("demo", "hpchub-claude-1-ab12cd34")["draft"]
+    assert chat.send("demo", "hpchub-claude-1-ab12cd34", "Just say OK.", over=over) == {"replaced": True}
+    clear, line = session.ran
+    assert "C-u" in clear and "paste-buffer" not in clear and "C-u" not in line and "paste-buffer" in line
+
+
+def test_chat_send_leaves_what_it_did_not_give_you_to_edit(session):
+    with pytest.raises(RuntimeError, match="text you haven't sent"):
+        chat.send("demo", "hpchub-claude-1-ab12cd34", "Just say OK.")
+    assert session.ran == []
 
 
 def test_chat_send_types_straight_into_an_empty_box(session):
@@ -177,13 +197,15 @@ MENU = "\n".join([
 
 def test_a_menu_of_claudes_own_is_named_and_left_to_the_terminal():
     got = chat_view.parse_screen(MENU)
+    assert got["ask"].pop("pane").endswith("Esc to cancel")
     assert got["ask"] == {"question": "Teach auto mode about your environment?", "detail": "", "options": [],
                           "permission": False, "menu": True}
     assert not got["box"] and not got["busy"]
 
 
 def test_a_working_claude_or_an_open_box_is_no_menu():
-    assert chat_view.parse_screen(MENU + "· esc to interrupt")["ask"] is None
+    working = HANDED_BACK.replace("(shift+tab to cycle)", "(shift+tab to cycle) · esc to interrupt")
+    assert working != HANDED_BACK and chat_view.parse_screen(working)["ask"] is None
     assert not chat_view.parse_screen(HANDED_BACK)["ask"]
 
 
@@ -198,12 +220,14 @@ def test_close_menu_presses_esc_only_while_the_menu_shows(session):
 
 def test_an_answer_is_pressed_only_while_its_question_shows(session):
     session.screen = ASKING
-    assert chat.key("demo", "hpchub-claude-1-ab12cd34", "1") == {"pressed": True}
+    seen = chat_ask.ask_id(chat_view.parse_screen(ASKING)["ask"])
+    assert chat.key("demo", "hpchub-claude-1-ab12cd34", "1", ask=seen) == {"pressed": True}
     assert session.ran[-1].endswith(" 1")
     session.ran.clear()
+    gone = {"pressed": False, "changed": True}
     session.screen = HANDED_BACK  # answered already: a second press would type "1" into Claude's box
-    assert chat.key("demo", "hpchub-claude-1-ab12cd34", "1") == {"pressed": False} and session.ran == []
-    assert chat.key("demo", "hpchub-claude-1-ab12cd34", "move:+2") == {"pressed": False} and session.ran == []
+    assert chat.key("demo", "hpchub-claude-1-ab12cd34", "1", ask=seen) == gone and session.ran == []
+    assert chat.key("demo", "hpchub-claude-1-ab12cd34", "move:+2", ask=seen) == gone and session.ran == []
     assert chat.key("demo", "hpchub-claude-1-ab12cd34", "mode") == {"pressed": True}  # not an answer: as before
 
 

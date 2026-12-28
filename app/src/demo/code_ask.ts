@@ -101,8 +101,8 @@ export const answers: Record<string, unknown> = {
     asks[id] = { ...asks[id], state: 'cancelled', detail: 'Stopped' }
     return asks[id]
   },
-  'code.ask_result': ({ id }: { id: string }): AskResult & { put_back: string[]; state: string } =>
-    ({ id, state: 'done', chat_id: '7f3c2a10-demo', put_back: [], ...answer(asks[id]) }),
+  'code.ask_result': ({ id }: { id: string }): AskResult =>
+    ({ id, state: 'done', chat_id: '7f3c2a10-demo', put_back: [], left: [], notes: [], folder: `~/.hpc-hub/asks/${id}`, ...answer(asks[id]) }),
   'terminals.send': () => null,
   'jobs.submit': () => ({ job_id: String(4240000 + Math.floor(Math.random() * 9999)) }),
   'pairing.make': ({ clusters: ids }: { code?: string; clusters?: string[] }) => {

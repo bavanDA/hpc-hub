@@ -20,11 +20,12 @@ use tauri::{Manager, RunEvent};
 
 /// Before an update is installed: stop the backend, so the installer can replace its program (Windows can't replace
 /// a running .exe). Connections on the cluster (tmux, jobs) keep running; the new version picks them up.
+/// Off the main thread, as in backend_restart: the window goes on while the backend ends.
 #[tauri::command]
-fn update_ready(webview: tauri::Webview, app: tauri::AppHandle) -> Result<(), String> {
+async fn update_ready(webview: tauri::Webview, app: tauri::AppHandle) -> Result<(), String> {
     crate::ipc::main_window(&webview)?;
-    backend::stop(&app);
-    Ok(())
+    let stop = tauri::async_runtime::spawn_blocking(move || backend::stop(&app));
+    stop.await.map_err(|e| e.to_string())
 }
 
 /// After an update: HPC Hub starts again. On Linux (the AppImage) the new copy starts once this one has quit, the

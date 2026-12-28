@@ -96,20 +96,19 @@ def _checked(answer: dict) -> dict:
     return answer
 
 
-UNTRUSTED = re.compile(r"\b([a-z0-9.-]+) is not a gateway this helper was set up for")
-UNTRUSTED_DOMAIN = re.compile(r"\b([A-Za-z0-9.-]+) is not a DNS domain this helper was set up for")
+def _named(name: str, words: str, error: str) -> str:
+    """The first name with these words right after it, else "". Each name is read once, however long it is."""
+    return next((m.group(0) for m in re.finditer(name, error) if error.startswith(words, m.end())), "")
 
 
 def untrusted_server(error: str) -> str:
     """The server named by the helper's "not a gateway this helper was set up for" (validate.rs), else ""."""
-    m = UNTRUSTED.search(error)
-    return m.group(1) if m else ""
+    return _named(r"\b[a-z0-9.-]+", " is not a gateway this helper was set up for", error)
 
 
 def untrusted_domain(error: str) -> str:
     """The domain named by the helper's "not a DNS domain this helper was set up for" (protocol.rs), else ""."""
-    m = UNTRUSTED_DOMAIN.search(error)
-    return m.group(1) if m else ""
+    return _named(r"\b[A-Za-z0-9.-]+", " is not a DNS domain this helper was set up for", error)
 
 
 def installed_version(address: str | None = None) -> str | None:
@@ -191,6 +190,7 @@ STAGE_MACOS = "/Library/Application Support/HPC Hub VPN setup.XXXXXX"
 NOT_THE_HELPER = 90  # the elevated step's exit code: the copy isn't the helper this HPC Hub was built with
 NOT_STAGED = 91  # ... it couldn't make the admin-only copy
 TIMED_OUT = -1  # the elevated step (macOS: or its password prompt) was still there after ELEVATED_SECONDS
+STILL_RUNS = -3  # Windows: a step before this one is still there, so this one wasn't started, and nobody was asked
 ELEVATED_SECONDS = 300
 MAX_LINE = 8000  # cmd.exe takes 8191 characters
 READ_SECONDS = 60  # macOS: how long reading the helper may take (a few MB from this computer's disk)
@@ -230,7 +230,7 @@ def _cmd_quoted(text: str, path: bool = True) -> str:
     if _NOT_FOR_CMD.search(text):
         raise VpnError(t("backend.vpn.helperPathOdd" if path else "backend.vpn.helperValueOdd",
                          path=text, value=text))
-    return '"' + re.sub(r"(\\+)$", r"\1\1", text) + '"'
+    return '"' + re.sub(r"(?<!\\)(\\+)$", r"\1\1", text) + '"'
 
 
 def windows_stage(program_files: str) -> str:
@@ -451,6 +451,8 @@ def install(gateways: list[str], domains: Iterable[str] = (), pins: Iterable[tup
             raise VpnError(t("backend.vpn.helperNotStaged"))
         if code == TIMED_OUT:
             raise VpnError(t("backend.vpn.helperTimedOut"))
+        if code == STILL_RUNS:
+            raise VpnError(t("backend.vpn.helperStillRuns"))
         raise VpnError(t("backend.vpn.helperFailed", why=said or t("backend.vpn.exitCode", code=code)))
     for _ in range(20):  # the service needs a moment to start
         if installed_version() == VERSION:
@@ -528,7 +530,7 @@ def _run_as_admin_windows(program: str, parameters: str, seconds: int = ELEVATED
     kernel = ctypes.windll.kernel32
     if _waiting_windows is not None:
         if kernel.WaitForSingleObject(_waiting_windows, 0) == 0x102:  # WAIT_TIMEOUT
-            return TIMED_OUT, "TimeoutExpired: an earlier setup still runs"
+            return STILL_RUNS, "an earlier setup still runs"
         kernel.CloseHandle(_waiting_windows)
         _waiting_windows = None
     info = Info(cbSize=ctypes.sizeof(Info), fMask=0x40, lpVerb="runas", lpFile=program,  # NOCLOSEPROCESS

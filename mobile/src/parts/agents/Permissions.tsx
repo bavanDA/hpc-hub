@@ -131,7 +131,9 @@ export function Permissions() {
         onSetUp={() => setOpen({ kind: 'setup' })} onOff={() => setOpen({ kind: 'off' })}
         onActivity={() => setOpen({ kind: 'activity' })}
         onUnlock={() => lockAction('permissions.lock_reset', t('phone.agents.permissions.unlocked'))} />
+      {perm.own_files?.map((f) => <p key={f.file} className="px-5 pt-5 text-sm break-words">{f.file}: {f.note}</p>)}
       <p className="px-5 pt-5 text-sm text-dim">{t('phone.agents.permissions.othersAsk')}</p>
+      <p className="px-5 pt-3 text-sm text-dim">{t('phone.agents.permissions.unattended')}</p>
     </>
   )
 

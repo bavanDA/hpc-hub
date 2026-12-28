@@ -10,8 +10,9 @@ import subprocess
 
 import pytest
 
+from hpc_hub.agents import permissions
 from hpc_hub.compute.limits import Limits
-from hpc_hub.core.config import AgentSettings, ComputeProfile
+from hpc_hub.core.config import AgentSettings, ClusterConfig, ComputeProfile
 from hpc_hub.multirun import handlers, ops, picks, run_files, visits
 from hpc_hub.multirun.mailbox import Request
 from hpc_hub.multirun.plan import make_plan
@@ -272,3 +273,58 @@ def test_the_agent_on_a_cluster_with_jobs_here_off_never_sends_a_fixed_job_there
     w.sh("wulver", "watch.sh", RUN, "wulver")
     assert len(w.prompts("wulver")) == 1 and [r[3] for r in w.events("fixed")] == ["g01"]  # fixed here
     assert w.log("wulver", "sbatch.log") == ""  # and sent again on expanse only, never here
+
+
+class ScriptedSsh:
+    """A cluster that answers each step of a submit as the real scripts would, and keeps what was asked, in order;
+    no shell, so it runs on every system."""
+
+    def __init__(self, steps: list, scrontab: bool):
+        self.steps, self.scrontab = steps, scrontab
+
+    def run(self, command: str, timeout: float = 60) -> subprocess.CompletedProcess:
+        if "echo ok=yes" in command:  # prepare_script
+            self.steps.append("prepare")
+            out = "home=/home/jdoe\n" + ("scrontab_rc=0\nscrontab_says=\n" if self.scrontab else
+                                          "scrontab_rc=127\n") + "ok=yes\n"
+        elif "/send.sh " in command:
+            self.steps.append("send")
+            out = "".join(f"ok {j} {100 + i}\n" for i, j in enumerate(command.split()[4:]))
+        elif "watcher=scrontab" in command:
+            self.steps.append("watcher")
+            out = "watcher=scrontab\n"
+        elif "sbatch --parsable watch-job.sh" in command:
+            self.steps.append("watcher")
+            out = "watcher=job:777\n"
+        else:  # the run's files written
+            self.steps.append("files")
+            out = ""
+        return subprocess.CompletedProcess(["ssh"], 0, out, "")
+
+
+class ScriptedSession:
+    def __init__(self, cid: str, steps: list, scrontab: bool = True):
+        self.ssh = ScriptedSsh(steps, scrontab)
+        self.cfg = ClusterConfig(id=cid, name=cid.capitalize(),
+                                 profile=ComputeProfile(account="ab12", partition="general"))
+        self.cfg.codex = AgentSettings(command="codex", effort="high")
+
+
+def a_run(agents: dict[str, str]) -> dict:
+    return {"id": RUN, "project": "genes", "created": 1790000000, "jobs": jobs(3),
+            "clusters": [{"id": cid, "name": cid.capitalize(), "rank": i + 1, "agent": agents.get(cid, ""),
+                          "folder": "~/genes"} for i, cid in enumerate(("wulver", "expanse", "bouchet"))]}
+
+
+@pytest.mark.parametrize("scrontab", [True, False], ids=["scrontab", "watch-job"])
+def test_a_claude_watcher_narrows_an_older_hpc_hubs_allow_list_first(monkeypatch, scrontab):
+    steps: dict[str, list] = {cid: [] for cid in ("wulver", "expanse", "bouchet")}
+    sessions = {cid: ScriptedSession(cid, steps[cid], scrontab) for cid in steps}
+    monkeypatch.setattr(permissions, "migrate_quietly", lambda ssh: steps[next(
+        c for c, s in sessions.items() if s.ssh is ssh)].append("narrowed"))
+    out = ops.submit(sessions, a_run({"bouchet": "claude", "expanse": "codex"}), lambda _: None)
+    assert out["bouchet"]["watcher"] == ("scrontab" if scrontab else "job:777"), out
+    assert not out["bouchet"]["error"] and sorted(out["bouchet"]["jobs"]) == ["g00", "g01", "g02"]
+    assert steps["bouchet"] == ["prepare", "files", "send", "narrowed", "watcher"]  # before Claude can start
+    assert steps["expanse"] == ["prepare", "files", "send", "watcher"]  # Codex's watcher: no Claude list there
+    assert steps["wulver"] == ["prepare", "files", "send"]  # no agent, no watcher: nothing narrowed

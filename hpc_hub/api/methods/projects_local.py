@@ -2,6 +2,7 @@
 copies report `transfer` events like a copy between clusters, and the project joins your list when its files are
 there."""
 
+import contextlib
 import os
 import posixpath
 import shlex
@@ -67,18 +68,29 @@ class _Sent:
         return len(view)
 
 
-def _stream(dst, command: str, write, name: str) -> None:
+def _stream(dst, command: str, write, name: str, receives: transfer.Progress | None = None,
+            update=lambda p: None) -> None:
     """Run command on the cluster with write(stdin) feeding it; a failure on either side raises, and so does no data
-    moving for stall.STALL_LIMIT seconds (a dead connection would leave it waiting for ever)."""
-    proc = stall.popen(dst.ssh.argv(command), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.PIPE)
+    moving for stall.STALL_LIMIT seconds (a dead connection would leave it waiting for ever). receives: command is
+    transfer.receive_command, which goes on by itself once all is sent. It is no stall while it says how far it is
+    (update), receives.cancelled stops it, and only its own word that all is done counts."""
+    proc = stall.popen(dst.ssh.argv(command), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     watch = stall.Watch()
+    there = transfer.Progress(cancelled=receives.cancelled) if receives else None
+
+    def heard(line: bytes) -> None:
+        if there and transfer.hear(there, line) and there.sent:
+            watch.saw(line)
+            update(there)
+    hearing, err = transfer.Drain(proc.stdout, heard), transfer.Drain(proc.stderr)
     out = _Sent(proc.stdin, watch)
     guard = stall.Guard(watch, lambda: stall.kill(proc), f"the upload of {name}", lambda: out.n,
                         getattr(dst.ssh, "log", None))
     try:
         try:
             write(out)
+            if there:
+                transfer.all_sent(there)
             proc.stdin.close()
         except (OSError, InterruptedError) as e:
             stall.kill(proc)
@@ -87,12 +99,21 @@ def _stream(dst, command: str, write, name: str) -> None:
                 raise transfer.TransferError(stall.message(watch.limit)) from e
             if isinstance(e, InterruptedError):
                 raise transfer.TransferError(text.t("backend.files.cancelled")) from e
-            raise transfer.TransferError(proc.stderr.read().decode(errors="replace").strip() or str(e)) from e
-        if proc.wait() != 0:
+            raise transfer.TransferError(err.text() or str(e)) from e
+        while proc.poll() is None:
+            if there and there.cancelled.is_set() and not transfer.stop_there(
+                    dst.ssh, proc, there, lambda: update(there)):
+                stall.kill(proc)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(0.2)
+        if there:
+            hearing.join(5)
+            if why := transfer.failure(there, err.text(), text.t("backend.projects.writingFailed")):
+                raise transfer.TransferError(why)
+        elif proc.returncode != 0:
             if guard.fired.is_set():
                 raise transfer.TransferError(stall.message(watch.limit))
-            err = proc.stderr.read().decode(errors="replace").strip()
-            raise transfer.TransferError(err or text.t("backend.projects.writingFailed"))
+            raise transfer.TransferError(err.text() or text.t("backend.projects.writingFailed"))
     finally:
         guard.end()
 
@@ -105,8 +126,12 @@ def _files(path: str, dst, parent: str, dest: str, skip: list[str], size: int):
         def counted(n: int):
             p.done += n
             update(p)
-        _stream(dst, transfer.unpack_command(parent),
-                lambda out: from_laptop.pack(path, out, skip, counted, p.cancelled.is_set), os.path.basename(path))
+        name = os.path.basename(path)
+
+        def send(out):
+            from_laptop.pack(path, out, skip, counted, p.cancelled.is_set)
+            out.write(transfer.WHOLE)
+        _stream(dst, transfer.receive_command(parent, name, False), send, name, p, update)
         p.finished = True
         try:
             _add(Project(os.path.basename(path), dst.cfg.id, dest, kind="code"))
@@ -132,22 +157,24 @@ def _chats(path: str, picked: list[str], dst, dest: str):
             chat_dir = posixpath.join(home, ".claude/projects", chat_copy.project_dir(cwd))
             local = from_laptop.claude_home() / "projects" / c.dir / f"{c.id}.jsonl"
             data = from_laptop.moved_from(local.read_bytes(), old, there)
-            target = shlex.quote(f"{chat_dir}/{c.id}.jsonl")
-            _stream(dst, f"mkdir -p {shlex.quote(chat_dir)} && cat > {target}.new && mv {target}.new {target}",
+            _stream(dst, chat_copy.write_command(chat_dir, c.id, len(data)),
                     lambda out, data=data: out.write(data), f"chat {c.id}")
             p.done += len(data)
             report(text.t("backend.projects.copying"), now=False)
             # its subagents and saved tool output, and its edit history, as a copy between clusters takes them
-            rel = posixpath.relpath(chat_dir, home)
-            extras = [(str(local.with_suffix("")), f"{rel}/{c.id}"),
-                      (str(from_laptop.claude_home() / "file-history" / c.id), f".claude/file-history/{c.id}")]
-            if any(os.path.exists(x) for x, _ in extras):
-                def counted(n: int):
-                    p.done += n
-                    report(text.t("backend.projects.copying"), now=False)
-                _stream(dst, transfer.unpack_command(home),
-                        lambda out, extras=extras: from_laptop.pack_paths(extras, out, counted, p.cancelled.is_set),
-                        f"chat {c.id}'s files")
+            extras = [(str(local.with_suffix("")), chat_dir),
+                      (str(from_laptop.claude_home() / "file-history" / c.id), f"{home}/.claude/file-history")]
+
+            def counted(n: int):
+                p.done += n
+                report(text.t("backend.projects.copying"), now=False)
+            for extra, into in extras:
+                if os.path.exists(extra):
+                    def send(out, extra=extra):
+                        from_laptop.pack_paths([(extra, ".")], out, counted, p.cancelled.is_set)
+                        out.write(transfer.WHOLE)
+                    _stream(dst, transfer.receive_command(into, c.id, True, "replace"), send, f"chat {c.id}'s files",
+                            p, _copying(report))
         p.finished = True
         report(text.tn("backend.projects.copiedChats", len(found), cluster=dst.cfg.name))
     return work

@@ -222,10 +222,12 @@ def test_the_first_read_takes_the_end_of_a_long_chat(home):
 
 
 def test_long_strings_are_cut(home):
-    store(home, CID, [answer("x" * (chat_agy.STRING_MAX + 50))]).close()
+    long = "x" * (chat_agy.STRING_MAX + 50)
+    store(home, CID, [answer(long), (132, 3, msg((1, 132), (4, 3), (140, msg((2, msg((1, long)))))))]).close()
     log(home, CID)
-    text = run(home)["lines"][0]["text"]
-    assert text.endswith("[50 more characters]")
+    said, tool = run(home)["lines"]
+    assert said["text"] == long  # what Antigravity says is read whole
+    assert tool["result"].endswith("[50 more characters]")
 
 
 class FakeSsh:
@@ -261,7 +263,7 @@ def test_read_goes_through_the_shell_kept_on_the_node(home):
     log(home, CID)
     ssh = FakeSsh(json.dumps(run(home)), node_shell=True)
     got = chat_agy.read(ssh, f"hpchub-agy-1700001-{TAG}", node="n0042")
-    assert ssh.ran == [] and ssh.on_node[0][0] == "n0042" and ssh.on_node[0][1].startswith("python3 -c ")
+    assert ssh.ran == [] and ssh.on_node[0][0] == "n0042" and ssh.on_node[0][1].startswith("python3 -I -c ")
     assert len(got["events"]) == 5
 
 
@@ -346,8 +348,8 @@ def test_starting_screen_is_not_ready():
     assert not s["ready"] and not s["box"]
 
 
-def test_login_method_screen_is_sign_in_and_uses_enter_keys():
-    """agy's login selector ignores digit keys and needs Enter (move:+N), and Chat view switches to Terminal."""
+def test_login_method_screen_is_sign_in():
+    """The Chat view switches to the terminal for agy's login selector."""
     raw = "\n".join([
         "Welcome to the Antigravity CLI. You are currently not signed in.",
         "",
@@ -360,10 +362,7 @@ def test_login_method_screen_is_sign_in_and_uses_enter_keys():
     s = chat_agy.parse_screen(raw)
     ask = s["ask"]
     assert ask and ask["signIn"] is True
-    assert [(o["key"], o["label"]) for o in ask["options"]] == [
-        ("move:+0", "Continue with Google"),
-        ("move:+1", "Use enterprise SSO"),
-    ]
+    assert ask["options"] == [] and not s["box"]
 
 
 def test_oauth_url_and_onboarding_screens_trigger_sign_in():

@@ -17,6 +17,7 @@ export type ClaudePermissions = {
   allowed: string[]
   custom: string[]  // allowed commands that are in no group
   trash: boolean
+  own_files?: { file: string; note: string }[]  // HPC Hub's files you changed: they stay; missing from an older backend
   ask: string[]
   accept_edits: boolean
   groups: CommandGroup[]

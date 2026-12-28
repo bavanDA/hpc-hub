@@ -1,7 +1,7 @@
 import { t } from '../../../../i18n'
 
 // The backend asks for the same syntax: [[path:line]], [[path:first-last]], [[page N]]
-const CITE = /\[\[\s*(?:(?:page|p\.)\s*(\d+)|([^[\]\n:]+?):(\d+)(?:\s*[-–]\s*(\d+))?)\s*\]\]/gi
+const CITE = /\[\[\s*(?:(?:page|p\.)\s*(\d+)|([^\s[\]:][^[\]\n:]*|[^\S\n](?=:)):(\d+)(?:\s*[-–]\s*(\d+))?)\s*\]\]/gi
 
 export type Cite = { page: number } | { path: string; line: number; end: number }
 export type Part = { text: string } | { cite: Cite; at: number }

@@ -78,7 +78,7 @@ esac
 say "claim of $JOB: $got"
 log_event started "job $ID on ${SLURMD_NODENAME:-?}"
 if grep -q ' fixed ' "$R/events.log" && lock; then  # a fix is a commit of the project: get it
-  if ! out=$(timeout "${HPCHUB_GIT_TIME:-120}" git pull -q --ff-only 2>&1 </dev/null); then
+  if ! out=$(no_hooks . pull -q --ff-only 2>&1 </dev/null); then
     say "the project here could not be updated: $out"
     event note "$JOB" "ran with the older project files on $CL: git pull failed"
   fi

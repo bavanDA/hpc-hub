@@ -64,7 +64,7 @@ def test_latest_moved_on_less_than_14_days_ago_is_still_current():
 def test_latest_moved_on_more_than_14_days_ago_is_behind_with_the_line_to_write():
     assert pins_outdated.check_fedora(YML, gives((NEW, NOW - 15 * DAY)), NOW) == (
         1, f"::error::Fedora: fedora:latest moved on from test.yml's {OLD} to {NEW} 15 days ago. "
-           f"Change python-fedora's image to mirror.gcr.io/library/fedora:latest@{NEW}")
+           f"Change python-fedora-part's image to mirror.gcr.io/library/fedora:latest@{NEW}")
 
 
 def test_docker_hub_not_answering_is_its_own_failure():

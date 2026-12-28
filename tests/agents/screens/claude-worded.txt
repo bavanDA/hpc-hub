@@ -1,0 +1,1618 @@
+=== mcp w160 h40
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  New MCP server found in this project: notes
+
+  MCP servers may execute code or access system resources. All tool calls require approval. Learn more in the MCP documentation.
+
+    Use this MCP server
+    Use this and all future MCP servers in this project
+  ❯ Continue without using this MCP server
+
+  enter to confirm · esc to reject
+
+=== imports w160 h40
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current working directory. Never allow this for third-party repositories.
+
+  External imports:
+    /scratch/jdoe/ab/other/notes.md
+
+  Important: Only use Claude Code with files you trust. Accessing untrusted files may pose security risks https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  enter to confirm · esc to disable
+
+=== imports two w160 h40
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current working directory. Never allow this for third-party repositories.
+
+  External imports:
+    /scratch/jdoe/ab/other/notes.md
+    /scratch/jdoe/ab/other/a-second-one.md
+
+  Important: Only use Claude Code with files you trust. Accessing untrusted files may pose security risks https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  enter to confirm · esc to disable
+
+=== add-dir w160 h40
+❯ /add-dir /scratch/jdoe/ab/other
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Adding a new directory:
+
+ /scratch/jdoe/ab/other
+
+ This session hasn't worked here before. Is this a directory you created or one you trust?
+ Claude Code'll be able to read, edit, and execute files here. Its skills, commands, and agents load and can run commands, and so can the git settings of its
+ repository. Your answer holds for this session. Starting Claude Code in this directory and trusting it there lasts, and covers its whole repository or
+ everything below it.
+
+ Learn more: https://code.claude.com/docs/en/permissions
+
+ ❯ No, leave it out
+   Yes, add it
+
+ enter to confirm · esc to cancel
+
+=== add-dir w160 h24
+❯ /add-dir /scratch/jdoe/ab/other
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Adding a new directory:
+ /scratch/jdoe/ab/other
+ This session hasn't worked here before. Is this a directory you created or one you trust?
+ Claude Code'll be able to read, edit, and execute files here. Its skills, commands, and agents load and can run commands, and so can the git settings of its
+ repository. Your answer holds for this session.
+ Learn more
+ ❯ No, leave it out
+   Yes, add it
+ enter to confirm · esc to cancel
+
+=== add-dir w160 h45 full
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+   Adding a new directory:
+
+   /scratch/jdoe/ab/other
+
+   This session hasn't worked here before. Is this a directory you created or one you trust?
+   Claude Code'll be able to read, edit, and execute files here. Its skills, commands, and agents load and can run commands, and so can the git settings of
+   its repository. Your answer holds for this session. Starting Claude Code in this directory and trusting it there lasts, and covers its whole repository or
+   everything below it.
+
+   Learn more: https://code.claude.com/docs/en/permissions
+
+   ❯ No, leave it out
+     Yes, add it
+
+   enter to confirm · esc to cancel
+
+=== resume w160 h40
+❯ /resume
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Resume session
+
+  ⌕ type to search
+    proj
+
+  No sessions in this project yet
+
+  ctrl+a to show all projects · ctrl+b to only show current branch · esc to close
+
+=== add-dir none w160 h40
+❯ /add-dir
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Add directory to workspace
+
+  Claude Code will be able to read files in this directory and make edits when auto-accept edits is on.
+
+  Directory path
+  > ../other-project
+
+  enter to add · esc to cancel
+
+=== mcp two w160 h40
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  2 new MCP servers found in this project
+  Select any you wish to enable.
+
+  MCP servers may execute code or access system resources. All tool calls require approval. Learn more in the MCP documentation.
+
+  ❯ [✔] notes
+    [✔] files
+       Enable selected
+
+  space to select · esc to reject all
+
+=== mcp w100 h40
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  New MCP server found in this project: notes
+
+  MCP servers may execute code or access system resources. All tool calls require approval. Learn
+  more in the MCP documentation.
+
+    Use this MCP server
+    Use this and all future MCP servers in this project
+  ❯ Continue without using this MCP server
+
+  enter to confirm · esc to reject
+
+=== mcp w100 h40 moved 1
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  New MCP server found in this project: notes
+
+  MCP servers may execute code or access system resources. All tool calls require approval. Learn
+  more in the MCP documentation.
+
+  ❯ Use this MCP server
+    Use this and all future MCP servers in this project
+    Continue without using this MCP server
+
+  enter to confirm · esc to reject
+
+=== mcp w100 h40 moved 2
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  New MCP server found in this project: notes
+
+  MCP servers may execute code or access system resources. All tool calls require approval. Learn
+  more in the MCP documentation.
+
+    Use this MCP server
+  ❯ Use this and all future MCP servers in this project
+    Continue without using this MCP server
+
+  enter to confirm · esc to reject
+
+=== imports w100 h40
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current working directory.
+  Never allow this for third-party repositories.
+
+  External imports:
+    /scratch/jdoe/ab/other/notes.md
+
+  Important: Only use Claude Code with files you trust. Accessing untrusted files may pose
+  security risks https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  enter to confirm · esc to disable
+
+=== imports w100 h40 moved 1
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current working directory.
+  Never allow this for third-party repositories.
+
+  External imports:
+    /scratch/jdoe/ab/other/notes.md
+
+  Important: Only use Claude Code with files you trust. Accessing untrusted files may pose
+  security risks https://code.claude.com/docs/en/security
+
+    No, disable external imports
+  ❯ Yes, allow external imports
+
+  enter to confirm · esc to disable
+
+=== imports two w100 h40
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current working directory.
+  Never allow this for third-party repositories.
+
+  External imports:
+    /scratch/jdoe/ab/other/notes.md
+    /scratch/jdoe/ab/other/a-second-one.md
+
+  Important: Only use Claude Code with files you trust. Accessing untrusted files may pose
+  security risks https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  enter to confirm · esc to disable
+
+=== add-dir w100 h40
+❯ /add-dir /scratch/jdoe/ab/other
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Adding a new directory:
+
+ /scratch/jdoe/ab/other
+
+ This session hasn't worked here before. Is this a directory you created or one you trust?
+ Claude Code'll be able to read, edit, and execute files here. Its skills, commands, and agents
+ load and can run commands, and so can the git settings of its repository. Your answer holds for
+ this session. Starting Claude Code in this directory and trusting it there lasts, and covers its
+ whole repository or everything below it.
+
+ Learn more: https://code.claude.com/docs/en/permissions
+
+ ❯ No, leave it out
+   Yes, add it
+
+ enter to confirm · esc to cancel
+
+=== add-dir w100 h40 moved 1
+❯ /add-dir /scratch/jdoe/ab/other
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Adding a new directory:
+
+ /scratch/jdoe/ab/other
+
+ This session hasn't worked here before. Is this a directory you created or one you trust?
+ Claude Code'll be able to read, edit, and execute files here. Its skills, commands, and agents
+ load and can run commands, and so can the git settings of its repository. Your answer holds for
+ this session. Starting Claude Code in this directory and trusting it there lasts, and covers its
+ whole repository or everything below it.
+
+ Learn more: https://code.claude.com/docs/en/permissions
+
+   No, leave it out
+ ❯ Yes, add it
+
+ enter to confirm · esc to cancel
+
+=== add-dir w100 h24
+❯ /add-dir /scratch/jdoe/ab/other
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Adding a new directory:
+ /scratch/jdoe/ab/other
+ This session hasn't worked here before. Is this a directory you created or one you trust?
+ Claude Code'll be able to read, edit, and execute files here. Its skills, commands, and agents
+ load and can run commands, and so can the git settings of its repository. Your answer holds for
+ this session.
+ Learn more
+ ❯ No, leave it out
+   Yes, add it
+ enter to confirm · esc to cancel
+
+=== add-dir w100 h45 full
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+   Adding a new directory:
+
+   /scratch/jdoe/ab/other
+
+   This session hasn't worked here before. Is this a directory you created or one you trust?
+   Claude Code'll be able to read, edit, and execute files here. Its skills, commands, and agents
+   load and can run commands, and so can the git settings of its repository. Your answer holds
+   for this session. Starting Claude Code in this directory and trusting it there lasts, and
+   covers its whole repository or everything below it.
+
+   Learn more: https://code.claude.com/docs/en/permissions
+
+   ❯ No, leave it out
+     Yes, add it
+
+   enter to confirm · esc to cancel
+
+=== resume w100 h40
+❯ /resume
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Resume session
+
+  ⌕ type to search
+    proj
+
+  No sessions in this project yet
+
+  ctrl+a to show all projects · ctrl+b to only show current branch · esc to close
+
+=== add-dir none w100 h40
+❯ /add-dir
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Add directory to workspace
+
+  Claude Code will be able to read files in this directory and make edits when auto-accept edits
+  is on.
+
+  Directory path
+  > ../other-project
+
+  enter to add · esc to cancel
+
+=== mcp two w100 h40
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  2 new MCP servers found in this project
+  Select any you wish to enable.
+
+  MCP servers may execute code or access system resources. All tool calls require approval. Learn
+  more in the MCP documentation.
+
+  ❯ [✔] notes
+    [✔] files
+       Enable selected
+
+  space to select · esc to reject all
+
+=== mcp w80 h40
+────────────────────────────────────────────────────────────────────────────────
+  New MCP server found in this project: notes
+
+  MCP servers may execute code or access system resources. All tool calls
+  require approval. Learn more in the MCP documentation.
+
+    Use this MCP server
+    Use this and all future MCP servers in this project
+  ❯ Continue without using this MCP server
+
+  enter to confirm · esc to reject
+
+=== imports w80 h40
+────────────────────────────────────────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current
+  working directory. Never allow this for third-party repositories.
+
+  External imports:
+    /scratch/jdoe/ab/other/notes.md
+
+  Important: Only use Claude Code with files you trust. Accessing untrusted
+  files may pose security risks https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  enter to confirm · esc to disable
+
+=== imports two w80 h40
+────────────────────────────────────────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current
+  working directory. Never allow this for third-party repositories.
+
+  External imports:
+    /scratch/jdoe/ab/other/notes.md
+    /scratch/jdoe/ab/other/a-second-one.md
+
+  Important: Only use Claude Code with files you trust. Accessing untrusted
+  files may pose security risks https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  enter to confirm · esc to disable
+
+=== add-dir w80 h40
+❯ /add-dir /scratch/jdoe/ab/other
+
+────────────────────────────────────────────────────────────────────────────────
+ Adding a new directory:
+
+ /scratch/jdoe/ab/other
+
+ This session hasn't worked here before. Is this a directory you created or one
+ you trust?
+ Claude Code'll be able to read, edit, and execute files here. Its skills,
+ commands, and agents load and can run commands, and so can the git settings of
+ its repository. Your answer holds for this session. Starting Claude Code in
+ this directory and trusting it there lasts, and covers its whole repository or
+ everything below it.
+
+ Learn more: https://code.claude.com/docs/en/permissions
+
+ ❯ No, leave it out
+   Yes, add it
+
+ enter to confirm · esc to cancel
+
+=== add-dir w80 h24
+❯ /add-dir /scratch/jdoe/ab/other
+
+────────────────────────────────────────────────────────────────────────────────
+ Adding a new directory:
+ /scratch/jdoe/ab/other
+ This session hasn't worked here before. Is this a directory you created or one
+ you trust?
+ Claude Code'll be able to read, edit, and execute files here. Its skills,
+ commands, and agents load and can run commands, and so can the git settings of
+ its repository. Your answer holds for this session.
+ Learn more
+ ❯ No, leave it out
+   Yes, add it
+ enter to confirm · esc to cancel
+
+=== add-dir w80 h45 full
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+   Adding a new directory:
+
+   /scratch/jdoe/ab/other
+
+   This session hasn't worked here before. Is this a directory you created or
+   one you trust?
+   Claude Code'll be able to read, edit, and execute files here. Its skills,
+   commands, and agents load and can run commands, and so can the git
+   settings of its repository. Your answer holds for this session. Starting
+   Claude Code in this directory and trusting it there lasts, and covers its
+   whole repository or everything below it.
+
+   Learn more: https://code.claude.com/docs/en/permissions
+
+   ❯ No, leave it out
+     Yes, add it
+
+   enter to confirm · esc to cancel
+
+=== resume w80 h40
+❯ /resume
+
+────────────────────────────────────────────────────────────────────────────────
+  Resume session
+
+  ⌕ type to search
+    proj
+
+  No sessions in this project yet
+
+  ctrl+a to show all projects · ctrl+b to only show current branch · esc to
+  close
+
+=== add-dir none w80 h40
+❯ /add-dir
+
+────────────────────────────────────────────────────────────────────────────────
+  Add directory to workspace
+
+  Claude Code will be able to read files in this directory and make edits when
+  auto-accept edits is on.
+
+  Directory path
+  > ../other-project
+
+  enter to add · esc to cancel
+
+=== mcp two w80 h40
+────────────────────────────────────────────────────────────────────────────────
+  2 new MCP servers found in this project
+  Select any you wish to enable.
+
+  MCP servers may execute code or access system resources. All tool calls
+  require approval. Learn more in the MCP documentation.
+
+  ❯ [✔] notes
+    [✔] files
+       Enable selected
+
+  space to select · esc to reject all
+
+=== mcp w60 h40
+────────────────────────────────────────────────────────────
+  New MCP server found in this project: notes
+
+  MCP servers may execute code or access system resources.
+  All tool calls require approval. Learn more in the MCP
+  documentation.
+
+    Use this MCP server
+    Use this and all future MCP servers in this project
+  ❯ Continue without using this MCP server
+
+  enter to confirm · esc to reject
+
+=== imports w60 h40
+────────────────────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files
+  outside the current working directory. Never allow this
+  for third-party repositories.
+
+  External imports:
+    /scratch/jdoe/ab/other/notes.md
+
+  Important: Only use Claude Code with files you trust.
+  Accessing untrusted files may pose security risks
+  https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  enter to confirm · esc to disable
+
+=== imports w60 h18
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files
+  outside the current working directory. Never allow this
+  for third-party repositories.
+
+  External imports:
+    /scratch/jdoe/ab/other/notes.md
+
+  Important: Only use Claude Code with files you trust.
+  Accessing untrusted files may pose security risks
+  https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  enter to confirm · esc to disable
+
+=== imports two w60 h40
+────────────────────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files
+  outside the current working directory. Never allow this
+  for third-party repositories.
+
+  External imports:
+    /scratch/jdoe/ab/other/notes.md
+    /scratch/jdoe/ab/other/a-second-one.md
+
+  Important: Only use Claude Code with files you trust.
+  Accessing untrusted files may pose security risks
+  https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  enter to confirm · esc to disable
+
+=== add-dir w60 h40
+❯ /add-dir /scratch/jdoe/ab/other
+
+────────────────────────────────────────────────────────────
+ Adding a new directory:
+
+ /scratch/jdoe/ab/other
+
+ This session hasn't worked here before. Is this a
+ directory you created or one you trust?
+ Claude Code'll be able to read, edit, and execute files
+ here. Its skills, commands, and agents load and can run
+ commands, and so can the git settings of its repository.
+ Your answer holds for this session. Starting Claude Code
+ in this directory and trusting it there lasts, and covers
+ its whole repository or everything below it.
+
+ Learn more
+
+ ❯ No, leave it out
+   Yes, add it
+
+ enter to confirm · esc to cancel
+
+=== add-dir w60 h24
+❯ /add-dir /scratch/jdoe/ab/other
+
+────────────────────────────────────────────────────────────
+ Adding a new directory:
+ /scratch/jdoe/ab/other
+ This session hasn't worked here before. Is this a
+ directory you created or one you trust?
+ Claude Code'll be able to read, edit, and execute files
+ here. Its skills, commands, and agents load and can run
+ commands, and so can the git settings of its repository.
+ Your answer holds for this session.
+ Learn more
+ ❯ No, leave it out
+   Yes, add it
+ enter to confirm · esc to cancel
+
+=== add-dir w60 h45 full
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+   Adding a new directory:
+
+   /scratch/jdoe/ab/other
+
+   This session hasn't worked here before. Is this a
+   directory you created or one you trust?
+   Claude Code'll be able to read, edit, and execute
+   files here. Its skills, commands, and agents load and
+   can run commands, and so can the git settings of its
+   repository. Your answer holds for this session.
+   Starting Claude Code in this directory and trusting it
+   there lasts, and covers its whole repository or
+   everything below it.
+
+   Learn more
+
+   ❯ No, leave it out
+     Yes, add it
+
+   enter to confirm · esc to cancel
+
+=== resume w60 h40
+❯ /resume
+
+────────────────────────────────────────────────────────────
+  Resume session
+
+  ⌕ type to search
+    proj
+
+  No sessions in this project yet
+
+  ctrl+a to show all projects · ctrl+b to only show
+  current branch · esc to close
+
+=== add-dir none w60 h40
+❯ /add-dir
+
+────────────────────────────────────────────────────────────
+  Add directory to workspace
+
+  Claude Code will be able to read files in this directory
+  and make edits when auto-accept edits is on.
+
+  Directory path
+  > ../other-project
+
+  enter to add · esc to cancel
+
+=== mcp two w60 h40
+────────────────────────────────────────────────────────────
+  2 new MCP servers found in this project
+  Select any you wish to enable.
+
+  MCP servers may execute code or access system resources.
+  All tool calls require approval. Learn more in the MCP
+  documentation.
+
+  ❯ [✔] notes
+    [✔] files
+       Enable selected
+
+  space to select · esc to reject all
+
+=== mcp w45 h40
+─────────────────────────────────────────────
+  New MCP server found in this project:
+  notes
+
+  MCP servers may execute code or access
+  system resources. All tool calls require
+  approval. Learn more in the MCP
+  documentation.
+
+    Use this MCP server
+    Use this and all future MCP servers in
+    this project
+  ❯ Continue without using this MCP server
+
+  enter to confirm · esc to reject
+
+=== mcp w45 h14
+  notes
+
+  MCP servers may execute code or access
+  system resources. All tool calls require
+  approval. Learn more in the MCP
+  documentation.
+
+    Use this MCP server
+    Use this and all future MCP servers in
+    this project
+  ❯ Continue without using this MCP server
+
+  enter to confirm · esc to reject
+
+=== imports w45 h40
+─────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules
+  imports files outside the current
+  working directory. Never allow this for
+  third-party repositories.
+
+  External imports:
+    /scratch/jdoe/ab/other/notes.md
+
+  Important: Only use Claude Code with
+  files you trust. Accessing untrusted
+  files may pose security risks
+  https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  enter to confirm · esc to disable
+
+=== imports w45 h18
+  This project's CLAUDE.md or .claude/rules
+  imports files outside the current
+  working directory. Never allow this for
+  third-party repositories.
+
+  External imports:
+    /scratch/jdoe/ab/other/notes.md
+
+  Important: Only use Claude Code with
+  files you trust. Accessing untrusted
+  files may pose security risks
+  https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  enter to confirm · esc to disable
+
+=== imports two w45 h40
+─────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules
+  imports files outside the current
+  working directory. Never allow this for
+  third-party repositories.
+
+  External imports:
+    /scratch/jdoe/ab/other/notes.md
+    /scratch/jdoe/ab/other/a-second-one.md
+
+  Important: Only use Claude Code with
+  files you trust. Accessing untrusted
+  files may pose security risks
+  https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  enter to confirm · esc to disable
+
+=== add-dir w45 h40
+❯ /add-dir /scratch/jdoe/ab/other
+
+─────────────────────────────────────────────
+ Adding a new directory:
+
+ /scratch/jdoe/ab/other
+
+ This session hasn't worked here before. Is
+ this a directory you created or one you
+ trust?
+ Claude Code'll be able to read, edit, and
+ execute files here. Its skills, commands,
+ and agents load and can run commands, and
+ so can the git settings of its repository.
+ Your answer holds for this session.
+ Starting Claude Code in this directory and
+ trusting it there lasts, and covers its
+ whole repository or everything below it.
+
+ Learn more
+
+ ❯ No, leave it out
+   Yes, add it
+
+ enter to confirm · esc to cancel
+
+=== add-dir w45 h24
+❯ /add-dir /scratch/jdoe/ab/other
+
+─────────────────────────────────────────────
+ Adding a new directory:
+ /scratch/jdoe/ab/other
+ This session hasn't worked here before. Is
+ this a directory you created or one you
+ trust?
+ Claude Code'll be able to read, edit, and
+ execute files here. Its skills, commands,
+ and agents load and can run commands, and
+ so can the git settings of its repository.
+ Your answer holds for this session.
+ Learn more
+ ❯ No, leave it out
+   Yes, add it
+ enter to confirm · esc to cancel
+
+=== add-dir w45 h45 full
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+   Adding a new directory:
+
+   /scratch/jdoe/ab/other
+
+   This session hasn't worked here before.
+   Is this a directory you created or one
+   you trust?
+   Claude Code'll be able to read, edit,
+   and execute files here. Its skills,
+   commands, and agents load and can run
+   commands, and so can the git settings
+   of its repository. Your answer holds
+   for this session. Starting Claude Code
+   in this directory and trusting it there
+   lasts, and covers its whole repository
+   or everything below it.
+
+   Learn more
+
+   ❯ No, leave it out
+     Yes, add it
+
+   enter to confirm · esc to cancel
+
+=== resume w45 h40
+❯ /resume
+
+─────────────────────────────────────────────
+  Resume session
+
+  ⌕ type to search
+    proj
+
+  No sessions in this project yet
+
+  ctrl+a to show all projects · ctrl+b to
+  only show current branch · esc to close
+
+=== add-dir none w45 h40
+❯ /add-dir
+
+─────────────────────────────────────────────
+  Add directory to workspace
+
+  Claude Code will be able to read files in
+  this directory and make edits when
+  auto-accept edits is on.
+
+  Directory path
+  > ../other-project
+
+  enter to add · esc to cancel
+
+=== mcp two w45 h40
+─────────────────────────────────────────────
+  2 new MCP servers found in this project
+  Select any you wish to enable.
+
+  MCP servers may execute code or access
+  system resources. All tool calls require
+  approval. Learn more in the MCP
+  documentation.
+
+  ❯ [✔] notes
+    [✔] files
+       Enable selected
+
+  space to select · esc to reject all
+
+=== mcp w28 h40
+────────────────────────────
+  New MCP server found in
+  this project: notes
+
+  MCP servers may execute
+  code or access system
+  resources. All tool
+  calls require approval.
+  Learn more in the MCP
+  documentation.
+
+    Use this MCP server
+    Use this and all
+    future MCP servers in
+    this project
+  ❯ Continue without using
+    this MCP server
+
+  enter to confirm · esc
+  to reject
+
+=== mcp w28 h40 moved 1
+────────────────────────────
+  New MCP server found in
+  this project: notes
+
+  MCP servers may execute
+  code or access system
+  resources. All tool
+  calls require approval.
+  Learn more in the MCP
+  documentation.
+
+  ❯ Use this MCP server
+    Use this and all
+    future MCP servers in
+    this project
+    Continue without using
+    this MCP server
+
+  enter to confirm · esc
+  to reject
+
+=== mcp w28 h40 moved 2
+────────────────────────────
+  New MCP server found in
+  this project: notes
+
+  MCP servers may execute
+  code or access system
+  resources. All tool
+  calls require approval.
+  Learn more in the MCP
+  documentation.
+
+    Use this MCP server
+  ❯ Use this and all
+    future MCP servers in
+    this project
+    Continue without using
+    this MCP server
+
+  enter to confirm · esc
+  to reject
+
+=== mcp w28 h14
+  calls require approval.
+  Learn more in the MCP
+  documentation.
+
+    Use this MCP server
+    Use this and all
+    future MCP servers in
+    this project
+  ❯ Continue without using
+    this MCP server
+
+  enter to confirm · esc
+  to reject
+
+=== imports w28 h40
+────────────────────────────
+  Allow external CLAUDE.md
+  file imports?
+
+  This project's CLAUDE.md
+  or .claude/rules
+  imports files outside
+  the current working
+  directory. Never allow
+  this for third-party
+  repositories.
+
+  External imports:
+    /scratch/j…er/notes.md
+
+  Important: Only use
+  Claude Code with files
+  you trust. Accessing
+  untrusted files may pose
+  security risks
+  https://code.claude.com/
+  docs/en/security
+
+  ❯ No, disable external
+    imports
+    Yes, allow external
+    imports
+
+  enter to confirm · esc
+  to disable
+
+=== imports w28 h40 moved 1
+────────────────────────────
+  Allow external CLAUDE.md
+  file imports?
+
+  This project's CLAUDE.md
+  or .claude/rules
+  imports files outside
+  the current working
+  directory. Never allow
+  this for third-party
+  repositories.
+
+  External imports:
+    /scratch/j…er/notes.md
+
+  Important: Only use
+  Claude Code with files
+  you trust. Accessing
+  untrusted files may pose
+  security risks
+  https://code.claude.com/
+  docs/en/security
+
+    No, disable external
+    imports
+  ❯ Yes, allow external
+    imports
+
+  enter to confirm · esc
+  to disable
+
+=== imports w28 h18
+    /scratch/j…er/notes.md
+
+  Important: Only use
+  Claude Code with files
+  you trust. Accessing
+  untrusted files may pose
+  security risks
+  https://code.claude.com/
+  docs/en/security
+
+  ❯ No, disable external
+    imports
+    Yes, allow external
+    imports
+
+  enter to confirm · esc
+  to disable
+
+=== imports two w28 h40
+────────────────────────────
+  Allow external CLAUDE.md
+  file imports?
+
+  This project's CLAUDE.md
+  or .claude/rules
+  imports files outside
+  the current working
+  directory. Never allow
+  this for third-party
+  repositories.
+
+  External imports:
+    /scratch/j…er/notes.md
+    /scratch/j…cond-one.md
+
+  Important: Only use
+  Claude Code with files
+  you trust. Accessing
+  untrusted files may pose
+  security risks
+  https://code.claude.com/
+  docs/en/security
+
+  ❯ No, disable external
+    imports
+    Yes, allow external
+    imports
+
+  enter to confirm · esc
+  to disable
+
+=== add-dir w28 h40
+❯ /add-dir
+  /scratch/jdoe/ab/other
+
+────────────────────────────
+ Adding a new directory:
+
+ /scratch/jdoe/ab/other
+
+ This session hasn't worked
+ here before. Is this a
+ directory you created or
+ one you trust?
+ Claude Code'll be able to
+ read, edit, and execute
+ files here. Its skills,
+ commands, and agents load
+ and can run commands, and
+ so can the git settings of
+ its repository. Your
+ answer holds for this
+ session. Starting Claude
+ Code in this directory and
+ trusting it there lasts,
+ and covers its whole
+ repository or everything
+ below it.
+
+ Learn more
+
+ ❯ No, leave it out
+   Yes, add it
+
+ enter to confirm · esc to
+ cancel
+
+=== add-dir w28 h40 moved 1
+❯ /add-dir
+  /scratch/jdoe/ab/other
+
+────────────────────────────
+ Adding a new directory:
+
+ /scratch/jdoe/ab/other
+
+ This session hasn't worked
+ here before. Is this a
+ directory you created or
+ one you trust?
+ Claude Code'll be able to
+ read, edit, and execute
+ files here. Its skills,
+ commands, and agents load
+ and can run commands, and
+ so can the git settings of
+ its repository. Your
+ answer holds for this
+ session. Starting Claude
+ Code in this directory and
+ trusting it there lasts,
+ and covers its whole
+ repository or everything
+ below it.
+
+ Learn more
+
+   No, leave it out
+ ❯ Yes, add it
+
+ enter to confirm · esc to
+ cancel
+
+=== add-dir w28 h24
+────────────────────────────
+ Adding a new directory:
+ /scratch/jdoe/ab/other
+ This session hasn't worked
+ here before. Is this a
+ directory you created or
+ one you trust?
+ Claude Code'll be able to
+ read, edit, and execute
+ files here. Its skills,
+ commands, and agents load
+ and can run commands, and
+ so can the git settings of
+ its repository. Your
+ answer holds for this
+ session.
+ Learn more
+ ❯ No, leave it out
+   Yes, add it
+ enter to confirm · esc to
+ cancel
+
+=== add-dir w28 h45 full
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+   Adding a new
+   directory:
+
+   /scratch/jdoe/ab/other
+
+   This session hasn't
+   worked here before. Is
+   this a directory you
+   created or one you
+   trust?
+   Claude Code'll be able
+   to read, edit, and
+   execute files here.
+   Its skills, commands,
+   and agents load and
+   can run commands, and
+   so can the git
+   settings of its
+   repository. Your
+   answer holds for this
+   session. Starting
+   Claude Code in this
+   directory and trusting
+   it there lasts, and
+   covers its whole
+   repository or
+   everything below it.
+
+   Learn more
+
+   ❯ No, leave it out
+     Yes, add it
+
+   enter to confirm · esc
+   to cancel
+
+=== resume w28 h40
+❯ /resume
+
+────────────────────────────
+  Resume session
+
+  ⌕ type to search
+    proj
+
+  No sessions in this
+  project yet
+
+  ctrl+a to show all
+  projects · ctrl+b to
+  only show current branch
+  · esc to close
+
+=== add-dir none w28 h40
+❯ /add-dir
+
+────────────────────────────
+  Add directory to
+  workspace
+
+  Claude Code will be able
+  to read files in this
+  directory and make edits
+  when auto-accept edits
+  is on.
+
+  Directory path
+  > ../other-project
+
+  enter to add · esc to
+  cancel
+
+=== mcp two w28 h40
+────────────────────────────
+  2 new MCP servers found
+  in this project
+  Select any you wish to
+  enable.
+
+  MCP servers may execute
+  code or access system
+  resources. All tool
+  calls require approval.
+  Learn more in the MCP
+  documentation.
+
+  ❯ [✔] notes
+    [✔] files
+       Enable selected
+
+  space to select · esc to
+  reject all
+
+=== add-dir yes w160 h40
+❯ /add-dir /scratch/jdoe/ab/other
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Add directory to workspace
+
+  /scratch/jdoe/ab/other
+
+  Claude Code will be able to read files in this directory and make edits when auto-accept edits is on.
+
+  ❯ 1. Yes, for this session
+    2. Yes, and remember this directory
+    3. No
+
+  enter to confirm · esc to cancel
+
+=== add-dir yes w160 h40 moved 1
+❯ /add-dir /scratch/jdoe/ab/other
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Add directory to workspace
+
+  /scratch/jdoe/ab/other
+
+  Claude Code will be able to read files in this directory and make edits when auto-accept edits is on.
+
+    1. Yes, for this session
+  ❯ 2. Yes, and remember this directory
+    3. No
+
+  enter to confirm · esc to cancel
+
+=== add-dir yes w160 h45 full
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Add directory to workspace
+
+  /scratch/jdoe/ab/other
+
+  Claude Code will be able to read files in this directory and make edits when auto-accept edits is on.
+
+  ❯ 1. Yes, for this session
+    2. Yes, and remember this directory
+    3. No
+
+  enter to confirm · esc to cancel
+
+=== add-dir yes w100 h40
+❯ /add-dir /scratch/jdoe/ab/other
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Add directory to workspace
+
+  /scratch/jdoe/ab/other
+
+  Claude Code will be able to read files in this directory and make edits when auto-accept edits
+  is on.
+
+  ❯ 1. Yes, for this session
+    2. Yes, and remember this directory
+    3. No
+
+  enter to confirm · esc to cancel
+
+=== add-dir yes w100 h40 moved 1
+❯ /add-dir /scratch/jdoe/ab/other
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Add directory to workspace
+
+  /scratch/jdoe/ab/other
+
+  Claude Code will be able to read files in this directory and make edits when auto-accept edits
+  is on.
+
+    1. Yes, for this session
+  ❯ 2. Yes, and remember this directory
+    3. No
+
+  enter to confirm · esc to cancel
+
+=== add-dir yes w100 h45 full
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Add directory to workspace
+
+  /scratch/jdoe/ab/other
+
+  Claude Code will be able to read files in this directory and make edits when auto-accept edits
+  is on.
+
+  ❯ 1. Yes, for this session
+    2. Yes, and remember this directory
+    3. No
+
+  enter to confirm · esc to cancel
+
+=== add-dir yes w80 h40
+❯ /add-dir /scratch/jdoe/ab/other
+
+────────────────────────────────────────────────────────────────────────────────
+  Add directory to workspace
+
+  /scratch/jdoe/ab/other
+
+  Claude Code will be able to read files in this directory and make edits when
+  auto-accept edits is on.
+
+  ❯ 1. Yes, for this session
+    2. Yes, and remember this directory
+    3. No
+
+  enter to confirm · esc to cancel
+
+=== add-dir yes w80 h40 moved 1
+❯ /add-dir /scratch/jdoe/ab/other
+
+────────────────────────────────────────────────────────────────────────────────
+  Add directory to workspace
+
+  /scratch/jdoe/ab/other
+
+  Claude Code will be able to read files in this directory and make edits when
+  auto-accept edits is on.
+
+    1. Yes, for this session
+  ❯ 2. Yes, and remember this directory
+    3. No
+
+  enter to confirm · esc to cancel
+
+=== add-dir yes w80 h45 full
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Add directory to workspace
+
+  /scratch/jdoe/ab/other
+
+  Claude Code will be able to read files in this directory and make edits when
+  auto-accept edits is on.
+
+  ❯ 1. Yes, for this session
+    2. Yes, and remember this directory
+    3. No
+
+  enter to confirm · esc to cancel
+
+=== add-dir yes w60 h40
+❯ /add-dir /scratch/jdoe/ab/other
+
+────────────────────────────────────────────────────────────
+  Add directory to workspace
+
+  /scratch/jdoe/ab/other
+
+  Claude Code will be able to read files in this directory
+  and make edits when auto-accept edits is on.
+
+  ❯ 1. Yes, for this session
+    2. Yes, and remember this directory
+    3. No
+
+  enter to confirm · esc to cancel
+
+=== add-dir yes w60 h40 moved 1
+❯ /add-dir /scratch/jdoe/ab/other
+
+────────────────────────────────────────────────────────────
+  Add directory to workspace
+
+  /scratch/jdoe/ab/other
+
+  Claude Code will be able to read files in this directory
+  and make edits when auto-accept edits is on.
+
+    1. Yes, for this session
+  ❯ 2. Yes, and remember this directory
+    3. No
+
+  enter to confirm · esc to cancel
+
+=== add-dir yes w60 h45 full
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Add directory to workspace
+
+  /scratch/jdoe/ab/other
+
+  Claude Code will be able to read files in this directory
+  and make edits when auto-accept edits is on.
+
+  ❯ 1. Yes, for this session
+    2. Yes, and remember this directory
+    3. No
+
+  enter to confirm · esc to cancel
+
+=== add-dir yes w45 h40
+❯ /add-dir /scratch/jdoe/ab/other
+
+─────────────────────────────────────────────
+  Add directory to workspace
+
+  /scratch/jdoe/ab/other
+
+  Claude Code will be able to read files in
+  this directory and make edits when
+  auto-accept edits is on.
+
+  ❯ 1. Yes, for this session
+    2. Yes, and remember this directory
+    3. No
+
+  enter to confirm · esc to cancel
+
+=== add-dir yes w45 h40 moved 1
+❯ /add-dir /scratch/jdoe/ab/other
+
+─────────────────────────────────────────────
+  Add directory to workspace
+
+  /scratch/jdoe/ab/other
+
+  Claude Code will be able to read files in
+  this directory and make edits when
+  auto-accept edits is on.
+
+    1. Yes, for this session
+  ❯ 2. Yes, and remember this directory
+    3. No
+
+  enter to confirm · esc to cancel
+
+=== add-dir yes w45 h45 full
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Add directory to workspace
+
+  /scratch/jdoe/ab/other
+
+  Claude Code will be able to read files in
+  this directory and make edits when
+  auto-accept edits is on.
+
+  ❯ 1. Yes, for this session
+    2. Yes, and remember this directory
+    3. No
+
+  enter to confirm · esc to cancel
+
+=== add-dir yes w28 h40
+❯ /add-dir
+  /scratch/jdoe/ab/other
+
+────────────────────────────
+  Add directory to
+  workspace
+
+  /scratch/jdoe/ab/other
+
+  Claude Code will be able
+  to read files in this
+  directory and make edits
+  when auto-accept edits
+  is on.
+
+  ❯ 1. Yes, for this
+       session
+    2. Yes, and remember
+       this directory
+    3. No
+
+  enter to confirm · esc
+  to cancel
+
+=== add-dir yes w28 h40 moved 1
+❯ /add-dir
+  /scratch/jdoe/ab/other
+
+────────────────────────────
+  Add directory to
+  workspace
+
+  /scratch/jdoe/ab/other
+
+  Claude Code will be able
+  to read files in this
+  directory and make edits
+  when auto-accept edits
+  is on.
+
+    1. Yes, for this
+       session
+  ❯ 2. Yes, and remember
+       this directory
+    3. No
+
+  enter to confirm · esc
+  to cancel
+
+=== add-dir yes w28 h20
+  Add directory to
+  workspace
+
+  /scratch/jdoe/ab/other
+
+  Claude Code will be able
+  to read files in this
+  directory and make edits
+  when auto-accept edits
+  is on.
+
+  ❯ 1. Yes, for this
+       session
+    2. Yes, and remember
+       this directory
+    3. No
+
+  enter to confirm · esc
+  to cancel
+
+=== add-dir yes w28 h45 full
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Add directory to
+  workspace
+
+  /scratch/jdoe/ab/other
+
+  Claude Code will be able
+  to read files in this
+  directory and make edits
+  when auto-accept edits
+  is on.
+
+  ❯ 1. Yes, for this
+       session
+    2. Yes, and remember
+       this directory
+    3. No
+
+  enter to confirm · esc
+  to cancel
+

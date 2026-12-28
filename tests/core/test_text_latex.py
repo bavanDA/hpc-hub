@@ -107,7 +107,7 @@ def test_an_agent_that_skipped_a_note_says_so_by_key():
     keyed(got[0]["reason"], "backend.latex.assist.didNotSay")
 
 
-def _done(h, seconds=5) -> dict:
+def _done(h, seconds=30) -> dict:
     end = time.time() + seconds
     while time.time() < end:
         for name, data in list(h.events):

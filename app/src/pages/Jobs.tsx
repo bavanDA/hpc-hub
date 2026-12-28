@@ -2,6 +2,7 @@ import { CircleAlert, ListChecks, RefreshCw, Search } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { useActiveCluster } from '../components/clusters/active'
+import { ClustersWait } from '../components/clusters/ClustersWait'
 import { NoSlurm } from '../components/clusters/NoSlurm'
 import { NotConnected } from '../components/clusters/NotConnected'
 import { noSlurm } from '../components/clusters/server'
@@ -62,7 +63,7 @@ export function Jobs() {
 
   if (clustersError) return <EmptyState icon={CircleAlert} title={t('clusters.jobs.page.couldNotLoadClusters')}
     text={clustersError} report />
-  if (!clusters || !cluster) return <div className="grid h-full place-items-center"><Spinner size={24} /></div>
+  if (!clusters || !cluster) return <ClustersWait clusters={clusters} />
 
   const off = !connected || bare
   const groups = list?.groups ?? lastGroups.current

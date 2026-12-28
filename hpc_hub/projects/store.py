@@ -3,11 +3,10 @@
 import json
 import shutil
 import time
-import tomllib
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
-from ..core import applog
+from ..core import applog, settings_file
 from ..core.config import CONFIG_DIR
 from ..core.text import t
 from ..core.toml_file import toml_value, write_atomic
@@ -53,10 +52,7 @@ def group_of(path: str, user: str = "") -> str:
 
 
 def load(path: Path = PROJECTS_FILE) -> list[Project]:
-    if not path.exists():
-        return []
-    with open(path, "rb") as fh:
-        rows = tomllib.load(fh).get("projects", [])
+    rows = settings_file.read(path, "projects", list)
     names = {f.name for f in fields(Project)}
     out = []
     for r in rows:
@@ -78,7 +74,9 @@ def save(projects: list[Project], path: Path = PROJECTS_FILE, stamp: bool = True
         lines.append("[[projects]]")
         lines += [f"{k} = {toml_value(v)}" for k, v in asdict(p).items()]
         lines.append("")
-    write_atomic(path, "\n".join(lines))
+    if not projects:
+        lines.append("projects = []\n")  # none, said: a file with nothing in it is a damaged one
+    settings_file.write(path, "\n".join(lines), "projects", list)
 
 
 def _key(p: Project) -> str:
