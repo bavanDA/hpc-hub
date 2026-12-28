@@ -6,6 +6,7 @@ import type { TmuxSession } from '../../../types/terminals'
 import { SessionIcon } from '../../terminals/SessionIcon'
 import { tabKey } from '../../terminals/tabKey'
 import { IconButton } from '../../ui/IconButton'
+import { useMenuFocus } from '../../ui/menuFocus'
 import { OnTop } from '../../ui/OnTop'
 import { about } from './about'
 import type { FolderSessions } from './folderSessions'
@@ -28,6 +29,7 @@ export function RunningMenu({ sessions, folder, name, home, node, disabled, open
     window.addEventListener('keydown', key)
     return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', key) }
   }, [at])
+  useMenuFocus(!!at, menu, () => setAt(null), button)
   const toggle = () => {
     if (at) return setAt(null)
     sessions.refresh()

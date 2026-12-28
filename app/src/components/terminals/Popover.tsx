@@ -1,9 +1,13 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
 
+import { useMenuFocus } from '../ui/menuFocus'
 import { OnTop } from '../ui/OnTop'
 
-export function Popover({ x, y, onClose, children }: { x: number; y: number; onClose: () => void; children: ReactNode }) {
+/** opener: what holds the button it belongs to; a menu of the place clicked (the terminal's) has none. */
+export function Popover({ x, y, onClose, opener, children }: { x: number; y: number; onClose: () => void
+  opener?: RefObject<HTMLElement | null>; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
+  useMenuFocus(true, ref, onClose, opener)
   useEffect(() => {
     const away = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && onClose()
     const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose()

@@ -44,6 +44,7 @@ export function TerminalView({ tab, shown, rail = false, plain = false }: { tab:
   const toast = useToast()
   const go = useGo()
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  if (menu && !shown) setMenu(null)  // another tab came to the front: its menu would stand over that one
   const agent = !plain && tab.cluster !== '' ? chatAgentOf(tab.session) : null  // Claude's, ChatGPT's (chat/agents.ts)
   const chats = !!agent
   const [view, setViewState] = useState<'chat' | 'terminal'>(() => chats ? lastView() : 'terminal')
@@ -138,7 +139,7 @@ export function TerminalView({ tab, shown, rail = false, plain = false }: { tab:
       {viewing && shown && <FileView cluster={tab.cluster} path={viewing} onClose={closeView}
         onCode={() => { setViewing(null); go('code', { cluster: tab.cluster, path: viewing }) }}
         onFolder={() => { setViewing(null); go('files', { cluster: tab.cluster, path: parent(viewing) }) }} />}
-      {menu && (
+      {menu && shown && (
         <Popover x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
           <MenuItem onClick={() => { setMenu(null); copy(tab, toast) }}>{t('common.copy')}</MenuItem>
           <MenuItem onClick={() => { setMenu(null); paste(tab, toast); tab.term.focus() }}>{t('terminals.view.paste')}</MenuItem>

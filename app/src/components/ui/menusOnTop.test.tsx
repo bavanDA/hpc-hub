@@ -16,14 +16,15 @@ describe('a menu over a scrolling list', () => {
     expect(html).toMatch(/^<main><div style="left:5px;top:6px"[^>]*><i>Rename<\/i><\/div><\/main>$/)
   })
 
-  it('has every other menu placed by the window there too', () => {
-    // from the element's start to its class: only menus that stand by themselves (fixed), not those under a button
+  it('has the rows\' other menus there too', () => {
+    // from the element's start to its class: only menus that stand by themselves (fixed), not those under a button.
+    // The menu bar's panels are in a layer of their own, which is put there as one
     const fixed = Object.entries(sources).filter(([path, text]) => !path.includes('.test.')
       && /role="menu"[^>]*?className="menu-in fixed/s.test(text.replaceAll('=>', '')))
     expect(fixed.map(([path]) => path).sort()).toEqual([
       '../app/menu/MenuBar.tsx', '../code/desktop/RunningMenu.tsx', '../jobs/RowMenu.tsx', '../projects/Menu.tsx'])
-    for (const [path, text] of fixed) {
-      expect(text, path).toMatch(/<OnTop>|createPortal\(/)
+    for (const [path, text] of fixed.filter(([p]) => !p.includes('MenuBar'))) {
+      expect(text, path).toMatch(/(<OnTop>|createPortal\()\s*<div ref=\{(menu|ref)\} role="menu"/)
     }
   })
 })

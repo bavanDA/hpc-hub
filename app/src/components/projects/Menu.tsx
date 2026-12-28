@@ -1,6 +1,7 @@
 import type { LucideIcon } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
+import { useMenuFocus } from '../ui/menuFocus'
 import { OnTop } from '../ui/OnTop'
 
 export type MenuItem = { label: string; icon?: LucideIcon; onClick: () => void; danger?: boolean }
@@ -32,6 +33,8 @@ export function Menu({ groups, trigger, label, className = '' }:
     events.forEach((n) => window.addEventListener(n, close, true))
     return () => events.forEach((n) => window.removeEventListener(n, close, true))
   }, [open])
+
+  useMenuFocus(open, menu, () => setOpen(false), button)
 
   return (
     <>
