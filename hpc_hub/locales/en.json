@@ -7097,6 +7097,8 @@
       "forwardFailedWhy": "Port forward failed: {error}",
       "permissionDenied": "{who}: Permission denied ({how}).",
       "hostKeyChanged": "Host key verification failed: {host} is not the server it was before (its key differs from {where}). If {host}'s staff say its key changed, add the new key to {known}, or update HPC Hub; until then, don't sign in there",
+      "hostCertificate": "Host key verification failed: {host}'s host certificate isn't accepted ({reason}). Its staff can say whether the certificate is right; until then, don't sign in there",
+      "oldHostKey": "{host} can prove who it is only with an outdated SHA-1 signature ({offered}), which isn't safe and isn't accepted. Ask its staff to update its SSH server",
       "jumpHostKey": "Host key verification failed: the jump host {jump}, which your SSH settings (.ssh/config) use to reach {host}, isn't known on this computer or has another key than before. Sign in to {jump} once with ssh in a terminal, check the key it shows, then connect again",
       "keyInFile": "the one in {file}",
       "keyShipped": "the one HPC Hub came with",

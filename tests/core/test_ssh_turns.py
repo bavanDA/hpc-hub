@@ -461,6 +461,19 @@ def test_a_channel_without_these_parts_is_said_once_and_still_sends(master, monk
     assert len(said) == 1 and "no_such_part" in said[0]
 
 
+def test_the_asyncssh_we_ship_has_every_part_we_use(master, monkeypatch):  # noqa: F811
+    """These parts aren't public: a new asyncssh without one would only cost speed, or a heartbeat, and a log line."""
+    said, chans, conn = [], [], master._conn
+    monkeypatch.setattr(ssh_turns.applog, "note", said.append)
+    add = conn.add_channel
+    monkeypatch.setattr(conn, "add_channel", lambda chan: chans.append(chan) or add(chan))
+    both_ways(master)
+    assert not said and master._turns and chans
+    for part in ("pause_writing", "resume_writing", "data_received", "_make_keepalive_request"):
+        assert callable(getattr(type(conn), part, None)), part
+    assert callable(getattr(type(chans[0]), "process_open_confirmation", None))  # close_late
+
+
 def test_late_checks_need_no_part_of_a_channel(master, monkeypatch):  # noqa: F811
     monkeypatch.setitem(master._conn._channels, -1, object())  # a later asyncssh's, without _send_buf
     assert master._turns.moves_data(master._turns.moved, 1) is False

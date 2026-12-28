@@ -11,8 +11,10 @@ argv(tty=True) is a marker, not a program. Every connection lives on one event l
 """
 
 import asyncio
+import base64
 import contextvars
 import errno
+import hashlib
 import hmac
 import json
 import os
@@ -20,6 +22,7 @@ import re
 import secrets
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 import traceback
@@ -385,6 +388,73 @@ def known_files() -> list[Path]:
     return files
 
 
+def readable(line: str) -> str:
+    """A known_hosts line (or lines) as asyncssh can read it, "" when it can't be read at all. asyncssh refuses a line
+    for one name with a "/" that isn't a network (10.0.0.0/33, or a HostKeyAlias rack/login). OpenSSH compares such a
+    name as any other, so the line still counts, for its other names too: without it a host that is known would be
+    new, and any key taken for it. Such a name goes in hashed, which stands for exactly that name; one with wildcards
+    can't be hashed, so there "?" stands for the "/"."""
+    line = line.strip()
+    try:
+        asyncssh.import_known_hosts(line)
+        return line + "\n"
+    except ValueError:  # quiet: looked at name by name below
+        pass
+    fields = line.split(None, 2) if line.startswith("@") else ["", *line.split(None, 1)]
+    if len(fields) != 3:
+        return ""
+    marker, names, key = fields
+    plain, hashed = [], []
+    for name in names.split(","):
+        try:
+            asyncssh.import_known_hosts(f"{name} {key}")
+            plain.append(name)
+        except ValueError:  # quiet: rewritten here; the caller counts a line that is wrong in another way
+            if "/" not in name or name.startswith("|"):
+                return ""
+            if set(name) & set("*?!"):
+                plain.append(name.replace("/", "?"))
+            else:
+                salt = secrets.token_bytes(20)
+                digest = hmac.new(salt, name.lower().encode(), hashlib.sha1).digest()
+                hashed.append("|1|" + "|".join(base64.b64encode(part).decode() for part in (salt, digest)))
+    text = "".join(f"{marker} {name} {key}".strip() + "\n" for name in ([",".join(plain)] if plain else []) + hashed)
+    try:
+        asyncssh.import_known_hosts(text)
+    except ValueError:  # quiet: the caller counts it
+        return ""
+    return text
+
+
+@contextmanager
+def _jump_hosts_known(options: dict):
+    """The connect options with which a jump host's key is looked up too when your known_hosts has a line asyncssh can't
+    read. For a jump host asyncssh reads that file by itself, and gives up on all of it over one line: so it gets a
+    copy without that line. A UserKnownHostsFile in your own ssh_config still comes first."""
+    folder = None
+    try:
+        text = KNOWN_HOSTS.read_text(encoding="utf-8", errors="replace")
+        asyncssh.import_known_hosts(text)
+    except OSError:  # quiet: _read_known says it
+        pass
+    except ValueError:  # quiet: the copy is for this
+        try:
+            folder = tempfile.TemporaryDirectory(dir=runtime_dir(), prefix="known-")
+            known, conf = Path(folder.name, "known_hosts"), Path(folder.name, "config")
+            known.write_text("".join(map(readable, text.splitlines())), encoding="utf-8")
+            conf.write_text(f'UserKnownHostsFile "{known.as_posix()}"\n', encoding="utf-8")
+            yours = Path.home() / ".ssh" / "config"  # what asyncssh reads when it isn't told
+            config = options.get("config", [str(yours)] if os.access(yours, os.R_OK) else [])
+            options = {**options, "config": [*config, str(conf)]}
+        except (OSError, RuntimeError) as e:  # only a login through a jump host needs it, and that one fails closed
+            applog.note(f"ssh: no readable copy of known_hosts for a jump host ({type(e).__name__}: {e})")
+    try:
+        yield options
+    finally:
+        if folder:
+            folder.cleanup()
+
+
 def pinned_keys(host: str, port: int) -> list:
     """The keys HPC Hub came with for host (clusters/host_keys.py); none for a host it doesn't know."""
     return list(asyncssh.import_known_hosts(host_keys.KNOWN).match(host, "", None if port == 22 else port)[0])
@@ -427,6 +497,18 @@ def jump_host_message(host: str, reason: str) -> str:
     return t("backend.ssh.jumpHostKey", jump=named[1] if named else "", host=host)
 
 
+SHA1_KEYS = {"ssh-rsa", "ssh-dss", "ssh-rsa-cert-v01@openssh.com", "ssh-dss-cert-v01@openssh.com"}
+
+
+def old_key_message(host: str, reason: str) -> str | None:
+    """What to say when all the server can sign its host key with is SHA-1, which asyncssh refuses, as OpenSSH does.
+    reason: asyncssh's, which lists all it knows itself. None: it is about something else."""
+    offered = re.search(r"No matching host key algorithm.* received (\S+)$", reason)
+    if not offered or not set(offered[1].split(",")) <= SHA1_KEYS:
+        return None
+    return t("backend.ssh.oldHostKey", host=host, offered=offered[1].replace(",", ", "))
+
+
 def changed_key_message(host: str, where: Path | None) -> str:
     """A changed host key: whose key it differs from, and how to go on when the cluster really changed it."""
     said = t("backend.ssh.keyShipped") if where is None else t("backend.ssh.keyInFile", file=str(where))
@@ -445,11 +527,7 @@ def warn_unpinned(host: str, port: int, log: Callable[[str], None]) -> None:
         except OSError:  # quiet: a file that can't be read gives no key to warn about
             continue
         for line in text.splitlines():
-            try:
-                keys = asyncssh.import_known_hosts(line + "\n").match(host, "", None if port == 22 else port)[0]
-            except ValueError:  # quiet: a line that can't be read trusts nothing (_read_known says so)
-                continue
-            for key in keys:
+            for key in asyncssh.import_known_hosts(readable(line)).match(host, "", None if port == 22 else port)[0]:
                 if key not in pins:
                     log(f"ssh: Warning: {f} has a key for {host} ({key.get_algorithm()} {key.get_fingerprint()}) "
                         "that isn't the one HPC Hub came with. It is trusted because it is there: if you didn't add "
@@ -738,9 +816,12 @@ class AsyncSshMaster(SshMaster):
         except asyncssh.HostKeyNotVerifiable as e:
             if not self._reached:
                 raise self._error(jump_host_message(self.cfg.host, e.reason))
+            if e.reason.startswith(("Certificate ", "Host CA ")):  # its key may be the one it always had
+                raise self._error(t("backend.ssh.hostCertificate", host=self.cfg.host, reason=e.reason))
             raise self._error(changed_key_message(self.cfg.host, self._pinned_in()))
         except asyncssh.Error as e:
-            raise self._error(e.reason or str(e) or t("backend.ssh.loginFailed"))
+            old = old_key_message(self.cfg.host, e.reason) if self._reached else None
+            raise self._error(old or e.reason or str(e) or t("backend.ssh.loginFailed"))
         except TimeoutError:
             raise self._error(t("backend.ssh.loginTimedOut"))
         except FileNotFoundError as e:
@@ -748,6 +829,8 @@ class AsyncSshMaster(SshMaster):
         except OSError as e:
             raise self._error(t("backend.ssh.connectFailed", host=self.cfg.host, port=self.cfg.port,
                                 error=str(e.strerror or e)))
+        except ValueError as e:  # your ssh_config, or a known_hosts file it names, can't be read: it says which line
+            raise self._error(str(e) or t("backend.ssh.loginFailed"))
         warn_unpinned(self.cfg.host, self.cfg.port, self.log)
 
     @property
@@ -781,7 +864,8 @@ class AsyncSshMaster(SshMaster):
                 keepalive_interval=_pace[0], keepalive_count_max=_pace[1],
                 connect_timeout=timeout, login_timeout=timeout, **{**options, **more})
         try:
-            conn, _ = await connect()
+            with _jump_hosts_known(options) as options:
+                conn, _ = await connect()
         except OSError as e:
             if e.errno != errno.ENOENT:  # a network error; ENOENT is always a file here, never the connection
                 raise
@@ -840,9 +924,9 @@ class AsyncSshMaster(SshMaster):
 
     def _read_known(self, path: Path, strict: bool = False, say: bool = True) -> str:
         """path's known_hosts lines, ending in a newline. A line that can't be read is skipped, as OpenSSH skips it
-        (asyncssh refuses the whole file over one). A file that can't be read gives none, except when strict
-        (deciding whether a key is new): then its OSError goes up, so a key is never taken as new because its file
-        couldn't be read."""
+        (asyncssh refuses the whole file over one), and one only asyncssh can't read is rewritten (readable). A file
+        that can't be read gives none, except when strict (deciding whether a key is new): then its OSError goes up,
+        so a key is never taken as new because its file couldn't be read."""
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except FileNotFoundError:  # quiet: none (yet): nothing known from it
@@ -861,13 +945,12 @@ class AsyncSshMaster(SshMaster):
         except ValueError:  # quiet: one bad line or more; the good ones are kept below, and the skip is said
             pass
         good, bad = [], 0
-        for line in text.splitlines(keepends=True):
-            try:
-                asyncssh.import_known_hosts(line)
-                good.append(line if line.endswith("\n") else line + "\n")
-            except ValueError:  # quiet: counted, and said below
+        for line in text.splitlines():
+            if lines := readable(line):
+                good.append(lines)
+            else:
                 bad += 1
-        if say:
+        if say and bad:
             self.log(f"ssh: {path}: {bad} line(s) couldn't be read and were skipped, as OpenSSH skips them")
         return "".join(good)
 
