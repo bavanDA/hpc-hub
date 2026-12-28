@@ -239,15 +239,16 @@ def test_a_build_that_may_still_run_is_not_called_stopped(paper, latexmk, monkey
 
 
 @pytest.mark.parametrize("same", [False, True])
+@pytest.mark.alone_on_macos
 def test_a_program_that_got_the_number_of_another_is_left_alone(monkeypatch, same):
     other = subprocess.Popen(["sleep", "300"])
     # as if an earlier look had seen this number, with its own start time or another program's
     known = f'at {other.pid}; left=" {other.pid}:$began"' if same else f'left=" {other.pid}:1"'
     monkeypatch.setattr(remote, "_STOP", remote._STOP.replace("\nleft= n=0", f"\n{known} n=0"))
     try:
-        res = subprocess.run(["bash", "-c", remote.stop_script(secrets.token_hex(6))], timeout=60)
+        code = stopped(secrets.token_hex(6))
         # without /proc, none of the run was seen: that is not the same as "nothing of it is left"
-        assert res.returncode == (0 if same or os.path.exists("/proc/self/stat") else 1)
+        assert code == (0 if same or os.path.exists("/proc/self/stat") else 1)
         assert (other.poll() is not None) == same
     finally:
         other.kill()
@@ -332,6 +333,25 @@ def test_without_a_mark_to_read_a_program_that_left_its_parent_is_not_called_end
     assert stopped(token) == 1
     p.wait(10)
     assert gone(first) and not gone(left)
+
+
+@pytest.mark.parametrize("label,code", [("com.apple.cloudphotod", 0), ("org.example.helper", 1), ("", 1)])
+@pytest.mark.alone_on_macos
+def test_what_macos_starts_meanwhile_is_not_the_runs(token, monkeypatch, tmp_path, label, code):
+    """Some of its own programs show only a name in ps, as the run's do: launchd tells them apart."""
+    p = subprocess.Popen(["bash", "-c", remote.stoppable("sleep 300", token)])
+    left = int(subprocess.run([sys.executable, "-c", LEAVES], capture_output=True, text=True, check=True).stdout)
+    try:
+        without_proc(monkeypatch, f"$2 && $1 == {left}")  # only that one is looked at where others run beside this test
+        (tmp_path / "launchctl").write_text(f"#!/bin/sh\n[ '{label}' ] && printf 'PID\\tStatus\\tLabel\\n"
+                                            f"{left}\\t0\\t{label}\\n-\\t0\\tcom.apple.other\\n'\n")
+        (tmp_path / "launchctl").chmod(0o755)
+        monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+        assert stopped(token) == code
+        p.wait(10)
+        assert not gone(str(left))
+    finally:
+        os.kill(left, 9)
 
 
 def test_without_a_mark_to_read_nothing_seen_is_not_called_ended(token, monkeypatch):
