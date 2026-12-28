@@ -49,7 +49,7 @@ export function SessionMenu({ target, onChanged }: { target: Target; onChanged: 
         }} />
       </span>
       {at && (
-        <Popover x={at.x} y={at.y} onClose={() => setAt(null)}>
+        <Popover x={at.x} y={at.y} onClose={() => setAt(null)} opener={button}>
           {open && canMoveOut(open) && (
             <MenuItem onClick={() => { setAt(null); void moveOut(open) }}>{t('terminals.window.open')}</MenuItem>
           )}
