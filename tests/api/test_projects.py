@@ -56,7 +56,6 @@ def hub(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "PROJECTS_FILE", tmp_path / "projects.toml")
     monkeypatch.setattr(config, "APP_FILE", tmp_path / "app.toml")
     monkeypatch.setattr(browse, "_places", {})
-    monkeypatch.setattr(api, "_homes", {})
     monkeypatch.setattr(api, "_synced", {})
     monkeypatch.setattr(api, "sync_soon", lambda cluster: None)  # tests call api.sync themselves
     h = FakeHub(FakeSession("wulver", "Wulver"), FakeSession("yale", "Yale"), FakeSession("sdsc", "Expanse", False))
@@ -64,7 +63,7 @@ def hub(tmp_path, monkeypatch):
     return h
 
 
-def _finished(h, tid, seconds=10):
+def _finished(h, tid, seconds=30):
     end = time.time() + seconds
     while time.time() < end:
         done = [d for n, d in h.events if n == "transfer" and d["id"] == tid and d["finished"]]
@@ -201,8 +200,14 @@ class FakeGlobus:
     def __init__(self):
         self.asked, self.submitted = 0, None
 
+    left = ([], [])
+
     def path_for(self, collection, real):
         return real
+
+    def not_copied(self, collection, folder, skip=None):
+        self.looked = (collection, folder, skip)
+        return self.left
 
     def submit(self, *args, **kw):
         self.submitted = (args, kw)
@@ -227,14 +232,25 @@ def test_globus_sync_is_polled_into_transfer_events(hub, tmp_path, monkeypatch):
     got = copies.copy("proj", "yale", "/dest", how="globus", skip=["data"])
     last = _finished(hub, got["id"])
     args, kw = client.submitted
-    assert args[:4] == ("a", str(src), "b", "/dest/proj") and kw == {"sync_level": 2, "skip": ["data"]}
+    assert args[:4] == ("a", str(src), "b", "/dest/proj") and kw == {"sync_level": 0, "skip": ["data"]}
     assert last["status"] == "Done · 2.0 kB · 2 files" and last["done"] == 2 and not last["error"]
     assert any(d["status"].startswith("Copying") for n, d in hub.events if d.get("id") == got["id"])
 
 
+def test_a_project_copied_with_globus_says_which_links_stayed(hub, tmp_path, monkeypatch):
+    src = _project(tmp_path)
+    client = FakeGlobus()
+    client.left = (["latest"], [])
+    _globus_ready(hub, monkeypatch, client)
+    monkeypatch.setattr(copies, "GLOBUS_POLL", 0.01)
+    last = _finished(hub, copies.copy("proj", "yale", "/dest", how="globus", skip=["data"])["id"])
+    assert last["status"] == "Copied proj, but Globus leaves links out: latest" and not last["error"]
+    assert client.looked == ("c-wulver", str(src), ["data"])
+
+
 def test_cancel_stops_a_running_copy(hub, monkeypatch):
     def slow(p, report):
-        p.cancelled.wait(5)
+        p.cancelled.wait(120)
         raise RuntimeError("stopped")
     tid = copies._start("t", slow)
     copies.cancel_copy(tid)
@@ -278,7 +294,8 @@ def test_copy_into_another_group_on_the_same_cluster(hub, tmp_path, monkeypatch)
     plain = transfer.rsync_command
     ran_on = []
     monkeypatch.setattr(transfer, "rsync_command",  # no Slurm here: run it as the node would
-                        lambda src, dest, skip=None, job="": ran_on.append(job) or plain(src, dest, skip))
+                        lambda src, dest, skip=None, job="", *rest: ran_on.append(job)
+                        or plain(src, dest, skip, "", *rest))
     got = copies.copy("proj", "wulver", str(tmp_path / "groupB"), skip=["data"])
     last = _finished(hub, got["id"])
     assert not last["error"] and last["status"].startswith("Done")
@@ -437,6 +454,15 @@ def test_a_sign_in_globus_wants_is_said_before_choosing(hub, tmp_path, monkeypat
     by_id = {x["id"]: x for x in copies.copy_targets("proj")["targets"]}
     assert all(x["globus_cant"] == sign_in for c, x in by_id.items() if c != "wulver")
     assert list(globus_methods._wants) == ["wulver"]
+
+
+def test_a_clusters_home_is_found_again_when_it_signs_in_as_someone_else(hub, tmp_path, monkeypatch):
+    assert api._home("wulver") == str(tmp_path / "home")
+    other = tmp_path / "other-home"
+    other.mkdir()
+    monkeypatch.setenv("HOME", str(other))
+    hub.sessions["wulver"].ssh = LocalShell()  # its settings changed: a new sign-in, maybe another account
+    assert api._home("wulver") == str(other)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="the cluster's shell and file modes (BSD chmod takes no --)")

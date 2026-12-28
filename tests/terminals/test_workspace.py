@@ -148,6 +148,12 @@ def test_a_login_node_session_that_is_not_listed_ended():
     assert data["tabs"][0]["state"] == "ended"
 
 
+def test_a_login_node_that_did_not_answer_says_nothing():
+    data = workspace(tab(SHELL, node=""))
+    ws.classify(data, {}, [], None)
+    assert data["tabs"][0]["state"] == "live"
+
+
 def test_a_node_that_did_not_answer_while_its_job_runs_says_nothing():
     data = workspace(tab(SHELL, job="812345"))
     ws.classify(data, {}, [""], {"812345": "n0042"})

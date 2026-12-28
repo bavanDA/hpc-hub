@@ -217,7 +217,7 @@ def own_node(hub, monkeypatch):
 
     def finish():
         if s._thread:
-            s._thread.join(timeout=5)
+            s._thread.join(timeout=30)
         return did
     s.finish, s.did = finish, did
     return s

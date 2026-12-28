@@ -1,5 +1,9 @@
+import io
+import queue
 import sys
 import textwrap
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -47,6 +51,28 @@ def test_interactive_login(tmp_path):
 def test_cancel_kills(tmp_path):
     with pytest.raises(vpn.VpnError):
         vpn.run_interactive(fake(tmp_path), lambda p: None, lambda line: None, timeout=10)
+
+
+@pytest.mark.parametrize("stopped", [True, False])
+def test_an_answer_that_comes_after_the_stop_is_not_sent(stopped):
+    asked, chunks = [], queue.Queue()
+    chunks.put(("err", "Password:"))
+    proc = SimpleNamespace(stdin=io.BytesIO(), wait=lambda: 0)
+
+    def answer(prompt):
+        asked.append(prompt)
+        for name in ("err", "out"):
+            chunks.put((name, None))
+        return "push"
+
+    def talk():
+        return vpn._talk(proc, chunks, answer, print, time.monotonic() + 10, lambda: stopped and bool(asked))
+    if stopped:
+        with pytest.raises(vpn.VpnError):
+            talk()
+    else:
+        talk()
+    assert asked == ["Password:"] and proc.stdin.getvalue() == (b"" if stopped else b"push\n")
 
 
 def test_nm_vpn_data():

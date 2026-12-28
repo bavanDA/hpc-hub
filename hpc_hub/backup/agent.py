@@ -14,7 +14,7 @@ MAX_SUMMARY = 600
 MAX_FOLDERS = 500
 MAX_PATTERNS = 200
 GLOB = re.compile(r"^[A-Za-z0-9_.*?\[\]!-]{1,100}$")
-DASHES = re.compile(r"\s*[‒–—―−]\s*")
+DASHES = re.compile(r"(?:(?<!\s)\s+)?[‒–—―−]\s*")  # spaces from their first one on: long runs are read once
 
 PROMPT = """You help a researcher keep important work before the cluster's scratch purge deletes it.
 
@@ -39,11 +39,9 @@ for a researcher: short, plain words, no dashes.
 
 
 def agent_command(agent: catalog.Agent, settings: AgentSettings) -> str:
-    """The agent once, headless, on the prompt in $DIR/prompt.md; Claude gets file tools only, no shell."""
-    line = ask_all.headless(agent, settings, '"$DIR/prompt.md"')
-    if agent is catalog.CLAUDE:
-        line = line.replace(" -p ", " --allowedTools Read,Write,Glob,Grep --disallowedTools Bash -p ", 1)
-    return line
+    """The agent once, headless, on the prompt in $DIR/prompt.md; Claude gets no shell, and its file tools reach only
+    its folder and $OUT (accept-edits mode), never every path."""
+    return ask_all.headless(agent, settings, '"$DIR/prompt.md"', denied=("Bash",) if agent is catalog.CLAUDE else ())
 
 
 def clean(text: object, limit: int) -> str:

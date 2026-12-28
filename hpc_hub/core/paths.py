@@ -41,6 +41,33 @@ def _windows_dir(var: str, fallback: str, *parts: str) -> Path:
     return path
 
 
+def _owner(uid: int) -> str:
+    try:
+        import pwd
+        return pwd.getpwuid(uid).pw_name
+    except (ImportError, KeyError):  # quiet: no name for it; the number says who
+        return f"user {uid}"
+
+
+def safe_above(folder: Path) -> str:
+    """"" when no one else can rename or replace what is in folder or any folder above it, else why not, for the
+    log. Each must be yours or root's, and one that others may write to sticky (as /tmp), so they can't move what is
+    yours in it. A folder owned by another user is refused whatever its mode: its owner can always change its mode,
+    then rename what is in it (a shared project folder, say). Windows: always "" (%LOCALAPPDATA% is private to
+    you). A link above is followed: what counts is the folder the path reaches."""
+    if WINDOWS or not hasattr(os, "getuid"):  # (a test playing Linux on Windows: no user ids there)
+        return ""
+    for d in (folder, *folder.parents):
+        st = d.stat()
+        if st.st_uid not in (os.getuid(), 0):
+            return (f"{d} belongs to {_owner(st.st_uid)}, and a folder's owner can rename what is in it, so "
+                    "nothing of yours under it is safe from them")
+        if st.st_mode & 0o022 and not st.st_mode & stat.S_ISVTX:
+            return (f"{d} can be changed by others (its group or anyone may write to it), so they can rename what "
+                    "is in it")
+    return ""
+
+
 def runtime_dir() -> Path:
     """SSH sockets, the askpass socket, VPN cookies: a folder only you can enter. Checked, because the
     fallback is in /tmp, where another user could make it first. Windows: %LOCALAPPDATA%\\HPC Hub."""

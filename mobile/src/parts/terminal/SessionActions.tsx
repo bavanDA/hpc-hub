@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { openLink } from '@shared/components/app/openLink'
 import { tabKey } from '@shared/components/terminals/tabKey'
+import { sayStopped } from '@shared/components/terminals/stopped'
 import { getTab } from '@shared/components/terminals/tabStore'
 import { close, update } from '@shared/components/terminals/tabs'
 import { copyText } from '@shared/components/terminals/xterm'
@@ -34,7 +35,7 @@ export function SessionActions({ target, onClose, onChanged, detach, onLinks }:
       .then((l) => setFound(l.sessions.find((s) => s.name === target.name)?.remote ?? ''))
       .catch(() => {})
   }, [target.cluster, target.name, target.remote])
-  const run = (method: string, extra: Record<string, unknown>, after: () => void = () => {}) => {
+  const run = (method: string, extra: Record<string, unknown>, after: (got: unknown) => void = () => {}) => {
     call(method, { cluster: target.cluster, session: target.name, node: target.node, ...extra })
       .then(after)
       .catch((e: Error) => toast(t('phone.sessions.actions.didNotWork', { error: e.message })))
@@ -47,7 +48,10 @@ export function SessionActions({ target, onClose, onChanged, detach, onLinks }:
     <ConfirmSheet title={t('phone.sessions.menu.stopTitle', { title: target.title })} danger
       keep={t('phone.sessions.menu.keepRunning')} confirm={t('phone.sessions.menu.stopSession')} onClose={onClose}
       text={t('phone.sessions.actions.endsText')}
-      onConfirm={() => { if (getTab(key)) close(key); run('terminals.stop', { kind: target.kind }) }} />
+      onConfirm={() => {
+        if (getTab(key)) close(key)
+        run('terminals.stop', { kind: target.kind }, (got) => sayStopped(toast, got))
+      }} />
   )
   const remote = target.remote ?? found
   const pair = remote.startsWith('code:') ? remote.slice(5) : ''

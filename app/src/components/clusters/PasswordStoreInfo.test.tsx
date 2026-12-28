@@ -115,6 +115,13 @@ describe('the (i) next to Remember my password', () => {
     expect(pathTo(row('keychain', false, () => {}), info)!.at(-1)!.props.type).toBe('button')
   })
 
+  it('gives way to a plain line where the computer has no keyring to keep a password in', () => {
+    const out = html(row('none', false, () => {}))
+    expect(out).toContain('This computer has no keyring, so HPC Hub keeps your password only until you quit it.')
+    expect(out).not.toContain(en.clusters.question.rememberPassword)
+    expect(out).not.toContain(S.whereKept)
+  })
+
   it("isn't shown until the backend says where passwords are kept", () => {
     const out = html(row(null, false, () => {}))
     expect(out).toContain(en.clusters.question.rememberPassword)

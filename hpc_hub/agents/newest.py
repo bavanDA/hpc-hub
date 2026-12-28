@@ -25,7 +25,7 @@ from ..core import applog
 
 TIMEOUT = 4  # seconds for one file
 KEEP, KEEP_FAILED = 3600, 600  # how long an answer, or a failure, is kept
-VERSION = re.compile(r"\d+(?:\.\d+)+")
+VERSION = re.compile(r"(?<!\d)\d+(?:\.\d+)+")
 
 CLAUDE = "https://downloads.claude.ai/claude-code-releases/"
 CODEX = "https://releases.openai.com/codex/channels/latest"

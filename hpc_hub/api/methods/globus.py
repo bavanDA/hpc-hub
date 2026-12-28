@@ -6,9 +6,9 @@ import secrets
 import threading
 import time
 
-from ...core import config
-from ...core.text import message, t
-from ...files import remote_fs
+from ...core import applog, config
+from ...core.text import message, t, tn
+from ...files import place, remote_fs
 from ...globus import api as globus
 from ...globus import personal, signin
 from ..hub import hub
@@ -54,6 +54,53 @@ def named_path(gc: globus.Globus, cluster_id: str, collection: str, path: str) -
         if cluster_id:
             note_want(cluster_id, e)
         raise
+
+
+NAMED = 5  # how many names the note lists; the rest are counted
+NOTE_SECONDS = 20.0  # for the whole look, however slowly Globus answers
+
+
+def left_note(gc: globus.Globus, collection: str, path: str, skip: list[str] | None = None) -> str:
+    """What to say after a copy of the folder path (the collection's name for it) about the links, pipes and the like
+    directly in it, which Globus doesn't copy; "" for none. The copy is done: nothing here raises, and it takes no
+    longer than NOTE_SECONDS."""
+    name = remote_fs.shown_name(posixpath.basename(path.rstrip("/")))
+    got: list[tuple[list[str], list[str]]] = []
+    why = [f"no answer in {NOTE_SECONDS:g} seconds"]
+
+    def look() -> None:
+        try:
+            got.append(gc.not_copied(collection, path, skip))
+        except Exception as e:  # noqa: BLE001 - only the note is missing then, and the log says why
+            why[0] = message(e)
+    looking = threading.Thread(target=look, daemon=True, name="globus-note")
+    looking.start()
+    looking.join(NOTE_SECONDS)
+    if not got:
+        applog.note(f"globus: the copy of {path!r} is done, but what stayed behind couldn't be listed: {why[0]}")
+        return t("backend.files.linksNotChecked", name=name)
+    links, others = got[0]
+    left = links + others
+    if not left:
+        return ""
+    shown = ", ".join(remote_fs.shown_name(n) for n in left[:NAMED])
+    if len(left) > NAMED:
+        shown = tn("backend.files.andMore", len(left) - NAMED, names=shown)
+    return tn("backend.files.globusOthers" if others else "backend.files.globusLinks", len(left), name=name,
+              links=shown)
+
+
+def more_note(links: str, gc: globus.Globus, collection: str, source: str, skip: list[str] | None) -> str:
+    """What to say instead of links once Globus has listed the copied folder (source: the collection's name for it);
+    "" when links stays as it is. links: what the cluster's own look said already, which finds them at any depth; Globus
+    lists only what is directly inside, also the pipes and the like."""
+    left = left_note(gc, collection, source, skip)
+    unknown, found = "backend.files.linksNotChecked", "backend.files.globusLinks"
+    if not (links and left):
+        return left
+    if left.key == unknown or (links.key, left.key) == (found, found):
+        return ""  # it says as much, or more
+    return t("backend.files.bothNotes", first=links, second=left)
 
 
 def _cluster(cid: str) -> config.ClusterConfig:
@@ -276,12 +323,52 @@ def mkdir(cluster: str, path: str) -> None:
     client().mkdir(_collection_of(cluster), path)
 
 
+def names_there(c: globus.Globus, collection: str, folder: str) -> dict[str, bool]:
+    """What Globus sees in folder, True for a folder; nothing when folder isn't there yet."""
+    try:
+        return {i.name: i.is_dir for i in c.ls(collection, folder)[1]}
+    except globus.NeedsSignIn:
+        raise
+    except globus.GlobusError as e:
+        if "not found" in str(e).lower() or "no such file" in str(e).lower():  # Globus makes it on the way
+            return {}
+        raise
+
+
+def settle(c: globus.Globus, collection: str, path: str, is_dir: bool, answer: str) -> place.Spot:
+    """place.settle through Globus, for a cluster there is no login to."""
+    folder, name = posixpath.split(path.rstrip("/"))
+    there = names_there(c, collection, folder or "/")
+
+    def free() -> str:
+        stem, ext = (name, "") if is_dir else posixpath.splitext(name)
+        n = 1
+        while f"{stem} ({n}){ext}" in there:
+            n += 1
+        return f"{stem} ({n}){ext}"
+    return place.decide(name, is_dir, answer, place.There(name, there[name]) if name in there else None, free)
+
+
+@method("globus.taken")
+def taken(cluster: str, folder: str, names: list[str]) -> list[dict]:
+    """Which of names are in a collection's folder already, to ask before a transfer (as files.taken)."""
+    there = names_there(client(), _collection_of(cluster), folder)
+    return [{"name": n, "folder": there[n]} for n in names if n in there]
+
+
 @method("globus.transfer")
-def transfer(src_cluster: str, src_path: str, dst_cluster: str, dst_path: str, recursive: bool = False) -> dict:
-    """Hand a copy to Globus; it runs there, so the app or laptop may close."""
+def transfer(src_cluster: str, src_path: str, dst_cluster: str, dst_path: str, recursive: bool = False,
+             exists: str = "") -> dict:
+    """Hand a copy to Globus; it runs there, so the app or laptop may close. exists: replace, keep (both) or skip
+    when dst_path is taken; without one it is refused. task_id is "" when it was skipped."""
     src, dst = _collection_of(src_cluster), _collection_of(dst_cluster)
     name = posixpath.basename(src_path.rstrip("/")) or src_path
-    return {"task_id": client().submit(src, src_path, dst, dst_path, f"HPC Hub {name}", recursive)}
+    spot = settle(client(), dst, dst_path, recursive, exists)
+    if spot.skipped:
+        return {"task_id": ""}
+    to = posixpath.join(posixpath.dirname(dst_path.rstrip("/")), spot.name)
+    return {"task_id": client().submit(src, src_path, dst, to, f"HPC Hub {name}", recursive,
+                                       sync_level=globus.SYNC[spot.answer])}
 
 
 def _task_json(t: dict) -> dict:

@@ -6,7 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from hpc_hub.core.fastshell import SLOTS, FastShell, FastShellError
+from hpc_hub.core.fastshell import SLOTS, START, FastShell, FastShellError
+from tests.helpers import counted_ps, until, when_all_are_here
 
 # FastShell waits on a local ssh's pipes with selectors, which Windows only has for sockets; Windows signs in with
 # asyncssh instead (core/ssh_async.py), whose shells reuse only fastshell's protocol, tested on its own.
@@ -25,11 +26,10 @@ def test_a_command_gives_output_errors_and_code(shell):
     assert (got.returncode, got.stdout, got.stderr) == (3, "out\n", "err\n")
 
 
-def test_commands_really_run_at_the_same_time(shell):
-    start = time.monotonic()
+def test_commands_really_run_at_the_same_time(shell, tmp_path):
     with ThreadPoolExecutor(3) as pool:
-        got = list(pool.map(lambda i: shell.run(f"sleep 0.6; echo {i}", 10).stdout, range(3)))
-    assert got == ["0\n", "1\n", "2\n"] and time.monotonic() - start < 1.5
+        got = list(pool.map(lambda i: shell.run(when_all_are_here(tmp_path, 3, i), 20).stdout, range(3)))
+    assert got == ["0\n", "1\n", "2\n"]
 
 
 def test_big_outputs_at_once_stay_whole(shell):
@@ -45,49 +45,90 @@ def test_only_so_many_run_at_once(shell):
     assert time.monotonic() - start >= 0.95
 
 
-def test_a_shell_can_be_given_more_room():
+def test_a_shell_can_be_given_more_room(tmp_path):
     wide = FastShell(["bash", "-c"], slots=16)
-    start = time.monotonic()
-    with ThreadPoolExecutor(16) as pool:
-        got = list(pool.map(lambda i: wide.run(f"sleep 1; echo {i}", 10).stdout, range(16)))
-    wide.close()
-    # all 16 at once take about 1 s; four at a time (the default) would take 4 s. A slow Mac CI runner needed more
-    # than the 0.9 s of room starting 16 shells (failed three times on 2026-11-30)
-    assert got == [f"{i}\n" for i in range(16)] and time.monotonic() - start < 3
+    try:
+        with ThreadPoolExecutor(16) as pool:  # with the usual number at a time none of them would end
+            got = list(pool.map(lambda i: wide.run(when_all_are_here(tmp_path, 16, i), 30).stdout, range(16)))
+    finally:
+        wide.close()
+    assert got == [f"{i}\n" for i in range(16)]
 
 
-def test_a_slow_command_does_not_hold_up_the_others(shell):
-    slow = threading.Thread(target=lambda: shell.run("sleep 3", 10), daemon=True)
+def test_a_slow_command_does_not_hold_up_the_others(shell, tmp_path):
+    slow = threading.Thread(target=lambda: shell.run(f"touch {tmp_path}/runs; sleep 120", 150), daemon=True)
     slow.start()
-    time.sleep(0.1)
+    assert until((tmp_path / "runs").exists)
     start = time.monotonic()
-    assert shell.run("echo quick", 5).stdout == "quick\n" and time.monotonic() - start < 1
+    assert shell.run("echo quick", 60).stdout == "quick\n" and time.monotonic() - start < 40  # not the 120 s
 
 
 def test_a_timeout_stops_only_that_command(shell, tmp_path):
     mark = tmp_path / "ran"
+    end = time.monotonic() + 3.5
     with pytest.raises(subprocess.TimeoutExpired):
-        shell.run(f"sleep 1; touch {mark}", 0.2)
-    assert shell.alive and shell.run("echo still here", 5).stdout == "still here\n"
-    time.sleep(1.2)
+        shell.run(f"sleep 3; touch {mark}", 0.2)
+    assert shell.alive and shell.run("echo still here", 15).stdout == "still here\n"
+    time.sleep(max(0.5, end - time.monotonic()))
     assert not mark.exists()
+
+
+def test_a_command_that_is_stopped_never_gets_to_its_next_step(shell, tmp_path):
+    """Its children end one after another: when the one it waits for ended first, it went on until its own turn."""
+    mark = tmp_path / "ran"
+    with pytest.raises(subprocess.TimeoutExpired):
+        shell.run(f"sleep 30 & a=$!; for i in 1 2 3 4 5 6; do sleep 30 & done; wait $a; touch {mark}", 1)
+    assert shell.run("echo still here", 15).stdout == "still here\n"
+    time.sleep(1)
+    assert not mark.exists()
+
+
+@pytest.fixture
+def looks(tmp_path, monkeypatch):
+    return counted_ps(tmp_path, monkeypatch)
+
+
+def test_stopping_many_programs_holds_nobody_up(looks, shell, tmp_path):
+    """One look at the list of programs for all of them, not one for each: 200 took 24 seconds."""
+    pids = tmp_path / "pids"
+    with pytest.raises(subprocess.TimeoutExpired):
+        shell.run(f"for i in $(seq 150); do sleep 180 & echo $! >> {pids}; done; (sleep 181; echo no) | cat; wait", 8)
+    assert shell.run("echo still here", 60).stdout == "still here\n"
+    assert 0 < looks() <= 40  # 20 rounds at the most for each stop
+    numbers = pids.read_text().split()
+    assert len(numbers) == 150
+    end = time.monotonic() + 30
+    while left := [s for s in subprocess.run(["ps", "-o", "stat=", "-p", ",".join(numbers)], capture_output=True,
+                                             text=True).stdout.split() if not s.startswith("Z")]:
+        assert time.monotonic() < end, left
+        time.sleep(0.1)
+
+
+@pytest.mark.parametrize("listed", ["$((900000 + hh_i)) 4242", "11 4242; echo 10 11; echo 11 10"],
+                         ids=["always a new one", "a circle"])
+def test_a_stop_ends_whatever_the_list_of_programs_says(listed):
+    """Root's programs (sudo) can't be held and start others for ever: the shell answered nothing meanwhile."""
+    fake = f"kill() {{ :; }}; ps() {{ echo {listed}; }}; "
+    got = subprocess.run(["bash", "-c", f"{fake}{START}stop 4242; echo $hh_i"], capture_output=True, text=True,
+                         timeout=20)
+    assert int(got.stdout.split()[-1]) == (21 if "hh_i" in listed else 2)
 
 
 def test_the_lock_is_free_after_a_timeout(shell):
     with pytest.raises(subprocess.TimeoutExpired):
-        shell.run("sleep 5", 0.2)
+        shell.run("sleep 120", 0.2)
     time.sleep(0.3)
     with ThreadPoolExecutor(3) as pool:
-        assert list(pool.map(lambda i: shell.run(f"echo {i}", 5).stdout, range(3))) == ["0\n", "1\n", "2\n"]
+        assert list(pool.map(lambda i: shell.run(f"echo {i}", 30).stdout, range(3))) == ["0\n", "1\n", "2\n"]
 
 
-def test_when_the_shell_dies_waiting_commands_are_told(shell):
+def test_when_the_shell_dies_waiting_commands_are_told(shell, tmp_path):
     with ThreadPoolExecutor(2) as pool:
-        waiting = pool.submit(shell.run, "sleep 5", 10)
-        time.sleep(0.2)
+        waiting = pool.submit(shell.run, f"touch {tmp_path}/runs; sleep 120", 150)
+        assert until((tmp_path / "runs").exists)
         shell.close()
         with pytest.raises(FastShellError) as e:
-            waiting.result(5)
+            waiting.result(30)
     assert e.value.sent and not shell.alive
 
 

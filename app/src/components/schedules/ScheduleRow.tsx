@@ -7,7 +7,7 @@ import { StatusDot } from '../e/StatusDot'
 import { Switch } from '../e/Switch'
 import { Menu } from '../projects/Menu'
 import { Spinner } from '../ui/Spinner'
-import { computeText, isBackupCheck, localWhen, status } from './format'
+import { computeText, isBackupCheck, localWhen, notRenewed, status } from './format'
 
 export function ScheduleRow({ st, busy, onToggle, onRun, onLog, onEdit, onDelete }: {
   st: ScheduleStatus; busy: boolean; onToggle: (on: boolean) => void; onRun: () => void; onLog: () => void
@@ -27,6 +27,7 @@ export function ScheduleRow({ st, busy, onToggle, onRun, onLog, onEdit, onDelete
           <StatusDot tone={s.kind === 'ok' ? 'busy' : s.kind === 'warn' ? 'error' : st.enabled ? 'on' : 'off'} />
           {[s.label, ...what].join(' · ')}</span>
         <span className="block">{how.join(' · ')}</span>
+        {st.problem && <span className="block">{notRenewed(st.problem)}</span>}
       </>}
       trailing={<>
         {busy ? <span className="grid size-10 place-items-center"><Spinner /></span>

@@ -7,12 +7,16 @@ import { imageIn } from '../terminals/imageData'
 type Item = { kind: string; type: string; getAsFile: () => Blob | null }
 type Pasted = { items: ArrayLike<Item>; getData: (kind: string) => string }
 
-/** The picture a paste carries: null when it has none (text pastes as usual). */
-export function pictureIn(data: Pasted): Blob | null {
-  const files = Array.from(data.items).filter((i) => i.kind === 'file')
-  const at = imageIn(files)
-  return at >= 0 ? files[at].getAsFile() : null
+/** The pictures a paste carries: none for text, which pastes as usual. Several copied together all come (only the
+ *  first did: 2026-12-22); one picture offered as a PNG, a JPEG and so on is one. */
+export function picturesIn(data: Pasted): Blob[] {
+  const got = Array.from(data.items).filter((i) => i.kind === 'file' && imageIn([i]) === 0)
+    .map((i) => i.getAsFile()).filter((b): b is Blob => !!b)
+  const kinds = new Set(got.map((b) => b.type)), names = new Set(got.map((b) => stem(b)))
+  return kinds.size === got.length && names.size === 1 && /^(image)?$/.test([...names][0]) ? got.slice(0, 1) : got
 }
+/** Its file name without the ending; '' for a picture that has none. */
+const stem = (b: Blob) => ('name' in b ? String(b.name) : '').replace(/\.\w+$/, '')
 
 /** Some webviews give a paste no picture: when it brings no text either, the system's clipboard may hold one. */
 export const mayHoldPicture = (data: Pasted) => !data.getData('text/plain') && !Array.from(data.items).some((i) => i.kind === 'file')

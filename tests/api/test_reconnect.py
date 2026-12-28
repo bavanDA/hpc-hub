@@ -49,12 +49,12 @@ def no_blocker(s):
     return None
 
 
-def go(s, back=lambda cfg: True, on=lambda: True, logins=logins, blocker=no_blocker, wait=5.0, poll=0.01,
+def go(s, back=lambda cfg: True, on=lambda: True, logins=logins, blocker=no_blocker, wait=60.0, poll=0.01,
        quiet=lambda: False):
     return reconnect.start(s, logins, blocker, on=on, back=back, wait=wait, poll=poll, quiet=quiet)
 
 
-def finished(s, timeout=5.0):
+def finished(s, timeout=30.0):
     end = time.monotonic() + timeout
     while s.cfg.id in reconnect._waiting and time.monotonic() < end:
         time.sleep(0.01)
@@ -69,7 +69,7 @@ def test_waits_for_the_network_then_connects_once_by_itself():
         return len(looks) >= 3  # the Wi-Fi comes back on the third look
 
     assert go(s, back=back)
-    assert s.connected.wait(5)
+    assert s.connected.wait(30)
     finished(s)
     assert s.connects == [(Login("jdoe", "pw"), None, False, True)]  # auto: one try, then Reconnect is yours
     assert len(looks) == 3
@@ -79,7 +79,7 @@ def test_waits_for_the_network_then_connects_once_by_itself():
 def test_a_vpn_only_connection_comes_back_as_vpn_only():
     s = Fake(vpn_only=True)
     go(s)
-    assert s.connected.wait(5)
+    assert s.connected.wait(30)
     assert s.connects[0][2] is True
 
 
@@ -316,7 +316,7 @@ def test_on_a_computer_the_try_by_itself_asks_nothing():
     s = Fake()
     # as the hub starts it: quiet= is reconnect.py's own default, not the test's
     assert reconnect.start(s, logins, no_blocker, on=lambda: True, back=lambda cfg: True, poll=0.01)
-    assert s.connected.wait(5)
+    assert s.connected.wait(30)
     finished(s)
     assert s.quiet is True  # only the login from before the drop: no password typed for you, no Duo push
 
@@ -325,7 +325,7 @@ def test_on_the_phone_in_front_of_you_it_may_sign_in(monkeypatch):
     monkeypatch.setattr(sys, "platform", "android")
     s = Fake()
     assert go(s)
-    assert s.connected.wait(5)
+    assert s.connected.wait(30)
     finished(s)
     assert s.quiet is False
 

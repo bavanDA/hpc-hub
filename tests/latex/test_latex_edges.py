@@ -208,7 +208,8 @@ def test_the_build_runs_latexmk_on_exactly_the_main_file_named(tmp_path):
         name = random_text(rng, 10, chars=chars) + ".tex"
         out = tmp_path / f"out{case}"
         cmd = build.build_script(str(folder / name), LatexSettings())
-        env = {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "OUT": str(out)}
+        env = {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "OUT": str(out),
+               "HPCHUB_BUILD_DIRS": str(tmp_path)}  # the stand-in writes there, which a build may not (box.py)
         subprocess.run(["bash", "-c", cmd], env=env, capture_output=True, timeout=30)
         assert out.read_text() == f"{folder}\n{name}\n", (case, name)
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted(["bin", "papers"] + [f"out{c}" for c in range(30)])

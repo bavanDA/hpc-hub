@@ -1,6 +1,6 @@
 // 2026-12-10, tried on Windows: a chat in a window of its own kept Frost while the main window turned Light. A window
 // now follows the theme picked in another. The tests run without a browser: a window of a few lines stands in.
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 class StorageEvent extends Event {
   key: string | null
@@ -12,18 +12,17 @@ class StorageEvent extends Event {
   }
 }
 
-beforeAll(() => {
-  const win = Object.assign(new EventTarget(), { matchMedia: () => ({ matches: false, addEventListener: () => {},
-    removeEventListener: () => {} }) })
-  Object.assign(globalThis, { window: win, document: { documentElement: { dataset: {} as Record<string, string> } } })
-})
+const win = Object.assign(new EventTarget(), { matchMedia: () => ({ matches: false, addEventListener: () => {},
+  removeEventListener: () => {} }) })
+Object.assign(globalThis, { window: win, document: { documentElement: { dataset: {} as Record<string, string> } } })
+// after the page above, which it reads as it loads
+const { followAppearance, getAppearance, setAppearance } = await import('./theme')
 
 const picked = (value: string | null, key = 'hpchub-appearance') =>
   window.dispatchEvent(new StorageEvent('storage', { key, newValue: value }))
 
 describe('a window follows the theme picked in another window', () => {
   it('turns to what storage says, and stops when told', async () => {
-    const { followAppearance, getAppearance } = await import('./theme')
     const stop = followAppearance()
     picked('light')
     expect(getAppearance()).toBe('light')
@@ -41,9 +40,9 @@ describe('a window follows the theme picked in another window', () => {
     const wrote: string[] = []
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null,
       setItem: (_: string, v: string) => { wrote.push(v) } } })
-    const { followAppearance, setAppearance } = await import('./theme')
     const stop = followAppearance()
-    picked('frost')
+    picked('sand')  // not the one of the test before: that would change nothing
+    expect(getAppearance()).toBe('sand')
     expect(wrote).toEqual([])
     setAppearance('dark')  // picked here: that is written
     expect(wrote).toEqual(['dark'])
@@ -51,7 +50,6 @@ describe('a window follows the theme picked in another window', () => {
   })
 
   it('minds no other key, and no theme it does not know', async () => {
-    const { followAppearance, getAppearance, setAppearance } = await import('./theme')
     setAppearance('dark')
     const stop = followAppearance()
     picked('light', 'something-else')

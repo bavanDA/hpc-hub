@@ -3,62 +3,240 @@
 #   trash [-rf] path...    move to trash (rm-style flags are accepted and ignored)
 #   trash --list           show what is in the trash
 #   trash --empty          delete everything older than 7 days now
+# Yours to change: HPC Hub puts a newer one here only while this file is exactly as it shipped it, and leaves a
+# changed one, or a link, as it is (agents/shipped.py).
+#
+# A link is moved itself, never what it leads to, also when it is written with a / at its end. Nothing is removed from
+# its place before all of it is in the trash: a move is one rename, or (to another disk) a copy that was compared.
 KEEP_DAYS=7
 BINS="$HOME/.trash/.bins"  # every trash folder used, for --list and the 7-day cleanup
+NL=$'\n'
 
-bin_for() {  # a .trash on the same disk as $1 (moving is instant), in the highest folder you own there
-  local p d dev top=""
-  p=$(realpath -m -- "$1"); d=$(dirname -- "$p")
-  dev=$(stat -c %d -- "$d" 2>/dev/null) || { echo "$HOME/.trash"; return; }
+say() { printf 'trash: %s\n' "$*" >&2; }
+
+# GNU's tools and a Mac's own name the same things differently: the disk a file is on, and "not into another disk"
+STAT=(stat -c %d); stat -c %d / >/dev/null 2>&1 || STAT=(stat -f %d)
+ONE_DISK=--one-file-system; [[ $(/bin/rm --help 2>&1) == *"$ONE_DISK"* ]] || ONE_DISK=-x
+
+real() {  # the folder $1 without links in its path, and with one / at its start (bash keeps two)
+  local d
+  d=$(cd -P -- "$1" 2>/dev/null && pwd -P) || d=$1
+  while [[ $d == //* ]]; do d=${d#/}; done
+  printf '%s\n' "$d"
+}
+
+bin_for() {  # sets bin: a .trash on the same disk as the path $1 (moving is instant), in the highest folder you own there
+  local d dev top=""
+  bin="$HOME/.trash"
+  d=${1%/*}; d=${d:-/}
+  dev=$("${STAT[@]}" -- "$d" 2>/dev/null) || return 0
   while [ "$d" != / ]; do
-    [ -O "$d" ] && [ "$(stat -c %d -- "$d")" = "$dev" ] && top=$d
-    d=$(dirname -- "$d")
+    [ -O "$d" ] && [ "$("${STAT[@]}" -- "$d")" = "$dev" ] && top=$d
+    d=${d%/*}; d=${d:-/}
   done
-  if [ -n "$top" ]; then echo "$top/.trash"; else echo "$HOME/.trash"; fi  # never a shared folder like /tmp
+  # never a shared folder like /tmp, nor through a link; the list of trash folders has one a line
+  case "$top" in ""|*"$NL"*) return 0 ;; esac
+  [ -L "$top/.trash" ] || bin="$top/.trash"
 }
 
 # A trash folder is yours alone (0700), as a file from a private folder must stay private once it is in it (made
 # so, and made so again where an older trash made it with the default umask)
-own_bin() { mkdir -p -m 700 -- "$1" && chmod 700 "$1"; }  # an absolute path: no -- (BSD chmod takes none)
+own_bin() {  # in a run with nobody watching, one that is there keeps the mode you gave it: the day folder is private
+  [ -d "$1" ] && [ -n "${HPCHUB_TRASH_ONLY:-}" ] && return
+  mkdir -p -m 700 -- "$1" && chmod 700 "$1"  # an absolute path: no -- (BSD chmod takes none)
+}
 
 remember() { own_bin "$HOME/.trash"; grep -qxF -- "$1" "$BINS" 2>/dev/null || printf '%s\n' "$1" >> "$BINS"; }
 
 all_bins() {
   { echo "$HOME/.trash"; cat "$BINS" 2>/dev/null; } | awk '!seen[$0]++' |
-    while read -r b; do [ -d "$b" ] && [ -O "$b" ] && echo "$b"; done
+    while IFS= read -r b; do case "$b" in */.trash) [ -d "$b" ] && [ -O "$b" ] && printf '%s\n' "$b" ;; esac; done
 }
 
-purge() { all_bins | while read -r b; do find "$b" -mindepth 1 -maxdepth 1 -type d -mtime +$KEEP_DAYS -exec /bin/rm -rf {} + 2>/dev/null; done; }
+in_bin() {  # $1 is in a trash folder, or is one: moved deeper into it, --list would lose what is in it
+  local b
+  while IFS= read -r b; do case "$1/" in "$(real "$b")"/*) return 0 ;; esac; done < <(all_bins)
+  return 1
+}
+
+purge() {  # only the day folders made below, and never into another file system
+  # HPC Hub's own copy, in a run with nobody watching, deletes nothing where your trash command is another one:
+  # yours may keep files longer
+  [ -z "${HPCHUB_TRASH_ONLY:-}" ] || cmp -s -- "$0" "$HOME/.local/bin/trash" || return 0
+  all_bins | while IFS= read -r b; do
+    find "$b" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' -mtime +$KEEP_DAYS \
+      -exec /bin/rm -rf $ONE_DISK {} + 2>/dev/null
+  done
+}
+
+shown() { case "$1" in *[[:cntrl:]]*) printf '%q' "$1" ;; *) printf '%s' "$1" ;; esac; }  # one line for one file
+
+has_mount() {  # a file system is mounted at $1 or inside it: emptying the trash would delete its files
+  local m
+  [ -L "$1" ] && return 1
+  if [ -r /proc/self/mountinfo ]; then
+    while read -r _ _ _ _ m _; do
+      printf -v m "${m//%/%%}"  # a space is written \040 there
+      case "$m" in "$1"|"$1"/*) return 0 ;; esac
+    done < /proc/self/mountinfo
+    return 1
+  fi
+  [ "$( { "${STAT[@]}" -- "${1%/*}/"; find "$1" -type d -exec "${STAT[@]}" {} +; } 2>/dev/null | sort -u | wc -l)" -gt 1 ]
+}
+
+# A run with nobody watching may only move files of its own folder (HPC Hub sets HPCHUB_TRASH_ONLY to it), and none
+# that an agent or git loads: without your settings the next run would have fewer limits
+may_go() (  # a subshell, for its shopt
+  any=()
+  [ -n "${HPCHUB_TRASH_ONLY:-}" ] || return 0
+  top=$(real "$HPCHUB_TRASH_ONLY")
+  case "$1" in "$top"/*) ;; *) return 1 ;; esac
+  home=$(real "$HOME") in_dots=
+  case "$top" in "$home"/.*) in_dots=1 ;; esac
+  shopt -s nocasematch  # from here on only what is refused: a Mac's disk takes .GIT for .git
+  # what starts with a dot in your home is run or read by programs of yours
+  case "$1" in "$home"/.*) [ -n "$in_dots" ] || return 1 ;; esac
+  for name in .claude .mcp.json CLAUDE.md CLAUDE.local.md AGENTS.md AGENTS.override.md .codex .cursor .cursorrules \
+              .agents .agent GEMINI.md .gemini .git .hpc-hub; do
+    case "${1#"$top"}/" in */"$name"/*) return 1 ;; esac
+    any+=(${any[0]+-o} -iname "$name")
+  done
+  found=$(find "$1" \( "${any[@]}" \) -print -quit 2>&1) && [ -z "$found" ]  # inside a folder too; a link isn't entered
+)
+
+python() { command -v python3 || command -v /usr/libexec/platform-python; }
+
+# Removes from this folder what the trash holds a copy of ($1). By open folders, so one swapped for a link meanwhile
+# is never emptied, and only a file still as it was copied (its size and time).
+CLEAR='import os, sys
+def clear(at, copy):
+    for e in os.scandir(copy):
+        if e.is_dir(follow_symlinks=False):
+            try:
+                fd = os.open(e.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=at)
+            except OSError:
+                continue
+            clear(fd, e.path)
+            os.close(fd)
+        try:
+            a, b = os.lstat(e.name, dir_fd=at), e.stat(follow_symlinks=False)
+            if e.is_dir(follow_symlinks=False):
+                os.rmdir(e.name, dir_fd=at)
+            elif (a.st_mode, a.st_size, int(a.st_mtime)) == (b.st_mode, b.st_size, int(b.st_mtime)):
+                os.unlink(e.name, dir_fd=at)
+        except OSError:
+            pass
+clear(os.open(".", os.O_RDONLY), sys.argv[1])'
+
+rename() {  # 0: done; 18: another disk (or no python3 to ask); 1: refused, with the reason. mv would copy by itself
+  local py
+  py=$(python) || { [ "$("${STAT[@]}" -- "$1")" = "$("${STAT[@]}" -- "${2%/*}")" ] && mv -- "$1" "$2" && return; return 18; }
+  "$py" -I -c 'import errno, os, sys
+try:
+    os.rename(sys.argv[1], sys.argv[2])
+except OSError as e:
+    if e.errno == errno.EXDEV:
+        sys.exit(18)
+    sys.stderr.write("trash: %r: %s\n" % (sys.argv[1], e.strerror))
+    sys.exit(1)' "$1" "$2"
+}
+
+drop_copy() { [ -L "$1" ] || chmod -R u+rwX "$1" 2>/dev/null; /bin/rm -rf $ONE_DISK "$1"; }  # ours, just made
+
+copy_over() (  # $1/$2 to $3 on another disk: copied, compared, and only then removed, file by file as in the copy
+  # a subshell that stays in the folder: another folder put in its place meanwhile is never the one emptied
+  at="${1%/}/$2" dir=""
+  python >/dev/null || { say "$(shown "$at"): moving it to another disk needs python3, so it stays where it is"; return 1; }
+  if [ -n "$(find "$at" \( -type s -o -type p \) -print -quit 2>/dev/null)" ]; then
+    say "$(shown "$at"): it holds a socket or a pipe, which can't go to another disk, so it stays where it is"; return 1
+  fi
+  { cd -P -- "$1" && [ "$(pwd -P && echo .)" = "$1$NL." ]; } 2>/dev/null || { say "$(shown "$at"): its folder moved"; return 1; }
+  from=./$2 to=$3
+  if [ -d "$from" ] && [ ! -L "$from" ]; then
+    { cd -P -- "$from" && [ "$(pwd -P && echo .)" = "$at$NL." ]; } 2>/dev/null || { say "$(shown "$at"): it can't be opened"; return 1; }
+    dir=1 from=.
+    mkdir -m 700 -- "$to" || return 1
+  fi
+  if ! cp -a -- "$from" "$to"; then
+    say "$(shown "$at"): it couldn't be copied to the trash, so it stays where it is"
+    drop_copy "$to"; return 1
+  fi
+  if ! diff -rq --no-dereference -- "$from" "$to" >/dev/null 2>&1; then
+    say "$(shown "$at"): its copy in the trash isn't the same (is something writing to it?), so it stays where it is"
+    drop_copy "$to"; return 1
+  fi
+  if [ -n "$dir" ]; then
+    "$(python)" -I -c "$CLEAR" "$to"
+    left=$(ls -A . 2>&1)
+    [ -n "$left" ] || rmdir -- "$at" || left=1
+  else
+    /bin/rm -f -- "$from"
+    { [ -e "$from" ] || [ -L "$from" ]; } && left=1
+  fi
+  if [ -n "${left:-}" ]; then
+    say "$(shown "$at"): all of it is in the trash, but not everything could be removed from its place"
+    return 2
+  fi
+)
 
 case "$1" in
   --list)  # day, where it was, where it is now
-    all_bins | while read -r b; do
-      for f in "$b"/*/*.from; do [ -e "$f" ] && printf '%s  %s  ->  %s\n' "$(basename "$(dirname "$f")")" "$(cat "$f")" "${f%.from}"; done
+    all_bins | while IFS= read -r b; do
+      for f in "$b"/*/*.from; do
+        at=${f%.from}; day=${f%/*}
+        { [ -e "$at" ] || [ -L "$at" ]; } && printf '%s  %s  ->  %s\n' "${day##*/}" "$(shown "$(cat "$f")")" "$(shown "$at")"
+      done
     done; exit 0 ;;
   --empty) purge; exit 0 ;;
 esac
 
-status=0 ended=0 force=0
+status=0 ended=0 force=0 n=0
 for a in "$@"; do
   if [ $ended = 0 ] && [[ $a == -* ]]; then
     [[ $a == -- ]] && ended=1
     [[ $a == -*f* && $a != --* ]] && force=1
     continue
   fi
+  given=$a
+  while [[ $a == ?*/ ]]; do a=${a%/}; done  # link/ is the link, not the folder it leads to
   if [ ! -e "$a" ] && [ ! -L "$a" ]; then
-    [ $force = 1 ] || { echo "trash: $a: no such file or directory" >&2; status=1; }
+    [ $force = 1 ] || { say "$(shown "$given"): no such file or directory"; status=1; }
     continue
   fi
-  bin=$(bin_for "$a")
-  day="$bin/$(date +%F)"
-  { own_bin "$bin" && mkdir -p -- "$day"; } || { status=1; continue; }
-  remember "$bin"
-  dest="$day/$(date +%H%M%S)-$$-$(basename -- "$a")"
-  if mv -- "$a" "$dest"; then
-    printf '%s\n' "$(realpath -m -- "$a")" > "$dest.from"
-  else
-    status=1
+  if [ "$a" != "$given" ] && [ ! -d "$a" ] && [ ! -L "$a" ]; then
+    say "$(shown "$given"): not a directory"; status=1; continue
   fi
+  name=${a##*/}
+  case "$name" in ""|.|..) say "$(shown "$given"): name the folder itself, not / . or .."; status=1; continue ;; esac
+  up=.
+  case "$a" in /*) up=${a%/*}/ ;; */*) up=./${a%/*} ;; esac  # ./: no option, and CDPATH stays out
+  up=$(cd -P -- "$up" 2>/dev/null && pwd -P && echo .) || { say "$(shown "$given"): its folder can't be opened"; status=1; continue; }
+  up=${up%"$NL".}  # $( ) would take line ends off a name
+  while [[ $up == //* ]]; do up=${up#/}; done
+  p=${up%/}/$name  # where it really is
+  if ! may_go "$p"; then
+    say "$(shown "$given"): a run with nobody watching may only move files in its own folder, and no agent or git files"
+    status=1; continue
+  fi
+  if in_bin "$p"; then say "$(shown "$given"): it is in the trash already"; status=1; continue; fi
+  if has_mount "$p"; then
+    say "$(shown "$given"): another file system is mounted there, so it stays where it is"; status=1; continue
+  fi
+  bin_for "$p"
+  day="$bin/$(date +%F)"
+  case "$bin/|$(real "$HOME")/.trash/" in  # its own list is in your home's
+    "$p"/*|*"|$p"/*) say "$(shown "$given"): the trash itself is in there"; status=1; continue ;;
+  esac
+  { own_bin "$bin" && mkdir -p -m 700 -- "$day" && chmod 700 "$day"; } || { status=1; continue; }
+  remember "$bin"
+  n=$((n + 1))
+  short=$(LC_ALL=C; printf '%s.' "${name:0:200}"); short=${short%.}  # a name may have 255 bytes, .from is added
+  dest="$day/$(date +%H%M%S)-$$-$n-$short"
+  printf '%s\n' "$p" > "$dest.from" || { status=1; continue; }  # first: what is in the trash is always listed
+  rename "$p" "$dest"; moved=$?
+  if [ $moved = 18 ]; then copy_over "$up" "$name" "$dest"; moved=$?; fi
+  [ $moved = 0 ] || status=1
+  [ $moved = 1 ] && /bin/rm -f -- "$dest.from"
 done
 purge
 exit $status

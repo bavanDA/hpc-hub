@@ -11,6 +11,7 @@ import pytest
 
 from hpc_hub.agents import chat_agents, chat_agy, chat_codex, chat_cursor, chat_view
 from hpc_hub.terminals import tmux
+from tests.helpers import tmux_socket
 
 AGENTS = [chat_view, chat_codex, chat_agy, chat_cursor]
 NAME = "hpchub-claude-1700001-ab12cd34"
@@ -45,7 +46,7 @@ class Tmux:
         return self.sh(f"tmux display-message -p -t {NAME}: '#{{pane_in_mode}}'").stdout.strip() == "1"
 
     def screen(self, want: str = "") -> str:
-        end = time.monotonic() + 5
+        end = time.monotonic() + 30
         while True:
             text = self.sh(f"tmux capture-pane -p -t {NAME}:").stdout
             if not want or want in text or time.monotonic() > end:
@@ -57,7 +58,7 @@ class Tmux:
 def term(request, tmp_path, tmp_path_factory):
     if not shutil.which("tmux"):
         pytest.skip("needs tmux")
-    socket = f"/tmp/hkt-{os.getpid()}-{request.param}.sock"  # a socket's path must be short
+    socket = tmux_socket()
     tm = Tmux(tmp_path, socket)
     tm.start(request.param)
     yield tm

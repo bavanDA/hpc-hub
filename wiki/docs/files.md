@@ -34,6 +34,36 @@ Copy a file or folder from one cluster to a folder on another. Both clusters hav
     - **Through this laptop**: keep HPC Hub open and keep the computer awake until the copy finishes.
     - **Globus**: the clusters copy the files to each other. The transfer keeps going after you close HPC Hub. If Globus is not set up yet, follow [Set up Globus](#set-up-globus) first.
 
+## When a name is already there
+
+HPC Hub never replaces your files without asking. When an upload, a paste, a copy, **Extract here**, or a project copy meets a name that is already there, it asks:
+
+- **Replace** writes over the file there. For a folder, files with the same names are replaced and its other files stay.
+- **Keep both** gives yours a new name, such as `results (1).csv`.
+- **Leave it out** keeps only the file there. For a folder, **Add what is missing** copies the files it does not have yet and changes none.
+
+Tick **Do the same for** the rest to answer once. **Cancel** copies nothing.
+
+A copy pasted into its own folder always becomes a second one. **Make a zip** always makes a new archive: when the name is taken, it is called `results (1).zip`.
+
+Saving a file in **Code** keeps who can open it: its owner, group, permissions, and access list stay the same.
+
+## Links in a folder
+
+A link (symlink) is a small file that points to another file or folder.
+
+- **You copy a link itself**: you get what it points to, under the link's name. A link that points to nothing is not copied, and HPC Hub says so.
+- **Links inside a folder you copy to a cluster**: they stay links. A link to another place in the same folder works in the copy too. When a link leads outside the folder to something the copy does not have, the transfer says which one.
+- **Links inside a folder you upload or download**: HPC Hub follows them and copies what they point to. It leaves out links that point to nothing and links back to a folder they are in, and says which.
+
+A download that is not finished has a name that ends in `.part`. **Cancel** takes away what the download made and leaves your own files alone. If HPC Hub is closed or stopped by force in the middle, the `.part` file stays, even when the rest of a single file still came over. You can delete it: the next download starts again.
+
+When you download many files at once, a few run at a time and the others wait.
+
+When something in a download cannot be read, the rest is still copied, and the transfer ends with an error that names what is missing.
+
+**Globus** leaves links out. When HPC Hub is connected to the cluster the folder comes from, it says which.
+
 ## Follow a transfer
 
 The **Transfers** tab lists copies through this laptop and Globus transfers. It shows progress for each one. You can select **Cancel transfer** or **Open in Globus**.

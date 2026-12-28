@@ -5,7 +5,7 @@ import { t as tr } from '../../i18n'
 import { call } from '../../rpc'
 import { Confirm } from '../e/Confirm'
 import { EButton } from '../e/EButton'
-import { getCopies, setCopies, subscribe } from './copies'
+import { clearCopy, getCopies, subscribe } from './copies'
 import { size } from '../files/format'
 import { useToast } from '../useToast'
 
@@ -34,8 +34,7 @@ export function Transfers() {
                 </div>
               )}
               <div className={`text-sm whitespace-nowrap ${t.error ? 'text-bad' : 'text-dim'}`}>{line}</div>
-              <EButton small onClick={() => t.finished
-                ? setCopies(getCopies().filter((x) => x.id !== t.id)) : setStop(t)}>
+              <EButton small onClick={() => t.finished ? clearCopy(t.id) : setStop(t)}>
                 {t.finished ? tr('app.e.clear') : tr('app.projects.copies.stop')}</EButton>
             </div>
           )

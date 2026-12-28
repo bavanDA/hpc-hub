@@ -4,7 +4,8 @@ import { t } from '../../i18n'
 import { call } from '../../rpc'
 import type { AskContext, AskKind, AskRequest, AskResult, AskState, AskStatus } from '../../types/code'
 import { messageFor } from './agentMessage'
-import { expectAgentChange } from './watch'
+import type { Screen } from '../chat/model'
+import { expectAgentChange, expectNoChange } from './watch'
 
 const POLL = 3000
 
@@ -80,7 +81,12 @@ export async function startAsk(req: AskRequest): Promise<string> {
 export async function cancelAsk(id: string): Promise<void> {
   const a = getAsk(id)
   if (!a) return
-  await call('code.ask_cancel', { cluster: a.cluster, id })
+  try {
+    await call('code.ask_cancel', { cluster: a.cluster, id })
+  } catch (e) {  // it runs on, or nothing is known: said beside it, and it can be stopped again
+    update(id, { error: (e as Error).message })
+    return
+  }
   update(id, { status: { ...a.status, state: 'cancelled', detail: t('code.ask.state.cancelled') } })
 }
 
@@ -91,7 +97,7 @@ export async function loadResult(id: string): Promise<AskResult | null> {
   if (a.result) return a.result
   try {
     const result = await call<AskResult>('code.ask_result', { cluster: a.cluster, id })
-    update(id, { result })
+    if (a.status.state !== 'cancelled' || result.state === 'cancelled') update(id, { result })  // else not over yet
     return result
   } catch (e) {
     update(id, { error: (e as Error).message })
@@ -120,6 +126,24 @@ export type RunningAgent = { cluster: string; session: string; node: string; age
 export async function sendToAgent(target: RunningAgent, ctx: AskContext, kind: AskKind, question: string,
   errorText = '', fileKey?: string): Promise<void> {
   if (fileKey) expectAgentChange(fileKey, target.label || target.agent)
-  await call('terminals.send', { cluster: target.cluster, session: target.session, node: target.node,
-    text: messageFor(ctx, kind, question, errorText) })
+  try {
+    await call('terminals.send', { cluster: target.cluster, session: target.session, node: target.node,
+      text: messageFor(ctx, kind, question, errorText) })
+  } catch (e) {
+    if (fileKey) expectNoChange(fileKey)
+    throw e
+  }
+}
+
+/** Of these tabs, the ones whose agent still runs: one that ended leaves a shell in its tab. */
+export async function stillRunning(tabs: RunningAgent[]): Promise<RunningAgent[]> {
+  const runs = await Promise.all(tabs.map(async (r) => {
+    try {
+      const s = await call<Screen>('chat.screen', { cluster: r.cluster, session: r.session, node: r.node })
+      return !s.gone && !s.ended && !s.lost
+    } catch {  // quiet: it can't be told, so it isn't offered
+      return false
+    }
+  }))
+  return tabs.filter((_, i) => runs[i])
 }

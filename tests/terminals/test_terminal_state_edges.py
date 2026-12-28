@@ -149,9 +149,9 @@ def random_tabs(rng: random.Random, nodes: list[str]) -> dict:
 
 def test_a_session_is_never_called_ended_or_gone_while_it_may_still_run():
     """workspace.classify's rules: listed is live; not listed on the login node, or on a node that answered while its
-    job runs, ended by itself; its job not running, gone with its node; its node didn't answer while its job runs,
-    or squeue didn't answer: left as it was. Ended and gone stay so (feature-test-plan A7: "never 'ended' while it
-    runs", 2026-11-23)."""
+    job runs, ended by itself; its job not running, gone with its node; the login node, or its node while its job runs,
+    didn't answer, or squeue didn't answer: left as it was. Ended and gone stay so (feature-test-plan A7: "never
+    'ended' while it runs", 2026-11-23)."""
     rng = random.Random(24)
     for case in range(CASES):
         nodes = ["n0001", "n0002", "n0003"]
@@ -171,7 +171,7 @@ def test_a_session_is_never_called_ended_or_gone_while_it_may_still_run():
             elif was["state"] != ws.LIVE:
                 want = was["state"]
             elif not was["node"]:
-                want = ws.ENDED
+                want = ws.ENDED if "" in read else ws.LIVE
             elif running is None or (runs and was["node"] not in read):
                 want = ws.LIVE
             else:

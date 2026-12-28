@@ -7,6 +7,7 @@
 //! Only programs that use those ports go over the VPN (HPC Hub's SSH); the computer's network is untouched.
 
 mod link;
+mod owner;
 mod stack;
 
 use std::net::{Ipv4Addr, TcpListener};
@@ -139,7 +140,7 @@ fn start(args: &[String]) -> Result<(), String> {
         "hpc-hub-vpn-tunnel: up as {} (MTU {}, DNS {:?})",
         settings.address, settings.mtu, settings.dns
     );
-    let result = stack::run(link, settings, args.forwards, listeners).map_err(|e| e.to_string());
+    let result = stack::run(link, settings, args.forwards, listeners, owner::from_you).map_err(|e| e.to_string());
     if let Some(path) = &args.pid_file {
         let _ = std::fs::remove_file(path);
     }

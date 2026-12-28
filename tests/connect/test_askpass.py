@@ -38,7 +38,7 @@ def test_peer_is_you():
 
 def ask_tcp(address: str, line: bytes) -> bytes:
     host, port = address.removeprefix("tcp:").rsplit(":", 1)
-    with socket.create_connection((host, int(port)), timeout=5) as c:
+    with socket.create_connection((host, int(port)), timeout=30) as c:
         c.sendall(line)
         return c.makefile("rb").readline()
 

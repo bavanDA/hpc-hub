@@ -29,6 +29,7 @@ Nothing else in the code names a cluster, so that's all.
       api/        the RPC server and one module per feature in methods/
       core/       config, keyring, SSH: used by every feature
       connect/    VPN, sign-in, Duo
+      engine/     hpc-hub-engine: the connection on a Linux server, without a window
       compute/    Slurm, compute nodes, jobs, usage
       files/      browse, edit and copy files on the clusters
       globus/     Globus sign-in, collections and transfers
@@ -45,7 +46,7 @@ Nothing else in the code names a cluster, so that's all.
 ## Development
 
     python3 -m venv .venv
-    .venv/bin/pip install pytest ruff -r packaging/requirements-backend.txt
+    .venv/bin/pip install -r packaging/requirements-test.txt
     .venv/bin/python -m pytest -q
     .venv/bin/ruff check hpc_hub tests packaging
 
@@ -57,6 +58,14 @@ Guidelines:
 
 - Each feature has its own folder in `hpc_hub/` and in `app/src/components/`. Logic that parses output or builds
   shell commands has tests. Shared test fakes are in `tests/helpers.py`.
+- Tests run many at a time on busy machines, so none may depend on speed. Wait for a condition (`until` in
+  `tests/helpers.py`) or an event, not for a fixed time (a short wait is fine to see that nothing happens). To show that
+  code does not wait for something slow, use an event, a fake clock or a count of calls. If only a clock can show it,
+  make the slow thing very slow (120 s) and put the limit far from both times (40 s). Check that the broken code really
+  takes longer than the limit: a time limit of the app itself may end its wait sooner. For heavy computing, measure
+  processor time (`cpu_seconds`).
+- A test run removes its own folder when it ends. To look into a failed test's files, run it with `--basetemp=DIR`, a new
+  folder with a short path: pytest empties it first and leaves it there. The stand-in home and settings always go.
 - One job per file. A file over about 300 lines should be split.
 - Remote commands go through `SshMaster.run`. Quote paths with `shlex.quote`.
 - Never hardcode usernames, passwords or personal paths, including in tests. Use made-up names like `jdoe`.

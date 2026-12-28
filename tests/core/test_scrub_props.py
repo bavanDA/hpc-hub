@@ -149,11 +149,11 @@ def test_cutting_a_long_line_takes_no_longer_than_reading_it():
 
     from hpc_hub.core.scrub import WORD_MAX, cut_words
     line = "x" * WORD_MAX + " " + "y" * 100
-    start = time.perf_counter()
+    start = time.thread_time()
     for _ in range(50):
         assert cut_words(line, WORD_MAX + 50) == line
         assert cut_words("x" * (3 * WORD_MAX), 2 * WORD_MAX) == "x" * (2 * WORD_MAX)
-    assert time.perf_counter() - start < 1.0
+    assert time.thread_time() - start < 1.0
 
 
 LONG_KEYS = [  # keys that name a secret with a long name around it, as configuration files have them
@@ -180,13 +180,13 @@ def test_a_long_word_full_of_secret_names_is_scrubbed_in_about_the_time_it_takes
              ("api-key" * WORD_MAX)[:WORD_MAX]]
     plain = ["a quick brown fox " * (WORD_MAX // 18)] * len(words)  # as long, in short words
 
-    def fastest(texts):  # of five: a busy computer's pauses aren't the scrubber's
+    def fastest(texts):  # of five, by processor time: a busy computer's pauses aren't the scrubber's
         rounds = []
         for _ in range(5):
-            start = time.perf_counter()
+            start = time.thread_time()
             for w in texts:
                 scrub(w)
-            rounds.append(time.perf_counter() - start)
+            rounds.append(time.thread_time() - start)
         return min(rounds)
     assert all(scrub(w) == w for w in words)
     took, usual = fastest(words), fastest(plain)

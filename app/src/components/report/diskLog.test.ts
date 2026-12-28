@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { clean, cutWords, forgetDisk, LINE_MAX, PER_MINUTE, QUEUE_MAX, setDiskSink, TRIES, RETRY_MS, waiting, WORD_MAX } from './diskLog'
-import { caughtLines, forgetAll, noteCaught, noted } from './recent'
+import { answers } from '../../demo/clusters'
+import { caughtLines, forgetAll, noteCaught, noted, noteFailure } from './recent'
 
 let sent: string[]
 
@@ -42,7 +43,6 @@ describe('the app error lines go to the log on disk', () => {
 
   it('leaves out a failed call rpc.ts keeps already, as the report does', async () => {
     working()
-    const { noteFailure } = await import('./recent')
     const e = new Error('No such job')
     noteFailure('jobs.cancel', e.message, 3, e)
     noted('Could not cancel')(e)
@@ -259,7 +259,6 @@ describe('what is written', () => {
 
 describe('the demo', () => {
   it('has an answer for app.log, so a noted line never breaks it', async () => {
-    const { answers } = await import('../../demo/clusters')
     expect(answers['app.log']).toBeNull()  // demoCall turns down only a method with no answer at all
   })
 })

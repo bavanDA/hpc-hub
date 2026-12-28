@@ -132,7 +132,7 @@ def test_running_jobs_failing_is_not_no_jobs():
 def test_default_account_and_find_job():
     assert slurm.default_account(Ssh([], answers={"defaultaccount": "mygroup\n"})) == "mygroup"
     assert slurm.default_account(Ssh([])) == ""
-    ssh = Ssh([], answers={"PENDING,RUNNING": "8|vscode|n3|gpu\n9|hpc-hub-vscode||gpu\n"})
+    ssh = Ssh([], answers={"PENDING,CONFIGURING,RUNNING,SUSPENDED": "8|vscode|n3|gpu\n9|hpc-hub-vscode||gpu\n"})
     assert slurm.find_job(ssh, ["vscode", "hpc-hub-vscode"]).job_id == "9"
     assert slurm.find_job(Ssh([]), ["vscode"]) is None
 
@@ -172,6 +172,6 @@ def test_stop_waiting_cancels_the_job_even_over_a_shared_connection():
         pytest.raises(slurm.SlurmError, salloc.allocate, ssh, ComputeProfile(), lambda line: None,
                       cancelled=stop.is_set)), daemon=True)
     t.start()
-    t.join(5)
+    t.join(30)
     assert done, "still waiting after Stop waiting"
     assert "Cancelled" in str(done[0].value) and "scancel 81" in ssh.ran

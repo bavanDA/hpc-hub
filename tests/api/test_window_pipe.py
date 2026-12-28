@@ -7,47 +7,62 @@ import ast
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 import pytest
 
+from hpc_hub.api.server import Server
+
 ROOT = Path(__file__).resolve().parents[2]
-# a child that does to its stdin what ssh did: non-blocking, for a while
+# a child that does to its stdin what ssh did: non-blocking, until it is ended. It says when that is done
 GRAB = ("import os, fcntl, time; fl = fcntl.fcntl(0, fcntl.F_GETFL); "
-        "fcntl.fcntl(0, fcntl.F_SETFL, fl | os.O_NONBLOCK); time.sleep(3)")
+        "fcntl.fcntl(0, fcntl.F_SETFL, fl | os.O_NONBLOCK); print('held', flush=True); time.sleep(120)")
 
 
-def backend(reader: str) -> str:
-    """A stand-in backend: reads the window with reader while a child it started holds its stdin; the window
-    writes one line a second later. Answers what the backend read."""
+def backend(reader: str, writes: bool) -> str:
+    """A stand-in backend: reads the window with reader while a child it started holds its stdin. Answers what the
+    backend read. writes: the window writes one line a second after the backend is about to read, else nothing: only a
+    pipe that reads as ended gives an answer then."""
     script = f"""
 import subprocess, sys, time
 from hpc_hub.api.server import server_input
 window = {reader}
-child = subprocess.Popen([sys.executable, "-c", {GRAB!r}])
-time.sleep(0.5)
-print("GOT " + repr(window.readline()), flush=True)
-child.wait()
+child = subprocess.Popen([sys.executable, "-c", {GRAB!r}], stdout=subprocess.PIPE, text=True)
+assert child.stdout.readline() == "held\\n"
+print("reads", flush=True)
+try:
+    print("GOT " + repr(window.readline()), flush=True)
+finally:
+    child.kill()
+    child.wait()
 """
-    p = subprocess.Popen([sys.executable, "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                         cwd=ROOT)
-    time.sleep(1.2)
-    p.stdin.write("hello\n")
-    p.stdin.flush()
-    out, _ = p.communicate(timeout=20)
-    return out
+    with subprocess.Popen([sys.executable, "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                          cwd=ROOT) as p:
+        late = threading.Timer(60, p.stdin.close)  # a read that waits for the window ends here, and says so
+        late.daemon = True  # a test that fails before it is cancelled is not held up by it
+        late.start()
+        assert p.stdout.readline() == "reads\n"
+        if writes:
+            time.sleep(1)
+            p.stdin.write("hello\n")
+            p.stdin.flush()
+        got, waited = p.stdout.readline(), not late.is_alive()
+        late.cancel()
+        assert not waited, "it waited for the window's next line"
+        return got
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="no fcntl: the pipe can't be made non-blocking this way")
 def test_a_program_started_by_the_backend_cannot_end_its_window_pipe():
-    assert "GOT 'hello\\n'" in backend("server_input()")
+    assert "GOT 'hello\\n'" in backend("server_input()", writes=True)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="no fcntl")
 def test_without_it_the_window_pipe_reads_as_ended():
     # what happened at 01:41: the shared stdin read as empty, so serve() ended
-    assert "GOT ''" in backend("sys.stdin")
+    assert "GOT ''" in backend("sys.stdin", writes=False)
 
 
 @pytest.mark.source_scan
@@ -121,3 +136,32 @@ def test_the_stdin_check_reads_the_mutation_jobs_copy_too():
     """As mutmut 3.10 writes a changed file: the function under its own name (wrapped), its original again as
     x_<name>__mutmut_orig, and each mutant as x_<name>__mutmut_<n>."""
     _check_run_ssh(MUTMUT_COPY)
+
+
+@pytest.mark.parametrize("first", ["", "sys.__stdout__ = None"], ids=["as it starts", "nothing else holds stdout"])
+def test_answers_and_what_is_printed_go_two_ways(first):
+    """As python -m hpc_hub.api starts: the window's stream gets the answers only, stderr (the log) all the rest. Also
+    when nothing holds the old sys.stdout any more: Python then closes it, and the answers' pipe must stay open."""
+    script = f"""
+import gc, sys
+from hpc_hub.api.server import Server, server_output
+{first}
+print("before", end=";")
+out = server_output()
+sys.stdout = sys.stderr
+gc.collect()
+print("stray")
+Server(out).send({{"id": 1, "result": "typed-word"}})
+print("stray again")
+"""
+    res = subprocess.run([sys.executable, "-c", script], capture_output=True, cwd=ROOT, timeout=60)
+    assert res.stdout == b'before;{"id":1,"result":"typed-word"}\n', res.stderr  # no \r, on Windows neither
+    assert res.stderr.split() == [b"stray", b"stray", b"again"]
+
+
+@pytest.mark.source_scan
+def test_the_backend_answers_on_the_windows_own_stream():
+    main = (ROOT / "hpc_hub" / "api" / "__main__.py").read_text()
+    assert "protocol = server_output()\nsys.stdout = sys.stderr" in main and "Server(out=protocol)" in main
+    with pytest.raises(TypeError):
+        Server()  # no way of its own to stdout: the one who makes it says where answers go

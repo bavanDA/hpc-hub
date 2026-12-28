@@ -1,6 +1,5 @@
 import posixpath
 import re
-import shlex
 import threading
 import time
 
@@ -110,7 +109,7 @@ def open_project(cluster: str, path: str, main: str = "") -> dict:
         raise ValueError(t("backend.latex.files.givePath"))
     if path.endswith(".tex"):
         folder, rel = posixpath.dirname(path), posixpath.basename(path)
-        if ssh.run(f"test -f {shlex.quote(path)}", timeout=30).returncode != 0:
+        if ssh.run(f"test -f {remote_fs.q(path)}", timeout=30).returncode != 0:
             raise FileNotFoundError(t("backend.latex.files.noFile", path=path))
     else:
         folder = path.rstrip("/") or "/"

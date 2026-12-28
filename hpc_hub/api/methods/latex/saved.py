@@ -21,10 +21,12 @@ def git_restore(cluster: str, folder: str, version: str) -> dict:
 
 
 @method("latex.git_put_back")
-def git_put_back(cluster: str, folder: str, path: str, line: int, expect: list[str], lines: list[str]) -> None:
-    """Lines from `line` that still read `expect` become `lines`; path is from the repository's top."""
+def git_put_back(cluster: str, folder: str, path: str, line: int, expect: list[str], lines: list[str],
+                 before: list[str] | None = None, after: list[str] | None = None) -> None:
+    """Lines from `line` that still read `expect`, between `before` and `after`, become `lines`; path is from the
+    repository's top."""
     ssh = hub().connected(cluster).ssh
     if path.startswith("/") or ".." in path.split("/"):
         raise ValueError(t("backend.latex.badPath"))
     root = history.state(ssh, folder)["root"]
-    saved.put_back(ssh, f"{root}/{path}", int(line), expect, lines)
+    saved.put_back(ssh, f"{root}/{path}", int(line), expect, lines, before, after)

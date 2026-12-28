@@ -41,7 +41,7 @@ def _follow(s, job_id: str) -> dict:
             "title": t("backend.vscode.tabTitle", cluster=s.cfg.name, job=job_id), "color": tmux.AGENT_COLORS["vscode"]}
 
 
-@method("tools.vscode_start", slurm=True)
+@method("tools.vscode_start", slow=True, slurm=True)
 def vscode_start(cluster: str, folder: str = "", target: str = "", job: str = "", replace_job: bool = False,
                  profile: dict | None = None, remember: bool = False, remember_folder: bool = False,
                  ask: bool | None = None) -> dict:

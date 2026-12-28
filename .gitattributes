@@ -1,4 +1,8 @@
 # Shell scripts keep LF on Windows checkouts too (CI runs them in MSYS2 bash)
 *.sh text eol=lf
+# Files HPC Hub sends to a cluster as they are: LF there even from a Windows checkout (the skill
+# listing reads SKILL.md line by line; guard_files/trash is a bash script)
+hpc_hub/agents/skill_catalog/** text eol=lf
+hpc_hub/agents/guard_files/** text eol=lf
 # The openconnect locks too: fetch_openconnect_msys2_pins.sh reads them in MSYS2 bash
 packaging/vpn/*.lock text eol=lf

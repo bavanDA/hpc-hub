@@ -1,11 +1,15 @@
-import type { Choice, Plan, Scan } from '../../types/backup'
+import type { Choice, CopyEnd, Covers, Plan, Scan } from '../../types/backup'
 import { REMAKE } from './classes'
 
 export type Step = 'start' | 'scanning' | 'risk' | 'plan' | 'space' | 'copy' | 'done'
 export type Options = { horizon: number; whole: boolean; everything: boolean; codeToHome: boolean }
 
 // The flow's place per cluster, kept outside React so it survives leaving the page
-export type Kept = { step: Step; scan: string; copy: string; job: string; tried: string }
+export type Kept = {
+  step: Step; scan: string; copy: string; job: string; tried: string
+  end?: CopyEnd | null  // of the copy that the last step shows
+  covers?: Covers | null  // of the plan of the copy that runs or ended
+}
 
 const RUNNING = new Set(['starting', 'waiting_for_node', 'scanning', 'thinking'])
 export const scanRunning = (s?: Scan | null) => !!s && RUNNING.has(s.state)

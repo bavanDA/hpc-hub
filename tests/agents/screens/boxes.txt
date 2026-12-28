@@ -1,0 +1,4021 @@
+Screens of real programs (ChatGPT's codex 0.172, Claude Code 2.1.355), the last rows of each pane, paths made up.
+Name: program, width, folder or the chat's name, idle or at work, lines in the box (tall: more than the pane has).
+
+### codex 120-long-idle0
+                                                 ⣀⣾⣿⣿⠃ ⣀⣴⣾⣿⣿⡿⠟⠋ ⣀⡀ ⠈⠙⢿⣿⣿⣧
+                                              ⣀⣶⣿⣿⣿⣿⡇ ⢸⣿⣿⡿⠛⠉⢀⣠⣴⣿⣿⣿⣷⣦⣀⠈⢻⣿⣿⡇
+                                             ⣰⣿⣿⡿⢿⣿⣿⡇ ⢸⣿⣿⢀⣤⣶⣿⣿⣿⠟⠛⠻⣿⣿⣿⣿⣮⣿⣿⡷
+                                            ⢰⣿⣿⡟⠁⢸⣿⣿⡇ ⢸⣿⣿⣿⣿⠿⠿⣿⣿⣿⣦⣄⡀⠈⠛⠿⣿⣿⣿⣧⡀
+                                            ⣾⣿⣿⠃ ⢸⣿⣿⡇ ⢸⣿⣿⠋⠁  ⠈⠙⢻⣿⣿⣿⣶⣤⡀ ⠹⢿⣿⣷⡄
+                                            ⢸⣿⣿⣇ ⠸⣿⣿⣷⣦⣼⣿⣿      ⢸⣿⣿⠻⢿⣿⣿⡇ ⠘⣿⣿⣿
+                                            ⠈⢿⣿⣿⣦⡀⠈⠛⠿⣿⣿⣿⣿⣄⡀  ⢀⣠⣼⣿⣿  ⣿⣿⡇  ⣿⣿⣿⠇
+                                              ⢻⣿⣿⣿⣷⣦⣀⠈⠙⠻⣿⣿⣿⣶⣶⣿⣿⣿⣿⣿  ⣿⣿⡇ ⣠⣿⣿⣿
+                                              ⢸⣿⣿⡿⢿⣿⣿⣿⣦⣠⣴⣿⣿⣿⡿⠟⠋⢸⣿⣿  ⣿⣿⣷⣴⣿⣿⣿⠃
+                                              ⠘⣿⣿⣷ ⠈⠛⢿⣿⣿⣿⠿⠋⠉ ⣠⣴⣿⣿⣿  ⣿⣿⣿⣿⣿⠟⠁
+                                               ⠻⣿⣿⣿⣤⣀ ⠈⠉ ⢀⣤⣶⣿⣿⣿⠿⠟⠁ ⣰⣿⣿⡟⠋⠁
+                                                ⠈⠿⣿⣿⣿⣿⣶⣾⣿⣿⣿⣿⠟⠋⠁  ⣠⣼⣿⣿⡟
+                                                   ⠙⠛⠛⠛⠻⠛⢿⣿⣿⣿⣿⣷⣾⣿⣿⣿⡿⠏
+                                                          ⠈⠙⠛⠿⠿⠿⠿⠛⠉
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/project/xyz/ab123/survey-of-everything/solver-2026/run-with-a-long-name
+  ← for agents · ? for shortcuts
+
+### codex 120-long-idle1
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/project/xyz/ab123/survey-of-everything/solver-2026/run-with-a-long-name
+
+### codex 120-long-idle7
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/project/xyz/ab123/survey-of-everything/solver-2026/run-with-a-long-name
+
+### codex 120-long-idleTall
+
+
+
+› line 17                                                                                                              ↑
+  line 18
+  line 19
+  line 20
+  line 21
+  line 22
+  line 23
+  line 24
+  line 25
+  line 26
+  line 27
+  line 28
+  line 29
+  line 30
+  line 31
+  line 32
+  line 33
+  line 34
+  line 35
+  line 36
+  line 37
+  line 38
+  line 39
+
+### codex 120-long-work0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+◦ Working (2s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/project/xyz/ab123/survey-of-everything/solver-2026/run-with-a-long-name · hello there
+  ← for agents · ? for shortcuts
+
+### codex 120-long-work1
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (2s • esc to interrupt)
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/project/xyz/ab123/survey-of-everything/solver-2026/run-with-a-long-name · hello there
+  tab to queue message
+
+### codex 120-long-work7
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (4s • esc to interrupt)
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/project/xyz/ab123/survey-of-everything/solver-2026/run-with-a-long-name · hello there
+  tab to queue message
+
+### codex 120-other-idle0
+                                                 ⣀⣾⣿⣿⠃ ⣀⣴⣾⣿⣿⡿⠟⠋ ⣀⡀ ⠈⠙⢿⣿⣿⣧
+                                              ⣀⣶⣿⣿⣿⣿⡇ ⢸⣿⣿⡿⠛⠉⢀⣠⣴⣿⣿⣿⣷⣦⣀⠈⢻⣿⣿⡇
+                                             ⣰⣿⣿⡿⢿⣿⣿⡇ ⢸⣿⣿⢀⣤⣶⣿⣿⣿⠟⠛⠻⣿⣿⣿⣿⣮⣿⣿⡷
+                                            ⢰⣿⣿⡟⠁⢸⣿⣿⡇ ⢸⣿⣿⣿⣿⠿⠿⣿⣿⣿⣦⣄⡀⠈⠛⠿⣿⣿⣿⣧⡀
+                                            ⣾⣿⣿⠃ ⢸⣿⣿⡇ ⢸⣿⣿⠋⠁  ⠈⠙⢻⣿⣿⣿⣶⣤⡀ ⠹⢿⣿⣷⡄
+                                            ⢸⣿⣿⣇ ⠸⣿⣿⣷⣦⣼⣿⣿      ⢸⣿⣿⠻⢿⣿⣿⡇ ⠘⣿⣿⣿
+                                            ⠈⢿⣿⣿⣦⡀⠈⠛⠿⣿⣿⣿⣿⣄⡀  ⢀⣠⣼⣿⣿  ⣿⣿⡇  ⣿⣿⣿⠇
+                                              ⢻⣿⣿⣿⣷⣦⣀⠈⠙⠻⣿⣿⣿⣶⣶⣿⣿⣿⣿⣿  ⣿⣿⡇ ⣠⣿⣿⣿
+                                              ⢸⣿⣿⡿⢿⣿⣿⣿⣦⣠⣴⣿⣿⣿⡿⠟⠋⢸⣿⣿  ⣿⣿⣷⣴⣿⣿⣿⠃
+                                              ⠘⣿⣿⣷ ⠈⠛⢿⣿⣿⣿⠿⠋⠉ ⣠⣴⣿⣿⣿  ⣿⣿⣿⣿⣿⠟⠁
+                                               ⠻⣿⣿⣿⣤⣀ ⠈⠉ ⢀⣤⣶⣿⣿⣿⠿⠟⠁ ⣰⣿⣿⡟⠋⠁
+                                                ⠈⠿⣿⣿⣿⣿⣶⣾⣿⣿⣿⣿⠟⠋⠁  ⣠⣼⣿⣿⡟
+                                                   ⠙⠛⠛⠛⠻⠛⢿⣿⣿⣿⣿⣷⣾⣿⣿⣿⡿⠏
+                                                          ⠈⠙⠛⠿⠿⠿⠿⠛⠉
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/プロジェクト/مقاله
+  ← for agents · ? for shortcuts
+
+### codex 120-other-idle1
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/プロジェクト/مقاله
+
+### codex 120-other-idle7
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/プロジェクト/مقاله
+
+### codex 120-other-idleTall
+
+
+
+› line 17                                                                                                              ↑
+  line 18
+  line 19
+  line 20
+  line 21
+  line 22
+  line 23
+  line 24
+  line 25
+  line 26
+  line 27
+  line 28
+  line 29
+  line 30
+  line 31
+  line 32
+  line 33
+  line 34
+  line 35
+  line 36
+  line 37
+  line 38
+  line 39
+
+### codex 120-other-work0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+◦ Working (2s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/プロジェクト/مقاله · hello there
+  ← for agents · ? for shortcuts
+
+### codex 120-other-work1
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (2s • esc to interrupt)
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/プロジェクト/مقاله · hello there
+  tab to queue message
+
+### codex 120-other-work7
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (4s • esc to interrupt)
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/プロジェクト/مقاله · hello there
+  tab to queue message
+
+### codex 120-short-idle0
+                                                 ⣀⣾⣿⣿⠃ ⣀⣴⣾⣿⣿⡿⠟⠋ ⣀⡀ ⠈⠙⢿⣿⣿⣧
+                                              ⣀⣶⣿⣿⣿⣿⡇ ⢸⣿⣿⡿⠛⠉⢀⣠⣴⣿⣿⣿⣷⣦⣀⠈⢻⣿⣿⡇
+                                             ⣰⣿⣿⡿⢿⣿⣿⡇ ⢸⣿⣿⢀⣤⣶⣿⣿⣿⠟⠛⠻⣿⣿⣿⣿⣮⣿⣿⡷
+                                            ⢰⣿⣿⡟⠁⢸⣿⣿⡇ ⢸⣿⣿⣿⣿⠿⠿⣿⣿⣿⣦⣄⡀⠈⠛⠿⣿⣿⣿⣧⡀
+                                            ⣾⣿⣿⠃ ⢸⣿⣿⡇ ⢸⣿⣿⠋⠁  ⠈⠙⢻⣿⣿⣿⣶⣤⡀ ⠹⢿⣿⣷⡄
+                                            ⢸⣿⣿⣇ ⠸⣿⣿⣷⣦⣼⣿⣿      ⢸⣿⣿⠻⢿⣿⣿⡇ ⠘⣿⣿⣿
+                                            ⠈⢿⣿⣿⣦⡀⠈⠛⠿⣿⣿⣿⣿⣄⡀  ⢀⣠⣼⣿⣿  ⣿⣿⡇  ⣿⣿⣿⠇
+                                              ⢻⣿⣿⣿⣷⣦⣀⠈⠙⠻⣿⣿⣿⣶⣶⣿⣿⣿⣿⣿  ⣿⣿⡇ ⣠⣿⣿⣿
+                                              ⢸⣿⣿⡿⢿⣿⣿⣿⣦⣠⣴⣿⣿⣿⡿⠟⠋⢸⣿⣿  ⣿⣿⣷⣴⣿⣿⣿⠃
+                                              ⠘⣿⣿⣷ ⠈⠛⢿⣿⣿⣿⠿⠋⠉ ⣠⣴⣿⣿⣿  ⣿⣿⣿⣿⣿⠟⠁
+                                               ⠻⣿⣿⣿⣤⣀ ⠈⠉ ⢀⣤⣶⣿⣿⣿⠿⠟⠁ ⣰⣿⣿⡟⠋⠁
+                                                ⠈⠿⣿⣿⣿⣿⣶⣾⣿⣿⣿⣿⠟⠋⠁  ⣠⣼⣿⣿⡟
+                                                   ⠙⠛⠛⠛⠻⠛⢿⣿⣿⣿⣿⣷⣾⣿⣿⣿⡿⠏
+                                                          ⠈⠙⠛⠿⠿⠿⠿⠛⠉
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/proj
+  ← for agents · ? for shortcuts
+
+### codex 120-short-idle1
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/proj
+
+### codex 120-short-idle7
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/proj
+
+### codex 120-short-idleTall
+
+
+
+› line 17                                                                                                              ↑
+  line 18
+  line 19
+  line 20
+  line 21
+  line 22
+  line 23
+  line 24
+  line 25
+  line 26
+  line 27
+  line 28
+  line 29
+  line 30
+  line 31
+  line 32
+  line 33
+  line 34
+  line 35
+  line 36
+  line 37
+  line 38
+  line 39
+
+### codex 120-short-work0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (2s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/proj · hello there
+  ← for agents · ? for shortcuts
+
+### codex 120-short-work1
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (5s • esc to interrupt)
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/proj · hello there
+  tab to queue message
+
+### codex 120-short-work7
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (6s • esc to interrupt)
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/proj · hello there
+  tab to queue message
+
+### codex 30-long-idle0
+
+  >_ OpenAI Codex (v0.172.0)
+     …026/run-with-a-long-name
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /usr/
+  dPSBjH/project/xyz/ab123/
+  survey-of-everything/solver…
+  ← for agents
+
+### codex 30-long-idle1
+
+  >_ OpenAI Codex (v0.172.0)
+     …026/run-with-a-long-name
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next message
+
+  GPT-6-Astra medium · /usr/
+  dPSBjH/project/xyz/ab123/
+  survey-of-everything/solver-
+  2026/run-with-a-long-name
+
+### codex 30-long-idle7
+
+  >_ OpenAI Codex (v0.172.0)
+     …026/run-with-a-long-name
+
+
+
+
+
+
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /usr/
+  dPSBjH/project/xyz/ab123/
+  survey-of-everything/solver-
+  2026/run-with-a-long-name
+
+### codex 30-long-idleTall
+
+  >_ OpenAI Codex (v0.172.0)
+     …026/run-with-a-long-name
+
+
+
+
+
+
+› line 11                    ↑
+  line 12
+  line 13
+  line 14
+  line 15
+  line 16
+  line 17
+  line 18
+  line 19
+  line 20
+  line 21
+  line 22
+  line 23
+
+### codex 30-long-work0
+
+  >_ OpenAI Codex (v0.172.0)
+     …026/run-with-a-long-name
+
+
+› hello there
+
+
+
+
+
+
+
+
+
+◦ Working (2s • esc to interr…
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /usr/
+  dPSBjH/project/xyz/ab123/
+  survey-of-everything/solver…
+  ← for agents
+
+### codex 30-long-work1
+
+  >_ OpenAI Codex (v0.172.0)
+     …026/run-with-a-long-name
+
+
+› hello there
+
+
+
+
+
+
+
+
+
+• Working (2s • esc to interr…
+
+
+› next message
+
+  GPT-6-Astra medium · /usr/
+  dPSBjH/project/xyz/ab123/
+  survey-of-everything/solver…
+  tab to queue message
+
+### codex 30-long-work7
+
+  >_ OpenAI Codex (v0.172.0)
+     …026/run-with-a-long-name
+
+
+› hello there
+
+
+• Working (3s • esc to interr…
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /usr/
+  dPSBjH/project/xyz/ab123/
+  survey-of-everything/solver…
+  tab to queue message
+
+### codex 30-other-idle0
+
+  >_ OpenAI Codex (v0.172.0)
+     /tmp/…/プロジェクト/مقاله
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /usr/
+  dPSBjH/プロジェクト/مقاله
+  ← for agents
+
+### codex 30-other-idle1
+
+  >_ OpenAI Codex (v0.172.0)
+     /tmp/…/プロジェクト/مقاله
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next message
+
+  GPT-6-Astra medium · /usr/
+  dPSBjH/プロジェクト/مقاله
+
+### codex 30-other-idle7
+
+  >_ OpenAI Codex (v0.172.0)
+     /tmp/…/プロジェクト/مقاله
+
+
+
+
+
+
+
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /usr/
+  dPSBjH/プロジェクト/مقاله
+
+### codex 30-other-idleTall
+
+  >_ OpenAI Codex (v0.172.0)
+     /tmp/…/プロジェクト/مقاله
+
+
+
+
+
+
+› line 11                    ↑
+  line 12
+  line 13
+  line 14
+  line 15
+  line 16
+  line 17
+  line 18
+  line 19
+  line 20
+  line 21
+  line 22
+  line 23
+
+### codex 30-other-work0
+
+  >_ OpenAI Codex (v0.172.0)
+     /tmp/…/プロジェクト/مقاله
+
+
+› hello there
+
+
+
+
+
+
+
+
+
+◦ Working (2s • esc to interr…
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /usr/
+  dPSBjH/プロジェクト/مقاله ·
+  hello there
+  ← for agents
+
+### codex 30-other-work1
+
+  >_ OpenAI Codex (v0.172.0)
+     /tmp/…/プロジェクト/مقاله
+
+
+› hello there
+
+
+
+
+
+
+
+
+
+• Working (2s • esc to interr…
+
+
+› next message
+
+  GPT-6-Astra medium · /usr/
+  dPSBjH/プロジェクト/مقاله ·
+  hello there
+  tab to queue message
+
+### codex 30-other-work7
+
+  >_ OpenAI Codex (v0.172.0)
+     /tmp/…/プロジェクト/مقاله
+
+
+› hello there
+
+
+• Working (3s • esc to interr…
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /usr/
+  dPSBjH/プロジェクト/مقاله ·
+  hello there
+  tab to queue message
+
+### codex 30-short-idle0
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /usr/
+  dPSBjH/proj
+  ← for agents
+
+### codex 30-short-idle1
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next message
+
+  GPT-6-Astra medium · /usr/
+  dPSBjH/proj
+
+### codex 30-short-idle7
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+
+
+
+
+
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /usr/
+  dPSBjH/proj
+
+### codex 30-short-idleTall
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+
+
+
+
+› line 11                    ↑
+  line 12
+  line 13
+  line 14
+  line 15
+  line 16
+  line 17
+  line 18
+  line 19
+  line 20
+  line 21
+  line 22
+  line 23
+
+### codex 30-short-work0
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+› hello there
+
+
+
+
+
+
+
+
+
+
+◦ Working (2s • esc to interr…
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /usr/
+  dPSBjH/proj · hello there
+  ← for agents
+
+### codex 30-short-work1
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+› hello there
+
+
+
+
+
+
+
+
+
+
+• Working (2s • esc to interr…
+
+
+› next message
+
+  GPT-6-Astra medium · /usr/
+  dPSBjH/proj · hello there
+  tab to queue message
+
+### codex 30-short-work7
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+› hello there
+
+
+
+• Working (3s • esc to interr…
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /usr/
+  dPSBjH/proj · hello there
+  tab to queue message
+
+### codex 40-long-idle0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/
+  project/xyz/ab123/survey-of-
+  everything/solver-2026/run-with-a-…
+  ← for agents · ? for shortcuts
+
+### codex 40-long-idle1
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/
+  project/xyz/ab123/survey-of-
+  everything/solver-2026/run-with-a-
+  long-name
+
+### codex 40-long-idle7
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/
+  project/xyz/ab123/survey-of-
+  everything/solver-2026/run-with-a-
+  long-name
+
+### codex 40-long-idleTall
+     /home/jdoey/…/run-with-a-long-name
+
+
+
+
+
+
+
+
+› line 13                              ↑
+  line 14
+  line 15
+  line 16
+  line 17
+  line 18
+  line 19
+  line 20
+  line 21
+  line 22
+  line 23
+  line 24
+  line 25
+  line 26
+  line 27
+  line 28
+  line 29
+
+### codex 40-long-work0
+
+› hello there
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+◦ Working (3s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/
+  project/xyz/ab123/survey-of-
+  everything/solver-2026/run-with-a-…
+  ← for agents · ? for shortcuts
+
+### codex 40-long-work1
+
+› hello there
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (4s • esc to interrupt)
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/
+  project/xyz/ab123/survey-of-
+  everything/solver-2026/run-with-a-…
+  tab to queue message
+
+### codex 40-long-work7
+
+› hello there
+
+
+
+
+
+
+
+
+• Working (6s • esc to interrupt)
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/
+  project/xyz/ab123/survey-of-
+  everything/solver-2026/run-with-a-…
+  tab to queue message
+
+### codex 40-other-idle0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/プロ
+  ジェクト/مقاله
+  ← for agents · ? for shortcuts
+
+### codex 40-other-idle1
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/プロ
+  ジェクト/مقاله
+
+### codex 40-other-idle7
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/プロ
+  ジェクト/مقاله
+
+### codex 40-other-idleTall
+     /home/jdoey/プロジェクト/مقاله
+
+
+
+
+
+
+
+
+› line 13                              ↑
+  line 14
+  line 15
+  line 16
+  line 17
+  line 18
+  line 19
+  line 20
+  line 21
+  line 22
+  line 23
+  line 24
+  line 25
+  line 26
+  line 27
+  line 28
+  line 29
+
+### codex 40-other-work0
+
+› hello there
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+◦ Working (2s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/プロ
+  ジェクト/مقاله · hello there
+  ← for agents · ? for shortcuts
+
+### codex 40-other-work1
+
+› hello there
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+◦ Working (3s • esc to interrupt)
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/プロ
+  ジェクト/مقاله · hello there
+  tab to queue message
+
+### codex 40-other-work7
+
+› hello there
+
+
+
+
+
+
+
+
+
+◦ Working (4s • esc to interrupt)
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/プロ
+  ジェクト/مقاله · hello there
+  tab to queue message
+
+### codex 40-short-idle0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/proj
+  ← for agents · ? for shortcuts
+
+### codex 40-short-idle1
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/proj
+
+### codex 40-short-idle7
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/proj
+
+### codex 40-short-idleTall
+     /home/jdoey/proj
+
+
+
+
+
+
+
+
+› line 13                              ↑
+  line 14
+  line 15
+  line 16
+  line 17
+  line 18
+  line 19
+  line 20
+  line 21
+  line 22
+  line 23
+  line 24
+  line 25
+  line 26
+  line 27
+  line 28
+  line 29
+
+### codex 40-short-work0
+
+› hello there
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+◦ Working (2s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/proj
+  · hello there
+  ← for agents · ? for shortcuts
+
+### codex 40-short-work1
+
+› hello there
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+◦ Working (3s • esc to interrupt)
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/proj
+  · hello there
+  tab to queue message
+
+### codex 40-short-work7
+
+› hello there
+
+
+
+
+
+
+
+
+
+◦ Working (4s • esc to interrupt)
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/proj
+  · hello there
+  tab to queue message
+
+### codex 60-long-idle0
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/project/…/solver-2026/run-with-a-long-name
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/project/xyz/ab123/survey-
+  of-everything/solver-2026/run-with-a-long-name
+  ← for agents · ? for shortcuts
+
+### codex 60-long-idle1
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/project/…/solver-2026/run-with-a-long-name
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/project/xyz/ab123/survey-
+  of-everything/solver-2026/run-with-a-long-name
+
+### codex 60-long-idle7
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/project/…/solver-2026/run-with-a-long-name
+
+
+
+
+
+
+
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/project/xyz/ab123/survey-
+  of-everything/solver-2026/run-with-a-long-name
+
+### codex 60-long-idleTall
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/project/…/solver-2026/run-with-a-long-name
+
+
+
+
+
+
+› line 11                                                  ↑
+  line 12
+  line 13
+  line 14
+  line 15
+  line 16
+  line 17
+  line 18
+  line 19
+  line 20
+  line 21
+  line 22
+  line 23
+
+### codex 60-long-work0
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/project/…/solver-2026/run-with-a-long-name
+
+
+› hello there
+
+
+
+
+
+
+
+
+
+◦ Working (2s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/project/xyz/ab123/survey-
+  of-everything/solver-2026/run-with-a-long-name · hello
+  there
+  ← for agents · ? for shortcuts
+
+### codex 60-long-work1
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/project/…/solver-2026/run-with-a-long-name
+
+
+› hello there
+
+
+
+
+
+
+
+
+
+• Working (2s • esc to interrupt)
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/project/xyz/ab123/survey-
+  of-everything/solver-2026/run-with-a-long-name · hello
+  there
+  tab to queue message
+
+### codex 60-long-work7
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/project/…/solver-2026/run-with-a-long-name
+
+
+› hello there
+
+
+• Working (3s • esc to interrupt)
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/project/xyz/ab123/survey-
+  of-everything/solver-2026/run-with-a-long-name · hello
+  there
+  tab to queue message
+
+### codex 60-other-idle0
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/プロジェクト/مقاله
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/プロジェクト/مقاله
+  ← for agents · ? for shortcuts
+
+### codex 60-other-idle1
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/プロジェクト/مقاله
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/プロジェクト/مقاله
+
+### codex 60-other-idle7
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/プロジェクト/مقاله
+
+
+
+
+
+
+
+
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/プロジェクト/مقاله
+
+### codex 60-other-idleTall
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/プロジェクト/مقاله
+
+
+
+
+
+
+› line 11                                                  ↑
+  line 12
+  line 13
+  line 14
+  line 15
+  line 16
+  line 17
+  line 18
+  line 19
+  line 20
+  line 21
+  line 22
+  line 23
+
+### codex 60-other-work0
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/プロジェクト/مقاله
+
+
+› hello there
+
+
+
+
+
+
+
+
+
+
+◦ Working (2s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/プロジェクト/مقاله ·
+  hello there
+  ← for agents · ? for shortcuts
+
+### codex 60-other-work1
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/プロジェクト/مقاله
+
+
+› hello there
+
+
+
+
+
+
+
+
+
+
+• Working (2s • esc to interrupt)
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/プロジェクト/مقاله ·
+  hello there
+  tab to queue message
+
+### codex 60-other-work7
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/プロジェクト/مقاله
+
+
+› hello there
+
+
+
+• Working (4s • esc to interrupt)
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/プロジェクト/مقاله ·
+  hello there
+  tab to queue message
+
+### codex 60-short-idle0
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/proj
+  ← for agents · ? for shortcuts
+
+### codex 60-short-idle1
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/proj
+
+### codex 60-short-idle7
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+
+
+
+
+
+
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/proj
+
+### codex 60-short-idleTall
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+
+
+
+
+› line 11                                                  ↑
+  line 12
+  line 13
+  line 14
+  line 15
+  line 16
+  line 17
+  line 18
+  line 19
+  line 20
+  line 21
+  line 22
+  line 23
+
+### codex 60-short-work0
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+› hello there
+
+
+
+
+
+
+
+
+
+
+
+• Working (2s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/proj · hello there
+  ← for agents · ? for shortcuts
+
+### codex 60-short-work1
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+› hello there
+
+
+
+
+
+
+
+
+
+
+
+◦ Working (3s • esc to interrupt)
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/proj · hello there
+  tab to queue message
+
+### codex 60-short-work7
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+› hello there
+
+
+
+
+◦ Working (4s • esc to interrupt)
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/proj · hello there
+  tab to queue message
+
+### codex 80-long-idle0
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/project/xyz/ab123/…/solver-2026/run-with-a-long-name
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/project/xyz/ab123/survey-of-everything/
+  solver-2026/run-with-a-long-name
+  ← for agents · ? for shortcuts
+
+### codex 80-long-idle1
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/project/xyz/ab123/…/solver-2026/run-with-a-long-name
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/project/xyz/ab123/survey-of-everything/
+  solver-2026/run-with-a-long-name
+
+### codex 80-long-idle7
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/project/xyz/ab123/…/solver-2026/run-with-a-long-name
+
+
+
+
+
+
+
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/project/xyz/ab123/survey-of-everything/
+  solver-2026/run-with-a-long-name
+
+### codex 80-long-idleTall
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/project/xyz/ab123/…/solver-2026/run-with-a-long-name
+
+
+
+
+
+
+› line 11                                                                      ↑
+  line 12
+  line 13
+  line 14
+  line 15
+  line 16
+  line 17
+  line 18
+  line 19
+  line 20
+  line 21
+  line 22
+  line 23
+
+### codex 80-long-work0
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/project/xyz/ab123/…/solver-2026/run-with-a-long-name
+
+
+› hello there
+
+
+
+
+
+
+
+
+
+
+◦ Working (2s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/project/xyz/ab123/survey-of-everything/
+  solver-2026/run-with-a-long-name · hello there
+  ← for agents · ? for shortcuts
+
+### codex 80-long-work1
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/project/xyz/ab123/…/solver-2026/run-with-a-long-name
+
+
+› hello there
+
+
+
+
+
+
+
+
+
+
+• Working (2s • esc to interrupt)
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/project/xyz/ab123/survey-of-everything/
+  solver-2026/run-with-a-long-name · hello there
+  tab to queue message
+
+### codex 80-long-work7
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/project/xyz/ab123/…/solver-2026/run-with-a-long-name
+
+
+› hello there
+
+
+
+• Working (3s • esc to interrupt)
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/project/xyz/ab123/survey-of-everything/
+  solver-2026/run-with-a-long-name · hello there
+  tab to queue message
+
+### codex 80-other-idle0
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/プロジェクト/مقاله
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/プロジェクト/مقاله
+  ← for agents · ? for shortcuts
+
+### codex 80-other-idle1
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/プロジェクト/مقاله
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/プロジェクト/مقاله
+
+### codex 80-other-idle7
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/プロジェクト/مقاله
+
+
+
+
+
+
+
+
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/プロジェクト/مقاله
+
+### codex 80-other-idleTall
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/プロジェクト/مقاله
+
+
+
+
+
+
+› line 11                                                                      ↑
+  line 12
+  line 13
+  line 14
+  line 15
+  line 16
+  line 17
+  line 18
+  line 19
+  line 20
+  line 21
+  line 22
+  line 23
+
+### codex 80-other-work0
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/プロジェクト/مقاله
+
+
+› hello there
+
+
+
+
+
+
+
+
+
+
+
+◦ Working (2s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/プロジェクト/مقاله · hello there
+  ← for agents · ? for shortcuts
+
+### codex 80-other-work1
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/プロジェクト/مقاله
+
+
+› hello there
+
+
+
+
+
+
+
+
+
+
+
+• Working (2s • esc to interrupt)
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/プロジェクト/مقاله · hello there
+  tab to queue message
+
+### codex 80-other-work7
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/プロジェクト/مقاله
+
+
+› hello there
+
+
+
+
+• Working (3s • esc to interrupt)
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/プロジェクト/مقاله · hello there
+  tab to queue message
+
+### codex 80-short-idle0
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/proj
+  ← for agents · ? for shortcuts
+
+### codex 80-short-idle1
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/proj
+
+### codex 80-short-idle7
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+
+
+
+
+
+
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/proj
+
+### codex 80-short-idleTall
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+
+
+
+
+› line 11                                                                      ↑
+  line 12
+  line 13
+  line 14
+  line 15
+  line 16
+  line 17
+  line 18
+  line 19
+  line 20
+  line 21
+  line 22
+  line 23
+
+### codex 80-short-work0
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+› hello there
+
+
+
+
+
+
+
+
+
+
+
+◦ Working (2s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/proj · hello there
+  ← for agents · ? for shortcuts
+
+### codex 80-short-work1
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+› hello there
+
+
+
+
+
+
+
+
+
+
+
+• Working (2s • esc to interrupt)
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/proj · hello there
+  tab to queue message
+
+### codex 80-short-work7
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+› hello there
+
+
+
+
+• Working (3s • esc to interrupt)
+
+
+› next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+
+  GPT-6-Astra medium · /home/jdoey/proj · hello there
+  tab to queue message
+
+### claude 120-name-emoji-idle0
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────── Tidy up 🚀 now ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents                                               ◐ medium · /effort
+
+### claude 120-name-emoji-idle1
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────── Tidy up 🚀 now ─
+❯ next message
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                                                              ◐ medium · /effort
+
+### claude 120-name-han-idle0
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+───────────────────────────────────────────────────────────────────────────────────────────────────── 修复解析器的问题 ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents                                               ◐ medium · /effort
+
+### claude 120-name-han-idle1
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+───────────────────────────────────────────────────────────────────────────────────────────────────── 修复解析器的问题 ─
+❯ next message
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                                                              ◐ medium · /effort
+
+### claude 120-name-heart-idle0
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────── I ❤️  this 👩‍ ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents                                               ◐ medium · /effort
+
+### claude 120-name-heart-idle1
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────── I ❤️  this 👩‍ ─
+❯ next message
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                                                              ◐ medium · /effort
+
+### claude 120-name-latin-idle0
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────── Fix the parser ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents                                               ◐ medium · /effort
+
+### claude 120-name-latin-idle1
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────── Fix the parser ─
+❯ next message
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                                                              ◐ medium · /effort
+
+### claude 120-name-long-idle0
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+ A very long name for this session that goes on and on, much longer than most names are, by far, or so it seems to me… ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents                                               ◐ medium · /effort
+
+### claude 120-name-long-idle1
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+ A very long name for this session that goes on and on, much longer than most names are, by far, or so it seems to me… ─
+❯ next message
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                                                              ◐ medium · /effort
+
+### claude 120-name-persian-idle0
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────── بررسی می‌شود ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents                                               ◐ medium · /effort
+
+### claude 120-name-persian-idle1
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────── بررسی می‌شود ─
+❯ next message
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                                                              ◐ medium · /effort
+
+### claude 120-short-idle0
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents                                               ◐ medium · /effort
+
+### claude 120-short-idle1
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ next message
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking
+
+### claude 120-short-idle7
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                                                           ctrl+g to edit in Vim
+
+### claude 120-short-idleTall
+  line 17
+  line 18
+  line 19
+  line 20
+  line 21
+  line 22
+  line 23
+  line 24
+  line 25
+  line 26
+  line 27
+  line 28
+  line 29
+  line 30
+  line 31
+  line 32
+  line 33
+  line 34
+  line 35
+  line 36
+  line 37
+  line 38
+  line 39
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                                                           ctrl+g to edit in Vim
+
+### claude 120-short-work0
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+❯ hello there
+
+✻ Boogieing…
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents                            ◐ medium · /effort
+
+### claude 120-short-work1
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+❯ hello there
+
+✶ Boogieing…
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ next message
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking
+
+### claude 120-short-work7
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+❯ hello there
+
+· Boogieing…
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                                                           ctrl+g to edit in Vim
+
+### claude 30-name-emoji-idle0
+           Claude Code
+ ▐▛███▛█   v2.1.355
+▝▜██████▀  Opus 5.6
+ ▝▝   ▝▝   API Usage Billing
+           /home/jdoey/proj
+
+
+───────────── Tidy up 🚀 now ─
+❯ 
+──────────────────────────────
+  ⏵⏵ auto mode on · ← for a…
+          ◐ medium · /effort
+
+### claude 30-name-emoji-idle1
+           Claude Code
+ ▐▛███▛█   v2.1.355
+▝▜██████▀  Opus 5.6
+ ▝▝   ▝▝   API Usage Billing
+           /home/jdoey/proj
+
+
+───────────── Tidy up 🚀 now ─
+❯ next message
+──────────────────────────────
+  ⏵⏵ auto mode on
+          ◐ medium · /effort
+
+### claude 30-name-han-idle0
+           Claude Code
+ ▐▛███▛█   v2.1.355
+▝▜██████▀  Opus 5.6
+ ▝▝   ▝▝   API Usage Billing
+           /home/jdoey/proj
+
+
+─────────── 修复解析器的问题 ─
+❯ 
+──────────────────────────────
+  ⏵⏵ auto mode on · ← for a…
+          ◐ medium · /effort
+
+### claude 30-name-han-idle1
+           Claude Code
+ ▐▛███▛█   v2.1.355
+▝▜██████▀  Opus 5.6
+ ▝▝   ▝▝   API Usage Billing
+           /home/jdoey/proj
+
+
+─────────── 修复解析器的问题 ─
+❯ next message
+──────────────────────────────
+  ⏵⏵ auto mode on
+          ◐ medium · /effort
+
+### claude 30-name-heart-idle0
+           Claude Code
+ ▐▛███▛█   v2.1.355
+▝▜██████▀  Opus 5.6
+ ▝▝   ▝▝   API Usage Billing
+           /home/jdoey/proj
+
+
+─────────────── I ❤️  this 👩‍ ─
+❯ 
+──────────────────────────────
+  ⏵⏵ auto mode on · ← for a…
+          ◐ medium · /effort
+
+### claude 30-name-heart-idle1
+           Claude Code
+ ▐▛███▛█   v2.1.355
+▝▜██████▀  Opus 5.6
+ ▝▝   ▝▝   API Usage Billing
+           /home/jdoey/proj
+
+
+─────────────── I ❤️  this 👩‍ ─
+❯ next message
+──────────────────────────────
+  ⏵⏵ auto mode on
+          ◐ medium · /effort
+
+### claude 30-name-latin-idle0
+           Claude Code
+ ▐▛███▛█   v2.1.355
+▝▜██████▀  Opus 5.6
+ ▝▝   ▝▝   API Usage Billing
+           /home/jdoey/proj
+
+
+───────────── Fix the parser ─
+❯ 
+──────────────────────────────
+  ⏵⏵ auto mode on · ← for a…
+          ◐ medium · /effort
+
+### claude 30-name-latin-idle1
+           Claude Code
+ ▐▛███▛█   v2.1.355
+▝▜██████▀  Opus 5.6
+ ▝▝   ▝▝   API Usage Billing
+           /home/jdoey/proj
+
+
+───────────── Fix the parser ─
+❯ next message
+──────────────────────────────
+  ⏵⏵ auto mode on
+          ◐ medium · /effort
+
+### claude 30-name-long-idle0
+           Claude Code
+ ▐▛███▛█   v2.1.355
+▝▜██████▀  Opus 5.6
+ ▝▝   ▝▝   API Usage Billing
+           /home/jdoey/proj
+
+
+ A very long name for this … ─
+❯ 
+──────────────────────────────
+  ⏵⏵ auto mode on · ← for a…
+          ◐ medium · /effort
+
+### claude 30-name-long-idle1
+           Claude Code
+ ▐▛███▛█   v2.1.355
+▝▜██████▀  Opus 5.6
+ ▝▝   ▝▝   API Usage Billing
+           /home/jdoey/proj
+
+
+ A very long name for this … ─
+❯ next message
+──────────────────────────────
+  ⏵⏵ auto mode on
+          ◐ medium · /effort
+
+### claude 30-name-persian-idle0
+           Claude Code
+ ▐▛███▛█   v2.1.355
+▝▜██████▀  Opus 5.6
+ ▝▝   ▝▝   API Usage Billing
+           /home/jdoey/proj
+
+
+──────────────── بررسی می‌شود ─
+❯ 
+──────────────────────────────
+  ⏵⏵ auto mode on · ← for a…
+          ◐ medium · /effort
+
+### claude 30-name-persian-idle1
+           Claude Code
+ ▐▛███▛█   v2.1.355
+▝▜██████▀  Opus 5.6
+ ▝▝   ▝▝   API Usage Billing
+           /home/jdoey/proj
+
+
+──────────────── بررسی می‌شود ─
+❯ next message
+──────────────────────────────
+  ⏵⏵ auto mode on
+          ◐ medium · /effort
+
+### claude 30-short-idle0
+ ▝▝   ▝▝   API Usage Billing
+           /home/jdoey/proj
+
+▎ Auto mode is now Claude
+▎ Code's default permission
+▎ mode.
+▎ Auto mode lets Claude handle
+▎ permission prompts
+▎ automatically. Claude checks
+▎ each tool call for risky
+▎ actions and prompt injection
+▎ before executing, runs the
+▎ ones it assesses as
+▎ lower-risk, and blocks the
+▎ rest.
+▎ https://code.claude.com/docs
+▎ /en/permission-modes
+
+──────────────────────────────
+❯ 
+──────────────────────────────
+  ⏵⏵ auto mode on · ← for a…
+          ◐ medium · /effort
+
+### claude 30-short-idle1
+ ▝▝   ▝▝   API Usage Billing
+           /home/jdoey/proj
+
+▎ Auto mode is now Claude
+▎ Code's default permission
+▎ mode.
+▎ Auto mode lets Claude handle
+▎ permission prompts
+▎ automatically. Claude checks
+▎ each tool call for risky
+▎ actions and prompt injection
+▎ before executing, runs the
+▎ ones it assesses as
+▎ lower-risk, and blocks the
+▎ rest.
+▎ https://code.claude.com/docs
+▎ /en/permission-modes
+
+──────────────────────────────
+❯ next message
+──────────────────────────────
+  ⏵⏵ auto mode on
+          ◐ medium · /effort
+
+### claude 30-short-idle7
+▎ permission prompts
+▎ automatically. Claude checks
+▎ each tool call for risky
+▎ actions and prompt injection
+▎ before executing, runs the
+▎ ones it assesses as
+▎ lower-risk, and blocks the
+▎ rest.
+▎ https://code.claude.com/docs
+▎ /en/permission-modes
+
+──────────────────────────────
+❯ next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+──────────────────────────────
+  ⏵⏵ auto mode on
+       ctrl+g to edit in Vim
+
+### claude 30-short-idleTall
+  line 5
+  line 6
+  line 7
+  line 8
+  line 9
+  line 10
+  line 11
+  line 12
+  line 13
+  line 14
+  line 15
+  line 16
+  line 17
+  line 18
+  line 19
+  line 20
+  line 21
+  line 22
+  line 23
+
+──────────────────────────────
+  ⏵⏵ auto mode on
+       ctrl+g to edit in Vim
+
+### claude 30-short-work0
+           Claude Code
+ ▐▛███▛█   v2.1.355
+▝▜██████▀  Opus 5.6
+ ▝▝   ▝▝   API Usage Billing
+           /home/jdoey/proj
+
+
+❯ hello there
+
+✻ Caramelizing…
+
+──────────────────────────────
+❯ 
+──────────────────────────────
+  ⏵⏵ auto mode on · esc to …
+          ◐ medium · /effort
+
+### claude 30-short-work1
+           Claude Code
+ ▐▛███▛█   v2.1.355
+▝▜██████▀  Opus 5.6
+ ▝▝   ▝▝   API Usage Billing
+           /home/jdoey/proj
+
+
+❯ hello there
+
+✢ Caramelizing…
+
+──────────────────────────────
+❯ next message
+──────────────────────────────
+  ⏵⏵ auto mode on
+          ◐ medium · /effort
+
+### claude 30-short-work7
+           Claude Code
+ ▐▛███▛█   v2.1.355
+▝▜██████▀  Opus 5.6
+ ▝▝   ▝▝   API Usage Billing
+           /home/jdoey/proj
+
+
+❯ hello there
+
+✻ Caramelizing…
+
+──────────────────────────────
+❯ next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+──────────────────────────────
+  ⏵⏵ auto mode on
+       ctrl+g to edit in Vim
+
+### claude 40-name-emoji-idle0
+           Claude Code v2.1.355
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+─────────────────────── Tidy up 🚀 now ─
+❯ 
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                    ◐ medium · /effort
+
+### claude 40-name-emoji-idle1
+           Claude Code v2.1.355
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+─────────────────────── Tidy up 🚀 now ─
+❯ next message
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                    ◐ medium · /effort
+
+### claude 40-name-han-idle0
+           Claude Code v2.1.355
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+───────────────────── 修复解析器的问题 ─
+❯ 
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                    ◐ medium · /effort
+
+### claude 40-name-han-idle1
+           Claude Code v2.1.355
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+───────────────────── 修复解析器的问题 ─
+❯ next message
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                    ◐ medium · /effort
+
+### claude 40-name-heart-idle0
+           Claude Code v2.1.355
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+───────────────────────── I ❤️  this 👩‍ ─
+❯ 
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                    ◐ medium · /effort
+
+### claude 40-name-heart-idle1
+           Claude Code v2.1.355
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+───────────────────────── I ❤️  this 👩‍ ─
+❯ next message
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                    ◐ medium · /effort
+
+### claude 40-name-latin-idle0
+           Claude Code v2.1.355
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+─────────────────────── Fix the parser ─
+❯ 
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                    ◐ medium · /effort
+
+### claude 40-name-latin-idle1
+           Claude Code v2.1.355
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+─────────────────────── Fix the parser ─
+❯ next message
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                    ◐ medium · /effort
+
+### claude 40-name-long-idle0
+           Claude Code v2.1.355
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+ A very long name for this session th… ─
+❯ 
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                    ◐ medium · /effort
+
+### claude 40-name-long-idle1
+           Claude Code v2.1.355
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+ A very long name for this session th… ─
+❯ next message
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                    ◐ medium · /effort
+
+### claude 40-name-persian-idle0
+           Claude Code v2.1.355
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+────────────────────────── بررسی می‌شود ─
+❯ 
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                    ◐ medium · /effort
+
+### claude 40-name-persian-idle1
+           Claude Code v2.1.355
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+────────────────────────── بررسی می‌شود ─
+❯ next message
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                    ◐ medium · /effort
+
+### claude 40-short-idle0
+           Claude Code v2.1.355
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+────────────────────────────────────────
+❯ 
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                    ◐ medium · /effort
+
+### claude 40-short-idle1
+           Claude Code v2.1.355
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+────────────────────────────────────────
+❯ next message
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                    ◐ medium · /effort
+
+### claude 40-short-idle7
+           Claude Code v2.1.355
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+────────────────────────────────────────
+❯ next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                 ctrl+g to edit in Vim
+
+### claude 40-short-idleTall
+  line 8
+  line 9
+  line 10
+  line 11
+  line 12
+  line 13
+  line 14
+  line 15
+  line 16
+  line 17
+  line 18
+  line 19
+  line 20
+  line 21
+  line 22
+  line 23
+  line 24
+  line 25
+  line 26
+  line 27
+  line 28
+  line 29
+
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                 ctrl+g to edit in Vim
+
+### claude 40-short-work0
+           Claude Code v2.1.355
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+❯ hello there
+
+✶ Percolating…
+
+────────────────────────────────────────
+❯ 
+────────────────────────────────────────
+  ⏵⏵ auto mode on · esc to interrupt …
+                    ◐ medium · /effort
+
+### claude 40-short-work1
+           Claude Code v2.1.355
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+❯ hello there
+
+· Percolating…
+
+────────────────────────────────────────
+❯ next message
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+  tmux focus-events off · add 'set -g…
+
+### claude 40-short-work7
+           Claude Code v2.1.355
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+❯ hello there
+
+✻ Percolating…
+
+────────────────────────────────────────
+❯ next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                 ctrl+g to edit in Vim
+
+### claude 80-name-emoji-idle0
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+─────────────────────────────────────────────────────────────── Tidy up 🚀 now ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents       ◐ medium · /effort
+
+### claude 80-name-emoji-idle1
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+─────────────────────────────────────────────────────────────── Tidy up 🚀 now ─
+❯ next message
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                      ◐ medium · /effort
+
+### claude 80-name-han-idle0
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+───────────────────────────────────────────────────────────── 修复解析器的问题 ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents       ◐ medium · /effort
+
+### claude 80-name-han-idle1
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+───────────────────────────────────────────────────────────── 修复解析器的问题 ─
+❯ next message
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                      ◐ medium · /effort
+
+### claude 80-name-heart-idle0
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+───────────────────────────────────────────────────────────────── I ❤️  this 👩‍ ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents       ◐ medium · /effort
+
+### claude 80-name-heart-idle1
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+───────────────────────────────────────────────────────────────── I ❤️  this 👩‍ ─
+❯ next message
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                      ◐ medium · /effort
+
+### claude 80-name-latin-idle0
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+─────────────────────────────────────────────────────────────── Fix the parser ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents       ◐ medium · /effort
+
+### claude 80-name-latin-idle1
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+─────────────────────────────────────────────────────────────── Fix the parser ─
+❯ next message
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                      ◐ medium · /effort
+
+### claude 80-name-long-idle0
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+ A very long name for this session that goes on and on, much longer than most… ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents       ◐ medium · /effort
+
+### claude 80-name-long-idle1
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+ A very long name for this session that goes on and on, much longer than most… ─
+❯ next message
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                      ◐ medium · /effort
+
+### claude 80-name-persian-idle0
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+────────────────────────────────────────────────────────────────── بررسی می‌شود ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents       ◐ medium · /effort
+
+### claude 80-name-persian-idle1
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+────────────────────────────────────────────────────────────────── بررسی می‌شود ─
+❯ next message
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                      ◐ medium · /effort
+
+### claude 80-short-idle0
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents       ◐ medium · /effort
+
+### claude 80-short-idle1
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+────────────────────────────────────────────────────────────────────────────────
+❯ next message
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                      ◐ medium · /effort
+
+### claude 80-short-idle7
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+────────────────────────────────────────────────────────────────────────────────
+❯ next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                   ctrl+g to edit in Vim
+
+### claude 80-short-idleTall
+  line 4
+  line 5
+  line 6
+  line 7
+  line 8
+  line 9
+  line 10
+  line 11
+  line 12
+  line 13
+  line 14
+  line 15
+  line 16
+  line 17
+  line 18
+  line 19
+  line 20
+  line 21
+  line 22
+  line 23
+
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                   ctrl+g to edit in Vim
+
+### claude 80-short-work0
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+❯ hello there
+
+✻ Fiddle-faddling…
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents
+                                                            ◐ medium · /effort
+
+### claude 80-short-work1
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+❯ hello there
+
+* Fiddle-faddling…
+
+────────────────────────────────────────────────────────────────────────────────
+❯ next message
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                      ◐ medium · /effort
+
+### claude 80-short-work7
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+❯ hello there
+
+✻ Fiddle-faddling…
+
+────────────────────────────────────────────────────────────────────────────────
+❯ next messageline 0
+  line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                   ctrl+g to edit in Vim
+
+### codex btab
+
+› hello
+
+
+■ Conversation interrupted - use /
+feedback if something went wrong
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› next message
+
+  GPT-6-Astra medium · /home/jdoey/proj
+  · hello
+         Plan mode (shift+tab to cycle)
+
+### codex c40-queued
+
+› hello
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (4s • esc to interrupt)
+
+• Queued follow-up inputs
+  ↳ next message
+    shift+← edit last queued message
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/proj
+  · hello
+  ← for agents · ? for shortcuts
+
+### codex c80-help
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+› do it
+
+
+✗ You canceled the request to run touch /tmp/x-1
+
+• Exited (status 1) touch /tmp/x-1
+  └ (no output)
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+
+
+
+
+› ?
+
+  GPT-6-Astra medium · /home/jdoey/proj · do it
+
+### codex c80-queued
+
+  >_ OpenAI Codex (v0.172.0)
+     /home/jdoey/proj
+
+
+› hello
+
+
+
+
+
+
+
+• Working (5s • esc to interrupt)
+
+• Queued follow-up inputs
+  ↳ next message
+    shift+← edit last queued message
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra medium · /home/jdoey/proj · hello
+  ← for agents · ? for shortcuts
+
+### claude bang2
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/jdoey/proj
+
+
+────────────────────────────────────────────────────────────────────────────────
+! ls
+────────────────────────────────────────────────────────────────────────────────
+  ! for shell mode                                          ◐ medium · /effort

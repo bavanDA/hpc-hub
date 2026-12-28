@@ -13,6 +13,8 @@ import { FileView } from '../chat/FileView'
 import { openSpot } from '../chat/openSpot'
 import { chatAgentOf } from '../chat/agents'
 import { lastView, rememberView } from '../chat/tabs'
+import { agentOver } from '../chat/ending'
+import { toTerminal } from '../chat/looked'
 import { chatState } from '../chat/useChat'
 import { setActiveCluster } from '../clusters/active'
 import { parent } from '../files/format'
@@ -46,6 +48,7 @@ export function TerminalView({ tab, shown, rail = false, plain = false }: { tab:
   const chats = !!agent
   const [view, setViewState] = useState<'chat' | 'terminal'>(() => chats ? lastView() : 'terminal')
   const setView = (v: 'chat' | 'terminal') => {
+    if (v === 'terminal') toTerminal(tab.key)
     rememberView(v)
     setViewState(v)
     if (v === 'terminal') requestAnimationFrame(() => { tab.fit.fit(); tab.term.focus() })
@@ -53,7 +56,9 @@ export function TerminalView({ tab, shown, rail = false, plain = false }: { tab:
   const chat = chats && view === 'chat'
   // its session isn't running (its node gone, ended, or coming back): a card says so, the bar under it too
   const facts = useTabFacts(tab)
-  const card = isDead(facts.mark) || facts.mark === 'waiting' || facts.mark === 'starting'
+  const dead = isDead(facts.mark)
+  useEffect(() => { if (chats && dead) agentOver(tab, true) }, [chats, dead, tab, tab.key])  // the chat shown or not
+  const card = dead || facts.mark === 'waiting' || facts.mark === 'starting'
 
   useEffect(() => {
     const box = host.current!

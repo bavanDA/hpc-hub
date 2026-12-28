@@ -3,7 +3,10 @@ Credential Manager elsewhere, and the encrypted vault file on Android.
 
 A login found is kept in memory for the backend's lifetime, so the keyring (a new D-Bus connection each time on
 Linux) is asked once per login. Saving or clearing one changes what is kept. Nothing found is not kept: a locked
-keyring or a dismissed unlock looks the same as no login, so the next load asks again."""
+keyring or a dismissed unlock looks the same as no login, so the next load asks again.
+
+Linux with no keyring at all (WSL, a plain window manager): you still sign in. A cluster's username is kept in
+usernames.json, and a password only in memory until HPC Hub quits, never in a file."""
 
 import json
 import os
@@ -12,7 +15,8 @@ import threading
 from contextlib import closing
 from dataclasses import dataclass
 
-from . import applog
+from . import applog, config
+from .toml_file import saving, write_atomic
 
 try:
     import gi
@@ -36,6 +40,7 @@ SCHEMA = Secret.Schema.new(
 
 SSH = "ssh"
 VPN = "vpn"
+NAMES = "usernames.json"  # next to clusters.toml: {"wulver/ssh": "jdoe"}, only where there is no keyring
 
 
 @dataclass
@@ -93,21 +98,98 @@ def _cached_lookup(attrs: dict) -> str | None:
     return secret
 
 
+_said_no_service = False  # "no Secret Service here" is said once, not for every cluster at every start
+_NO_SERVICE = ("org.freedesktop.secrets", "secret service", "serviceunknown", "autolaunch",
+               "dbus_session_bus_address", "could not connect to d-bus", "cannot spawn a message bus")
+
+
+def no_service(e: BaseException) -> bool:
+    """Linux with no Secret Service to ask (no keyring daemon, no D-Bus session): secretstorage's
+    SecretServiceNotAvailableException, or libsecret's GLib.Error saying the same."""
+    if type(e).__name__ == "SecretServiceNotAvailableException":
+        return True
+    return any(w in str(e).lower() for w in _NO_SERVICE)
+
+
+def _no_keyring(e: BaseException) -> bool:
+    """no_service, or the session bus's socket is gone (FileNotFoundError); said once in the log."""
+    global _said_no_service
+    if not sys.platform.startswith("linux") or not (no_service(e) or isinstance(e, FileNotFoundError)):
+        return False
+    if not _said_no_service:
+        _said_no_service = True
+        applog.note(f"keyring: none on this computer ({type(e).__name__}: {e}): usernames are kept in {NAMES}, and "
+                    "passwords only until HPC Hub quits. Install GNOME Keyring or KWallet to keep them")
+    return True
+
+
+def keyring_missing() -> bool:
+    """Whether this computer has no keyring to keep a password in (asked now)."""
+    try:
+        _lookup(_attrs("hpc-hub", "check"))
+    except Exception as e:  # noqa: BLE001 - any other trouble (a locked keyring) is still a keyring
+        return _no_keyring(e)
+    return False
+
+
+def _names() -> dict[str, str]:
+    path = config.CONFIG_DIR / NAMES
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+        return {k: v for k, v in found.items() if isinstance(v, str)}
+    except FileNotFoundError:  # quiet: this computer has a keyring, or nothing is saved yet
+        pass
+    except (ValueError, AttributeError) as e:  # only usernames: you are asked for them again
+        applog.note(f"keyring: {path} can't be read: {type(e).__name__}: {e}")
+    return {}
+
+
+def _set_name(attrs: dict, username: str) -> None:
+    """Keep the username in NAMES; "" takes it out. The password never comes here."""
+    path = config.CONFIG_DIR / NAMES
+    if not username and not path.exists():
+        return
+    with saving(path):
+        names = _names()
+        before = dict(names)
+        names.pop(_account(attrs), None)
+        if username:
+            names[_account(attrs)] = username
+        if names != before:
+            write_atomic(path, json.dumps(names, indent=1) + "\n")
+            path.chmod(0o600)
+
+
 def save(cluster_id: str, kind: str, login: Login) -> None:
     global _changes
     secret = json.dumps({"username": login.username, "password": login.password})
     attrs = _attrs(cluster_id, kind)
     _forget(attrs)  # a store that fails leaves nothing kept: the next load asks the keyring what it has
-    _store(attrs, f"HPC Hub {kind.upper()} login ({cluster_id})", secret)
+    try:
+        _store(attrs, f"HPC Hub {kind.upper()} login ({cluster_id})", secret)
+        kept = ""  # the keyring has it: a name from before there was one goes
+    except Exception as e:
+        if kind not in (SSH, VPN) or not _no_keyring(e):
+            raise
+        kept = login.username
+    if kind in (SSH, VPN):
+        _set_name(attrs, kept)
     with _cache_lock:
         _changes += 1
         _cache[_key(attrs)] = secret
 
 
 def load(cluster_id: str, kind: str) -> Login | None:
-    secret = _cached_lookup(_attrs(cluster_id, kind))
+    attrs = _attrs(cluster_id, kind)
+    try:
+        secret = _cached_lookup(attrs)
+    except Exception as e:
+        if not _no_keyring(e):
+            raise
+        secret = None
     if not secret:
-        return None
+        name = _names().get(_account(attrs), "") if kind in (SSH, VPN) else ""
+        return Login(name, "") if name else None
     try:
         data = json.loads(secret)
         return Login(data.get("username", ""), data.get("password", ""))
@@ -122,8 +204,12 @@ def clear(cluster_id: str, kind: str) -> None:
     attrs = _attrs(cluster_id, kind)
     try:
         _clear(attrs)
+    except Exception as e:
+        if not _no_keyring(e):  # with no keyring nothing was saved in one
+            raise
     finally:
         _forget(attrs)  # even when the clear failed: the keyring is asked again
+        _set_name(attrs, "")
 
 
 def _vault():

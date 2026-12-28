@@ -15,7 +15,9 @@ How to add an agent (Cursor, Antigravity, ...):
        {query}, TodoWrite {todos}, Thinking {text}; any other shows with its name. links: [] unless the agent's
        lines say which came before which (Claude's do).
    screen(ssh, session, node="") -> dict
-       {busy, background, mode, ask, ready, box, draft} from the pane (gone: true once the session ended). ask:
+       {busy, background, mode, ask, ready, box, draft, at} from the pane (gone: true once the session ended, ended:
+       true once the agent left only its shell: chat_view.over). box: its own input box, seen in a form you know, and
+       no question; at: {box, foot, busy}, the rows that must still show when keys are typed there. ask:
        {question, detail, options: [{key, label}], permission}; options [] when only the terminal can answer it.
    send_command(session, text, draft="", node="") -> str and key_command(session, key, node="") -> str
        the shell lines that type your message (emptying draft first) and press an answer's key.

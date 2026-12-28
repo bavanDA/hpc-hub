@@ -278,7 +278,8 @@ def respell(word: str, ipa: str | None) -> str | None:
 
 def _clean_ipa(ipa: str) -> str:
     text = unicodedata.normalize("NFC", ipa).lower()
-    text = _OPTIONAL_SOUNDS.sub("", text)
+    end = text.rfind(")") + 1  # after it no bracket closes: not looked at for each that opens
+    text = _OPTIONAL_SOUNDS.sub("", text[:end]) + text[end:]
     text = _VARIANT_SEPARATOR.split(text)[0]
     for mark in _IGNORED_MARKS:
         text = text.replace(mark, "")

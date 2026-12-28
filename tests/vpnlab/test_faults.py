@@ -54,6 +54,36 @@ def test_a_tunnel_that_carries_nothing_is_found_and_restarted_with_the_same_sign
     assert len(lab.wait_users(1)) == 1
 
 
+def test_told_to_reconnect_a_silent_vpn_gives_the_login_back_with_no_push(lab, hub, quick, monkeypatch):
+    """vpn-up-but-no-data, where a new link cures it: the real openconnect takes SIGUSR2, gets back in with its cookie
+    and the same address, and the SSH login inside it goes on. Nothing is pushed and nothing is signed out."""
+    monkeypatch.setattr(session_mod, "RIDE_OUT", 120.0)
+    monkeypatch.setattr(session_mod, "VPN_SILENT", 10.0)
+    s = connected(lab, hub)
+    lab.no_data()
+    assert reconnect_by_itself(s, lab.secrets.password) == State.CONNECTED, s.said(60)
+    assert any("Told the VPN to reconnect" in line for line in s.app.lines), s.said(40)
+    assert len(lab.pushes()) == 2 and len(lab.wait_users(1)) == 1
+
+
+def test_a_try_by_itself_stops_at_a_silent_vpn_and_keeps_the_sign_ins(lab, hub, quick, monkeypatch):
+    """vpn-up-but-no-data: the try by itself tells openconnect once to reconnect; still nothing comes through, so it
+    says so. openconnect lives through that, nobody is signed out, nothing is pushed. Data again: Reconnect finds the
+    login from before, with no Duo at all."""
+    monkeypatch.setattr(session_mod, "RIDE_OUT", 120.0)
+    monkeypatch.setattr(session_mod, "VPN_SILENT", 10.0)
+    s = connected(lab, hub)
+    lab.no_data(until_restart=False)
+    assert reconnect_by_itself(s, lab.secrets.password) == State.ERROR
+    assert key(s.s.lost_why) == "backend.connect.lostWhy.vpnSilent", s.said(40)
+    assert any("Told the VPN to reconnect" in line for line in s.app.lines), s.said(40)
+    assert s.s.vpn.is_active() and len(lab.wait_users(1)) == 1
+    lab.iptables("gw-a", "-F", "LAB")
+    assert wait_for(lambda: s.connect(lab.secrets.password, auto=True, quiet=True) == State.CONNECTED, 120, every=5), \
+        s.said(60)
+    assert len(lab.pushes()) == 2, "a push went out"
+
+
 def test_only_campus_to_laptop_lost_is_found_too(lab, hub, quick):
     """vpn-up-but-no-data, the half case: the laptop's packets get there, nothing comes back."""
     s = connected(lab, hub)

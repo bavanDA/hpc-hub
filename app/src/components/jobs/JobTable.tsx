@@ -5,6 +5,7 @@ import type { Job } from '../../types/jobs'
 import { COLUMNS, type Sort } from './columns'
 import type { SortKey } from './format'
 import { JobRow } from './JobRow'
+import { useNow } from './startTime'
 import { Tick } from './Tick'
 
 export function JobTable({ jobs, showUser, hidden, sort, onSort, onOpen, onCancel, picked, onPick }: {
@@ -13,6 +14,7 @@ export function JobTable({ jobs, showUser, hidden, sort, onSort, onOpen, onCance
   picked: Set<string>; onPick: (ids: Set<string>) => void  // job ids ticked to cancel together
 }) {
   const cols = COLUMNS.filter((c) => (c.key !== 'user' || showUser) && !hidden.has(c.key))
+  const now = useNow(jobs.some((j) => j.state === 'PENDING' && !!j.estimated_start))
   const anyCancel = jobs.some((j) => j.cancellable)
   const mine = jobs.filter((j) => j.cancellable).map((j) => j.job_id)
   const all = mine.length > 0 && mine.every((id) => picked.has(id))
@@ -44,7 +46,7 @@ export function JobTable({ jobs, showUser, hidden, sort, onSort, onOpen, onCance
         </tr>
       </thead>
       <tbody>
-        {jobs.map((j) => <JobRow key={j.job_id} job={j} cols={cols} anyCancel={anyCancel}
+        {jobs.map((j) => <JobRow key={j.job_id} job={j} cols={cols} anyCancel={anyCancel} now={now}
           picked={picked.has(j.job_id)} onPick={() => flip(j.job_id)}
           onOpen={() => onOpen(j)} onCancel={() => onCancel(j)} />)}
       </tbody>

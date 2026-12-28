@@ -6,9 +6,9 @@
 // terminal (2026-12-01 owner: "the terminal is very hard to use"), so nothing there leads into one: a menu of the
 // agent's own is closed with Esc, and a / command that opens one is left for the computer.
 import { ArrowDown, ArrowUp, Brain, Check, ChevronDown, Copy, FileText, Gauge, ListTodo, Loader2, Network, Pencil, Search, Square, SquareTerminal, TriangleAlert, Wrench, X } from 'lucide-react'
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as PasteEvent, type ReactNode } from 'react'
+import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as PasteEvent, type KeyboardEvent as KeyPress, type ReactNode } from 'react'
 
-import { t, tx } from '../../i18n'
+import { t, tn, tx } from '../../i18n'
 import { useGo } from '../../nav'
 import { copyText, readClipboard, readImage } from '../app/clipboard'
 import { ContextMenu, type MenuItem } from '../files/ContextMenu'
@@ -20,6 +20,7 @@ import { hasSeveralClusters } from '../multirun/picks'
 import { RunClustersDialog } from '../multirun/RunClustersDialog'
 import { inTauri } from '../app/platform'
 import { chromeProfilesListed, getProfiles, openLink, pickProfile } from '../app/openLink'
+import { ltrRuns, RIGHT, turns } from '../markdown/ltr'
 import { MarkdownView } from '../markdown/MarkdownView'
 import { splitHits } from '../reader/hits'
 import { TextFind } from '../reader/TextFind'
@@ -31,26 +32,33 @@ import { AGY_FALLBACK, agentEffortChoices, agentModelChoices, agentModelCommand,
 import { toBase64 } from '../terminals/imageData'
 import type { Tab } from '../terminals/tabs'
 import { chatAgentOf, CHAT_AGENTS } from './agents'
+import { change, during, held, landed as pasted, newId, useHeld, type Held } from './held'
+import { pickedNow } from './model'
 import { arrive, history, rises, type Arrivals } from './arrivals'
-import { DRAFTS_CLEARED, isEcho, loadDraft, saveDraft, type Sent } from './draft'
-import { kept, placeOf, type Place } from './keepPlace'
+import { DRAFTS_CLEARED, isEcho } from './draft'
+import { agentOver } from './ending'
+import { looked } from './looked'
+import { mayHold, placeIn, spotAt, useHits, type Spot as HitSpot } from './findHits'
 import { earlierPrompt, nextPrompt, PROMPT_PAD, promptSpots, type PromptSpot } from './promptJump'
-import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, modelFamily, modelsNow, needsTerminal, sameItem, starting, toolHolds, type Item, type Mode } from './model'
-import { goesToSignIn } from './signIn'
-import { pend, pendingNote, pends, settle, unsentInto, type Pending } from './pending'
+import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, OTHER_MODES, modelFamily, modelsNow, needsTerminal, opensUsage, sameItem, starting, takesPlaceOf, toolHolds, type Item, type Mode } from './model'
+import { goesToSignIn, needsLoginPrompt } from './signIn'
+import { backInto, pend, PENDING_MS, pendingNote, pends, settle, without, type Pending } from './pending'
 import { previewable } from './fileKind'
 import { openSpot } from './openSpot'
-import { mayHoldPicture, pictureIn, splitPictures, withPictures } from './pasteImage'
+import { mayHoldPicture, picturesIn, splitPictures, withPictures } from './pasteImage'
 import { copiedFiles, filesIn, maybeCopied, nameOf, splitFiles, typeInto, withFiles } from './pasteFile'
 import { AgentsAtWork } from './AgentsAtWork'
+import { AskAnswers, AskDetail } from './AskAnswers'
 import { FileChip } from './FileChip'
 import { FileView } from './FileView'
 import { Pictures, rememberPicture, Thumb } from './pictures'
 import { resolve, type Spot } from './paths'
+import { Printed } from './Printed'
 import { offersRestart } from './restart'
 import { RestartButton } from './RestartButton'
+import { Rows, type RowsHandle } from './Rows'
 import { UsagePopover } from './UsagePopover'
-import { useChat } from './useChat'
+import { lookBegan, useChat } from './useChat'
 import { useDictionary } from './dictionarySetting'
 import { WordCard, type WordPick } from './WordCard'
 import { wordUnder } from './words'
@@ -71,10 +79,13 @@ const Phone = createContext(false)
 // a file you pasted, clicked: shown over the chat
 const View = createContext<(path: string) => void>(() => {})
 const Where = createContext('')  // the tab's cluster: your pictures come from there
+const Opened = createContext(new Map<string, boolean>())  // cards you opened or closed: kept while they are out of the page (Rows.tsx)
 const Over = createContext(false)  // the session is over: a command with no result was cut off, not running
 /** Android's Back closes what is open (the phone's useBackLayer). */
 export type UseBack = (onBack: () => void, active: boolean) => void
 const noBack: UseBack = () => {}
+const BAR_WORDS = 1480  // the top bar's width that has room for all its words in one row
+const BAR_TITLE = 620  // and for the chat's name and folder beside its buttons (the tab above has the name too)
 const Back = createContext<UseBack>(noBack)
 
 /** Text with what you look for marked. */
@@ -86,13 +97,32 @@ function Hl({ text }: { text: string }) {
     : part)}</>
 }
 
-/** A small Copy button, shown when you point at what it copies (on a phone, always there, under the reply). */
-function CopyButton({ text, label = t('common.copy') }: { text: string; label?: string }) {
+/** Hl for words that may be Persian or Arabic: each line reads by its own words, and commands, paths and dates in it
+ *  from the left (ltr.ts). A text that holds what you look for stays whole, for its marks. */
+function Words({ text, className }: { text: string; className: string }) {
+  const q = useContext(Find)
+  const parts: ReactNode[] = []
+  if (RIGHT.test(text) && !mayHold(text, q)) {
+    let at = 0
+    for (const [a, b] of ltrRuns(text)) {
+      if (!turns(text.slice(a, b))) continue
+      parts.push(text.slice(at, a), <bdi key={a} dir="ltr">{text.slice(a, b)}</bdi>)
+      at = b
+    }
+    parts.push(text.slice(at))
+  }
+  return <div dir="auto" className={`[unicode-bidi:plaintext] ${className}`}>{parts.length ? parts : <Hl text={text} />}</div>
+}
+
+/** A small Copy button, shown when you point at what it copies (on a phone, always there, under the reply). beside: always
+ * there, in a row with other things. */
+function CopyButton({ text, label = t('common.copy'), beside = false }: { text: string; label?: string; beside?: boolean }) {
   const toast = useToast()
   const phone = useContext(Phone)
   return (
     <button aria-label={label} title={label} onClick={() => copyText(text).then(() => toast(t('common.copied'))).catch((e: Error) => toast(e.message))}
-      className={phone ? '-ml-2 flex h-9 items-center gap-1.5 self-start rounded-md px-2 text-sm text-dim active:bg-pressed'
+      className={phone ? `${beside ? 'shrink-0' : '-ml-2 self-start'} flex h-9 items-center gap-1.5 rounded-md px-2 text-sm text-dim active:bg-pressed`
+        : beside ? 'flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 hover:bg-hover hover:text-text'
         : `absolute top-1.5 right-1.5 hidden items-center gap-1 rounded-md border border-line-strong bg-window px-2 py-0.5
         text-xs text-dim group-hover:flex hover:text-text`}>
       <Copy size={phone ? 14 : 12} />{t('common.copy')}</button>
@@ -111,7 +141,7 @@ const Prose = memo(function Prose({ text, rise }: { text: string; rise: string }
   return (
     <div className={`group relative flex flex-col ${phone ? '' : 'pr-16 '}${rise}`}>
       {!phone && copy}
-      <MarkdownView text={text} look="chat" find={q} phone={phone} onSpot={open} />
+      <MarkdownView text={text} look="chat" find={mayHold(text, q) ? q : ''} phone={phone} onSpot={open} />
       {phone && copy}
     </div>
   )
@@ -121,10 +151,13 @@ const ICON: Record<string, typeof FileText> = { Read: FileText, Edit: Pencil, Mu
   Patch: Pencil, Bash: SquareTerminal, Grep: Search, Glob: Search, TodoWrite: ListTodo, Thinking: Brain }
 
 function ToolCard({ t: tool, rise }: { t: Tool; rise: string }) {
-  const [open, setOpen] = useState(false)
+  const opened = useContext(Opened)
+  const [open, setOpenNow] = useState(() => opened.get(tool.id) ?? !!tool.plan)  // a plan is there to be read
+  const setOpen = (on: boolean) => { opened.set(tool.id, on); setOpenNow(on) }
   const q = useContext(Find)
   const phone = useContext(Phone)
   const over = useContext(Over)
+  const openPath = useContext(Open)
   const Icon = ICON[tool.name] ?? Wrench
   if (tool.todos) {
     return (
@@ -140,7 +173,7 @@ function ToolCard({ t: tool, rise }: { t: Tool; rise: string }) {
       </div>
     )
   }
-  const body = tool.diff || !!tool.result?.trim() || tool.detail  // an empty result (Cursor keeps none) opens to nothing
+  const body = tool.diff || !!tool.result?.trim() || tool.detail || tool.code || tool.plan  // an empty result (Cursor keeps none) opens to nothing
   const shown = open || (!!q && toolHolds(tool, q))
   const running = tool.result === null && !tool.error && !over
   const thinking = tool.name === 'Thinking'
@@ -154,6 +187,7 @@ function ToolCard({ t: tool, rise }: { t: Tool; rise: string }) {
         <Icon size={15} className={`shrink-0 ${running ? 'animate-pulse text-text' : 'text-dim'}`} />
         <b className="shrink-0 font-semibold">{tool.verb}</b>
         <span className="min-w-0 truncate font-mono text-[12.5px] text-dim"><Hl text={tool.target} /></span>
+        {tool.code?.includes('\n') && <span className="shrink-0 text-xs text-dim">{tn('terminals.chat.tool.lines', tool.code.split('\n').length)}</span>}
         <span className="flex-1" />
         {tool.error && <span className="text-xs font-medium text-bad">{t('terminals.chat.tool.failed')}</span>}
         {tool.result === null && !tool.error && (
@@ -167,7 +201,19 @@ function ToolCard({ t: tool, rise }: { t: Tool; rise: string }) {
       </button>
       {shown && (
         <div className="border-t border-line">
-          {tool.detail && <div className="px-4 py-2 text-sm text-dim"><Hl text={tool.detail} /></div>}
+          {tool.code && (
+            <div className="group relative border-b border-line/60">
+              <pre data-command className="m-0 max-h-80 overflow-auto px-4 py-2 font-mono text-[12.5px] leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]"><Hl text={tool.code} /></pre>
+              <CopyButton text={tool.code} />
+            </div>
+          )}
+          {tool.detail && <Words text={tool.detail} className="px-4 py-2 text-sm whitespace-pre-wrap text-dim [overflow-wrap:anywhere]" />}
+          {tool.plan && (
+            <div className="group relative px-4 py-3">
+              <MarkdownView text={tool.plan} look="chat" find={mayHold(tool.plan, q) ? q : ''} phone={phone} onSpot={openPath} />
+              <CopyButton text={tool.plan} />
+            </div>
+          )}
           {tool.diff && (
             <div className="overflow-x-auto font-mono text-[12.5px] leading-5">
               {tool.diff.map((d, i) => (
@@ -197,7 +243,7 @@ function Said({ text, className }: { text: string; className: string }) {
     <Pictures cluster={cluster} paths={paths} />
     {files.length > 0 && <div className={`flex max-w-full flex-wrap justify-end gap-1.5${paths.length ? ' mt-1.5' : ''}`}>
       {files.map((path, i) => <FileChip key={`${i}-${path}`} name={nameOf(path)} onOpen={() => view(path)} />)}</div>}
-    {words && <div className={`${className}${paths.length || files.length ? ' mt-1.5' : ''}`}><Hl text={words} /></div>}
+    {words && <Words text={words} className={`${className}${paths.length || files.length ? ' mt-1.5' : ''}`} />}
   </>
 }
 
@@ -230,6 +276,7 @@ const Row = memo(function Row({ it, rise }: { it: Item; rise: string }) {
     return <div role="status" className={`flex items-start gap-2 rounded-xl border border-warn/50 bg-warn-bg px-3.5 py-2.5 text-sm whitespace-pre-wrap${rise}`}>
       <TriangleAlert size={15} className="mt-0.5 shrink-0 text-warn" aria-hidden /><span><Hl text={it.text} /></span></div>
   }
+  if (it.kind === 'note' && it.text.includes('\n')) return <Printed text={it.text} className={rise}><Hl text={it.text} /></Printed>
   if (it.kind === 'note') return <div className={`text-center text-xs whitespace-pre-wrap text-dim${rise}`}><Hl text={it.text} /></div>
   return <Prose text={it.text} rise={rise} />
 }, (a, b) => a.rise === b.rise && sameItem(a.it, b.it))
@@ -244,17 +291,21 @@ function Menu<T extends string>({ label, value, choices, onPick, note }: { label
   useEffect(() => {
     if (!open) return
     const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
     window.addEventListener('mousedown', away)
-    return () => window.removeEventListener('mousedown', away)
+    window.addEventListener('keydown', esc)
+    return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', esc) }
   }, [open])
   const shown = choices.find((c) => c.value === value)?.label ?? t('terminals.chat.view.default')
+  const known = choices.some((c) => c.value === value)
   return (
     <div ref={box} className="relative shrink-0">
-      <button onClick={() => setOpen(!open)} aria-expanded={open}
+      <button onClick={() => setOpen(!open)} aria-expanded={open} title={open ? undefined : label}
         className={`flex items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-sm hover:bg-hover ${
           phone ? 'h-9 whitespace-nowrap active:bg-pressed' : 'h-8'}`}>
-        {phone && !choices.some((c) => c.value === value) ? <span>{label}</span>
-          : <>{!phone && <span className="text-dim">{label}</span>}<b className="font-semibold">{shown}</b></>}
+        {phone && !known ? <span>{label}</span>
+          : <>{!phone && <span className="text-dim group-data-narrow/bar:sr-only">{label}</span>}{known ? <b className="font-semibold">{shown}</b>
+            : <><b className="font-semibold group-data-narrow/bar:hidden">{shown}</b><span aria-hidden className="hidden group-data-narrow/bar:inline">{label}</span></>}</>}
         <ChevronDown size={12} />
       </button>
       {open && phone && (  // a panel from the bottom: a list under the button would be cut by the row that scrolls
@@ -295,22 +346,38 @@ function Menu<T extends string>({ label, value, choices, onPick, note }: { label
   )
 }
 
-const ANSWER_SHOWS_MS = 6000  // a pick still on Claude's screen after this: its buttons come back
+/** A key of the input method's (Chinese, Japanese): WebKit says so only by 229 on the one that ends the composing. */
+const composing = (e: KeyPress) => e.nativeEvent.isComposing || e.keyCode === 229
 
 /** phone: the Android app's layout; useBack: Android's Back closes the Model and Effort panels there; over: the
  * session is not running any more (it ended, or went with its node), so nothing here is still on its way. */
-export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false, useBack = noBack, over = false }: { tab: Tab
-  shown: boolean; title: ReactNode; toggle: ReactNode; onTerminal: () => void; phone?: boolean; useBack?: UseBack
-  over?: boolean }) {
+type ChatProps = { tab: Tab; shown: boolean; title: ReactNode; toggle: ReactNode; onTerminal: () => void
+  phone?: boolean; useBack?: UseBack; over?: boolean }
+
+/** A tab's chat, drawn from the first time it shows. Every open chat was drawn whole, behind the one you see, so
+ * nine long ones took 16 s to come back to (2026-12-22). */
+export function ChatView(props: ChatProps) {
+  const [drawn, setDrawn] = useState(props.shown)
+  if (props.shown && !drawn) setDrawn(true)
+  return drawn || props.shown ? <Chat {...props} /> : null
+}
+
+function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = noBack, over = false }: ChatProps) {
   const toast = useToast()
   const input = useRef<HTMLTextAreaElement>(null)
   const go = useGo()
-  const { state, landed, send, key, clear, closeMenu, stop, background, mode, earlier, readingBack } = useChat(tab, shown)
+  const { state, landed, send, key, answer, clear, closeMenu, stop, background, mode, earlier, readingBack } = useChat(tab, shown)
   const agent = chatAgentOf(tab.session) ?? CHAT_AGENTS[0]
   const who = agent.name
   const [switching, setSwitching] = useState<Mode | null>(null)  // a mode switch on its way (a few presses)
   const [dismissedWarn, setDismissedWarn] = useState('')  // dismissed screen warning text (a newer warning shows again)
-  const [draft, setDraft] = useState(() => loadDraft(tab))  // what you typed comes back with the view
+  const [dismissedLogin, setDismissedLogin] = useState('')  // dismissed expired-login banner id
+  // what you typed, what goes with it, and what waits its turn: kept beside the view, for every window (held.ts)
+  const { text: draft, pics, files, pending, sent } = useHeld(tab)
+  const setDraft = (to: string | ((was: string) => string)) => change(tab, 'text', to)
+  const setPics = (to: Held['pics'] | ((was: Held['pics']) => Held['pics'])) => change(tab, 'pics', to)
+  const setFiles = (to: Held['files'] | ((was: Held['files']) => Held['files'])) => change(tab, 'files', to)
+  const setPending = (to: Held['pending'] | ((was: Held['pending']) => Held['pending'])) => change(tab, 'pending', to)
   const [slash, setSlash] = useState(false)
   const [menuAt, setMenuAt] = useState<{ x: number; y: number; items: MenuItem[][] } | null>(null)
   const [model, setModel] = useState('')  // what you just picked, until Claude's next answer says what it used
@@ -329,46 +396,51 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   const lastTop = useRef(0)
   const [below, setBelow] = useState(false)  // something new came below while you read further up
   const [away, setAway] = useState(false)  // you read further up: a button takes you back to the end
-  const place = useRef<Place | null>(null)  // the row in view as a read back from the top began: the view stays on it
+  const rows = useRef<RowsHandle>(null)  // the chat's rows: those near the screen are in the page (Rows.tsx)
+  const [opened] = useState(() => new Map<string, boolean>())
   const [finding, setFinding] = useState(false)
   const [query, setQuery] = useState('')
-  const [hit, setHit] = useState({ n: 0, total: 0 })
+  const [hit, setHit] = useState<{ query: string; at: HitSpot | null }>({ query: '', at: null })  // the match you are on
   const findBox = useRef<HTMLInputElement>(null)
-  const q = finding ? query.trim() : ''
+  const q = useDeferredValue(finding ? query.trim() : '')  // the letter first, then the marks
   const openFind = () => { setFinding(true); requestAnimationFrame(() => { findBox.current?.focus(); findBox.current?.select() }) }
   const closeFind = () => { setFinding(false); setQuery('') }
-  const step = (back: boolean) => setHit((h) => h.total ? { ...h, n: (h.n + (back ? h.total - 1 : 1)) % h.total } : h)
   const screen = useMemo(() => atRest(state.screen, over), [state.screen, over])
   // what sits unsent in Claude's input box: a message it gave back when you stopped it before it answered, or the
   // one you went back to. It comes into the box below to edit; sending replaces it (2026-11-22 report)
   // Not the message you just sent, on its way in (2026-11-24 report: it came back into the box once sent)
-  const sent = useRef<Sent | null>(null)  // your last message, while Claude's box may still show it on its way
   const inBox = screen?.draft ?? ''
   const echo = isEcho(inBox, sent.current)
   const given = echo ? '' : inBox
   // worked out again only when a read brought something (not for each key typed in the box)
   const shownItems = useMemo(() => items(state.events, state.cwd, given, state.links),
     [state.events, state.cwd, given, state.links])
+  const picked = useMemo(() => pickedNow(shownItems), [shownItems])  // what it says it switched to since its last answer
   const took = useRef('')
+  const editing = useRef('')  // the text of the agent's box that came into yours to edit
+  // read since the view opened: what it held from before may be old by now (the tab was in a window of its own)
+  const read = landed > 0 || (!!tab.ended && !!state.file)
   useEffect(() => {
+    if (!read) return
     if (echo) { sent.current!.seen = true; return }
     if (!given) {
-      took.current = ''
+      took.current = editing.current = ''
       if (sent.current?.seen) sent.current = null  // Enter took it: what shows there from now on is Claude's
       return
     }
     if (given === took.current) return
     took.current = given
+    if (!draft.trim()) editing.current = given
     setDraft((d) => d.trim() ? d : given)
-  }, [given, echo])
-  useEffect(() => saveDraft(tab, draft), [tab, draft])
+  }, [given, echo, read])  // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {  // Settings > Clear chat previews and drafts: the open box empties too
     const cleared = () => setDraft('')
     window.addEventListener(DRAFTS_CLEARED, cleared)
     return () => window.removeEventListener(DRAFTS_CLEARED, cleared)
-  }, [])
+  }, [])  // eslint-disable-line react-hooks/exhaustive-deps
   const wait = starting(screen)  // Claude is still starting: say so, and nothing to switch yet
   const ask = screen?.ask ?? null
+  const loginId = useMemo(() => (over || ask) ? null : needsLoginPrompt(agent.id, shownItems), [over, ask, agent.id, shownItems])
   // Claude's sign-in is done in the terminal: there by itself, once each time it shows (signIn.ts)
   useEffect(() => {
     if (phone || !shown || !goesToSignIn(tab.key, screen ? !!screen.ask?.signIn : null)) return
@@ -377,40 +449,37 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   }, [screen, shown]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // your message at once, dimmed until Claude's file has it (2026-11-24 report: sending looked like nothing happened)
-  const [pending, setPending] = useState<Pending[]>([])
   const [now, setNow] = useState(() => Date.now())
-  const sends = useRef(0)
   useEffect(() => {
-    if (!pending.length || over) return  // over: the clock stops, so what waits stays, marked not sent
+    if (!pending.length || over) return
     const tick = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(tick)
   }, [pending.length, over])
-  const { left, took: inFile } = settle(pending, shownItems, given, now)
-  useEffect(() => { if (left.length < pending.length) setPending(left) }, [left.length, pending.length])  // eslint-disable-line react-hooks/exhaustive-deps
-  // over: what the agent never took goes back into your box, kept with the tab and taken along when it opens again
-  useEffect(() => { if (over && left.length) setDraft((d) => unsentInto(d, left)) }, [over, left.length])  // eslint-disable-line react-hooks/exhaustive-deps
+  const { left, took: inFile } = settle(pending, shownItems, given, state)
+  const gone = pending.filter((p) => !left.includes(p)).map((p) => p.id)
+  useEffect(() => {
+    if (read && gone.length) setPending((ps) => without(ps, shownItems, given, state))
+  }, [read, gone.join()])  // eslint-disable-line react-hooks/exhaustive-deps
+  // the agent has ended: its file is read a last time, then what it never took is back in your box (ending.ts). Its
+  // screen says how things were when that look began
+  const done = over || !!screen?.ended
+  const lookedAt = over ? Infinity : lookBegan(tab.key)
+  useEffect(() => { if (lookedAt) agentOver(tab, done, lookedAt) }, [tab, tab.key, done, lookedAt, pending.length])
+  // long after, nothing at work and its file read: nobody knows what became of it
+  const lost = read && !done && !screen?.busy && left.some((p) => !p.fate && now - p.at > PENDING_MS)
+  useEffect(() => {
+    if (lost) setPending((ps) => ps.map((p) => !p.fate && now - p.at > PENDING_MS ? { ...p, fate: 'unsure' } : p))
+  }, [lost])  // eslint-disable-line react-hooks/exhaustive-deps
   const swapped = useRef(new Set<string>())  // yours, in Claude's file in a dimmed copy's place: no second rise
   for (const id of inFile) swapped.current.add(id)
 
   // what arrives while you watch comes in with a short rise; never the history, on opening or coming back
   const seen = useRef<Arrivals | undefined>(undefined)
-  const askId = ask ? `ask:${ask.question}` : ''
-  // your pick shows at once, and the buttons can't be pressed again (a second press would answer the next question);
-  // the card goes when Claude's screen moves on, or comes back after a while if it didn't
-  const [answered, setAnswered] = useState<{ id: string; label: string } | null>(null)
-  useEffect(() => {
-    if (!answered) return
-    if (answered.id !== askId) { setAnswered(null); return }
-    const timer = setTimeout(() => setAnswered(null), ANSWER_SHOWS_MS)
-    return () => clearTimeout(timer)
-  }, [answered, askId])
-  const pick = (o: { key: string; label: string }) => {
-    setAnswered({ id: askId, label: o.label })
-    key(o.key).catch((e) => { setAnswered(null); fail(e) })
-  }
+  const askId = ask ? `ask:${(ask.id ?? ask.question).split('.')[0]}` : ''  // after the dot: what is checked in it so far
   if (seen.current && state.older.length) seen.current = history(seen.current, state.older)  // read back: still
   seen.current = arrive(seen.current, [...shownItems.map((it) => it.id), ...(askId ? [askId] : [])], shown,
     state.waiting ? null : landed)
+  useEffect(() => { if (askId) { setModel(''); setEffort('') } }, [askId])  // "Switch model?": not on yet, and you may say no
   const live = useRef(false)
   live.current = !seen.current.quiet
   const rise = (id: string) => rises(seen.current!, id) && !swapped.current.has(id) ? ' chat-in' : ''
@@ -437,16 +506,36 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [shown, canBackground])  // eslint-disable-line react-hooks/exhaustive-deps
-  // the marks the chat drew: count them, mark the current one, bring it into view
+  // what you look for, counted in the chat's texts (findHits.ts): only the rows near the screen are drawn
+  const waitingIds = left.map((p) => p.id).join(' ')
+  const searched = useMemo(() => [...shownItems, ...left.map((p) => ({ kind: 'user' as const, id: p.id, text: p.text }))],
+    [shownItems, waitingIds])  // eslint-disable-line react-hooks/exhaustive-deps
+  const hits = useHits(searched, q, finding)
+  const hitAt = hit.query === q ? placeIn(hits, hit.at) : -1
+  useEffect(() => {  // a new word: its first match; one that is gone: the first again
+    if (hits.query === q && hitAt < 0 && (hits.total || hit.at)) setHit({ query: q, at: spotAt(hits, 0) })
+  }, [hits, q, hitAt, hit.at])
+  const step = (back: boolean) => {
+    if (hits.total) setHit({ query: q, at: spotAt(hits, (Math.max(hitAt, 0) + (back ? hits.total - 1 : 1)) % hits.total) })
+  }
+  const rowNow = (id: string) => [...(content.current?.querySelectorAll<HTMLElement>('[data-row], [data-prompt]') ?? [])]
+    .find((el) => (el.dataset.row ?? el.dataset.prompt) === id)
+  /** The match you are on, marked in the page when its row is there (it comes and goes as you scroll). */
+  const markHit = () => {
+    const at = q && hit.query === q ? hit.at : null
+    const marks = at ? rowNow(at.id)?.querySelectorAll<HTMLElement>('mark.chat-hit') : undefined
+    const on = at && marks?.length ? marks[Math.min(at.k, marks.length - 1)] : undefined
+    list.current?.querySelectorAll<HTMLElement>('mark.chat-hit[data-on]').forEach((m) => { if (m !== on) delete m.dataset.on })
+    if (on) on.dataset.on = '1'
+    return on
+  }
   useEffect(() => {
-    const marks = [...(list.current?.querySelectorAll<HTMLElement>('mark.chat-hit') ?? [])]
-    setHit((h) => (h.total === marks.length && h.n < Math.max(marks.length, 1)) ? h : { n: 0, total: marks.length })
-  }, [q, state.events.length])
-  useEffect(() => {
-    const marks = [...(list.current?.querySelectorAll<HTMLElement>('mark.chat-hit') ?? [])]
-    marks.forEach((m, k) => { if (k === hit.n) m.dataset.on = '1'; else delete m.dataset.on })
-    if (q && marks[hit.n]) { atEnd.current = false; gliding.current = false; marks[hit.n].scrollIntoView({ block: 'center' }) }
-  }, [hit, q])
+    if (!q || hit.query !== q || !hit.at) { markHit(); return }
+    atEnd.current = false
+    gliding.current = false
+    const show = () => markHit()?.scrollIntoView({ block: 'center' })
+    if (!rows.current?.reveal(hit.at.id, show)) show()  // yours on its way: always in the page
+  }, [hit, q])  // eslint-disable-line react-hooks/exhaustive-deps
 
   /** To the end: smoothly for what arrives while you watch, at once for the history. */
   const toEnd = (smooth: boolean) => {
@@ -455,6 +544,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     const top = el.scrollHeight - el.clientHeight
     if (top - el.scrollTop < 1) return
     gliding.current = smooth && !calm()
+    if (gliding.current && top - el.scrollTop > el.clientHeight) el.scrollTop = top - el.clientHeight  // the last screen of the way
     el.scrollTo({ top, behavior: gliding.current ? 'smooth' : 'auto' })
   }
   // follow the end while you are at it, whatever grows: a new item, a result, the working row, a question, a box
@@ -482,18 +572,29 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   useEffect(() => { jumpedPrompt.current = null; wantEarlier.current = null }, [tab.key, state.file])
   useEffect(() => { if (!readingBack && state.error) wantEarlier.current = null }, [readingBack, state.error])
   const clearPromptJump = () => { jumpedPrompt.current = null; wantEarlier.current = null }
-  const follow = () => { clearPromptJump(); atEnd.current = true; setBelow(false); setAway(false); toEnd(true) }
-  const focusPrompt = (spot: PromptSpot, target: HTMLElement) => {
-    const el = list.current
+  const follow = () => { clearPromptJump(); atEnd.current = true; setBelow(false); setAway(false)
+    if (rows.current) rows.current.revealEnd(() => toEnd(true))
+    else toEnd(true)
+  }
+  /** Your messages, those in the chat and those still on their way below it. */
+  const prompts = (): PromptSpot[] => [...rows.current?.prompts() ?? [],
+    ...promptSpots(list.current!, content.current!).filter((s) => left.some((p) => p.id === s.id))]
+  const jumpTo = (id: string) => {
+    jumpedPrompt.current = id
+    wantEarlier.current = null
+    const there = rowNow(id)
+    if (!rows.current?.reveal(id, focusPrompt) && there) focusPrompt(there, true)
+  }
+  const focusPrompt = (row: HTMLElement, near: boolean) => {
+    const el = list.current, target = row.querySelector<HTMLElement>('[data-prompt]') ?? row
     if (!el) return
     const maxTop = Math.max(0, el.scrollHeight - el.clientHeight)
-    const targetTop = Math.max(0, Math.min(spot.top - PROMPT_PAD, maxTop))
-    jumpedPrompt.current = spot.id
-    wantEarlier.current = null
+    const top = row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop
+    const targetTop = Math.max(0, Math.min(top - PROMPT_PAD, maxTop))
     atEnd.current = maxTop - targetTop < 80
     if (atEnd.current) { setBelow(false); setAway(false) }
     gliding.current = false
-    el.scrollTo({ top: targetTop, behavior: calm() ? 'auto' : 'smooth' })
+    el.scrollTo({ top: targetTop, behavior: calm() || !near ? 'auto' : 'smooth' })  // far away: at once
     if (!calm() && typeof target.animate === 'function') {
       target.animate([
         { boxShadow: '0 0 0 2px var(--color-accent)', backgroundColor: 'var(--color-accent-soft)' },
@@ -505,49 +606,28 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   const jumpPrompt = (dir: 1 | -1) => {
     const el = list.current, body = content.current
     if (!el || !body) return
-    const measured = promptSpots(el, body)
-    const spots = measured.map((m) => m.spot)
+    const spots = prompts()
     const picked = nextPrompt(spots, dir, { jumpedId: jumpedPrompt.current, scrollTop: el.scrollTop, atEnd: atEnd.current })
-    if (picked) {
-      const found = measured.find((m) => m.spot.id === picked.id)
-      if (found) focusPrompt(found.spot, found.el)
-      return
-    }
+    if (picked) { jumpTo(picked.id); return }
     if (dir < 0 && state.start > 0) {
       wantEarlier.current = { beforeId: spots[0]?.id ?? null, hops: 0 }
-      if (!readingBack) {
-        place.current = placeOf(el, body)
-        void earlier()
-      }
+      if (!readingBack) void earlier()
       return
     }
     wantEarlier.current = null
     if (dir > 0 && !atEnd.current) follow()
     toast(spots.length ? (dir > 0 ? t('terminals.history.lastPrompt') : t('terminals.history.firstPrompt')) : t('terminals.history.noPrompts'))
   }
-  // what came before is put above: the view stays on the line you were reading, not on the new top (the web view's
-  // own anchoring is off on the list, so this is the one adjustment). By that row's own move: what came in below
-  // meanwhile is not counted (keepPlace.ts)
+  // what came before is put above: the view stays on the line you were reading (Rows.tsx, keepPlace.ts), and a jump
+  // up that asked for it goes on to the prompt it brought
   useLayoutEffect(() => {
-    const el = list.current, body = content.current, at = place.current
-    place.current = null
-    if (el && body && at) {
-      const by = kept(at, body)
-      if (by > 0) el.scrollTop += by
-    }
     const want = wantEarlier.current
-    if (!want || !el || !body) return
-    const measured = promptSpots(el, body)
-    const spots = measured.map((m) => m.spot)
+    if (!want || !list.current || !content.current) return
+    const spots = prompts()
     const picked = earlierPrompt(spots, want.beforeId)
-    if (picked) {
-      const found = measured.find((m) => m.spot.id === picked.id)
-      if (found) focusPrompt(found.spot, found.el)
-      return
-    }
+    if (picked) { jumpTo(picked.id); return }
     if (state.start > 0 && want.hops < MAX_EARLIER_HOPS) {
       wantEarlier.current = { ...want, hops: want.hops + 1 }
-      place.current = placeOf(el, body)
       void earlier()
       return
     }
@@ -558,48 +638,51 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   const fail = (e: Error) => toast(e.message, { kind: 'error' })
   // a picture pasted into the message box goes up to the cluster and waits above the box, shown small; its path goes
   // with your message when you send it (pasteImage.ts, pictures.tsx)
-  const [pics, setPics] = useState<{ id: number; url: string; path: string | null }[]>([])
-  const picIds = useRef(0)
   const pastePicture = (blob: Blob) => {
-    const id = ++picIds.current
+    const id = newId()
     // a data: address, not a blob: one: the app's CSP shows pictures only from itself and data: (tauri.conf.json;
     // 2026-12-06, a blob: one showed only "Pasted picture" in the app, though it showed in the browser)
-    toBase64(blob).then((data) => {
+    return during(toBase64(blob).then((data) => {
       const url = `data:${blob.type};base64,${data}`
       setPics((ps) => [...ps, { id, url, path: null }])
-      return call<string>('terminals.paste_image', { cluster: tab.cluster, data, kind: blob.type }).then((path) => ({ path, url }))
-    }).then(({ path, url }) => {
-      rememberPicture(path, url)
-      setPics((ps) => ps.map((x) => (x.id === id ? { ...x, path } : x)))
-    }).catch((e: Error) => {
-      setPics((ps) => ps.filter((x) => x.id !== id))
-      toast(e.message || t('terminals.view.couldNotPasteImage'), { kind: 'error' })
-    })
+      void during(call<string>('terminals.paste_image', { cluster: tab.cluster, data, kind: blob.type }).then((path) => {
+        rememberPicture(path, url)
+        pasted(id, { path })
+      }).catch((e: Error) => {
+        pasted(id, null)
+        toast(e.message || t('terminals.view.couldNotPasteImage'), { kind: 'error' })
+      }))
+    }))
   }
+  const pastePictures = async (blobs: Blob[]) => { for (const b of blobs) await pastePicture(b) }  // in their order
   const unpick = (id: number) => setPics((ps) => ps.filter((x) => x.id !== id))
   // any other file pasted (a PDF, a table) goes to tmp/pasted in the chat's folder, and waits above the box by name
-  const [files, setFiles] = useState<{ id: number; name: string; path: string | null; percent: number }[]>([])
   const [viewing, setViewing] = useState<string | null>(null)
   useBack(() => setViewing(null), !!viewing)
   const pasteId = (id: number) => `${tab.key}:${id}`
   useEvent<{ id: string; percent: number }>('paste-progress', (p) =>
     setFiles((fs) => fs.some((x) => pasteId(x.id) === p.id) ? fs.map((x) => (pasteId(x.id) === p.id ? { ...x, percent: p.percent } : x)) : fs))
   const pasteFile = (from: string | File) => {
-    const id = ++picIds.current
+    const id = newId()
     const name = typeof from === 'string' ? nameOf(from) : from.name
     setFiles((fs) => [...fs, { id, name, path: null, percent: 0 }])
     const what = typeof from === 'string' ? Promise.resolve({ path: from }) : toBase64(from).then((data) => ({ data, name }))
-    what.then((w) => call<string>('terminals.paste_file', { cluster: tab.cluster, folder: state.cwd, id: pasteId(id), ...w }))
-      .then((path) => setFiles((fs) => fs.map((x) => (x.id === id ? { ...x, path } : x))))
+    void during(what.then((w) => call<string>('terminals.paste_file', { cluster: tab.cluster, folder: state.cwd, id: pasteId(id), ...w }))
+      .then((path) => pasted(id, { path }))
       .catch((e: Error) => {
-        setFiles((fs) => fs.filter((x) => x.id !== id))
+        pasted(id, null)
         toast(t('terminals.chat.file.couldNotPaste', { error: e.message }), { kind: 'error' })
-      })
+      }))
   }
   const onPaste = (e: PasteEvent<HTMLTextAreaElement>) => {
-    const blob = pictureIn(e.clipboardData)
-    if (blob) { e.preventDefault(); pastePicture(blob); return }
     const inside = filesIn(e.clipboardData)  // read now: a paste's data is gone once this returns
+    const pictures = picturesIn(e.clipboardData)
+    if (pictures.length) {
+      e.preventDefault()
+      void pastePictures(pictures)
+      inside.filter((f) => !f.type.startsWith('image/')).forEach(pasteFile)  // a PDF copied along with them
+      return
+    }
     const text = e.clipboardData.getData('text/plain')
     const box = e.currentTarget
     if (inside.length) {
@@ -624,8 +707,10 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     void openSpot(o.cluster, o.cwd, s, o.go, (text) => o.toast(text), previewable(s.path) && !s.line ? setViewing : undefined)
   }, [setViewing])
   const drop = (p: Pending) => setPending((ps) => ps.filter((x) => x.id !== p.id))
+  const [usageAsked, setUsageAsked] = useState(0)  // /usage opens the Usage card
   const submit = (text = draft) => {
     const mine = text === draft  // a command from the / menu leaves what you typed in the box, and its pictures
+    if (mine && held(tab).text !== text) return  // gone from the box already: sent by an Enter just before
     const withPics = mine && pics.length > 0
     const withOther = mine && files.length > 0
     if (withPics && !text.trim()) { toast(t('terminals.chat.picture.addWords')); return }  // a path alone: an attachment Claude names [Image #1]
@@ -636,28 +721,39 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     const said = withPics ? withPictures(text, pics.map((x) => x.path ?? '')) : text.trim()
     const msg = withOther ? withFiles(said, files.map((x) => x.path ?? '')) : said
     if (!msg) return
+    if (tab.cluster && opensUsage(msg, agent.commands)) {  // more than the command itself stays in the box
+      setUsageAsked((n) => n + 1)
+      if (mine && !/\s/.test(msg)) setDraft('')
+      return
+    }
     if (phone && needsTerminal(msg, agent.commands)) {  // its menu needs the terminal, which the phone doesn't have
       toast(t('terminals.chat.view.phoneMenu', { command: msg.split(/\s/)[0] }))
       return
     }
-    const p = pends(msg) ? pend(msg, shownItems, pending, Date.now(), `pending-${++sends.current}`) : null
+    const p = pends(msg) ? pend(msg, shownItems, pending, Date.now(), `pending-${newId()}`, state) : null
     if (p) { setPending((ps) => [...ps, p]); setNow(p.at) }
     // not sent (a question or a menu is open): your text comes back to the box, never lost, and its copy goes
     const kept = pics, keptFiles = files
     const keep = (e: Error) => {
-      setDraft((d) => d.trim() ? d : text.trim())
-      if (withPics) setPics((ps) => ps.length ? ps : kept)
-      if (withOther) setFiles((fs) => fs.length ? fs : keptFiles)
+      setDraft((d) => mine ? backInto(d, text.trim()) : d.trim() ? d : text.trim())  // also when this view is gone
+      if (withPics) setPics((ps) => [...kept, ...ps])
+      if (withOther) setFiles((fs) => [...keptFiles, ...fs])
       if (p) drop(p)
       fail(e)
     }
+    const back = gaveBack(state.events, given) || hookBlocked(state.events)
+    const place = mine ? takesPlaceOf(given, editing.current, msg, back) : ''
     if (needsTerminal(msg, agent.commands)) {
-      void send(msg).then(onTerminal).catch(keep)
+      void during(send(msg, place).then(onTerminal).catch(keep))
       toast(t('terminals.chat.view.commandMenu'))
     } else {
-      void send(msg).catch(keep)
+      void during(send(msg, place).catch(keep))
     }
-    if (mine) { setDraft(''); setPics([]); setFiles([]) }
+    if (mine) {  // what went, and nothing that came in from another window meanwhile
+      setDraft((d) => d === text ? '' : d)
+      setPics((ps) => ps.filter((x) => !kept.some((k) => k.id === x.id)))
+      setFiles((fs) => fs.filter((x) => !keptFiles.some((k) => k.id === x.id)))
+    }
     sent.current = { text: msg, at: Date.now(), seen: false }
     follow()  // what you send always takes you to the end
   }
@@ -668,6 +764,23 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
         onRemove={() => setFiles((fs) => fs.filter((f) => f.id !== x.id))} />)}
     </div>
   )
+  const working = !!screen?.busy && !state.error  // cut off: nobody knows if it still works
+  useEffect(() => {  // the / menu closes as any menu does: Esc, or a click beside it
+    if (!slash) return
+    const away = (e: MouseEvent) => { if (!(e.target as Element).closest?.('[data-slash]')) setSlash(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setSlash(false) }
+    window.addEventListener('mousedown', away)
+    window.addEventListener('keydown', esc)
+    return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', esc) }
+  }, [slash])
+  /** Esc in the message box: closes what is open over the chat, else stops the agent while it works, as in its own
+   *  terminal. */
+  const escape = (e: KeyPress<HTMLTextAreaElement>) => {
+    if (composing(e) || slash || menuAt) return  // theirs
+    if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]')) return
+    if (finding) closeFind()
+    else if (working && !e.repeat) { sent.current = null; stop().catch(fail) }
+  }
   const command = (c: string) => {
     setSlash(false)
     if (!agent.controls || (c !== '/model' && c !== '/effort')) submit(c)  // ChatGPT's /model: its menu, in the terminal
@@ -681,7 +794,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     if (!el) return
     el.style.height = 'auto'
     el.style.height = `${Math.min(el.scrollHeight, phone ? 132 : 180)}px`
-  }, [draft, phone])
+  }, [draft, phone, shown])  // shown: it has no height while the chat is hidden
 
   // ChatGPT: its own picker (a model, then a reasoning level) opens as cards here. The model and level come from
   // the line under its box, which goes away while it works: the last ones seen stay (2026-12-01: "Model Pick", greyed)
@@ -741,11 +854,15 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   }, [agent.id, tab.cluster])
   const [otherModel, setOtherModel] = useState('')
   const [otherEffort, setOtherEffort] = useState('')
+  const unswitched = (e: Error) => { setOtherModel(otherModel); setOtherEffort(otherEffort); fail(e) }  // refused: as it was
   const otherList = agent.id === 'agy' ? agyList : cursorList
   const otherActive = otherList.find((x) => x.slug === otherModel) ?? otherList[0]
   const otherEfforts = agentEffortChoices(otherActive)
+  const otherMode = OTHER_MODES[screen?.mode ?? '']
   const modeGroup = (
     <div role="group" aria-label={t('terminals.chat.view.permissionMode')} className="flex shrink-0 rounded-lg border border-line-strong p-0.5">
+      {otherMode && <span role="status" title={otherMode.note(who)} className={`flex items-center rounded-md px-2.5 text-sm font-semibold ${
+        otherMode.warn ? 'bg-warn-bg text-warn' : 'bg-selected'}`}>{otherMode.label()}</span>}
       {MODES.map((m) => (
         <button key={m.value} title={wait ? t('terminals.chat.view.stillStarting', { who }) : m.note} aria-pressed={screen?.mode === m.value}
           disabled={wait || !!switching}
@@ -764,12 +881,12 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     <Menu label={t('terminals.chat.view.model')} value={otherModel} choices={agentModelChoices(otherList)}
       note={t('terminals.chat.view.sends', { command: '/model', who })}
       onPick={(v) => {
-        setOtherModel(v)
         const picked = otherList.find((x) => x.slug === v)
         if (picked) {
           const nextEffort = picked.efforts.some((e) => e.value === otherEffort) ? otherEffort : picked.default
+          setOtherModel(v)
           setOtherEffort(nextEffort)
-          send(agentModelCommand(picked, nextEffort)).catch(fail)
+          send(agentModelCommand(picked, nextEffort)).catch(unswitched)
         }
       }} />
     {otherEfforts.length > 0 && (
@@ -777,18 +894,20 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
         note={t('terminals.chat.view.sends', { command: agent.id === 'agy' ? '/effort' : '/model', who })}
         onPick={(v) => {
           setOtherEffort(v)
-          if (otherActive && otherModel) send(agentModelCommand(otherActive, v)).catch(fail)
-          else if (agent.id === 'agy') send(`/effort ${v}`).catch(fail)
-          else if (otherActive) send(agentModelCommand(otherActive, v)).catch(fail)
+          if (otherActive && otherModel) send(agentModelCommand(otherActive, v)).catch(unswitched)
+          else if (agent.id === 'agy') send(`/effort ${v}`).catch(unswitched)
+          else if (otherActive) send(agentModelCommand(otherActive, v)).catch(unswitched)
         }} />
     )}
     {agent.id === 'agy' && modeGroup}
   </>
   const controls = agent.id === 'codex' ? (codexMenus || codexModel) : agent.controls && <>
-        <Menu label={t('terminals.chat.view.model')} value={model || modelFamily(used.model)} choices={modelsNow(used.model)} note={t('terminals.chat.view.sends', { command: '/model', who })}
-          onPick={(v) => { setModel(v); send(`/model ${v}`).catch(fail) }} />
-        <Menu label={t('terminals.chat.view.effort')} value={effort || used.effort} choices={EFFORTS} note={t('terminals.chat.view.sends', { command: '/effort', who })}
-          onPick={(v) => { setEffort(v); send(`/effort ${v}`).catch(fail) }} />
+        <Menu label={t('terminals.chat.view.model')} value={model || picked.model || modelFamily(used.model)} choices={modelsNow(used.model)}
+          note={t(phone ? 'terminals.chat.view.modelDefaultPhone' : 'terminals.chat.view.modelDefault', { who })}
+          onPick={(v) => { setModel(v); send(`/model ${v}`).catch((e: Error) => { setModel(''); fail(e) }) }} />
+        <Menu label={t('terminals.chat.view.effort')} value={effort || picked.effort || used.effort} choices={EFFORTS}
+          note={t(phone ? 'terminals.chat.view.effortDefaultPhone' : 'terminals.chat.view.effortDefault', { who })}
+          onPick={(v) => { setEffort(v); send(`/effort ${v}`).catch((e: Error) => { setEffort(''); fail(e) }) }} />
         {modeGroup}
         </>
   // what one job can ask for on this cluster: Usage › Limits, a page change like the sidebar's (not a window)
@@ -796,12 +915,13 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     <button type="button" onClick={() => openLimits(go, tab.cluster)} title={t('terminals.chat.view.limitsTip')}
       className={`flex shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-sm text-dim
         hover:bg-hover hover:text-text ${phone ? 'h-9 whitespace-nowrap active:bg-pressed' : 'h-8'}`}>
-      <Gauge size={14} aria-hidden />{t('terminals.chat.view.limits')}
+      <Gauge size={14} aria-hidden /><span className="group-data-narrow/bar:sr-only">{t('terminals.chat.view.limits')}</span>
     </button>
   )
   // start the agent again in this session, same chat; not once the session is over (its card offers Continue)
   const restart = offersRestart(tab, over) && <RestartButton tab={tab} who={who} phone={phone} />
-  const usage = tab.cluster && <UsagePopover cluster={tab.cluster} agentId={agent.id} agentName={who} phone={phone} />
+  const usage = tab.cluster && <UsagePopover cluster={tab.cluster} agentId={agent.id} agentName={who} phone={phone}
+    asked={usageAsked} shown={shown} useBack={useBack} />
   // Turbo (owner, 2026-12-08): the clusters this project's runs use, picked in a window; the picks go into the chat
   const { clusters } = useClusters()
   const [turbo, setTurbo] = useState(false)
@@ -809,7 +929,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     <button type="button" onClick={() => setTurbo(true)} title={t('terminals.chat.runClusters.tip')}
       className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-sm text-dim
         hover:bg-hover hover:text-text">
-      <Network size={14} aria-hidden />{t('terminals.chat.runClusters.button')}
+      <Network size={14} aria-hidden /><span className="group-data-narrow/bar:sr-only">{t('terminals.chat.runClusters.button')}</span>
     </button>
   )
   // Prompts up/down, as the Terminal tab's history bar has them; one bordered group as tall as the buttons beside it
@@ -825,9 +945,23 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
       className={`flex shrink-0 items-center gap-0.5 rounded-lg border border-line-strong px-0.5 ${phone ? 'h-9' : 'h-8'}`}>
       {promptButton(ArrowUp, t('terminals.history.previousPrompt'), -1)}
       {promptButton(ArrowDown, t('terminals.history.nextPrompt'), 1)}
-      {!phone && <span className="pr-2 pl-0.5 text-sm text-dim select-none">{t('terminals.history.prompts')}</span>}
+      {!phone && <span className="pr-2 pl-0.5 text-sm text-dim select-none group-data-narrow/bar:sr-only">{t('terminals.history.prompts')}</span>}
     </div>
   )
+  // the bar's words take three rows and more beside the lists of sessions: then its icons do, with the words as tips
+  const bar = useRef<HTMLDivElement>(null)
+  const [wide, setWide] = useState<'all' | 'icons' | 'tight'>('all')
+  const tight = wide === 'tight'
+  useLayoutEffect(() => {
+    if (!bar.current || typeof ResizeObserver === 'undefined') return
+    const el = bar.current
+    const sized = new ResizeObserver(() => { 
+      const w = el.offsetWidth
+      if (w) setWide(w < BAR_TITLE ? 'tight' : w < BAR_WORDS ? 'icons' : 'all')
+    })
+    sized.observe(el)
+    return () => sized.disconnect()
+  }, [phone])
   const small = phone ? 'h-10 px-3.5 text-sm active:bg-pressed' : 'h-8 px-3 text-sm'  // a button in a card
 
   return (
@@ -839,7 +973,8 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     <Where.Provider value={tab.cluster}>
     <View.Provider value={setViewing}>
     <Back.Provider value={useBack}>
-    <div className="absolute inset-0 z-[6] flex flex-col bg-view">
+    <Opened.Provider value={opened}>
+    <div className={`absolute inset-0 z-[6] flex-col bg-view ${shown ? 'flex' : 'hidden'}`}>
       {phone ? (
         // one row: Chat | Terminal, then Claude's switches (they scroll sideways), or where the chat runs. The tab bar
         // above already names the chat.
@@ -847,22 +982,22 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
           {toggle}
           {promptNav}
           {controls
-            ? <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pr-3 [scrollbar-width:none]">{controls}{limits}{restart}</div>
+            ? <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pr-3 [scrollbar-width:none]">{controls}{limits}{usage}{restart}</div>
             : <><div className={`min-w-0 flex-1${limits || restart ? '' : ' pr-3'}`}>{title}</div>
-              {(limits || restart) && <div className="flex shrink-0 gap-2 pr-3">{limits}{restart}</div>}</>}
+              {(limits || restart) && <div className="flex shrink-0 gap-2 pr-3">{limits}{usage}{restart}</div>}</>}
         </div>
       ) : (
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2">
+      <div ref={bar} data-narrow={wide === 'all' ? undefined : ''}
+        className="group/bar flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2 data-narrow:gap-1.5 data-narrow:px-3 data-narrow:py-1.5">
         {toggle}
-        {title}
+        {!tight && <div className="min-w-28 flex-1 basis-0">{title}</div>}
         {promptNav}
-        <span className="flex-1" />
         {runClusters}
         {limits}
-        {controls}
-        {extraControls}
+        {!tight && <>{controls}{extraControls}</>}
         {usage}
         {restart}
+        {tight && <>{controls}{extraControls}</>}
       </div>
       )}
       {viewing && <FileView cluster={tab.cluster} path={viewing} phone={phone} onClose={() => setViewing(null)}
@@ -873,18 +1008,31 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
 
       <div ref={area} className="relative min-h-0 flex-1">
       {menuAt && <ContextMenu x={menuAt.x} y={menuAt.y} sections={menuAt.items} onClose={() => setMenuAt(null)} />}
-      {finding && <TextFind input={findBox} query={query} hit={hit} onQuery={setQuery} onStep={step} onClose={closeFind} />}
-      <div ref={list} className="h-full overflow-y-auto select-text overscroll-contain [overflow-anchor:none]" onContextMenu={(e) => {
+      {finding && <TextFind input={findBox} query={query} hit={{ n: Math.max(hitAt, 0), total: hits.total }} onQuery={setQuery} onStep={step}
+        onClose={closeFind} counting={!hits.done} note={state.start > 0 && (  // only what was read is searched: said, with a way on
+          <div className="flex flex-wrap items-center gap-x-2 px-1.5 pt-1 text-xs text-dim">
+            {t('terminals.chat.view.findLoaded')}
+            <button type="button" onClick={() => void earlier()} disabled={readingBack} className="text-accent-text hover:underline disabled:opacity-60">
+              {t(readingBack ? 'terminals.chat.view.earlierReading' : 'terminals.chat.view.findEarlier')}</button>
+          </div>
+        )} />}
+      <div ref={list} data-list className="h-full overflow-y-auto select-text overscroll-contain [overflow-anchor:none]" onContextMenu={(e) => {
           // our own menu: the web view's offered "Copy Link Location" for a path, which copied the page's own
           // address (2026-12-01). A path: copy it or open it; a link: copy or open; a selection: copy it
           const a = (e.target as HTMLElement).closest<HTMLElement>('a[data-spot], a[data-url]')
-          const picked = window.getSelection()?.toString() ?? ''
+          const picked = rows.current?.picked() ?? window.getSelection()?.toString() ?? ''
           const items = chatMenu(a?.dataset.spot ? JSON.parse(a.dataset.spot) as Spot : null, a?.dataset.url ?? '', picked,
             { copy: (text) => void Promise.resolve(copyText(text)).then(() => toast(t('common.copied'))).catch(() => toast(t('common.couldNotCopy'))), open,
               link: (u) => void openLink(u), inProfile: chromeProfilesListed() ? (u) => void pickProfile(u) : undefined })
           if (!items.length) return
           e.preventDefault()
           setMenuAt({ x: e.clientX, y: e.clientY, items })
+        }}
+        onCopy={(e) => {  // Select all, then Copy: also the rows that are not in the page
+          const picked = rows.current?.picked() ?? null
+          if (picked === null) return
+          e.preventDefault()
+          e.clipboardData.setData('text/plain', picked)
         }}
         onDoubleClick={(e) => {  // a double-click, so a single click still just places the cursor or ends a selection
           if (!dictionary || !content.current) return
@@ -893,6 +1041,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
         }}
         onScroll={(e) => {
           const el = e.currentTarget
+          if (!el.clientHeight) return  // hidden: no place to follow
           const gap = el.scrollHeight - el.scrollTop - el.clientHeight
           const up = el.scrollTop < lastTop.current - 1  // ours only goes down: up is you (or the end moving up)
           lastTop.current = el.scrollTop
@@ -901,10 +1050,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
           atEnd.current = gap < 80
           if (atEnd.current) setBelow(false)
           setAway(!atEnd.current)
-          if (up && el.scrollTop < 120 && state.start > 0 && !readingBack) {  // at the top: what came before
-            place.current = content.current && placeOf(el, content.current)
-            void earlier()
-          }
+          if (up && el.scrollTop < 120 && state.start > 0 && !readingBack) void earlier()  // at the top: what came before
         }}
         /* you scrolling (the wheel, a touch, a drag on the bar, keys) ends a glide of ours: from there you decide */
         onWheel={(e) => { if (e.deltaY < 0) gliding.current = false }}
@@ -914,7 +1060,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
         onTouchStart={clearPromptJump}
         onPointerDown={() => { gliding.current = false }}
         onKeyDown={() => { gliding.current = false; clearPromptJump() }}>
-        <div ref={content} className={`mx-auto flex w-full max-w-[820px] flex-col gap-3.5 ${phone ? 'px-3 pt-3' : 'px-6 pt-5'} pb-3`}>
+        <div ref={content} className={`mx-auto flex w-full max-w-[820px] flex-col gap-3.5 ${phone ? 'px-3 pt-3' : 'px-6 pt-5'} ${over ? phone ? 'pb-52' : 'pb-24' : 'pb-3'}`}>
           {state.unknown && phone && (
             <div className="rounded-xl border border-line bg-card p-4 text-sm">
               {t('terminals.chat.view.unknownPhone')}
@@ -928,43 +1074,54 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
           )}
           {state.waiting && !state.unknown && !ask && !left.length && <div className="py-10 text-center text-sm text-dim">
             {screen?.box && agent.ready ? agent.ready : agent.waiting}</div>}
-          {!state.waiting && wait && (
+          {!state.waiting && wait && (screen?.lost ? (
+            <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-card p-3.5 text-sm">
+              <span className="min-w-0 flex-1">{t('terminals.chat.view.lost', { who })}</span>
+              {!phone && <button onClick={onTerminal} className={`${small} rounded-lg border border-line-strong hover:bg-hover`}>{t('terminals.chat.view.openTheTerminal')}</button>}
+            </div>
+          ) : (
             <div className="chat-fade flex justify-center py-4">
               <div className="inline-flex items-center gap-2.5 rounded-full border border-line bg-card px-4 py-1.5 text-sm shadow-[0_1px_2px_rgb(0_0_0/0.04)]">
                 <span className="dot-pulse size-2 rounded-full bg-[var(--color-orange)] text-[var(--color-orange)]" />
                 <span className="chat-shimmer">{t('terminals.chat.view.starting', { who })}</span>
               </div>
             </div>
+          ))}
+          {screen?.ended && !over && (
+            <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-card p-3.5 text-sm">
+              <span className="min-w-0 flex-1">{t('terminals.chat.view.agentEnded', { who })}</span>
+              {offersRestart(tab, over) && <RestartButton tab={tab} who={who} phone={phone} label={t('common.continue')} />}
+            </div>
           )}
           {state.trimmed && <div data-earlier className="text-center text-xs text-dim">
             {state.start > 0 ? t(readingBack ? 'terminals.chat.view.earlierReading' : 'terminals.chat.view.earlierScroll')
               : t('terminals.chat.view.earlier')}</div>}
-          {shownItems.map((it) => <Row key={it.id} it={it} rise={rise(it.id)} />)}
+          <Rows ref={rows} items={shownItems} shown={shown} follows={atEnd} gliding={gliding} more={state.trimmed}
+            draw={(it, still) => <Row it={it} rise={still ? '' : rise(it.id)} />} onDrawn={markHit}
+            onMoved={(by) => { lastTop.current += by }} />
+          {state.apart && (
+            <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-card p-3.5 text-sm">
+              <span className="min-w-0 flex-1">{t(state.apart === 'new' ? 'terminals.chat.view.apartNew' : 'terminals.chat.view.apartUnsure')}</span>
+              {state.apart === 'unsure' && !phone && <button onClick={onTerminal} className={`${small} rounded-lg border border-line-strong hover:bg-hover`}>{t('terminals.chat.view.openTheTerminal')}</button>}
+            </div>
+          )}
           {left.map((p) => (  // yours, on its way: dimmed until Claude's file has it, then that one stands here
             <div key={p.id} data-prompt={p.id} className={`chat-in flex ${phone ? 'max-w-[88%]' : 'max-w-[78%]'} flex-col items-end gap-1 rounded-2xl self-end`}>
               <Said text={p.text} className="rounded-2xl rounded-br-md border border-line/70 bg-control px-4 py-2.5 whitespace-pre-wrap opacity-60 [overflow-wrap:anywhere]" />
               <span className="flex items-center gap-1.5 text-xs text-dim">
-                {!over && <span className="size-1.5 animate-pulse rounded-full bg-[var(--color-orange)]" aria-hidden />}
-                <span className={!over ? 'chat-shimmer' : ''}>{pendingNote(p, !!screen?.busy, now, who, over)}</span>
-                {over && <CopyButton text={p.text} />}</span>
+                {(!p.fate || p.fate === 'checking') && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-[var(--color-orange)]" aria-hidden />}
+                <span className={!p.fate || p.fate === 'checking' ? 'chat-shimmer' : ''}>{pendingNote(p, !!screen?.busy, now, who, done)}</span>
+                {(p.fate === 'notSent' || p.fate === 'unsure') && <CopyButton text={p.text} beside />}
+                {p.fate === 'unsure' && (
+                  <button aria-label={t('terminals.view.dismiss')} title={t('terminals.view.dismiss')} onClick={() => drop(p)}
+                    className={`grid shrink-0 place-items-center rounded-md hover:bg-hover hover:text-text ${phone ? 'size-9' : 'size-6'}`}><X size={14} /></button>)}</span>
             </div>
           ))}
           {ask && (
             <div key={askId} className={`flex flex-col gap-2.5 rounded-xl border p-3.5 ${ask.permission ? 'border-warn/50 bg-warn-bg' : 'border-accent/40 bg-accent-soft'}${rise(askId)}`}>
               <div className="font-semibold">{ask.question}</div>
-              {ask.detail && <pre className={`m-0 max-h-40 overflow-auto rounded-lg bg-inset px-3 py-2 font-mono text-[12.5px]${phone ? ' whitespace-pre-wrap [overflow-wrap:anywhere]' : ''}`}>{ask.detail}</pre>}
-              {answered?.id === askId ? (
-                <div className={`flex items-center gap-2 text-sm text-dim${phone ? ' min-h-12' : ''}`} role="status">
-                  <span className="size-2 animate-pulse rounded-full bg-[var(--color-orange)]" />{t('terminals.chat.view.sent', { answer: answered.label })}
-                </div>
-              ) : <div className={`flex flex-col ${phone ? 'gap-2' : 'gap-1.5'}`}>
-                {ask.options.map((o) => (
-                  <button key={o.key} onClick={() => pick(o)}
-                    className={`rounded-lg border border-line-strong bg-window px-3 text-left hover:bg-hover ${phone
-                      ? 'min-h-12 py-2.5 active:bg-pressed' : 'py-2 text-sm'}`}>
-                    {/^\d$/.test(o.key) && <span className="mr-2 text-dim">{o.key}</span>}{o.label}</button>
-                ))}
-              </div>}
+              <AskDetail ask={ask} phone={phone} />
+              <AskAnswers ask={ask} tabKey={tab.key} who={who} phone={phone} looked={looked(tab.key, ask.id)} press={key} write={answer} fail={fail} />
               {ask.menu && phone ? (
                 <div className="flex flex-col gap-2">
                   <p className="m-0 text-sm text-dim">{t('terminals.chat.view.menuOpenPhone', { who })}</p>
@@ -981,7 +1138,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
               ) : !phone && <button onClick={onTerminal} className="self-start text-sm text-dim underline hover:text-text">{t('terminals.chat.view.openInTerminal')}</button>}
             </div>
           )}
-          {screen?.busy && (
+          {working && (
             <div className="chat-fade chat-working-pill inline-flex w-fit flex-wrap items-center gap-2 rounded-full border border-line bg-card px-3.5 py-1.5 text-sm text-dim shadow-[0_1px_2px_rgb(0_0_0/0.04)]">
               <span className="typing" aria-hidden="true"><span /><span /><span /></span>{t('terminals.chat.view.working', { who })}
               {/* on a phone Stop sits beside Send */}
@@ -992,7 +1149,14 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
               )}
             </div>
           )}
-          {state.error && <div className="text-sm text-bad">{state.error}</div>}
+          {state.error && !over && (  // the next look comes by itself; what the system said is one click away
+            <div role="status" className="text-sm text-dim">
+              <span className="mr-2 inline-block size-2 animate-pulse rounded-full bg-[var(--color-orange)]" aria-hidden />
+              {t('terminals.chat.view.lostTouch')}
+              <details className="mt-1 text-xs"><summary className="cursor-pointer">{t('terminals.chat.view.lostTouchWhy')}</summary>
+                <span className="[overflow-wrap:anywhere]">{state.error}</span></details>
+            </div>
+          )}
         </div>
       </div>
       {word && dictionary && area.current && <WordCard key={word.word} pick={word} box={area.current} onClose={() => setWord(null)} />}
@@ -1000,10 +1164,14 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
         // (2026-12-15, the owner with a screenshot of a round arrow: "it should be like this, no text"); the words
         // stay as its name and tip
         <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
-          <button onClick={follow} aria-label={endLabel} title={endLabel}
+          {ask ? (  // an arrow alone didn't say that nothing goes on until you answer
+            <button onClick={follow} className={`chat-in pointer-events-auto flex items-center gap-2 rounded-full border border-warn/60 bg-warn-bg
+              font-medium text-text shadow-[var(--shadow-menu)] ${phone ? 'h-11 px-4' : 'h-9 px-3.5 text-sm'}`}>
+              {t('terminals.chat.view.waitsForYou', { who })}<ArrowDown size={15} aria-hidden /></button>
+          ) : <button onClick={follow} aria-label={endLabel} title={endLabel}
             className={`chat-in pointer-events-auto grid place-items-center rounded-full border border-line-strong
               bg-window text-text shadow-[var(--shadow-menu)] hover:bg-hover ${phone ? 'size-10' : 'size-8'}`}>
-            <ArrowDown size={phone ? 18 : 16} aria-hidden /></button>
+            <ArrowDown size={phone ? 18 : 16} aria-hidden /></button>}
         </div>
       )}
       </div>
@@ -1011,7 +1179,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
       <div className={`shrink-0 ${phone ? 'border-t border-line px-2 pt-2 pb-2' : 'px-6 pb-4'}`}>
         <div className="relative mx-auto w-full max-w-[820px]">
           {slash && (
-            <div role="menu" aria-label={t('terminals.chat.view.commands')}
+            <div role="menu" data-slash aria-label={t('terminals.chat.view.commands')}
               className={`menu-in absolute bottom-full left-0 z-30 mb-2 rounded-xl bg-raised p-1.5 shadow-[var(--shadow-menu)] ${phone
                 ? 'right-0 max-h-[50vh] overflow-y-auto' : 'w-96'}`}>
               {agent.commands.filter((c) => !phone || c.now).map((c) => (
@@ -1036,7 +1204,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
                 className={`shrink-0 rounded-md border border-line-strong bg-window hover:bg-hover ${phone ? 'h-9 px-3' : 'px-2 py-0.5 text-xs'}`}>
                 {t('terminals.chat.view.clear')}</button>
               {draft.trim() !== given.trim() && (
-                <button onClick={() => setDraft(given)}
+                <button onClick={() => { editing.current = given; setDraft(given) }}
                   className={`shrink-0 rounded-md border border-line-strong bg-window hover:bg-hover ${phone ? 'h-9 px-3' : 'px-2 py-0.5 text-xs'}`}>
                   {t('terminals.chat.view.editCopy', { who })}</button>
               )}
@@ -1052,18 +1220,35 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
               </button>
             </div>
           )}
+          {loginId && loginId !== dismissedLogin && (
+            <div role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-warn/50 bg-warn-bg px-3 py-2 text-sm">
+              <TriangleAlert size={15} className="shrink-0 text-warn" aria-hidden />
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{t(phone ? 'terminals.chat.view.loginExpiredPhone' : 'terminals.chat.view.loginExpired', { who })}</span>
+              {!phone && (
+                <button type="button" onClick={() => submit('/login')}
+                  className="shrink-0 rounded-md border border-line-strong bg-window px-2.5 py-1 text-xs font-medium hover:bg-hover">
+                  {t('terminals.chat.view.runLogin')}
+                </button>
+              )}
+              <button type="button" onClick={() => setDismissedLogin(loginId)} aria-label={t('terminals.view.dismiss')}
+                className="shrink-0 rounded-md p-0.5 text-dim hover:bg-hover hover:text-text">
+                <X size={14} aria-hidden />
+              </button>
+            </div>
+          )}
           <AgentsAtWork agents={screen?.agents} phone={phone} />
           {phone && strip}
           <div className={phone ? 'flex items-end gap-1.5 rounded-3xl border border-line-strong bg-window p-1 shadow-[0_1px_3px_rgb(0_0_0/0.06)] transition-shadow focus-within:border-accent/50'
             : 'flex flex-col gap-2 rounded-2xl border border-line-strong bg-window px-3.5 py-2.5 shadow-[0_2px_8px_rgb(0_0_0/0.05)] transition-all focus-within:border-accent/45 focus-within:shadow-[0_0_0_3px_var(--color-accent-soft)]'}>
             {!phone && strip}
             <label htmlFor={`msg-${tab.key}`} className="sr-only">{t('terminals.chat.view.message', { who })}</label>
-            {phone && <button onClick={() => setSlash(!slash)} aria-label={t('terminals.chat.view.commands')} aria-expanded={slash}
+            {phone && <button data-slash onClick={() => setSlash(!slash)} aria-label={t('terminals.chat.view.commands')} aria-expanded={slash}
               className="size-10 shrink-0 rounded-full font-mono text-dim active:bg-pressed">/</button>}
-            <textarea ref={input} id={`msg-${tab.key}`} rows={phone ? 1 : 2} value={draft}
+            <textarea ref={input} id={`msg-${tab.key}`} rows={phone || tight ? 1 : 2} value={draft} dir="auto"
               placeholder={pics.length ? t('terminals.chat.picture.addWords') : files.length ? t('terminals.chat.file.addWords') : t('terminals.chat.view.message', { who })}
               onChange={(e) => setDraft(e.target.value)} onPaste={onPaste}
-              onKeyDown={(e) => { if (!phone && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }}
+              onKeyDown={(e) => { if (e.key === 'Escape') { escape(e); return }
+                if (!phone && e.key === 'Enter' && !e.shiftKey && !composing(e)) { e.preventDefault(); submit() } }}
               enterKeyHint={phone ? 'enter' : undefined}
               className={`resize-none bg-transparent outline-none placeholder:text-faint ${phone
                 ? 'min-h-10 min-w-0 flex-1 py-2 text-[16px] leading-6' : 'leading-[21px]'}`} />
@@ -1075,10 +1260,10 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
                 className="flex h-10 shrink-0 items-center gap-1 rounded-full bg-accent px-4 text-sm font-semibold text-on-accent transition-transform active:scale-95 disabled:opacity-40">{t('terminals.chat.view.send')}<ArrowUp size={15} /></button>
             </> : (
             <div className="flex items-center gap-1.5">
-              <button onClick={() => setSlash(!slash)} aria-label={t('terminals.chat.view.commands')} aria-expanded={slash}
+              <button data-slash onClick={() => setSlash(!slash)} aria-label={t('terminals.chat.view.commands')} aria-expanded={slash}
                 className="h-7 min-w-7 rounded-md border border-line-strong px-2 font-mono text-dim transition-colors hover:bg-hover">/</button>
               <span className="flex-1" />
-              <span className="text-xs text-dim">{t('terminals.chat.view.enterSends')}</span>
+              <span className={`text-xs text-dim${tight ? ' sr-only' : ''}`}>{t(working ? 'terminals.chat.view.enterSendsEscStops' : 'terminals.chat.view.enterSends', { who })}</span>
               <button onClick={() => submit()} disabled={!draft.trim()}
                 className="flex h-7 items-center gap-1 rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent transition-transform hover:bg-accent-hover active:scale-95 disabled:opacity-40">{t('terminals.chat.view.send')}<ArrowUp size={14} /></button>
             </div>
@@ -1087,6 +1272,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
         </div>
       </div>
     </div>
+    </Opened.Provider>
     </Back.Provider>
     </View.Provider>
     </Where.Provider>

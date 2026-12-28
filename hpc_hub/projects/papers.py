@@ -4,12 +4,12 @@ import base64
 import json
 import os
 import posixpath
-import shlex
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from ..core import applog
+from ..core.file_names import quote, text
 from ..core.ssh import SshMaster
 
 # .tex files that start a document, in home, project and scratch; newest first. Hidden folders are left out, but
@@ -24,10 +24,10 @@ SKIP="-name node_modules -o -name *conda* -o -name *venv* -o -name __pycache__"
 set -f  # $SKIP's patterns go to find as they are
 W=$(timeout 30 find $R -maxdepth 4 \( \( -name '.*' ! -name .claude ! -name .codex \) -o $SKIP \) -prune \
   -o -type d \( -name .claude -o -name .codex \) -print -prune 2>/dev/null |
-  while IFS= read -r d; do [ -d "$d/worktrees" ] && printf '%s ' "$d/worktrees"; done)
+  while LC_ALL=C IFS= read -r d; do [ -d "$d/worktrees" ] && printf '%s ' "$d/worktrees"; done)
 timeout 60 find $R $W -maxdepth 6 \( -name '.*' -o $SKIP \) -prune -o -name '*.tex' -type f -print0 2>/dev/null |
   head -z -n 5000 |
-while IFS= read -r -d '' f; do
+while LC_ALL=C IFS= read -r -d '' f; do
   grep -qs '^[^%]*\\documentclass' "$f" && printf '%s|%s\0' "$(stat -c %Y "$f")" "$f"
 done | base64 -w0"""  # NUL after each: a name can hold a newline; base64: and a CR
 
@@ -44,7 +44,7 @@ def find_main_tex(ssh: SshMaster, folder: str) -> list[str]:
     """.tex files with \\documentclass, nearest first (relative paths)."""
     # NUL-separated all the way (xargs alone splits names on blanks and quotes), and back as base64; with the
     # options GNU and BSD tools share (grep --null, base64 joined by tr), as on a Mac standing in for the cluster
-    cmd = (f"cd {shlex.quote(folder)} && find . -maxdepth 3 -name '*.tex' -type f -print0 2>/dev/null "
+    cmd = (f"cd {quote(folder)} && find . -maxdepth 3 -name '*.tex' -type f -print0 2>/dev/null "
            f"| xargs -0 -r grep -l --null '^[^%]*\\\\documentclass' 2>/dev/null | base64 | tr -d '\\n'")
     found = [f.removeprefix("./") for f in _unpack(ssh.read(cmd, timeout=60).stdout)][:50]
     return sorted((f for f in found if f), key=lambda f: (f.count("/"), f != "main.tex", f))
@@ -56,7 +56,7 @@ def _unpack(out: str) -> list[str]:
         raw = base64.b64decode(out.strip(), validate=True)
     except ValueError:  # quiet: binascii.Error, not base64: nothing found
         return []
-    return [x for x in raw.decode("utf-8", "replace").split("\0") if x]
+    return [x for x in text(raw).split("\0") if x]
 
 
 def parse_papers(text: str) -> list[Paper]:

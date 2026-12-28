@@ -82,11 +82,6 @@ def test_texted_passcodes_then_one_of_them(lab, hub):
     assert [p["kind"] for p in lab.pushes("ssh")] == ["sms"]
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "duo-denied-said-wrong-password (new; the other side of duo-blamed-before-asked): you deny the push, sshd asks "
-    "the password again, and the session takes that for a wrong password (session.py:490, wrong_password), so the "
-    "card says the cluster didn't accept the password and the saved one is forgotten. Duo's menu came after the "
-    "password, so the password was right; nothing handles Duo's \"Login request denied.\""))
 def test_a_denied_push_is_not_called_a_wrong_password(lab, hub):
     """duo-blamed-before-asked (its other side): you said no on the phone; the password was right."""
     lab.duo_mode("deny", "ssh")
@@ -97,11 +92,6 @@ def test_a_denied_push_is_not_called_a_wrong_password(lab, hub):
     assert len(lab.pushes("ssh")) == 1  # and never a second push by itself
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "duo-disabled-said-wrong-password, still open with Ubuntu 24.04's OpenSSH: the login node sends Duo's words as "
-    "keyboard-interactive text with no question (test_lab.py checks it does), and OpenSSH 9.6p1-3ubuntu13 shows "
-    "that only at debug1 (\"kbd int inst\"); upstream 9.6 to 9.8 print it. The session looks for Duo's words in "
-    "ssh's messages only (session.py ssh_log, messages.DUO_OFF), so it never sees them and says wrong password."))
 def test_duo_saying_the_account_is_disabled_is_not_a_wrong_password(lab, hub):
     """duo-disabled-said-wrong-password: Duo turned the account off after the right password."""
     lab.duo_mode("disabled", "ssh")
@@ -132,20 +122,12 @@ def test_a_wrong_vpn_password_is_tried_once_and_asked_again(lab, hub):
     assert len(s.app.refused) == 1, s.said(30)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "vpn-wrong-password-said-cancelled (new): the gateway re-asks the password; Vpn.authenticate's answer() says "
-    "None, and run_interactive stops at once with backend.vpn.loginCancelled (vpn.py:130), so the "
-    "rejectedPassword branch after it (vpn.py:361) is never reached. The card says \"VPN login cancelled\"."))
 def test_a_wrong_vpn_password_says_the_vpn_refused_it(lab, hub):
     s = Session(hub, hub.cluster())
     assert s.connect("not-the-password") == State.ERROR
     assert key(s.s.detail) == "backend.vpn.rejectedPassword", f"{s.s.detail}\n{s.said(30)}"
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "vpn-duo-menu-as-password2 (new): ocserv asks a RADIUS challenge as a second password field labelled "
-    "\"Password2:\", with Duo's menu as the form's message. prompts.classify sees only the label, says PASSWORD, "
-    "and the second password stops the sign-in: \"VPN login cancelled\", no push. An ASA labels it differently."))
 def test_the_vpns_duo_menu_is_answered_as_duo_not_as_a_second_password(lab, hub):
     """The VPN asks Duo's menu after the password (a RADIUS Access-Challenge, as a Duo proxy in challenge mode
     sends it; ocserv shows the menu as the form's message and asks "Password2:")."""

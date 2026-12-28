@@ -3,7 +3,6 @@ key, and reach the app as {"$t": key, ...} so it can say them in its language (c
 
 import io
 import json
-import socket
 import urllib.error
 from types import SimpleNamespace
 
@@ -15,6 +14,7 @@ from hpc_hub.api.server import METHODS, Server
 from hpc_hub.clusters import sdsc
 from hpc_hub.core import quickfix, scrub, text
 from hpc_hub.core.text import Text
+from tests.helpers import closed_port
 
 
 def _said(error: BaseException) -> Text:
@@ -63,10 +63,7 @@ def test_the_report_server_saying_no_is_said_by_key(code, body, key, values):
 
 
 def test_an_offline_report_reaches_the_app_as_a_key(monkeypatch):
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        closed = s.getsockname()[1]
-    monkeypatch.setattr(report, "URL", f"http://127.0.0.1:{closed}/report")
+    monkeypatch.setattr(report, "URL", f"http://127.0.0.1:{closed_port()}/report")
     monkeypatch.setattr(report, "known", lambda: scrub.Known())
     out = io.StringIO()
     # called directly, not through serve(): that gives a call only a moment once its input ends, and on Windows

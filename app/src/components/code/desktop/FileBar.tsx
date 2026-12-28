@@ -5,6 +5,7 @@ import type { MdMode } from '../../markdown/viewMode'
 import { Button } from '../../ui/Button'
 import { IconButton } from '../../ui/IconButton'
 import { isDirty, type OpenFile } from '../store'
+import { useSubmitting } from '../submitting'
 import { isPage } from './here'
 import { MOD } from './mod'
 import { isLog, linesLabel } from './text'
@@ -37,6 +38,7 @@ export function FileBar({ file, selection, slurm, following, asking, badge, md, 
   onSubmit: () => void; onFollow: () => void; onReload: () => void; onFind: () => void; onAsk: () => void
   onSave: () => void; onBrowse: () => void; onDownload: () => void
 }) {
+  const submitting = useSubmitting(file)
   return (
     <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line px-2">
       <span className="min-w-0 flex-1 truncate px-1 font-mono text-xs text-dim" title={file.path}>{file.path}</span>
@@ -48,7 +50,8 @@ export function FileBar({ file, selection, slurm, following, asking, badge, md, 
         </Button>
       )}
       {slurm && file.writable && (
-        <Button size="sm" kind="ghost" onClick={onSubmit}><Send size={14} /> {t('code.fileBar.submit')}</Button>
+        <Button size="sm" kind="ghost" disabled={submitting} onClick={onSubmit}><Send size={14} />
+          {submitting ? t('code.fileBar.submitting') : t('code.fileBar.submit')}</Button>
       )}
       {isLog(file.path) && (
         <Button size="sm" kind={following ? 'secondary' : 'ghost'} onClick={onFollow}>

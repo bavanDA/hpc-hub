@@ -1,4 +1,5 @@
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -6,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from hpc_hub.core import credentials, reset
+from tests.helpers import until
 
 
 @pytest.fixture
@@ -46,10 +48,7 @@ def test_never_outside_the_home_or_the_home_itself(home):
 def test_folders_go_after_the_app_quits(home):
     places = reset.places()
     reset.after_quit(places, [], app_pid=999999999)  # no such process: it has quit
-    for _ in range(60):
-        if not any(p.exists() for p in places):
-            break
-        time.sleep(0.1)
+    until(lambda: not any(p.exists() for p in places))
     assert not any(p.exists() for p in places)
     assert (home / ".ssh" / "id_ed25519").exists() and (home / ".config" / "other-app").exists()
 
@@ -136,9 +135,9 @@ def test_inside_a_job_that_allows_no_breakaway_it_starts_without(home, monkeypat
 
 def test_the_windows_script_waits_for_every_process_and_the_windows_browser():
     script = reset.windows_script([Path(r"C:\Users\jdoe\AppData\Roaming\HPC Hub")], [], [11, 22, 33])
-    assert "foreach ($id in @(11, 22, 33)) { Wait-Process -Id $id" in script
+    assert "$ids = @(11, 22, 33)" in script and "Get-Process -Id $ids" in script
     assert "msedgewebview2.exe" in script and f"*{reset.IDENTIFIER}*" in script
-    assert script.index("Wait-Process") < script.index("msedgewebview2") < script.index("Remove-Item")
+    assert script.index("Get-Process -Id $ids") < script.index("msedgewebview2") < script.index("Remove-Item")
 
 
 def test_the_windows_script_tries_again_while_files_are_locked_and_says_what_was_left():
@@ -189,8 +188,31 @@ def test_folders_wait_for_every_app_process(home):
     time.sleep(1)
     assert all(p.exists() for p in places), "removed while the app still ran"
     sleeper.wait()
-    for _ in range(60):
-        if not any(p.exists() for p in places):
-            break
-        time.sleep(0.1)
+    until(lambda: not any(p.exists() for p in places))
     assert not any(p.exists() for p in places)
+
+
+def test_the_remover_changes_nothing_while_the_app_stays_open(home, monkeypatch, tmp_path):
+    """It waited 2 minutes, then removed the folders and ran the uninstaller although HPC Hub was open: someone told
+    that the uninstall failed kept working and lost settings a little later. The real script on this system."""
+    monkeypatch.setattr(reset, "WINDOWS", sys.platform == "win32")
+    monkeypatch.setattr(reset, "QUIT_WAIT", 2)
+    monkeypatch.setenv("TEMP", str(tmp_path))  # Windows: the remover's log
+    places = [p for p in reset.places() if p.exists()]
+    mark = tmp_path / "uninstaller-ran"
+    then = [str(tmp_path / "none.exe")] if sys.platform == "win32" else ["touch", str(mark)]
+    app = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+    try:
+        remover = reset.after_quit(places, then, app_pid=app.pid)
+        assert remover.wait(timeout=60) == reset.STILL_OPEN
+        assert places and all(p.exists() for p in places) and not mark.exists()
+    finally:
+        app.kill()
+        app.wait()
+
+
+def test_the_windows_remover_stops_before_it_touches_anything():
+    script = reset.windows_script([Path(r"C:\Users\jdoe\.config\hpc-hub")], [r"C:\x\uninstall.exe"], [7])
+    stop = script.index(f"exit {reset.STILL_OPEN}")
+    assert script.index("while (") < stop < script.index("Remove-Item") < script.index("Start-Process")
+    assert "HPC Hub is still open" in script[:stop]

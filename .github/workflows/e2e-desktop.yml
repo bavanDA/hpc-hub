@@ -2,12 +2,15 @@ name: Desktop E2E
 
 # The real app end to end, where unit tests can't reach (app/e2e/): its window in the system's own webview with the
 # real backend behind it, on Linux (WebKitGTK) and Windows (WebView2), and the Windows update from the last release
-# over a running copy (the installer lock came back three times). No cluster, VPN, login or secret is used.
+# over a running copy (the installer lock came back three times). On Linux it also signs in to the fake cluster
+# (tests/cluster) and works there: a folder, a terminal, a job, a compute node. No real cluster, VPN, login or secret
+# is used.
 on:
   pull_request:
     paths:
       - "app/**"
-      - "hpc_hub/api/**"
+      - "hpc_hub/**"
+      - "tests/cluster/**"
       - "packaging/**"
       - ".github/workflows/e2e-desktop.yml"
   workflow_dispatch:
@@ -30,7 +33,7 @@ jobs:
   linux:
     name: Linux real app (WebKitGTK)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45  # room for apt-install.sh to try other mirrors
+    timeout-minutes: 60  # room for apt-install.sh to try other mirrors, and for the fake cluster's build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,17 +89,35 @@ jobs:
       - name: The real app's checks
         timeout-minutes: 10
         run: |
-          driver="$HOME/tauri-driver/bin/tauri-driver"
-          # a home of its own: a first start, and nothing of the runner's
-          python=$(command -v python)
-          export HOME="$RUNNER_TEMP/home" XDG_CONFIG_HOME="$RUNNER_TEMP/home/.config" \
-            XDG_CACHE_HOME="$RUNNER_TEMP/home/.cache" XDG_DATA_HOME="$RUNNER_TEMP/home/.local/share" \
-            XDG_RUNTIME_DIR="$RUNNER_TEMP/run" HPC_HUB_PYTHON="$python"
-          mkdir -p "$HOME" "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
-          # a desktop's session: a screen, a session bus and an unlocked keyring (the backend keeps logins there)
-          xvfb-run -a --server-args="-screen 0 1280x800x24" dbus-run-session -- bash -c '
-            echo -n e2e | gnome-keyring-daemon --unlock --components=secrets >/dev/null
-            exec node app/e2e/smoke.mjs --app app/src-tauri/target/debug/hpc-hub --driver "$0" --out e2e-out' "$driver"
+          bash app/e2e/linux.sh smoke
+          bash app/e2e/linux.sh pages
+      - name: The fake cluster's image from an earlier run
+        id: image
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/fake-cluster-image
+          key: fake-cluster-image-${{ hashFiles('tests/cluster/image/**') }}
+      - name: The fake cluster
+        timeout-minutes: 25  # built when no image is kept: a slow mirror took 6 minutes
+        env:
+          SAVED: ${{ steps.image.outputs.cache-hit }}
+        run: |
+          if [ "$SAVED" = true ]; then docker load -i ~/fake-cluster-image/image.tar
+          else
+            # Docker Hub refuses now and then: three tries, a minute apart
+            for try in 1 2 3; do
+              docker compose -f tests/cluster/compose.yml build && break
+              if [ "$try" = 3 ]; then exit 1; fi
+              sleep 60
+            done
+          fi
+          python -c 'from tests.cluster import fake; fake.start(2222); fake.ready(fake.Cluster(2222))'
+      - name: The real app on the fake cluster
+        timeout-minutes: 10
+        run: bash app/e2e/linux.sh cluster
+      - if: failure()
+        name: What the cluster's daemons said
+        run: docker compose -f tests/cluster/compose.yml -p hpchub-fake-cluster logs --no-color --tail 200 || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -157,9 +178,19 @@ jobs:
       - name: The real app's checks
         timeout-minutes: 10
         run: |
-          HPC_HUB_PYTHON="$(cygpath -w "$(command -v python)")" node app/e2e/smoke.mjs \
-            --app app/src-tauri/target/debug/hpc-hub.exe --driver "$(cygpath -w ~/tauri-driver/bin/tauri-driver.exe)" \
-            --native-driver "$MSEDGEDRIVER" --out e2e-out
+          HPC_HUB_PYTHON="$(cygpath -w "$(command -v python)")"
+          export HPC_HUB_PYTHON
+          for test in smoke pages; do
+            # pages changes settings, so it gets a home of its own; smoke keeps the folders that people have on Windows
+            if [ "$test" = pages ]; then
+              E2E_HOME="$(cygpath -w "$RUNNER_TEMP/$test")"
+              export E2E_HOME XDG_CONFIG_HOME="$E2E_HOME\\config" XDG_CACHE_HOME="$E2E_HOME\\cache"
+            fi
+            node "app/e2e/$test.mjs" \
+              --app app/src-tauri/target/debug/hpc-hub.exe \
+              --driver "$(cygpath -w ~/tauri-driver/bin/tauri-driver.exe)" \
+              --native-driver "$MSEDGEDRIVER" --out "e2e-out/$test"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

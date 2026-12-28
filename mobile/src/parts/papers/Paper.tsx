@@ -36,6 +36,7 @@ import type { BuildDone, Issue, Opened, Settings, SourceSpot, Spot, TreeEntry } 
 import { useBackLayer } from '../../nav'
 import { Button, Dialog, Row, useToast } from '../../ui'
 import { useAskForNode } from '../AskForNode'
+import { Banners } from '../code/Banners'
 import { KeyRow } from '../code/KeyRow'
 import { download, setLocalNotify } from '../files/local'
 import { Header } from '../Header'
@@ -47,6 +48,7 @@ import { GitDialog } from './GitDialog'
 import { History, type HistoryAsk } from './history/History'
 import { SpotDialog } from './history/SpotDialog'
 import { LogPane } from './LogPane'
+import { PaperConflict } from './PaperConflict'
 import { PdfPane } from './PdfPane'
 import { ProjectBar, type View } from './ProjectBar'
 
@@ -84,7 +86,8 @@ export function Paper({ paper, onClose }: { paper: Opened; onClose: () => void }
   }
   const keyHandle = useRef({ view: viewOf } as unknown as KeyHandle)
   keyHandle.current = { view: viewOf } as unknown as KeyHandle
-  const { doc, setDoc, docRef, error: docError, dirty, saving, load, save, edit } = useDoc(cluster, paper.main)
+  const { doc, docs, docRef, error: docError, dirty, saving, conflict, edit } = useDoc(cluster, folder, paper.main)
+  const { load, save, saveAll } = docs
   const { pdf, progress, reload: loadPdf } = useBuiltPdf(cluster, main)
   const cites = useCites(cluster, folder, tree)
 
@@ -102,9 +105,9 @@ export function Paper({ paper, onClose }: { paper: Opened; onClose: () => void }
   })
   const switchTo = async (path: string, line?: number) => {
     if (docRef.current?.path === path) { if (line) { editor.current?.goto(line); dismissKeyboard() } return }
-    if (await save()) load(path, line)
+    if (await saveAll()) void load(path, line)
   }
-  const reloadDoc = () => { const d = docRef.current; if (d) load(d.path, editor.current?.line()) }
+  const reloadDoc = () => { const d = docRef.current; if (d) void load(d.path, editor.current?.line()) }
   const refresh = useCallback(() => {
     call<TreeEntry[]>('latex.tree', where).then(setTree).catch((e: Error) => toast(e.message))
   }, [where, toast])
@@ -115,7 +118,7 @@ export function Paper({ paper, onClose }: { paper: Opened; onClose: () => void }
     const message = buildMessage(d)
     if (message) toast(message)
   }
-  const builder = useBuild({ cluster, main, save, onDone: built,
+  const builder = useBuild({ cluster, main, save: saveAll, onDone: built,
     guard: (run) => settings.on_node ? nodeFirst.guard(cluster, t('phone.papers.paper.pdfBuild'), run) : run() })
   const { build, last } = builder
   const saveNow = async () => { if (await save() && auto) build() }
@@ -197,7 +200,7 @@ export function Paper({ paper, onClose }: { paper: Opened; onClose: () => void }
   const movedTo = (from: string, to: string) => {
     const d = docRef.current
     const path = d ? movedPath(d.path, from, to) : null
-    if (d && path !== null) setDoc({ ...d, path })
+    if (path !== null) docs.renamed(path)
     const m = movedPath(main, from, to)
     if (m !== null) setMain(m)
   }
@@ -217,7 +220,7 @@ export function Paper({ paper, onClose }: { paper: Opened; onClose: () => void }
       refresh()
       toast(t('phone.papers.paper.deleted', { name: basename(r) }))
       const d = docRef.current
-      if (d && under(d.path, abs(r))) load(main)
+      if (d && under(d.path, abs(r))) { docs.deleted(); void load(main) }
     }).catch(failed),
     setMain: (r) => call('latex.set_main', { ...where, main: abs(r) })
       .then(() => { setMain(abs(r)); toast(t('phone.papers.paper.mainFile', { name: basename(r) })) }).catch(failed),
@@ -225,7 +228,7 @@ export function Paper({ paper, onClose }: { paper: Opened; onClose: () => void }
     refresh,
   }
 
-  const leave = async () => { if (await save()) onClose() }
+  const leave = async () => { if (await saveAll()) onClose() }
   useBackLayer(() => { void leave() })
 
   useEffect(() => { if (doc?.line) dismissKeyboard() }, [doc?.path, doc?.version])  // a jump opens without the keyboard
@@ -247,7 +250,7 @@ export function Paper({ paper, onClose }: { paper: Opened; onClose: () => void }
       {!keyboard && <ProjectBar name={paper.name} where={`${paper.cluster_name} · ${rel(folder, main)}`} status={status}
         view={view} onView={setView} running={builder.running} onBuild={build} onFiles={() => setOpen('files')}
         onBuildSettings={() => setOpen('build')} onDownloadPdf={downloadPdf} onLogs={() => setOpen('logs')} logCount={errors + warnings}
-        onGit={() => setOpen('git')} onOpen={() => { void save(); setOpen('open') }} onClose={() => void leave()} />}
+        onGit={() => setOpen('git')} onOpen={() => { void saveAll(); setOpen('open') }} onClose={() => void leave()} />}
 
       <div className="flex min-h-0 flex-1 flex-col">
         <div ref={editorBox} className={`min-h-0 flex-1 flex-col ${showEditor ? 'flex' : 'hidden'}
@@ -261,11 +264,13 @@ export function Paper({ paper, onClose }: { paper: Opened; onClose: () => void }
               <Button small kind="quiet" onClick={() => editor.current && toPdf(editor.current.line())}>{t('phone.papers.paper.toPdf')}</Button>
             </div>
           )}
+          {!keyboard && doc?.readOnly && <Banners banners={[{ id: 'readonly',
+            text: t('phone.code.banner.readOnly', { reason: doc.readOnly }) }]} />}
           <div className="min-h-0 flex-1">
             {docError ? <p className="p-6 text-center text-sm text-bad">{docError}</p>
               : !doc ? centered
               : <Suspense fallback={centered}>
-                  <CodeEditor key={`${doc.path}:${doc.version}`} path={doc.path} version={doc.version} text={doc.text}
+                  <CodeEditor key={`${doc.path}:${doc.version}`} path={doc.path} version={doc.version} text={doc.text} readOnly={!!doc.readOnly}
                     line={doc.line} issues={fileIssues} words={{ labels, cites }} handle={editor}
                     onChange={edit} onSave={saveNow} onBuild={build} onToPdf={toPdf} extensions={extensions} />
                 </Suspense>}
@@ -283,7 +288,7 @@ export function Paper({ paper, onClose }: { paper: Opened; onClose: () => void }
         {historyOpened && <div className={view === 'history' ? 'min-h-0 flex-1' : 'hidden'}>
           <History where={where} clusterName={paper.cluster_name} main={main} pdf={pdf.data} active={view === 'history'} ask={ask}
             top={top} guard={(what, run) => settings.on_node ? nodeFirst.guard(cluster, what, run) : run()} onBuild={build}
-            onFiles={() => { refresh(); loadPdf(); reloadDoc() }} onPause={setPaused} onSave={save} assist={assist} go={go} onSpot={setSpot}
+            onFiles={() => { refresh(); loadPdf(); reloadDoc() }} onPause={setPaused} onSave={saveAll} assist={assist} go={go} onSpot={setSpot}
             assistOpen={assistOpen} onAssist={setAssistOpen}
             onOpen={(path, line) => { setView('editor'); void switchTo(path, line) }} />
         </div>}
@@ -295,7 +300,7 @@ export function Paper({ paper, onClose }: { paper: Opened; onClose: () => void }
 
       {open === 'files' && <FilesPanel entries={tree} current={docRel} main={rel(folder, main)} actions={files}
         onClose={() => setOpen(null)} />}
-      {open === 'git' && <GitDialog where={where} before={save} onClose={() => setOpen(null)}
+      {open === 'git' && <GitDialog where={where} before={saveAll} onClose={() => setOpen(null)}
         onPulled={() => { refresh(); reloadDoc() }}
         safe={{ push: () => send('push'), pull: () => send('pull'), timeline: () => send('timeline') }} />}
       {open === 'build' && <BuildDialog cluster={cluster} clusterName={paper.cluster_name} settings={settings}
@@ -310,6 +315,8 @@ export function Paper({ paper, onClose }: { paper: Opened; onClose: () => void }
         </div>
       </Dialog>}
       {spot && <SpotDialog key={spot.id} spot={spot} assist={assist} go={go} onClose={() => setSpot(null)} />}
+      {conflict && <PaperConflict key={conflict.sha} cluster={cluster} clusterName={paper.cluster_name}
+        conflict={conflict} docs={docs} />}
       {nodeFirst.sheet}
     </div>
   )

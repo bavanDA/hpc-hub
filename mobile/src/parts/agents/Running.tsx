@@ -10,6 +10,8 @@ import { openLink } from '@shared/components/app/openLink'
 import { shortName } from '@shared/components/clusters/loginCopy'
 import { useListings, useLive } from '@shared/components/terminals/data'
 import { RenameDialog } from '@shared/components/terminals/RenameDialog'
+import type { Renamed } from '@shared/components/terminals/SessionMenu'
+import { sayStopped } from '@shared/components/terminals/stopped'
 import { tabKey } from '@shared/components/terminals/tabKey'
 import { close, openSession, update } from '@shared/components/terminals/tabs'
 import { getTab } from '@shared/components/terminals/tabStore'
@@ -74,7 +76,7 @@ function SessionMenu({ cluster, s, onChanged }: { cluster: string; s: TmuxSessio
   const [dialog, setDialog] = useState<'rename' | 'stop' | null>(null)
   const target = { cluster, name: s.name, kind: s.kind, node: s.node, title: s.title || s.name }
   const key = tabKey(cluster, s.name)
-  const run = (method: string, extra: Record<string, unknown>, after: () => void = () => {}) => {
+  const run = (method: string, extra: Record<string, unknown>, after: (got: unknown) => void = () => {}) => {
     call(method, { cluster, session: s.name, node: s.node, ...extra })
       .then(after)
       .catch((e: Error) => toast(t('phone.sessions.menu.failed', { error: e.message })))
@@ -99,14 +101,21 @@ function SessionMenu({ cluster, s, onChanged }: { cluster: string; s: TmuxSessio
       {dialog === 'rename' && (
         <BackLayer onBack={() => setDialog(null)}>
           <RenameDialog target={target} onClose={() => setDialog(null)}
-            onRename={(label) => run('terminals.rename', { label, kind: s.kind }, () => update(key, { title: label }))} />
+            onRename={(label, chat) => run('terminals.rename', { label, kind: s.kind, chat }, (got) => {
+          update(key, { title: label })
+          const { note } = got as Renamed
+          if (note) toast(note, { stay: true })
+        })} />
         </BackLayer>
       )}
       {dialog === 'stop' && (
         <ConfirmDialog title={t('phone.sessions.menu.stopTitle', { title: target.title })} danger
           keep={t('phone.sessions.menu.keepRunning')} confirm={t('phone.sessions.menu.stopSession')}
           text={t('phone.sessions.menu.stopsText')} onClose={() => setDialog(null)}
-          onConfirm={() => { if (getTab(key)) close(key); run('terminals.stop', { kind: s.kind }) }} />
+          onConfirm={() => {
+            if (getTab(key)) close(key)
+            run('terminals.stop', { kind: s.kind }, (got) => sayStopped(toast, got))
+          }} />
       )}
     </>
   )

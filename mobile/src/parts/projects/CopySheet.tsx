@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 
 import { size as formatSize } from '@shared/components/files/format'
 import { placeKind, placeLabel } from '@shared/components/files/placeWords'
+import { askTaken, type There } from '@shared/components/files/taken'
 import { Spinner } from '@shared/components/ui/Spinner'
 import { useEvent } from '@shared/hooks'
 import { t } from '@shared/i18n'
@@ -100,15 +101,20 @@ export function CopySheet({ p, onClose, onStarted }:
     if (!dst) return
     if (!dst.connected) return setError(t('phone.projects.connectFirst', { cluster: shortCluster(dst.name) }))
     setBusy(true)
+    call<There[]>('projects.copy_taken', { id: p.id, to: dst.id, into: intoPath }).then(askTaken).then((got) => {
+      if (!got) { setBusy(false); return }  // closed without an answer
+      return send(dst, Object.values(got.answers)[0] ?? '')
+    }).catch((e: Error) => { setError(e.message); setBusy(false) })
+  }
+  const send = (dst: CopyTargets['targets'][number], exists: string) =>
     call<{ id: string; chats: string }>('projects.copy', {
-      id: p.id, to: dst.id, into: intoPath, how: sync ? 'globus' : 'laptop', size: files,
+      id: p.id, exists, to: dst.id, into: intoPath, how: sync ? 'globus' : 'laptop', size: files,
       skip: (plan?.parts ?? []).filter((x) => !keep[x.name]).map((x) => x.name), chats: picked.map((c) => c.id),
     }).then((r) => {
       onStarted([r.id, r.chats].filter(Boolean),
         t('phone.projects.copy.copying', { name: p.name, cluster: shortCluster(dst.name) }))
       onClose()
-    }).catch((e: Error) => { setError(e.message); setBusy(false) })
-  }
+    })
   // on its own cluster the copy runs there, on your compute node: never on the login node
   const go = () => (dst?.same ? nodeFirst.guard(dst.id, t('phone.projects.copy.theCopy'), start) : start())
 

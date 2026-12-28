@@ -22,6 +22,7 @@ type Props = {
   path: string  // a new path (or version) starts a new document
   version: number
   text: string
+  readOnly?: boolean
   line?: number  // where to put the cursor when it opens
   issues: Issue[]  // for this file
   words: Words
@@ -36,8 +37,8 @@ type Props = {
 const NONE: Extension[] = []
 const TEX = /\.(tex|sty|cls|bib|bbx|cbx|tikz)$/i
 
-export default function CodeEditor({ path, version, text, line: startLine, issues, words, onChange, onSave, onBuild, onToPdf,
-  handle, extensions = NONE }: Props) {
+export default function CodeEditor({ path, version, text, readOnly = false, line: startLine, issues, words, onChange,
+  onSave, onBuild, onToPdf, handle, extensions = NONE }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const more = useRef(new Compartment())
   const moreNow = useRef(extensions)
@@ -58,6 +59,7 @@ export default function CodeEditor({ path, version, text, line: startLine, issue
           indentOnInput(), bracketMatching(), closeBrackets(), highlightSelectionMatches(), search({ top: true }),
           EditorView.lineWrapping, theme, issueLines, flashLine, syntaxHighlighting(highlight),
           more.current.of(moreNow.current),
+          ...(readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []),
           ...(TEX.test(path) ? [StreamLanguage.define(stex),
             autocompletion({ override: [completions(() => latest.current.words)] })] : []),
           keymap.of([

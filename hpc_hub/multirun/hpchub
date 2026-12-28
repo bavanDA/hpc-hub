@@ -77,6 +77,10 @@ def tidy(folder, now):
 
 def private(folder):
     """The mailbox, yours only: nobody else on the cluster may put a request or an answer in it."""
+    parent = os.path.dirname(folder.rstrip(os.sep))
+    if parent and not os.path.isdir(parent):  # ~/.hpc-hub: os.makedirs gives the mode to the last folder only
+        os.makedirs(parent, 0o700)
+        os.chmod(parent, 0o700)
     if not os.path.isdir(folder):
         os.makedirs(folder, 0o700)
     st = os.lstat(folder)

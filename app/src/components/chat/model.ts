@@ -6,11 +6,14 @@ import { t, tn } from '../../i18n'
 
 // line: the conversation line it came from (links say which line came before which: see onBranch in state.ts)
 export type ChatEvent = (
-  | { kind: 'user' | 'text' | 'command' | 'note'; id: string; text: string; hook?: Hook; warn?: boolean }
+  | { kind: 'user' | 'text' | 'command' | 'note'; id: string; text: string; hook?: Hook; warn?: boolean
+    signIn?: boolean }  // signIn: Claude's own error that its sign-in expired (signIn.ts)
   | { kind: 'tool'; id: string; name: string; input: Record<string, unknown> }
   | { kind: 'result'; id: string; tool: string; text: string; error: boolean }) & { line?: string }
 
-export type ReadAnswer = { waiting?: boolean; unknown?: boolean; file?: string; offset?: number; size?: number
+/** The tab began another chat in which nothing is said yet, or it can't be told which chat it shows. */
+export type Apart = 'new' | 'unsure'
+export type ReadAnswer = { waiting?: boolean; unknown?: boolean; apart?: Apart; file?: string; offset?: number; size?: number
   start?: number  // the byte the earliest line of the read begins at: 0 once the file's start is held
   trimmed?: boolean; reset?: boolean; cwd?: string; events?: ChatEvent[]; links?: [string, string][]
   now?: { model?: string; effort?: string } }  // what Claude's latest answer in this read used
@@ -18,14 +21,24 @@ export type ReadAnswer = { waiting?: boolean; unknown?: boolean; file?: string; 
 /** chat.read_before: the piece before the earliest line the view holds, for a scroll to its top. */
 export type BeforeAnswer = { start: number; trimmed: boolean; events: ChatEvent[]; links: [string, string][] }
 
-export type Ask = { question: string; detail: string; options: { key: string; label: string }[]; permission: boolean
+export type Ask = { id?: string; question: string; detail: string; permission: boolean  // id: goes back with the
+  // answer (none from a backend of before)
+  options: { key: string; label: string
+    checked?: boolean  // several may be picked: is this one?
+    done?: boolean  // sends what is picked (Submit, Next)
+    type?: boolean  // takes words of your own
+    look?: boolean }[]  // a Yes to something that isn't all here (cut): the terminal first
+  cut?: number  // lines of it that are missing here (-1: some)
   menu?: boolean; signIn?: boolean }  // menu: one of the agent's own (/auto-mode-setup, /config) only the terminal
 // can work; signIn: Claude's sign-in, done in the terminal (signIn.ts)
 /** One of Claude's own agents at work, as listed under its box (chat_view.working_agents). */
 export type AgentAtWork = { kind: string; task: string; time: string; tokens: string }
-export type Screen = { busy: boolean; mode: Mode; ask: Ask | null; gone?: boolean
+export type Screen = { busy: boolean; mode: Mode | 'bypass' | 'dontAsk' | '';  // '': a question or a notice hides it
+  ask: Ask | null; gone?: boolean
+  ended?: boolean  // the agent has ended, and its session goes on with the shell it left
   background?: boolean  // a shell command runs now that Ctrl+B sends to the background
   ready?: boolean  // false while Claude is starting: no input box yet
+  lost?: boolean  // it runs, but its input box can't be told on its screen: only the terminal shows it
   box?: boolean  // Claude's input box shows (no question or menu in its place)
   agents?: AgentAtWork[]
   draft?: string
@@ -33,13 +46,18 @@ export type Screen = { busy: boolean; mode: Mode; ask: Ask | null; gone?: boolea
   using?: { model?: string; effort?: string } }  // ChatGPT: the model and reasoning level under its box  // what is in that box, not sent: a message Claude gave back when stopped, or one gone back to
 
 /** Claude is still starting: nothing to answer or switch yet (2026-11-20 report: nothing said so). */
-export const starting = (s: Screen | null) => !!s && s.ready === false && !s.ask && !s.gone
+export const starting = (s: Screen | null) => !!s && s.ready === false && !s.ask && !s.gone && !s.ended
 /** The agent's screen once its session is over (it ended, or went with its node). The last look stays as it was,
  * and nothing looks again: so it said "working", with Stop, a question to answer or text in its box, for an agent
  * that is no longer there (2026-12-06 report: an ended chat read as a lost connection). Over: at rest. */
 export const atRest = (s: Screen | null, over: boolean): Screen | null =>
   s && over ? { ...s, busy: false, background: false, ask: null, draft: '', ...(s.warning ? { warning: '' } : {}) } : s
 export type Mode = 'ask' | 'edits' | 'plan' | 'auto'
+/** Modes Claude can be started in that the view names but never switches to. */
+export const OTHER_MODES: Record<string, { label: () => string; note: (who: string) => string; warn?: boolean }> = {
+  bypass: { label: () => t('terminals.chat.mode.bypass.label'), note: (who) => t('terminals.chat.mode.bypass.note', { who }), warn: true },
+  dontAsk: { label: () => t('terminals.chat.mode.dontAsk.label'), note: (who) => t('terminals.chat.mode.dontAsk.note', { who }) },
+}
 
 export type DiffLine = { kind: 'same' | 'del' | 'add'; text: string }
 export type Todo = { text: string; status: 'pending' | 'in_progress' | 'completed' }
@@ -50,6 +68,8 @@ export type Item =
       hook?: Hook
       warn?: boolean }
   | { kind: 'tool'; id: string; name: string; verb: string; target: string; detail: string
+      code?: string  // a command whose first line, cut to one row, doesn't say it all: whole
+      plan?: string  // Claude's plan, as Markdown
       diff: DiffLine[] | null; todos: Todo[] | null; result: string | null; error: boolean }
 
 const str = (v: unknown) => typeof v === 'string' ? v : v === undefined || v === null ? '' : JSON.stringify(v)
@@ -88,9 +108,11 @@ export function hunks(text: string): DiffLine[] {
   return out
 }
 
+const ONE_ROW = 60  // characters of a command sure to show in a closed card
+
 /** How a tool call reads in a card: its verb, what it worked on, and a line more. */
 export function describe(name: string, input: Record<string, unknown>, cwd = ''):
-  { verb: string; target: string; detail: string; diff: DiffLine[] | null; todos: Todo[] | null } {
+  { verb: string; target: string; detail: string; code?: string; plan?: string; diff: DiffLine[] | null; todos: Todo[] | null } {
   const path = shortPath(str(input.file_path ?? input.notebook_path ?? input.path), cwd)
   const plain = { detail: '', diff: null, todos: null }
   switch (name) {
@@ -106,7 +128,16 @@ export function describe(name: string, input: Record<string, unknown>, cwd = '')
       return { ...plain, verb: t('terminals.chat.tool.edited'), target: path, detail: tn('terminals.chat.tool.changes', edits.length),
         diff: edits.flatMap((e) => diff(str(e.old_string), str(e.new_string))) }
     }
-    case 'Bash': return { ...plain, verb: t('terminals.chat.tool.ran'), target: str(input.command).split('\n')[0], detail: str(input.description) }
+    case 'Bash': {
+      const code = str(input.command).trim(), target = code.split('\n')[0]
+      return { ...plain, verb: t('terminals.chat.tool.ran'), target, detail: str(input.description),
+        ...(code !== target || code.length > ONE_ROW ? { code } : {}) }
+    }
+    case 'ExitPlanMode': {
+      const plan = str(input.plan).trim()
+      if (plan) return { ...plain, verb: t('terminals.chat.tool.planned'), target: plan.split('\n')[0].replace(/^#+\s*|\*\*/g, '').slice(0, 120), plan }
+      break
+    }
     case 'Grep': return { ...plain, verb: t('terminals.chat.tool.searchedFor'), target: str(input.pattern), detail: path }
     case 'Glob': return { ...plain, verb: t('terminals.chat.tool.lookedFor'), target: str(input.pattern), detail: path }
     case 'WebFetch': return { ...plain, verb: t('terminals.chat.tool.read'), target: str(input.url) }
@@ -131,8 +162,8 @@ export function describe(name: string, input: Record<string, unknown>, cwd = '')
       return { ...plain, verb: t('terminals.chat.tool.toDo'), target: '', todos: todos.map((td) => ({ text: str(td.content),
         status: (['pending', 'in_progress', 'completed'].includes(str(td.status)) ? td.status : 'pending') as Todo['status'] })) }
     }
-    default: return { ...plain, verb: name.replace(/^mcp__\w+__/, ''), target: '', detail: JSON.stringify(input).slice(0, 300) }
   }
+  return { ...plain, verb: name.replace(/^mcp__\w+__/, ''), target: '', detail: Object.entries(input).map(([k, v]) => `${k}: ${str(v)}`).join('\n') }
 }
 
 // The view works items out again on every read of the chat (every 1.5 s): a tool call already seen keeps its card's
@@ -152,11 +183,15 @@ export function sameItem(a: Item, b: Item): boolean {
   if (a === b) return true
   if (a.kind !== b.kind || a.id !== b.id) return false
   if (a.kind === 'tool' && b.kind === 'tool') {
-    return a.name === b.name && a.verb === b.verb && a.target === b.target && a.detail === b.detail
+    return a.name === b.name && a.verb === b.verb && a.target === b.target && a.detail === b.detail && a.code === b.code && a.plan === b.plan
       && a.diff === b.diff && a.todos === b.todos && a.result === b.result && a.error === b.error
   }
   return a.kind !== 'tool' && b.kind !== 'tool' && a.text === b.text && !!a.again === !!b.again && !!a.warn === !!b.warn
 }
+
+/** What copying an item gives when it is not in the page (Rows.tsx): its words, a tool's card as it shows closed. */
+export const itemText = (it: Item): string => it.kind !== 'tool' ? it.text
+  : [it.verb, it.target, it.plan ? `\n${it.plan}` : '', ...(it.todos ?? []).map((x) => `\n${x.text}`)].filter(Boolean).join(' ')
 
 /** A note that a hook in Claude's setup refused something (chat_view.py _blocked): "message" when it was your
  * message. The backend marks it, as its words come in the app's language; a backend before that only said it in
@@ -171,6 +206,14 @@ export const isHookNote = (n: { text: string; hook?: Hook }) => hookOf(n) !== un
 export const hookBlocked = (events: ChatEvent[]) => {
   const last = events.at(-1)
   return last?.kind === 'note' && hookOf(last) === 'message'
+}
+
+/** What is in the agent's box (given) when your message may take its place there, or '': only a text that Chat put
+ * into your box to edit, and that the agent gave back or your message still holds. Anything else you wrote there stays. */
+export function takesPlaceOf(given: string, editing: string, message: string, back: boolean): string {
+  const flat = (s: string) => s.replace(/\s+/g, ' ').trim()
+  if (!given || (given !== editing && flat(message) !== flat(given))) return ''
+  return back || flat(message).includes(flat(given)) ? given : ''
 }
 
 /** Is what sits in the agent's input box your last message, given back unsent (you stopped it before it took it)?
@@ -204,7 +247,7 @@ export function items(events: ChatEvent[], cwd = '', draft = '', links: Record<s
       if (t) { t.result = e.text; t.error = e.error }
     } else {
       const item = { kind: e.kind, id: e.id, text: e.text, ...(e.kind === 'note' && e.hook ? { hook: e.hook } : {}),
-        ...(e.kind === 'note' && e.warn ? { warn: true } : {}) }
+        ...(e.kind === 'note' && e.warn ? { warn: true } : {}), ...(e.signIn ? { signIn: true } : {}) }
       out.push(item)
       if (e.kind === 'user') { mine = item as Item & { kind: 'user' }; mineLine = e.line ?? ''; continue }
     }
@@ -241,13 +284,16 @@ export const MODES: { value: Mode; label: string; note: string }[] = [
   { value: 'auto', get label() { return t('terminals.chat.mode.auto.label') }, get note() { return t('terminals.chat.mode.auto.note') } },
 ]
 
-// now: shows in the chat (false: opens a menu, or shows only in the terminal); newChat: starts a new chat file
-export type Command = { name: string; note: string; now: boolean; newChat?: boolean }
+// now: shows in the chat (false: opens a menu, or shows only in the terminal); newChat: starts a new chat file;
+// card: opens the Usage card here, and nothing is sent
+export type Command = { name: string; note: string; now: boolean; newChat?: boolean; card?: boolean }
 
 export const COMMANDS: Command[] = [
   { name: '/compact', get note() { return t('terminals.chat.command.compact') }, now: true },
   { name: '/clear', get note() { return t('terminals.chat.command.startFresh') }, now: true, newChat: true },
-  { name: '/cost', get note() { return t('terminals.chat.command.cost') }, now: true },
+  { name: '/usage', get note() { return t('terminals.chat.command.usage') }, now: true, card: true },
+  // another name for Claude's own /usage page, which only the terminal shows
+  { name: '/cost', get note() { return t('terminals.chat.command.cost') }, now: false },
   { name: '/context', get note() { return t('terminals.chat.command.context') }, now: true },
   { name: '/model', get note() { return t('terminals.chat.command.model') }, now: false },
   { name: '/effort', get note() { return t('terminals.chat.command.effort') }, now: false },
@@ -257,6 +303,7 @@ export const COMMANDS: Command[] = [
 export const CODEX_COMMANDS: Command[] = [
   { name: '/compact', get note() { return t('terminals.chat.command.compact') }, now: true },
   { name: '/new', get note() { return t('terminals.chat.command.newChat') }, now: true, newChat: true },
+  { name: '/usage', get note() { return t('terminals.chat.command.usage') }, now: true, card: true },
   { name: '/init', get note() { return t('terminals.chat.command.init') }, now: true },
   { name: '/status', get note() { return t('terminals.chat.command.status') }, now: false },
   { name: '/diff', get note() { return t('terminals.chat.command.diff') }, now: false },
@@ -267,6 +314,7 @@ export const CODEX_COMMANDS: Command[] = [
 // only in its terminal
 export const AGY_COMMANDS: Command[] = [
   { name: '/clear', get note() { return t('terminals.chat.command.newChat') }, now: true, newChat: true },
+  { name: '/usage', get note() { return t('terminals.chat.command.usage') }, now: true, card: true },
   { name: '/diff', get note() { return t('terminals.chat.command.diff') }, now: false },
   { name: '/model', get note() { return t('terminals.chat.command.model') }, now: false },
 ]
@@ -281,20 +329,41 @@ export const CURSOR_COMMANDS: Command[] = [
   { name: '/model', get note() { return t('terminals.chat.command.model') }, now: false },
 ]
 
+/** /usage, for an agent whose numbers the Usage card can read (Cursor's show only in its terminal). */
+export const opensUsage = (text: string, commands: Command[] = COMMANDS): boolean =>
+  commands.some((c) => c.card && c.name === text.trim().split(/\s+/)[0])
+
+/** A slash command, not a path ("/home/me/x.py fails, why?"): that is a message, as Claude takes it. */
+export const isCommand = (text: string) => /^\/[^\s/]*(\s|$)/.test(text.trim())
+
 /** A slash command HPC Hub can't show (it opens a menu in the terminal): the view switches to the terminal. */
 export function needsTerminal(text: string, commands: Command[] = COMMANDS): boolean {
   const cmd = text.trim().split(/\s+/)[0]
-  if (!cmd.startsWith('/')) return false
+  if (!isCommand(text)) return false
   const known = commands.find((c) => c.name === cmd)
   if (!known) return true
   return !known.now && text.trim() === cmd  // /model alone opens its menu; /model opus does not
 }
 
 /** Ctrl+F: does a tool card hold what you look for in its folded part (so it opens by itself)? */
-export function toolHolds(t: { detail?: string | null; result: string | null; diff?: { text: string }[] | null }, q: string): boolean {
+export function toolHolds(t: { detail?: string | null; code?: string; plan?: string; result: string | null; diff?: { text: string }[] | null }, q: string): boolean {
   const low = q.trim().toLowerCase()
   if (!low) return false
-  return [t.detail ?? '', t.result ?? '', ...(t.diff ?? []).map((d) => d.text)].some((x) => x.toLowerCase().includes(low))
+  return [t.detail ?? '', t.code ?? '', t.plan ?? '', t.result ?? '', ...(t.diff ?? []).map((d) => d.text)].some((x) => x.toLowerCase().includes(low))
+}
+
+/** What Claude said it switched to, after a pick in the Model or Effort menu (or typed in the terminal), until its next
+ * answer says what it used. Only this shows a pick is on: it may ask first, and you may say no. */
+export function pickedNow(items: readonly Item[]): { model: string; effort: string } {
+  const got = { model: '', effort: '' }
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]
+    if (it.kind === 'text') break
+    if (it.kind !== 'note') continue
+    got.model ||= modelFamily(/^Set model to (.+)/.exec(it.text)?.[1])
+    got.effort ||= /^Set effort level to (\w+)/.exec(it.text)?.[1] ?? ''
+  }
+  return got
 }
 
 /** The menu's model for a model id from Claude's file: claude-opus-5-5 -> opus, fable -> fable; '' if none fits. */

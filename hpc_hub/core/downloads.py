@@ -15,7 +15,7 @@ from . import applog, browser, ssh_bridge
 from .text import t
 
 APP_FOLDER = "HPC Hub"
-XDG_LINE = re.compile(r'^\s*XDG_DOWNLOAD_DIR\s*=\s*"(.*)"\s*$', re.M)
+XDG_LINE = re.compile(r'^[^\S\n]*XDG_DOWNLOAD_DIR\s*=\s*"(.*)"\s*$', re.M)
 
 
 def downloads(home: Path | None = None, platform: str = sys.platform, env=os.environ) -> Path:

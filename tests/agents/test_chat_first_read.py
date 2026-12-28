@@ -27,7 +27,7 @@ class Reader:
         self.tail, self.size, self.before, self.asked = tail, size, before or {}, []
 
     def run(self, cmd: str, timeout: int = 0):
-        args = json.loads(base64.b64decode(cmd.rsplit(" ", 4)[1]).decode())  # ... <args> READ STRING LINE
+        args = json.loads(base64.b64decode(cmd.rsplit(" ", 5)[1]).decode())  # ... <args> READ STRING LINE WORDS
         first = args["first"] or chat_view.READ_MAX
         self.asked.append(first)
         if args["before"]:

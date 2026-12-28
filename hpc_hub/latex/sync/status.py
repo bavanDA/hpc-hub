@@ -3,6 +3,7 @@
 import posixpath
 import shlex
 
+from ...core.file_names import quote
 from ...core.ssh import SshMaster
 from ...core.text import t
 from ...files import remote_fs
@@ -95,7 +96,7 @@ def status(ssh: SshMaster, folder: str) -> dict | None:
     spots = []
     for f, found in _to_settle(ssh, st).items():
         who = run(ssh, f"{G} log -1 --format={who_fmt} {shlex.quote(st['orig'] + '..' + st['upstream'])} -- "
-                       f"{shlex.quote(':(top,literal)' + f)} 2>/dev/null || true").strip("\n").split(m.fs)
+                       f"{quote(':(top,literal)' + f)} 2>/dev/null || true").strip("\n").split(m.fs)
         for k, b in enumerate(found):
             spots.append({"path": f, "index": k, **b,
                           "theirs_commit": dict(zip(("hash", "subject", "author"), who, strict=False))

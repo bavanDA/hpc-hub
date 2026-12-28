@@ -7,6 +7,7 @@ import type { ReportStart } from './report/open'
 export type ToastOptions = { kind?: 'info' | 'error'; action?: { label: string; run: () => void }
   report?: ReportStart | false
   stay?: boolean }  // stays until closed, like an error, for something to act on (a code to type)
-type Show = (text: string, options?: ToastOptions) => () => void
+/** Answers how to take it away, or to change its text while it is there. */
+type Show = (text: string, options?: ToastOptions) => (next?: string) => void
 export const ToastContext = createContext<Show>(() => () => {})
 export const useToast = () => useContext(ToastContext)

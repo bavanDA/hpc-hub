@@ -1,4 +1,6 @@
+import type { Stored } from '../latex/kept'
 import { noted } from '../report/recent'
+import { noteKept } from './draftNews'
 import { isDirty, openFiles, subscribe, type OpenFile } from './store'
 
 /** Unsaved edits kept in IndexedDB, with the sha they started from. Without storage there are simply none. */
@@ -45,13 +47,31 @@ async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
   })
 }
 
+/** True once it is in the storage: a full one only says no when the whole step ends. */
+async function put(value: Draft | PaperDraft, key: string, say = true): Promise<boolean> {
+  const d = await open()
+  const ok = !!d && await new Promise<boolean>((resolve) => {
+    try {
+      const step = d.transaction(STORE, 'readwrite')
+      step.oncomplete = () => resolve(true)
+      step.onerror = step.onabort = () => resolve(false)
+      step.objectStore(STORE).put(value, key)
+    } catch (e) {
+      noted('Drafts: could not keep a draft')(e)
+      resolve(false)
+    }
+  })
+  if (ok || say) noteKept(ok)
+  return ok
+}
+
 export async function findDraft(cluster: string, path: string): Promise<Draft | null> {
   return (await run<Draft | undefined>('readonly', (s) => s.get(draftKey(cluster, path)))) ?? null
 }
 
 async function saveDraft(f: Pick<OpenFile, 'cluster' | 'path' | 'sha' | 'text'>): Promise<void> {
   const draft: Draft = { cluster: f.cluster, path: f.path, base_sha: f.sha, text: f.text, at: Date.now() }
-  await run('readwrite', (s) => s.put(draft, draftKey(f.cluster, f.path)))
+  await put(draft, draftKey(f.cluster, f.path))
 }
 
 /** Forgets the draft: after saving, after "Discard", or when the edits were undone. */
@@ -61,8 +81,28 @@ export async function discardDraft(cluster: string, path: string): Promise<void>
 
 /** Every draft kept, newest first: for "Restore your edits" on the Code tab's start. */
 export async function allDrafts(): Promise<Draft[]> {
-  const all = (await run<Draft[]>('readonly', (s) => s.getAll())) ?? []
-  return all.sort((a, b) => b.at - a.at)
+  const all = (await run<(Draft | PaperDraft)[]>('readonly', (s) => s.getAll())) ?? []
+  return all.filter((d): d is Draft => !('paper' in d)).sort((a, b) => b.at - a.at)
+}
+
+/** Papers keeps its unsaved files here too (latex/kept.ts), apart from Code's. */
+type PaperDraft = { paper: string; held: Stored }
+/** Fails when they can't be read: that is not the same as none. */
+export async function paperDrafts(): Promise<[string, Stored][]> {
+  const all = await run<(Draft | PaperDraft)[]>('readonly', (s) => s.getAll())
+  if (!all) {
+    if (!await db) db = null  // open it again the next time
+    throw new Error('The browser storage could not be read')
+  }
+  return all.flatMap((d) => 'paper' in d ? [[d.paper, d.held]] : [])
+}
+/** False when it couldn't be kept; say: that is said too. */
+export async function setPaperDraft(paper: string, held?: Stored, say = true): Promise<boolean> {
+  const key = `paper\n${paper}`
+  if (held) return put({ paper, held }, key, say)
+  const gone = await run('readwrite', (s) => s.delete(key)) !== null
+  if (gone) noteKept(true)
+  return gone
 }
 
 /** Keeps a draft of every open file with unsaved edits, at most once a second each, and drops it once the file

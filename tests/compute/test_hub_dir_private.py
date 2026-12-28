@@ -52,12 +52,12 @@ def private(shell) -> bool:
 WRITERS = {
     "sbatch.submit": lambda sh: sbatch.submit(sh, ComputeProfile(), "hpc-hub-vscode", "true"),
     "marks.save": lambda sh: marks.save(sh, "hpchub-term-1", []),
-    "pasted image": lambda sh: sh.run(f"set -- png; {terminals.PASTE_SH}"),
-    "pasted file": lambda sh: sh.run(f"set -- '' notes.txt; {terminals.PASTE_FILE_SH}"),
+    "pasted image": lambda sh: sh.run(f"set -- png 0; {terminals.PASTE_SH}"),
+    "pasted file": lambda sh: sh.run(f"set -- '' notes.txt 0; {terminals.PASTE_FILE_SH}"),
     "hpchub-size": lambda sh: sh.run(job_size.install_line()),
-    "paper agent": lambda sh: sh.run(assist.prepare_script("ab12cd34", "true")),
+    "paper agent": lambda sh: sh.run(assist.prepare_script("ab12cd34") + " < /dev/null"),
     "ask an agent": lambda sh: sh.run(asks_script.start_command(
-        Ask("20261219-101010-ab12", "claude", "Claude", "explain", "~/x.py"), "true", "true")),
+        Ask("20261219-101010-ab12", "claude", "Claude", "explain", "~/x.py"), "true") + " < /dev/null"),
     "backup scan": lambda sh: sh.run(scan.start_command("20261219-101010-ab12", {}, "true", on_node=True)),
 }
 

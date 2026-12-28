@@ -122,7 +122,7 @@ def test_finish_body_and_session():
     body = vpn_sso.finish_body('<opaque is-for="sg">o</opaque>', "tok&<")
     assert "<sso-token>tok&amp;&lt;</sso-token>" in body and '<opaque is-for="sg">o</opaque>' in body
     ok = '<config-auth type="complete"><auth id="success"></auth><session-token>ABC@123</session-token></config-auth>'
-    assert vpn_sso.parse_session(ok) == "ABC@123"
+    assert vpn_sso.parse_session(ok) == "webvpn=ABC@123"  # named, as openconnect keeps it
     with pytest.raises(vpn_sso.SsoError, match="Login failed"):
         vpn_sso.parse_session("<config-auth><auth id='main'><error>Login failed</error></auth></config-auth>")
 
@@ -251,5 +251,5 @@ def test_password_never_goes_to_a_neighbour_on_a_shared_suffix(start, neighbour,
 def test_finish_reports_the_host_it_was_redirected_to(monkeypatch):
     s = vpn_sso.SsoStart("https://access.example.edu/", "", "", "acSamlv2Token", "acSamlv2Error", "")
     ok = '<config-auth type="complete"><session-token>ABC@123</session-token></config-auth>'
-    monkeypatch.setattr(vpn_sso, "_post", lambda url, body, ua: ("https://vpn3.example.edu/node", ok))
-    assert vpn_sso.finish(s, "tok", "ua") == ("ABC@123", "vpn3.example.edu")
+    monkeypatch.setattr(vpn_sso, "_post", lambda url, body, ua: ("https://vpn3.example.edu/node", ok, []))
+    assert vpn_sso.finish(s, "tok", "ua") == ("webvpn=ABC@123", "vpn3.example.edu")

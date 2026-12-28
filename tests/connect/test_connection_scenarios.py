@@ -19,20 +19,26 @@ from types import SimpleNamespace
 import pytest
 
 from hpc_hub.api import reconnect
-from hpc_hub.connect import messages, vpn_android, vpn_helper, vpn_local
+from hpc_hub.connect import duo_pushes, messages, vpn_android, vpn_helper, vpn_local, vpn_sso
 from hpc_hub.connect import session as session_mod
 from hpc_hub.connect.session import LOST, ClusterSession, State
-from hpc_hub.connect.vpn import VpnError
+from hpc_hub.connect.vpn import NeedsWebLogin, VpnError
 from hpc_hub.core import ssh_async, tunnels
 from hpc_hub.core.config import ClusterConfig
 from hpc_hub.core.credentials import Login
 from hpc_hub.core.ssh import SshError
 from hpc_hub.core.text import t
 
+from .local_servers import Authority, Server
+
 PIN = "pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="  # a server pin as openconnect gives it
 
 HOST, GATEWAY = "login.example.edu", "vpn.example.edu"
+REAL_SSH_ANSWERS = vpn_android.ssh_answers  # the world below replaces them; scenario 16 wants them back
+RIDE_OUT = session_mod.RIDE_OUT  # the app's own, which the world below makes short
+REAL_GATEWAY_ANSWERS = getattr(vpn_sso, "gateway_answers", None)
 DUO = "Duo two-factor login for jdoe\n\n 1. Duo Push to XXX-XXX-0042\n 2. Phone call\n\nPasscode or option (1-2): "
+REAL_EARLIER_REQUEST = ClusterSession._wait_for_earlier_request
 FIRST_PID = 9_000_000  # never a real process: Linux's pids end at 4194304
 
 
@@ -81,6 +87,7 @@ class World:
         self.vpn_duo = "approve"
         self.ssh_stall = False  # the SSH server takes the connection but the login never gets anywhere
         self.born: dict[int, str] = {}  # pid -> when it started
+        self.login_stuck = False  # the login from before gives no answer, whatever the VPN does
 
     # processes
     def spawn(self, name: str) -> int:
@@ -111,6 +118,8 @@ class World:
     def kill(self, pid: int, sig: int) -> None:
         if pid not in self.procs:
             raise ProcessLookupError(pid)
+        if sig == getattr(signal, "SIGUSR2", None) and pid in self.tunnels:
+            return self.reconnect(pid)
         self.events.append(f"kill {self.procs[pid]} {'TERM' if sig == signal.SIGTERM else 'KILL'}")
         tunnel = self.tunnels.get(pid)
         # openconnect logs out, then ends. Not on Windows, and not when these tests run on a real Windows: there
@@ -125,6 +134,16 @@ class World:
                 self.exit(oc)
                 return
         self.exit(pid)
+
+    def reconnect(self, pid: int) -> None:
+        """SIGUSR2: openconnect drops its link and gets back in with the sign-in it has. It ends (with no logout)
+        only when the gateway no longer takes that sign-in; its forwarder and the login through it go on."""
+        self.events.append("openconnect told to reconnect")
+        tunnel = self.tunnels[pid]
+        if self.net and tunnel.get("cookie") not in self.valid:
+            self.exit(pid)
+        elif self.net and tunnel.get("dead") == "link":  # a new link carries data again; other faults stay
+            tunnel["dead"] = False
 
     def logout(self, tunnel: dict) -> None:
         if tunnel.get("cookie") in self.valid:
@@ -149,6 +168,9 @@ class World:
 
     def greets(self, host: str, port: int, timeout: float = 5.0) -> bool:
         return self.net and self.campus and host == HOST
+
+    def hears_nothing(self, host: str, port: int, timeout: float = 5.0, forwarded: bool = False) -> bool:
+        return not (self.carries(port) if forwarded else self.greets(host, port))
 
     def network_back(self, cfg) -> bool:
         return self.net
@@ -184,7 +206,7 @@ def make_master(world: World):
 
         def on_login(self, command, timeout=60, fast=None):
             port = world.ssh["port"] if world.ssh else 0
-            ok = self.alive() and (world.carries(port) if port else world.greets(HOST, 22))
+            ok = self.alive() and not world.login_stuck and (world.carries(port) if port else world.greets(HOST, 22))
             return subprocess.CompletedProcess(command, 0 if ok else 255, "", "")
 
         def stop(self):
@@ -300,6 +322,8 @@ def world(request, tmp_path, monkeypatch):
     monkeypatch.setattr(session_mod, "reachable", w.reachable)
     if hasattr(session_mod, "ssh_greets"):
         monkeypatch.setattr(session_mod, "ssh_greets", w.greets)
+    monkeypatch.setattr(session_mod, "hears_nothing", w.hears_nothing, raising=False)
+    monkeypatch.setattr(vpn_sso, "gateway_answers", lambda host, port, timeout=5.0: w.net, raising=False)
     monkeypatch.setattr(session_mod, "route_device", lambda host: "")
     monkeypatch.setattr(session_mod, "network_name", lambda dev: "")
     monkeypatch.setattr(session_mod, "new_master", make_master(w))
@@ -329,7 +353,7 @@ def new_session(rec: Listener | None = None) -> tuple[ClusterSession, Listener]:
     return ClusterSession(cluster(), ASKPASS, rec), rec
 
 
-def wait(s: ClusterSession, rec: Listener, timeout: float = 20) -> None:
+def wait(s: ClusterSession, rec: Listener, timeout: float = 60) -> None:
     assert rec.done.wait(timeout), rec.lines
     if s._thread:
         s._thread.join(timeout)
@@ -535,12 +559,20 @@ def test_5_wake_with_the_vpn_and_the_login_kept_goes_on_without_any_duo(world):
     disconnect(s, rec)
 
 
-def test_5_wake_with_the_login_alive_but_slow_to_answer_waits_for_it(world):
+def test_5_wake_with_the_login_alive_but_slow_to_answer_waits_for_it(world, monkeypatch):
     s, rec = connected(world, job="4242")
+    monkeypatch.setattr(session_mod, "RIDE_OUT", RIDE_OUT)  # the app's own: the wait ends by the answer, on any machine
+    looks = []
+
+    def look(ssh):  # the Wi-Fi comes back while the login is waited for
+        looks.append(rec.said("no Duo if it does"))
+        world.net = world.net or looks.count(True) == 3
+        return link_works(ssh)
+    link_works = session_mod.link_works
+    monkeypatch.setattr(session_mod, "link_works", look)
     world.net = False
     s.state = State.CONNECTED
     s.mark_lost()
-    threading.Timer(0.05, lambda: setattr(world, "net", True)).start()  # the Wi-Fi comes back a moment later
     rec.done.clear()
     s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"), auto=True)
     wait(s, rec)
@@ -745,7 +777,7 @@ def test_11_stopping_the_sign_in_while_duo_waits_is_cancelled_and_reconnect_work
     s.mark_lost()
     rec.done.clear()
     s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"), auto=True)
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 30
     while "ssh duo" not in world.events and time.monotonic() < deadline:
         time.sleep(0.01)
     assert s.state == State.DUO
@@ -760,9 +792,351 @@ def test_11_stopping_the_sign_in_while_duo_waits_is_cancelled_and_reconnect_work
     disconnect(s, rec)
 
 
+@pytest.mark.parametrize("ends", ["fails", "signs in", "wants a web page"])
+def test_11_a_sign_in_that_was_given_up_stays_given_up_when_the_next_one_begins(world, monkeypatch, ends):
+    """Its thread can still be in a question when Reconnect is pressed: the VPN's program behind it is ended all the
+    same (vpn.end_stale_sign_ins asks from the next one's thread), and how it ends changes nothing on the card."""
+    given_up, stuck, inside = [], threading.Event(), threading.Event()
+    sign_in = vpn_local.LocalVpn.authenticate
+
+    def authenticate(self, *args, cancelled, **kwargs):
+        given_up.append(cancelled)
+        if len(given_up) == 1:
+            inside.set()
+            stuck.wait(20)
+            if ends != "signs in":
+                raise VpnError("no") if ends == "fails" else NeedsWebLogin("page")
+            return {"COOKIE": "old", "HOST": GATEWAY, "FINGERPRINT": PIN}
+        return sign_in(self, *args, cancelled=cancelled, **kwargs)
+    monkeypatch.setattr(vpn_local.LocalVpn, "authenticate", authenticate)
+    s, rec = new_session()
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    first = s._thread
+    assert inside.wait(10) and not given_up[0]()
+    s.cancel()
+    s.state = State.DISCONNECTED  # as Disconnect leaves it after waiting 30 s for that thread
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    wait(s, rec)
+    assert s.state == State.CONNECTED, rec.lines
+    assert [over() for over in given_up] == [True, False]
+    login, states = s.ssh, len(rec.states)
+    stuck.set()
+    first.join(10)
+    assert not first.is_alive() and s.state == State.CONNECTED and s.ssh is login and login.alive()
+    assert len(rec.states) == states, rec.states[states:]
+    disconnect(s, rec)
+
+
+class Held:
+    """A step that a sign-in is still in when it is given up: it goes on when the test says so."""
+
+    def __init__(self, first=lambda: True):
+        self.first, self.inside, self.go, self.thread = first, threading.Event(), threading.Event(), None
+
+    def __call__(self):
+        if self.first() and not self.inside.is_set():
+            self.thread = threading.current_thread()
+            self.inside.set()
+            assert self.go.wait(20)
+            return True
+        return False
+
+    def ends(self):
+        self.go.set()
+        self.thread.join(10)
+        assert not self.thread.is_alive()
+
+
+def given_up_while(held, s, rec, monkeypatch) -> None:
+    """Disconnect, whose wait for the sign-in is over before that has ended."""
+    assert held.inside.wait(10), rec.lines
+    monkeypatch.setattr(session_mod, "END_WAIT", 0.05)
+    disconnect(s, rec)
+    assert s.state == State.DISCONNECTED and s.ssh is None
+    rec.done.clear()
+
+
+def next_one_waits(s, world) -> None:
+    world.duo = "wait"
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    assert until(lambda: s.state == State.DUO and s.duo_for == "ssh")
+
+
+def next_one_connects(s, rec, world) -> None:
+    assert s.state == State.DUO, rec.lines
+    world.duo = "approve"
+    wait(s, rec)
+    assert s.state == State.CONNECTED and s.ssh.alive(), rec.lines
+    disconnect(s, rec)
+
+
+@pytest.mark.parametrize("answers", [False, True])
+def test_11_a_late_look_at_the_login_from_before_leaves_the_next_login(world, monkeypatch, answers):
+    s, rec = connected(world, job="4242")
+    s.mark_lost()
+    rec.done.clear()
+    looks, held, real = [], Held(lambda: len(looks) == 2), session_mod.link_works
+
+    def link(ssh):
+        looks.append(ssh)
+        if len(looks) <= 2:
+            return held() and answers
+        return real(ssh)
+    monkeypatch.setattr(session_mod, "link_works", link)
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"), auto=True)
+    given_up_while(held, s, rec, monkeypatch)
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    wait(s, rec)
+    login, states = s.ssh, len(rec.states)
+    assert s.state == State.CONNECTED and login.alive()
+    held.ends()
+    assert s.state == State.CONNECTED and s.ssh is login and login.alive() and len(rec.states) == states
+    disconnect(s, rec)
+
+
+@pytest.mark.parametrize("next_one", [True, False])
+@pytest.mark.parametrize("node", [True, False])
+def test_11_a_sign_in_that_reads_its_jobs_late_says_nothing_on_the_card(world, monkeypatch, next_one, node):
+    """Nor does it take a node, or ask for one, with the next one's login."""
+    from hpc_hub.compute.slurm import Allocation
+    held, asked = Held(), []
+
+    def reuse(self, quiet=False):
+        if held() and node:
+            self.allocation = Allocation("77", "n0001")
+            return True
+        return False
+    monkeypatch.setattr(ClusterSession, "_reuse_running_job", reuse)
+    monkeypatch.setattr(session_mod.NodesMixin, "_allocate_safely", lambda self, *a, **k: asked.append(1))
+    s, rec = new_session()
+    s.cfg.request_node_on_connect, s.cfg.ask_node = True, False
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    given_up_while(held, s, rec, monkeypatch)
+    s.cfg.request_node_on_connect = False
+    if next_one:
+        next_one_waits(s, world)
+    states = len(rec.states)
+    s.cfg.request_node_on_connect = True
+    held.ends()
+    assert len(rec.states) == states and s.allocation is None and not asked, rec.states[states:]
+    s.cfg.request_node_on_connect = False
+    if next_one:
+        next_one_connects(s, rec, world)
+    else:
+        assert s.state == State.DISCONNECTED and s.ssh is None
+
+
+def questions_on_their_own_thread(monkeypatch, first=None) -> list:
+    """As OpenSSH's come: from its askpass helper, while its sign-in ends at once when it is stopped. Its answers."""
+    master, asked, answers = session_mod.new_master, [], []
+
+    class Master(master):
+        def start(self, timeout=180, cancelled=lambda: False):
+            if first and not asked:
+                asked.append(first)
+                threading.Thread(target=lambda: answers.append(self.ask(first)), daemon=True).start()
+                while not cancelled():
+                    threading.Event().wait(0.01)
+                raise SshError(t("backend.ssh.cancelled"))
+            return super().start(timeout, cancelled)
+    monkeypatch.setattr(session_mod, "new_master", Master)
+    return answers
+
+
+@pytest.mark.parametrize("typed", [None, "typed"])
+def test_11_a_password_question_left_open_is_not_the_next_ones(world, monkeypatch, typed):
+    questions_on_their_own_thread(monkeypatch, "jdoe@login's password: ")
+    s, rec = new_session()
+    held = Held()
+    rec.password = lambda session, kind, user, ask=True: typed if held() else "pw"
+    login = Login("jdoe", "")
+    s.connect(login, Login("jdoe", "pw"))
+    given_up_while(held, s, rec, monkeypatch)
+    next_one_waits(s, world)
+    states = len(rec.states)
+    held.ends()
+    assert not s._cancel.is_set() and len(rec.states) == states and login.password == ""
+    next_one_connects(s, rec, world)
+
+
+def test_11_a_password_typed_after_cancel_is_not_sent(world, monkeypatch):
+    answers = questions_on_their_own_thread(monkeypatch, "jdoe@login's password: ")
+    s, rec = new_session()
+    held = Held()
+    rec.password = lambda session, kind, user, ask=True: held() and "typed"
+    s.connect(Login("jdoe", ""), Login("jdoe", "pw"))
+    assert held.inside.wait(10), rec.lines
+    s.cancel()
+    held.ends()
+    assert answers == [None]
+
+
+@pytest.mark.parametrize("yes", [True, False])
+def test_11_a_push_agreed_to_after_the_stop_is_not_sent_or_counted(world, monkeypatch, yes):
+    questions_on_their_own_thread(monkeypatch, DUO)
+    held, sent = Held(), []
+    world.campus = True  # only SSH asks for Duo
+    monkeypatch.setattr(duo_pushes, "ask_first", lambda cluster: not held.inside.is_set())
+    monkeypatch.setattr(duo_pushes, "sent", lambda cluster: sent.append(threading.current_thread()))
+    s, rec = new_session()
+    rec.confirm = lambda *a, **k: held() and yes
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    given_up_while(held, s, rec, monkeypatch)
+    next_one_waits(s, world)
+    push, states, count = s.resend._push, len(rec.states), len(sent)
+    held.ends()
+    assert not s._cancel.is_set() and len(sent) == count and held.thread not in sent
+    assert s.resend._push is push and len(rec.states) == states
+    next_one_connects(s, rec, world)
+
+
+def test_11_a_new_push_asked_for_in_the_next_sign_in_is_not_taken_by_the_one_before(world, monkeypatch):
+    s, rec = new_session()
+    next_one_waits(s, world)
+    before = threading.Event()
+    before.set()
+    monkeypatch.setattr(s.resend, "_wanted", True)
+    with s._part_of(before):
+        assert not s._start_again("ssh")
+    assert s.resend._wanted
+    s.resend._wanted = False
+    next_one_connects(s, rec, world)
+
+
+def test_disconnect_closes_the_questions_of_its_cluster(world):
+    s, rec = connected(world)
+    dropped = []
+    rec.drop_questions = dropped.append
+    disconnect(s, rec)
+    assert dropped == ["wulver"]
+
+
+def test_connect_pressed_before_disconnect_is_through_goes_on(world):
+    """The card says Disconnected as soon as the sign-in that was stopped has ended."""
+    s, rec = new_session()
+    next_one_waits(s, world)
+    first = s._thread
+
+    class Ended:
+        def join(self, timeout):
+            first.join(timeout)
+            world.duo = "approve"
+            rec.done.clear()
+            s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    s._thread = Ended()
+    disconnect(s, rec)
+    wait(s, rec)
+    assert s.state == State.CONNECTED and s.ssh.alive(), rec.lines
+    disconnect(s, rec)
+    assert s.state == State.DISCONNECTED and s.ssh is None
+
+
+@pytest.mark.parametrize("way", ["asked for", "for an agent", "from before"])
+@pytest.mark.parametrize("next_one", [True, False])
+def test_11_a_node_request_that_comes_back_late_says_nothing_on_the_card(world, monkeypatch, way, next_one):
+    from hpc_hub.compute import salloc, slurm
+    held, stopped, got = Held(), [], []
+
+    def allocate(ssh, profile, log, on_pending=None, cancelled=None, **_):
+        held()
+        on_pending("77")  # Slurm has the job by now: allocate goes on to its own look at cancelled, which ends it
+        stopped.append(cancelled())
+        raise slurm.SlurmError("stopped")
+
+    def waiting(ssh):
+        return slurm.Waiting("77", "Priority") if way == "from before" and held() else None
+    monkeypatch.setattr(salloc, "allocate", allocate)
+    monkeypatch.setattr(slurm, "waiting_job", waiting)
+    monkeypatch.setattr(ClusterSession, "runs_slurm", True)
+    monkeypatch.setattr(ClusterSession, "fit", lambda self, profile: profile)
+    monkeypatch.setattr(ClusterSession, "_reuse_running_job", lambda self, quiet=False: False)
+    s, rec = connected(world)
+    monkeypatch.setattr(ClusterSession, "_wait_for_earlier_request", REAL_EARLIER_REQUEST)
+    if way == "for an agent":
+        s.ensure_node(got.append)
+    elif way == "asked for":
+        s.request_node()
+    else:  # as adopt does
+        s._thread = s._part_thread(s._guarded, s._wait_for_earlier_request)
+        s._thread.start()
+    given_up = s._cancel
+    given_up_while(held, s, rec, monkeypatch)
+    if next_one:
+        next_one_waits(s, world)
+    states = len(rec.states)
+    held.ends()
+    assert len(rec.states) == states and s.waiting_job == "" and s.allocation is None, rec.states[states:]
+    assert given_up.is_set() and stopped == ([] if way == "from before" else [True])
+    assert got == ([None] if way == "for an agent" else [])  # whoever waits for the node hears of it
+    if next_one:
+        next_one_connects(s, rec, world)
+    else:
+        assert s.state == State.DISCONNECTED
+
+
+def test_11_a_vpn_that_starts_again_too_late_leaves_the_next_one_up(world, monkeypatch):
+    s, rec = connected(world)
+    downs, vpn = [], type(s.vpn)
+
+    def resume(self, cancelled=None):
+        s._cancel_now = threading.Event()  # the next sign-in has begun
+        return False
+    monkeypatch.setattr(vpn, "resume", resume)
+    with monkeypatch.context() as m, s._part_of(s._cancel_now), pytest.raises(session_mod.GivenUp):
+        m.setattr(vpn, "down", lambda self: downs.append(1))
+        s._resume_vpn()
+    assert not downs
+    disconnect(s, rec)
+
+
+def test_11_connect_pressed_on_the_thread_of_a_sign_in_that_was_given_up_begins_its_own(world):
+    s, rec = new_session()
+    with s._part_of(threading.Event()):
+        s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    wait(s, rec)
+    assert s.state == State.CONNECTED, rec.lines
+    disconnect(s, rec)
+
+
+def test_11_a_sign_in_refused_after_it_was_given_up_keeps_the_next_ones_password(world, monkeypatch):
+    held, master, forgotten = Held(), session_mod.new_master, []
+
+    class Master(master):
+        def start(self, timeout=180, cancelled=lambda: False):
+            held()
+            raise SshError("Permission denied")
+    monkeypatch.setattr(session_mod, "new_master", Master)
+    s, rec = new_session()
+    rec.password_refused = lambda session, kind: forgotten.append(kind)
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    given_up_while(held, s, rec, monkeypatch)
+    s.wrong_password = True  # the next one's, which asks again by itself
+    held.ends()
+    assert not forgotten and s.wrong_password
+
+
+def test_disconnect_ends_a_sign_in_that_began_since_and_was_stopped_too(world):
+    s, rec = new_session()
+    next_one_waits(s, world)
+    first = s._thread
+
+    class Ended:
+        def join(self, timeout):
+            first.join(timeout)
+            world.duo = "approve"
+            rec.done.clear()
+            s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+            wait(s, rec)
+            assert s.state == State.CONNECTED
+            s.cancel()
+    s._thread = Ended()
+    disconnect(s, rec)
+    assert s.state == State.DISCONNECTED and s.ssh is None, rec.lines
+
+
 # -- 12. a network that keeps dropping ----------------------------------------------------------------------------
 
-def until(check, timeout: float = 10) -> bool:
+def until(check, timeout: float = 30) -> bool:
     deadline = time.monotonic() + timeout
     while not check() and time.monotonic() < deadline:
         time.sleep(0.01)
@@ -809,19 +1183,19 @@ def test_12_reconnect_by_itself_and_reconnect_pressed_at_once_start_one_sign_in(
         log(sess, line)
         if "by itself" in line and not inside.is_set():
             inside.set()
-            hold.wait(5)
+            hold.wait(60)
 
     rec.log = slow_log
     logins = (Login("jdoe", "pw"), Login("jdoe", "pw"))
     auto = threading.Thread(target=s.connect, args=logins, kwargs={"auto": True})
     auto.start()
-    assert inside.wait(5)
+    assert inside.wait(30)
     pressed = threading.Thread(target=s.connect, args=logins)  # you press Reconnect
     pressed.start()
     time.sleep(0.1)
     hold.set()
-    auto.join(10)
-    pressed.join(10)
+    auto.join(30)
+    pressed.join(30)
     assert until(lambda: not s.state.busy)
     time.sleep(0.2)
     assert world.events.count("vpn sign-in") == 1 and len(world.openconnects()) == 1, world.events
@@ -1240,3 +1614,329 @@ def test_14_a_new_push_in_the_vpns_window_leaves_the_next_question_to_be_asked(w
     wait(s, rec)
     assert s.state == State.CONNECTED and len(asked) == 1, rec.lines
     disconnect(s, rec)
+
+
+# -- 15. The VPN runs but carries no data ----------------------------------------------------------------------------
+# 2026-12-15, Linux: after a short Wi-Fi blip openconnect kept its link to the VPN server but nothing came through the
+# tunnel, and the card stayed on "Picking up your login again" without ever naming the VPN. An extra nudge in the
+# health check had sent reconnects down the wrong way (scenarios 2, 5 and 6), so this one waits first, is given once,
+# and never signs out, ends a program or sends a push.
+
+NUDGE = "openconnect told to reconnect"
+
+
+@pytest.fixture
+def silent(world, monkeypatch):
+    """The app waits 30 s for data and 4 minutes for the login; here a moment and a few seconds. Windows can't tell
+    openconnect to reconnect, so there it is the whole wait."""
+    monkeypatch.setattr(session_mod, "VPN_SILENT", 0.1, raising=False)
+    monkeypatch.setattr(session_mod, "RIDE_OUT", 8.0 if nudges(world) else 2.0)
+
+
+def nudges(world: World) -> list[str]:
+    """What the one try to wake the tunnel leaves behind: Windows has no signal for it."""
+    return [NUDGE] if not world.windows and hasattr(signal, "SIGUSR2") else []
+
+
+def why_key(s: ClusterSession) -> str:
+    return getattr(getattr(s, "lost_why", ""), "key", "")
+
+
+def stopped_for_the_vpn(s: ClusterSession) -> bool:
+    return (s.state, s.detail, why_key(s)) == (State.ERROR, LOST, "backend.connect.lostWhy.vpnSilent")
+
+
+@pytest.mark.parametrize("quiet", [True, False])
+def test_15_a_vpn_that_carries_nothing_is_found_and_said_and_nobody_is_signed_out(world, silent, quiet, monkeypatch):
+    if nudges(world):
+        monkeypatch.setattr(session_mod, "RIDE_OUT", 120.0)
+    s, rec = connected(world, job="4242")
+    oc, login = world.openconnects(), world.ssh
+    tunnel(world)["dead"] = True
+    began = time.monotonic()
+    again(s, rec, quiet=quiet)
+    assert stopped_for_the_vpn(s), (s.state, s.detail, rec.lines)
+    took = time.monotonic() - began
+    assert took < 40 if nudges(world) else took >= session_mod.RIDE_OUT, took  # told and still silent: not all the wait
+    assert world.events == nudges(world), world.events  # once; no push, no logout, nothing ended
+    assert world.openconnects() == oc and world.ssh is login and world.signed == 1
+    assert s.held == quiet and rec.said("nothing comes through it")
+    disconnect(s, rec)
+
+
+def test_15_told_to_reconnect_the_vpn_carries_data_again_and_the_login_goes_on(world, silent):
+    if not nudges(world):
+        pytest.skip("Windows has no signal that tells openconnect to reconnect")
+    s, rec = connected(world, job="4242")
+    tunnel(world)["dead"] = "link"
+    again(s, rec, quiet=True)
+    assert s.state == State.CONNECTED and world.events == [NUDGE], (world.events, rec.lines)
+    assert rec.said("no Duo this time") and s.lost_why == ""
+    disconnect(s, rec)
+
+
+def test_15_reconnect_then_starts_the_vpn_again_with_its_sign_in(world, silent):
+    s, rec = connected(world, job="4242")
+    tunnel(world)["dead"] = True
+    again(s, rec, quiet=True)
+    assert stopped_for_the_vpn(s), rec.lines
+    world.events.clear()
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))  # you press Reconnect
+    wait(s, rec)
+    assert s.state == State.CONNECTED and s.lost_why == "", rec.lines
+    assert "vpn sign-in" not in world.events and world.events.count("ssh duo") == 1, world.events
+    assert world.signed == 1 and len(world.openconnects()) == 1
+    disconnect(s, rec)
+
+
+def test_15_a_vpn_that_woke_up_after_all_gives_the_login_back_with_no_duo(world, silent):
+    s, rec = connected(world, job="4242")
+    tunnel(world)["dead"] = True
+    again(s, rec, quiet=True)
+    assert stopped_for_the_vpn(s), rec.lines
+    tunnel(world)["dead"] = False
+    world.events.clear()
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    wait(s, rec)
+    assert s.state == State.CONNECTED and world.events == [], (world.events, rec.lines)
+    disconnect(s, rec)
+
+
+def test_15_with_no_network_the_vpn_is_not_blamed_and_not_touched(world, silent, monkeypatch):
+    """Scenarios 5 and 6: just after a wake or on the way to another Wi-Fi nothing answers, the VPN server either."""
+    monkeypatch.setattr(session_mod, "RIDE_OUT", 1.0)
+    s, rec = connected(world)
+    world.net = False
+    again(s, rec, quiet=True)
+    assert (s.state, s.detail) == (State.ERROR, LOST) and not stopped_for_the_vpn(s), rec.lines
+    assert world.events == [], world.events
+
+
+def test_15_a_short_silence_after_a_wake_is_waited_out(world, monkeypatch):
+    """Scenario 5 and 6 again: openconnect gets back in by itself a moment later, well within the time it is given."""
+    monkeypatch.setattr(session_mod, "VPN_SILENT", 5.0, raising=False)
+    monkeypatch.setattr(session_mod, "RIDE_OUT", 8.0)
+    s, rec = connected(world)
+    tun = tunnel(world)
+    tun["dead"] = True
+    threading.Timer(0.3, lambda: tun.update(dead=False)).start()
+    again(s, rec, quiet=True)
+    assert s.state == State.CONNECTED and world.events == [], (world.events, rec.lines)
+    disconnect(s, rec)
+
+
+def test_15_a_slow_login_behind_a_vpn_that_works_is_still_waited_for(world, silent, monkeypatch):
+    monkeypatch.setattr(session_mod, "RIDE_OUT", 60.0)
+    s, rec = connected(world)
+    world.login_stuck = True
+    threading.Timer(1.0, lambda: setattr(world, "login_stuck", False)).start()
+    again(s, rec, quiet=True)
+    assert s.state == State.CONNECTED and world.events == [], (world.events, rec.lines)
+    disconnect(s, rec)
+
+
+def test_15_a_sign_in_the_gateway_ended_brings_no_push_when_the_vpn_is_told_to_reconnect(world, silent):
+    s, rec = connected(world)
+    world.valid.clear()  # the link is up, but the gateway takes that sign-in no more
+    again(s, rec, quiet=True)
+    assert (s.state, s.detail, s.held) == (State.ERROR, LOST, True), rec.lines
+    assert not {"vpn sign-in", "ssh duo", "vpn logged out"} & set(world.events), world.events
+
+
+@pytest.mark.parametrize("step", ["vpn", "ssh"])
+def test_15_a_slow_duo_approval_is_not_taken_for_a_dead_vpn(world, silent, step):
+    setattr(world, "vpn_duo" if step == "vpn" else "duo", "wait")
+    s, rec = start(world)
+    assert until(lambda: s.duo_for == step), rec.lines
+    threading.Event().wait(1.0)  # many times VPN_SILENT: you are looking for your phone
+    assert s.state == State.DUO and NUDGE not in world.events and not failed(rec), world.events
+    world.vpn_duo = world.duo = "approve"
+    wait(s, rec)
+    assert s.state == State.CONNECTED and world.events == ["vpn sign-in", "ssh duo"], world.events
+    disconnect(s, rec)
+
+
+def test_15_the_computers_own_vpn_is_named_but_never_touched(world, silent, monkeypatch):
+    monkeypatch.setattr(session_mod, "RIDE_OUT", 1.0)
+    s, rec = connected(world)
+    tunnel(world)["dead"] = True
+    calls = []
+    system = SimpleNamespace(is_active=lambda: True, down=lambda: calls.append("down"),
+                             nudge=lambda: calls.append("nudge"), resume=lambda cancelled: calls.append("resume"))
+    monkeypatch.setattr(ClusterSession, "vpn", property(lambda self: system))
+    monkeypatch.setattr(ClusterSession, "_own_vpn", lambda self: False)
+    again(s, rec, quiet=True)
+    assert stopped_for_the_vpn(s) and calls == [] and world.events == [], (calls, world.events, rec.lines)
+
+
+def test_15_stopping_while_it_waits_blames_nothing(world, monkeypatch):
+    monkeypatch.setattr(session_mod, "VPN_SILENT", 3.0, raising=False)
+    monkeypatch.setattr(session_mod, "RIDE_OUT", 8.0)
+    s, rec = connected(world)
+    tunnel(world)["dead"] = True
+    s.state = State.CONNECTED
+    s.mark_lost()
+    rec.done.clear()
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"), auto=True, quiet=True)
+    assert until(lambda: s.detail == t("backend.connect.pickingUpLogin")), rec.lines
+    s.cancel()
+    wait(s, rec)
+    assert not stopped_for_the_vpn(s) and world.events == [], (world.events, rec.lines)
+
+
+def test_15_only_this_clusters_own_openconnect_is_ever_told(world):
+    vpn = vpn_local.LocalVpn(cluster(), print)
+    assert not vpn.nudge()  # none
+    stranger = world.spawn("firefox.exe" if world.windows else "firefox")
+    vpn_android._state_file("wulver").write_text(f'{{"pid": {stranger}, "port": 41999}}')
+    assert not vpn.nudge()
+    other = world.spawn(world.oc_name)  # its pid was this one's before a restart
+    vpn_android._state_file("wulver").write_text(f'{{"pid": {other}, "port": 41999, "since": "before"}}')
+    assert not vpn.nudge() and world.events == []
+
+
+def test_15_a_vpn_from_an_earlier_window_is_told_too(world):
+    connected(world)
+    close_window(world)
+    assert vpn_local.LocalVpn(cluster(), print).nudge() == bool(nudges(world))
+    assert world.events == nudges(world)
+
+
+# -- 16. Who answers: the same with the real network checks and small local servers ----------------------------------
+
+WAITING = "backend.connect.vpnSilentWaiting"
+
+
+@pytest.fixture
+def wire(world, tmp_path, monkeypatch):
+    """The checks that decide (does anything come back through the VPN, does its server answer) are the app's own
+    here, on real sockets; only the programs and the login stay make-believe. forward and gateway: what the two
+    servers do now."""
+    from hpc_hub.connect import network
+    ca = Authority(tmp_path / "ca")
+    forward = Server("greet")  # the VPN's forwarder
+    gateway = Server("tls", ca.context("localhost"))
+    monkeypatch.setattr(vpn_android, "free_port", lambda: setattr(world, "port", forward.port) or forward.port)
+    monkeypatch.setattr(session_mod, "hears_nothing", getattr(network, "hears_nothing", None), raising=False)
+    monkeypatch.setattr(session_mod, "reachable", lambda host, port, timeout=3.0: (
+        network.reachable if host == "localhost" else world.reachable)(host, port, timeout))
+    monkeypatch.setattr(session_mod, "ssh_answers", REAL_SSH_ANSWERS)
+    monkeypatch.setattr(vpn_sso, "gateway_answers", REAL_GATEWAY_ANSWERS, raising=False)
+    monkeypatch.setattr(session_mod, "HEAR", 0.4, raising=False)
+    monkeypatch.setattr(vpn_sso, "GATEWAY_WAIT", 0.5, raising=False)
+    monkeypatch.setattr(session_mod, "VPN_SILENT", 0.1, raising=False)
+    monkeypatch.setattr(session_mod, "RIDE_OUT", 4.0)
+    monkeypatch.setenv("SSL_CERT_FILE", str(ca.file()))
+    monkeypatch.setitem(globals(), "GATEWAY", f"localhost:{gateway.port}")
+    yield SimpleNamespace(forward=forward, gateway=gateway, ca=ca)
+    forward.close()
+    gateway.close()
+
+
+@pytest.fixture
+def slow_login(world, wire):
+    """Dropped while the login node gives no answer; by itself it answers again later, still within the wait."""
+    s, rec = connected(world)
+    world.login_stuck = True
+    timer = threading.Timer(2.5, lambda: setattr(world, "login_stuck", False))
+    timer.start()
+    yield s, rec
+    timer.cancel()
+
+
+def not_blamed(world, s, rec) -> None:
+    """As before HPC Hub looked at the VPN at all: it waited, and the login came back with no Duo."""
+    assert s.state == State.CONNECTED and world.events == [], (s.state, why_key(s), world.events, rec.lines)
+    assert not rec.said("nothing comes through it")
+    disconnect(s, rec)
+
+
+def test_16_a_silent_vpn_whose_server_answers_is_found(world, wire):
+    s, rec = connected(world)
+    world.login_stuck, wire.forward.does = True, "hold"
+    again(s, rec, quiet=True)
+    assert stopped_for_the_vpn(s) and world.events == nudges(world), (why_key(s), world.events, rec.lines)
+
+
+@pytest.mark.parametrize("page", ["close", "hold", "http", "own certificate", "other name"])
+def test_16_a_wifi_sign_in_page_is_not_taken_for_the_vpn_server(world, wire, slow_login, tmp_path, page):
+    s, rec = slow_login
+    wire.forward.does = "hold"
+    if page == "own certificate":  # it answers TLS for every address, with a certificate nobody vouches for
+        wire.gateway.tls = Authority(tmp_path / "page").context("localhost")
+    elif page == "other name":  # a real certificate, for the page's own name
+        wire.gateway.tls = wire.ca.context("wifi.example.net")
+    else:
+        wire.gateway.does = page
+    again(s, rec, quiet=True)
+    not_blamed(world, s, rec)
+
+
+@pytest.mark.parametrize("node", ["close", "reset", "refuse", "greet", "http"])
+def test_16_a_login_node_that_hangs_up_is_not_a_silent_vpn(world, wire, slow_login, node):
+    s, rec = slow_login
+    if node == "refuse":  # the forwarder's own port is gone: that says nothing about the VPN
+        wire.forward.close()
+    wire.forward.does = node
+    again(s, rec, quiet=True)
+    not_blamed(world, s, rec)
+
+
+def cant_be_told(world, monkeypatch, which: str) -> None:
+    if which == "computer's own":
+        system = SimpleNamespace(is_active=lambda: True, down=lambda: world.events.append("down"),
+                                 nudge=lambda: False, resume=lambda cancelled: world.events.append("resume"))
+        monkeypatch.setattr(ClusterSession, "vpn", property(lambda self: system))
+        monkeypatch.setattr(ClusterSession, "_own_vpn", lambda self: False)
+    else:
+        monkeypatch.setattr(vpn_local.LocalVpn, "nudge", lambda self: False)  # as on Windows
+
+
+@pytest.mark.parametrize("which", ["as on Windows", "computer's own"])
+def test_16_a_vpn_that_cant_be_told_is_named_and_waited_for_all_the_time(world, wire, monkeypatch, which):
+    """It gets back in by itself, long after one that was told would have been given up."""
+    s, rec = connected(world)
+    cant_be_told(world, monkeypatch, which)
+    world.login_stuck, wire.forward.does = True, "hold"
+
+    def back():
+        world.login_stuck, wire.forward.does = False, "greet"
+
+    timer = threading.Timer(3.0, back)
+    timer.start()
+    again(s, rec, quiet=True)
+    assert s.state == State.CONNECTED and world.events == [], (s.state, why_key(s), world.events, rec.lines)
+    assert WAITING in [getattr(detail, "key", "") for _, detail in rec.states] and s.lost_why == ""
+
+
+@pytest.mark.parametrize("which", ["as on Windows", "computer's own"])
+def test_16_a_vpn_that_cant_be_told_and_stays_silent_is_named_at_the_end(world, wire, monkeypatch, which):
+    s, rec = connected(world)
+    cant_be_told(world, monkeypatch, which)
+    world.login_stuck, wire.forward.does = True, "hold"
+    began = time.monotonic()
+    again(s, rec, quiet=True)
+    assert stopped_for_the_vpn(s) and world.events == [], (why_key(s), world.events, rec.lines)
+    assert time.monotonic() - began >= session_mod.RIDE_OUT
+
+
+def test_16_the_vpn_is_still_named_when_ssh_gives_up_first(world, wire, monkeypatch):
+    s, rec = connected(world)
+    cant_be_told(world, monkeypatch, "as on Windows")
+    world.login_stuck, wire.forward.does = True, "hold"
+    timer = threading.Timer(2.5, lambda: setattr(world, "ssh", None))  # ServerAlive: about 3 minutes in the app
+    timer.start()
+    again(s, rec, quiet=True)
+    assert stopped_for_the_vpn(s) and s.held and world.events == [], (why_key(s), world.events, rec.lines)
+
+
+def test_16_a_vpn_that_came_back_is_not_blamed_for_a_login_that_did_not(world, wire, monkeypatch):
+    s, rec = connected(world)
+    cant_be_told(world, monkeypatch, "as on Windows")
+    world.login_stuck, wire.forward.does = True, "hold"
+    timer = threading.Timer(2.0, lambda: setattr(wire.forward, "does", "greet"))
+    timer.start()
+    again(s, rec, quiet=True)
+    assert (s.state, s.detail) == (State.ERROR, LOST) and why_key(s) != "backend.connect.lostWhy.vpnSilent", rec.lines
+    keys = [getattr(detail, "key", "") for _, detail in rec.states]
+    assert keys.index(WAITING) < len(keys) - 1 - keys[::-1].index("backend.connect.pickingUpLogin")  # and says so

@@ -55,7 +55,7 @@ def test_the_cache_never_keeps_more_than_its_limits(tmp_path, monkeypatch):
             ssh.payload = b"%PDF" + bytes(rng.randrange(256) for _ in range(rng.randint(0, 70)))
             path = f"/home/jdoe/p{rng.randint(1, 6)}.pdf"
             got = c.get("wulver", path, ssh, size=len(ssh.payload), mtime=rng.randint(1, 3))
-            with urllib.request.urlopen(got["url"], timeout=5) as r:
+            with urllib.request.urlopen(got["url"], timeout=30) as r:
                 assert r.read() == ssh.payload, case
             on_disk = sorted(p.name for p in c._root.iterdir())
             assert len(c._entries) <= 3 and c._bytes <= 120, case

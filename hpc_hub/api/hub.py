@@ -3,6 +3,7 @@ login asks, answered from the UI."""
 
 import json
 import secrets
+import socket
 import threading
 import time
 import traceback
@@ -14,16 +15,22 @@ from ..connect import chrome_window
 from ..connect.askpass_server import AskpassServer
 from ..connect.session import LOST, SSO_PASS, SSO_USER, ClusterSession, say
 from ..connect.state import State
-from ..core import applog, config, credentials, paths, single, ssh
+from ..core import applog, config, credentials, paths, settings_file, single, ssh
 from ..core.text import message, t
 
 QUESTION_SECONDS = 600
-LOCK_WAIT = 15.0  # seconds to wait for the HPC Hub you just closed to let go (it gets 2 s, see backend.rs)
+LOCK_WAIT = 15.0  # seconds to wait for the HPC Hub you just closed to let go (it gets 4 s, backend.rs STOP_WAIT)
+
+
+def session_lost_why(s: ClusterSession) -> str:
+    """Why the connection was lost, while it is ("" when not, or when nobody knows)."""
+    return s.lost_why if s.state == State.ERROR and s.detail == LOST else ""
 
 
 def session_json(s: ClusterSession) -> dict:
     a = s.allocation
     return {"id": s.cfg.id, "state": s.state.value, "detail": s.detail,
+            "lost_why": session_lost_why(s),
             "detail_link": s.detail_link, "connected": s.connected,
             "node": a.node if a else "", "job": a.job_id if a else "", "owned": a.owned if a else False,
             "waiting_job": s.waiting_job if s.state == State.ALLOCATING else "",
@@ -42,12 +49,15 @@ CONNECTED: list[Callable[[str], None]] = []  # run (on a thread of their own) wh
 class Hub:
     """Listener of every session (called on worker threads): changes become events, questions wait for the UI."""
 
+    Session = ClusterSession  # what holds one cluster (engine/hub.py has its own)
     blocked = False  # another HPC Hub holds the lock: leave the clusters alone (see core/single.py)
+    why = single.MESSAGE  # what a blocked one says: that, or what is wrong here
 
     def __init__(self, emit):
         self.emit = emit
         # the window may start this argv in a PTY (pty.rs); the newest hub is the one talking to it
         ssh.ON_TERMINAL[:] = [lambda argv: self.emit("pty-argv", {"argv": argv})]
+        settings_file.ON_NOTICE[:] = [lambda: self.emit("settings-notice", {})]  # a file found damaged later on
         self.askpass = AskpassServer("askpass-app.sock")
         self.clusters = config.chosen(config.load(), config.load_app())
         self.sessions: dict[str, ClusterSession] = {}
@@ -58,9 +68,16 @@ class Hub:
     def start(self, wait: float = LOCK_WAIT) -> None:
         """Become the only HPC Hub. The one you just closed may need a moment to let go; another one still open
         leaves this one blocked (its page says so) until it closes, and then this one carries on by itself."""
+        if self.askpass.too_deep():  # no sign-in could work: said on its page, instead of ending without a word
+            self.blocked, self.why = True, t("backend.core.runtimeTooDeep", path=str(self.askpass.path.parent))
+            applog.note(str(self.why))
+            self.emit("blocked", {"message": self.why})
+            return
         if not single.take(wait):
             self.blocked = True  # sessions stay empty: nothing to adopt, check or connect
-            self.emit("blocked", {"message": single.MESSAGE})
+            if engine_holds():
+                self.why = t("backend.engine.holds")
+            self.emit("blocked", {"message": self.why})
             threading.Thread(target=self._wait_for_lock, name="single", daemon=True).start()
             return
         self._begin()
@@ -82,7 +99,7 @@ class Hub:
 
     def _begin(self) -> None:
         self.askpass.start()
-        self.sessions = {c.id: ClusterSession(c, self.askpass, self) for c in self.clusters}
+        self.sessions = {c.id: self.Session(c, self.askpass, self) for c in self.clusters}
         threading.Thread(target=self._adopt_all, daemon=True).start()
 
     def _adopt_all(self) -> None:
@@ -121,7 +138,7 @@ class Hub:
                 del self.sessions[cid]
         for c in self.clusters:
             if c.id not in self.sessions:
-                self.sessions[c.id] = ClusterSession(c, self.askpass, self)
+                self.sessions[c.id] = self.Session(c, self.askpass, self)
         self.save_clusters()
 
     def add_cluster(self, cfg: config.ClusterConfig) -> ClusterSession | None:
@@ -129,7 +146,7 @@ class Hub:
         self.clusters.append(cfg)
         made = None
         if not self.blocked:  # blocked: _begin makes its session once this HPC Hub has the lock
-            made = self.sessions[cfg.id] = ClusterSession(cfg, self.askpass, self)
+            made = self.sessions[cfg.id] = self.Session(cfg, self.askpass, self)
         self.save_clusters()
         if made:
             self.emit("session", session_json(made))
@@ -151,7 +168,7 @@ class Hub:
 
     def session(self, cluster: str) -> ClusterSession:
         if self.blocked:
-            raise RuntimeError(single.MESSAGE)
+            raise RuntimeError(self.why)
         if cluster not in self.sessions:
             raise ValueError(f"No cluster {cluster}")
         return self.sessions[cluster]
@@ -162,13 +179,13 @@ class Hub:
             raise RuntimeError(f"Connect to {s.cfg.name} first")
         return s
 
-    def question(self, kind: str, data: dict, future: Future | None = None) -> str | None:
+    def question(self, kind: str, data: dict, future: Future | None = None, sign_in: bool = True) -> str | None:
         """Ask the UI and wait (worker thread). None: cancelled or no answer in time. Pass a future to answer it
-        from elsewhere too."""
+        from elsewhere too. sign_in: a sign-in to data's cluster asks it, so it goes with that one."""
         qid = secrets.token_hex(8)
         future = Future() if future is None else future
         self._questions[qid] = future
-        future.cluster = data.get("cluster", "")  # what it is about, for drop_questions
+        future.cluster = data.get("cluster", "") if sign_in else ""  # for drop_questions
         self.emit("question", {"id": qid, "kind": kind, **data})
         try:
             return future.result(QUESTION_SECONDS)
@@ -185,10 +202,11 @@ class Hub:
             self.emit("question-done", {"id": qid})
 
     def drop_questions(self, cluster: str) -> None:
-        """Stop waiting for every open question about this cluster (Stop signing in): the sign-in window, a code,
-        Duo. The waits answer None, as if cancelled, instead of holding the connect for up to QUESTION_SECONDS."""
+        """Stop waiting for every open question of a sign-in to this cluster (Stop signing in, Disconnect): the sign-in
+        window, a code, Duo. The waits answer None, as if cancelled, instead of holding the connect for up to
+        QUESTION_SECONDS. An agent's question about the cluster stays open."""
         for qid, future in list(self._questions.items()):
-            if getattr(future, "cluster", "") == cluster:
+            if cluster and getattr(future, "cluster", "") == cluster:
                 self.answer(qid, None)
 
     def answer(self, qid: str, answer: str | None) -> None:
@@ -261,13 +279,14 @@ class Hub:
 
     def confirm(self, s: ClusterSession, title: str, text: str, yes: str = "") -> bool:
         """yes: the main button's words (else Set up)."""
-        return self.yes_no(title, text, yes, s.cfg.id, s.cfg.name)
+        return self.yes_no(title, text, yes, s.cfg.id, s.cfg.name, sign_in=True)
 
-    def yes_no(self, title: str, text: str, yes: str = "", cluster: str = "", name: str = "") -> bool:
+    def yes_no(self, title: str, text: str, yes: str = "", cluster: str = "", name: str = "",
+               sign_in: bool = False) -> bool:
         """The same question about anything (an agent's hpchub request, multirun/handlers.py), no session needed.
-        cluster: the one it is about, so Stop signing in there drops it too."""
+        cluster: the one it is about. sign_in: a sign-in there asks it (question)."""
         return self.question("confirm", {"cluster": cluster, "name": name, "title": title, "prompt": text,
-                                         **({"yes": yes} if yes else {})}) == "yes"
+                                         **({"yes": yes} if yes else {})}, sign_in=sign_in) == "yes"
 
     def pick_browser(self, s: ClusterSession) -> str:
         """Where to sign in to the VPN: the choice saved in the cluster's settings (vpn.browser), never a question
@@ -356,8 +375,23 @@ def hub() -> Hub:
     return _hub
 
 
-def start(emit) -> Hub:
+def engine_holds() -> bool:
+    """The server engine (hpc_hub/engine) is what holds the lock: it has no window to look for and close."""
+    if paths.WINDOWS:
+        return False
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(1)
+        try:  # its file alone may be left from one that was killed
+            s.connect(str(paths.runtime_dir() / "engine.sock"))
+            return True
+        except (TimeoutError, BlockingIOError):  # quiet: too busy to answer, so one is there
+            return True
+        except OSError:  # quiet: no engine there, which is the answer
+            return False
+
+
+def start(emit, make: type[Hub] = Hub) -> Hub:
     global _hub
-    _hub = Hub(emit)
+    _hub = make(emit)
     _hub.start()
     return _hub

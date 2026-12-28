@@ -52,6 +52,7 @@ class FakeSsh:
         self.ran.append(command)
         out = self.answer(command) if callable(self.answer) else self.answer
         return subprocess.CompletedProcess(command, 0, out, "")
+    on_login = run
 
     def read(self, command, timeout=60, fast=None):  # the compute node when there is one (core/ssh.py)
         self.read_too = True

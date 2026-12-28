@@ -12,7 +12,9 @@ import os
 import secrets
 import socket
 import struct
+import sys
 import threading
+import time
 import traceback
 from collections.abc import Callable
 
@@ -21,6 +23,7 @@ from ..core.paths import ASKPASS_BIN, WINDOWS, runtime_dir
 
 # Handler gets the prompt text, returns the answer or None to refuse.
 Handler = Callable[[str], str | None]
+ACCEPT_AGAIN = 0.2  # seconds after a caller couldn't be taken
 
 
 def peer_uid(conn: socket.socket) -> int | None:
@@ -40,6 +43,11 @@ class AskpassServer:
         self._tcp = False
         self._sock: socket.socket | None = None
         self.address = str(self.path)  # where a caller connects: the socket's path, or "tcp:127.0.0.1:<port>"
+
+    def too_deep(self) -> bool:
+        """Whether a Unix socket can't have this path: Linux takes 107 bytes, macOS 103 (its bind only says "AF_UNIX
+        path too long"). Only with an XDG_RUNTIME_DIR of your own: the usual folders are short."""
+        return not WINDOWS and len(os.fsencode(self.path)) > (103 if sys.platform == "darwin" else 107)
 
     def start(self, tcp: bool | None = None) -> None:
         """tcp: listen on 127.0.0.1 instead of a Unix socket; the default is to on Windows only."""
@@ -98,13 +106,19 @@ class AskpassServer:
         return None
 
     def _accept_loop(self) -> None:
+        said = False
         while self._sock:
             try:
                 conn, _ = self._sock.accept()
             except OSError as e:
-                if self._sock:  # not stop(): from now on no sign-in question reaches HPC Hub
-                    applog.note(f"askpass: the socket for sign-in questions stopped taking them: {e}")
-                return
+                if not self._sock:  # stop()
+                    return
+                if not said:  # too many open files, say: it goes on once some are closed
+                    said = True
+                    applog.note(f"askpass: the socket for sign-in questions couldn't take one: {e}")
+                time.sleep(ACCEPT_AGAIN)
+                continue
+            said = False
             threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
 
     def _serve(self, conn: socket.socket) -> None:

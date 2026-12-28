@@ -171,9 +171,14 @@ def _field(c, k: str, x, windows: list[str]) -> None:
             raise ValueError(t("backend.servers.nameEmpty"))
     elif k == "host":
         label = t("backend.settings.labels.loginHost")
-        c.host = _match(_text(x, label).rpartition("@")[2], label, HOST)  # user@ is the login's
-        if c.is_server and not c.host:
-            raise ValueError(t("backend.servers.addressEmpty"))
+        host = _text(x, label).rpartition("@")[2]  # user@ is the login's
+        if c.is_server:
+            if not host:
+                raise ValueError(t("backend.servers.addressEmpty"))
+            from .servers import check_host  # as strict as when it was added
+            c.host = check_host(host)
+        else:
+            c.host = _match(host, label, HOST)
     elif k == "port":
         c.port = _int(x, t("backend.settings.labels.sshPort"), 1, 65535)
     elif k == "second_factor":

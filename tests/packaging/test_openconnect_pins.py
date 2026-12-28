@@ -364,6 +364,14 @@ def test_the_bottle_fetcher_unpacks_only_bottles_with_the_locked_digest(tmp_path
                             "gmp/6.3.0/h": ("hardlink", "gmp/6.3.0/a/b/c/l")}, "a hard link to a symbolic link"),
                           ({lib: b"gmp", "gmp/6.3.0/h": ("hardlink", "gmp/6.3.0/a/./l"),
                             "gmp/6.3.0/a/l": ("symlink", "../lib")}, "a hard link to a symbolic link"),
+                          # and reached through a folder that is a link, or by a name in other letters
+                          ({lib: b"gmp", "gmp/6.3.0/a/b/c/l": ("symlink", "../../../lib"),
+                            "gmp/6.3.0/d": ("symlink", "a/b"), "gmp/6.3.0/h": ("hardlink", "gmp/6.3.0/d/c/l")},
+                           "a hard link to a symbolic link"),
+                          ({lib: b"gmp", "gmp/6.3.0/h": ("hardlink", "gmp/6.3.0/A/L"),
+                            "gmp/6.3.0/a/l": ("symlink", "../lib")}, "a hard link to a symbolic link"),
+                          ({lib: b"gmp", "gmp/6.3.0/up": ("symlink", "lib"), "gmp/6.3.0/UP/x": b"x"},
+                           "inside a symbolic link"),
                           ({lib: b"gmp", "gmp/6.3.0/x": ("fifo", "")}, "not a file, folder or link"),
                           ({lib: b"gmp", "gmp/6.3.0/bin/x": ("setuid", "")}, "setuid")):
         data = bottle("gmp", "6.3.0", members)

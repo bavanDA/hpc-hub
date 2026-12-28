@@ -24,6 +24,7 @@ export type ScheduleStatus = Schedule & {
   start: string  // when the waiting job starts, 2026-10-25T02:00:00
   last_run: number  // seconds since 1970, 0 = never
   last_log: string
+  problem?: string  // why an older HPC Hub's script couldn't be replaced; missing from an older backend
 }
 
 /** id: the role (cleanup, bugs, jobs, task), missing from an older backend; label comes in the app language. */

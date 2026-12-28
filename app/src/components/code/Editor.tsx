@@ -13,6 +13,7 @@ import { isDark, onThemeChange } from '../../theme'
 import { noted } from '../report/recent'
 import { flash, flashLine, selectionOf } from './editorState'
 import { detect, detectIndent, indentExtension, type Lang, loadLanguage } from './languages'
+import { editorText } from './lineEnds'
 import { searchExtension } from './search'
 import { slurm } from './slurm'
 import { editorTheme, ensureVars, highlight } from './theme'
@@ -154,7 +155,8 @@ export default function Editor({ docKey, path, text, editable: startEditable = f
       },
       replace: (from, to, s) => v.dispatch({ changes: { from, to, insert: s }, userEvent: 'input' }),
       insert: (s) => v.dispatch(v.state.replaceSelection(s), { scrollIntoView: true, userEvent: 'input' }),
-      applyText: (next, opts = {}) => {
+      applyText: (text, opts = {}) => {
+        const next = editorText(text)  // a CR put in on its own would become one more line
         const now = v.state.doc.toString()
         if (now === next) return
         const changes = diff(now, next).map((ch) => ({ from: ch.fromA, to: ch.toA, insert: next.slice(ch.fromB, ch.toB) }))

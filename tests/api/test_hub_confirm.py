@@ -10,7 +10,7 @@ class S:
 def asked(monkeypatch, answer="yes"):
     got = {}
 
-    def question(self, kind, data, future=None):
+    def question(self, kind, data, future=None, sign_in=True):
         got.update(kind=kind, **data)
         return answer
     monkeypatch.setattr(Hub, "question", question)

@@ -32,7 +32,7 @@ def _req(box, rid, op="clusters", args=None, created=None, cwd="/home/jdoe/proj"
                                                      "created": time.time() if created is None else created}))
 
 
-def _res(box, rid, seconds=5):
+def _res(box, rid, seconds=30):
     end = time.time() + seconds
     while time.time() < end:
         f = box / f"res-{rid}.json"
@@ -114,7 +114,7 @@ def test_each_request_is_answered_with_what_the_handler_says(home):
     p.pass_once(wait=True)
     assert _res(home, "a1")["result"] == "clusters" and _res(home, "b2")["result"] == "plan"
     assert sorted(seen) == [("clusters", "wulver"), ("plan", "wulver")]
-    end = time.time() + 5
+    end = time.time() + 30
     while list(home.glob("req-*")) and time.time() < end:  # taken away just after the answer is in place
         time.sleep(0.01)
     assert not list(home.glob("req-*"))
@@ -151,7 +151,7 @@ def test_a_request_is_answered_once_even_when_read_again(home):
 
     def slow(req, cid):
         calls.append(cid)
-        gate.wait(5)
+        gate.wait(60)
         return {"ok": True, "result": "submitted"}
     p = _poller(slow, {"wulver": _session(), "yale": _session()})
     p.pass_once(wait=True)
@@ -177,7 +177,7 @@ def test_an_answer_that_could_not_be_written_is_sent_again_not_done_again(home):
     calls = []
     p = _poller(lambda req, cid: calls.append(1) or {"ok": True, "result": "once"}, {"wulver": _session(Flaky())})
     p.pass_once(wait=True)
-    end = time.time() + 5
+    end = time.time() + 30
     while "a1" not in p._unsent and time.time() < end:
         time.sleep(0.01)
     p._due.clear()
@@ -224,7 +224,7 @@ def test_from_hpchub_to_the_answer(home, tmp_path, monkeypatch):
     proc = subprocess.Popen([sys.executable, str(install.COMMAND), "status", '{"run": "r3fa91c"}'],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=tmp_path,
                             env={**os.environ, "HOME": str(tmp_path)})
-    end = time.time() + 10
+    end = time.time() + 60
     while proc.poll() is None and time.time() < end:
         p._due.clear()
         p.pass_once(wait=True)
@@ -279,3 +279,29 @@ def test_a_request_knows_when_hpchub_wrote_it_on_this_computers_clock(home):
     p.pass_once(wait=True)
     _res(home, "a1")
     assert abs(seen[0] - (time.monotonic() - 100)) < 5
+
+
+def test_every_request_file_reads_back_as_itself_whatever_text_it_holds(home):
+    """Seeded examples: hpchub writes requests with json.dumps, any text in their
+    args."""
+    import random
+    import string
+    rng = random.Random(1010)
+    pieces = list("ab \n\t\"\\{}@-") + [mailbox.MARK, "\u00e9", "\U0001f642", mailbox.MARK.strip()]
+
+    def text():
+        return "".join(rng.choice(pieces) for _ in range(rng.randint(0, 12)))
+    for case in range(60):
+        for f in home.iterdir():
+            f.unlink()
+        want = {}
+        for _ in range(rng.randint(1, 3)):
+            rid = "".join(rng.choice(string.ascii_letters + string.digits + "_-") for _ in range(rng.randint(1, 12)))
+            r = {"op": rng.choice(["run", "copy", "status"]), "cwd": text(), "home": text(),
+                 "created": rng.randint(1_700_000_000, 1_800_000_000),
+                 "args": {k: text() for k in rng.sample(["prompt", "path", "n"], rng.randint(0, 3))}}
+            (home / f"req-{rid}.json").write_text(json.dumps(r, indent=rng.choice([None, 2]),
+                                                             ensure_ascii=rng.random() < 0.5))
+            want[rid] = (r["op"], r["args"], r["cwd"], r["home"], float(r["created"]), "")
+        _, got = mailbox.parse(LocalShell().read(mailbox.list_command()).stdout)
+        assert {g.id: (g.op, g.args, g.cwd, g.home, g.created, g.error) for g in got} == want, case

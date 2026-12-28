@@ -309,17 +309,23 @@ def check_bottle(path: Path, name: str, version: str) -> list[str]:
     wrong = []
     if not any(m.name.startswith(keg + "/") for m in members):
         return [f"{name}'s bottle holds no {keg}"]
-    links = {posixpath.normpath(m.name) for m in members if m.issym()}
+    # without case, as a Mac's disk sees names
+    links = {posixpath.normpath(m.name).casefold() for m in members if m.issym()}
+
+    def through_link(path: str, last: bool) -> bool:
+        """Whether a folder on the way to path, or with last path itself, is a symbolic link."""
+        steps = posixpath.normpath(path).casefold().split("/")
+        return any("/".join(steps[:i]) in links for i in range(1, len(steps) + last))
+
     for m in members:
         where = posixpath.normpath(m.name)
-        parts = where.split("/")
         if m.name.startswith("/") or ".." in m.name.split("/") or not (where == keg or where.startswith(keg + "/")
                                                                        or (where == name and m.isdir())):
             wrong.append(f"{name}'s bottle has files outside {keg}: {m.name}")
-        elif any("/".join(parts[:i]) in links for i in range(1, len(parts))):
+        elif through_link(where, last=False):
             wrong.append(f"{name}'s bottle has {m.name} inside a symbolic link")
-        elif m.islnk() and posixpath.normpath(m.linkname) in links:
-            # the same link in another folder, from which its target is another place
+        elif m.islnk() and (".." in m.linkname.split("/") or through_link(m.linkname, last=True)):
+            # the same link in another folder, from which its target is another place (a .. could hide one)
             wrong.append(f"{name}'s bottle has {m.name}, a hard link to a symbolic link")
         elif m.issym() and ".." in m.linkname.split("/")[_leading_ups(m.linkname):]:
             # .. after a name: what it means hangs on whether that name is a link, so the check below can't tell

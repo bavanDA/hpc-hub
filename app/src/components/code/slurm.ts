@@ -60,10 +60,10 @@ function source(partitions: () => string[]) {
       const options: Completion[] = partitions().map((p) => ({ label: p, type: 'enum', detail: t('code.slurm.queue') }))
       return options.length ? { from: ctx.pos - part[1].length, options, validFor: /^[\w-]*$/ } : null
     }
-    const flag = before.match(/--([\w-]*)$/)
-    if (!flag) return null
+    const word = before.match(/(?<![\w-])[\w-]*$/)![0], dashes = word.indexOf('--')
+    if (dashes < 0) return null
     return {
-      from: ctx.pos - flag[1].length,
+      from: ctx.pos - word.length + dashes + 2,
       options: SBATCH_FLAGS.map((f: { flag: string; info: TextKey; value?: string }) => ({ label: f.flag,
         detail: t(f.info), type: 'property', apply: f.flag === 'exclusive' ? f.flag : `${f.flag}=${f.value ?? ''}` })),
       validFor: /^[\w-]*$/,

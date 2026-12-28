@@ -16,6 +16,7 @@ import pytest
 VPN = Path(__file__).resolve().parents[2] / "packaging" / "vpn"
 SHELLS = [s for s in (["sh"], ["bash", "--posix"], ["dash"], ["busybox", "sh"]) if shutil.which(s[0])]
 NODE = shutil.which("node")
+NODE_SECONDS = 120  # the first start of node on a busy Windows machine can take longer than 30
 posix_only = pytest.mark.skipif(sys.platform == "win32" or not SHELLS, reason="needs a POSIX sh")
 needs_node = pytest.mark.skipif(not NODE, reason="needs node")
 
@@ -216,7 +217,7 @@ console.log(JSON.stringify(cases.map(([r, d]) => {
 })));
 """
     out = subprocess.run([NODE, "-e", code, str(VPN / "hpchub-script.js")], input=json.dumps(cases),
-                         capture_output=True, text=True, timeout=30, check=True).stdout
+                         capture_output=True, text=True, timeout=NODE_SECONDS, check=True).stdout
     return json.loads(out)
 
 
@@ -255,7 +256,7 @@ console.log(JSON.stringify(cases.map((c) => {
 })));
 """
     out = subprocess.run([NODE, "-e", code, str(VPN / "hpchub-script.js")], input=json.dumps(cases),
-                         capture_output=True, text=True, timeout=30, check=True).stdout
+                         capture_output=True, text=True, timeout=NODE_SECONDS, check=True).stdout
     return json.loads(out)
 
 

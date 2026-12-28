@@ -6,10 +6,11 @@ import shlex
 import threading
 from dataclasses import asdict, dataclass
 
-from ...agents import ask_all, catalog
+from ...agents import ask_all, catalog, permissions
 from ...code import asks
-from ...core import applog, remote
+from ...core import applog, noted, remote
 from ...core.text import message, t
+from ...files import remote_fs
 from ...terminals import tmux
 from ..hub import hub
 from ..server import method
@@ -37,9 +38,10 @@ def _agent(agent: str) -> catalog.Agent:
 
 def agent_command(a: catalog.Agent, settings) -> str:
     """The agent once, headless, with the prompt run.sh wrote. Claude answers JSON, which carries its chat id."""
-    line = ask_all.headless(a, settings, '"$OUT/prompt.md"')
-    if a is catalog.CLAUDE:
-        line = line.replace(" -p ", " -p --output-format json ", 1)
+    line = ask_all.headless(a, settings, asks.PROMPT)
+    if a is catalog.CLAUDE:  # the run itself, which comes after the question whether it loads your settings
+        head, _, end = line.rpartition(" -p --setting-sources ")
+        line = f"{head} -p --output-format json --setting-sources {end}"
     return line
 
 
@@ -74,10 +76,13 @@ def _launch(p: _Pending, node: str) -> None:
             p.state = "cancelled"
             return
         a.node = node
-        res = s.ssh.run(asks.start_command(a, asks.script(a, agent_command(agent, settings)), tmux_line(a)),
-                        timeout=60)
-        if res.returncode != 0:
-            raise RuntimeError(res.stderr.strip() or t("backend.code.agentNotStarted"))
+        if agent is catalog.CLAUDE:  # headless: an older HPC Hub's broad allow list narrowed first
+            permissions.migrate_quietly(s.ssh)
+        try:  # run.sh holds the prompt: on stdin
+            remote_fs.pipe(s.ssh, asks.start_command(a, tmux_line(a)), [],
+                           asks.script(a, agent_command(agent, settings)).encode(), timeout=60)
+        except remote_fs.FsError as e:
+            raise RuntimeError(str(e) or t("backend.code.agentNotStarted")) from e
     except Exception as e:  # noqa: BLE001 - shown on the ask's card, and in HPC Hub's log for a bug report
         applog.note(f"code: {p.cluster}: ask {a.id} didn't start: {type(e).__name__}: {e}")
         p.state, p.why = "failed", t("backend.code.didntStart", error=message(e))
@@ -145,7 +150,8 @@ def list_asks(cluster: str) -> list[dict]:
 @method("code.ask_result")
 def ask_result(cluster: str, id: str) -> dict:  # noqa: A002
     """The answer (Markdown), each proposed file as full text with its base, and Claude's chat id to keep talking.
-    put_back: files the agent changed in place, put back as they were and shown as proposals instead."""
+    put_back: files the agent changed in place, put back as they were and shown as proposals instead. left: those
+    that changed after it was asked to stop, while it still ran. notes: what HPC Hub couldn't do."""
     s = hub().connected(cluster)
     res = s.ssh.run(asks.fetch_command(id), timeout=120)
     if res.returncode != 0 or not res.stdout.strip():
@@ -155,12 +161,14 @@ def ask_result(cluster: str, id: str) -> dict:  # noqa: A002
     except (ValueError, OSError, EOFError) as e:
         raise ValueError(t("backend.code.answerUnread", error=message(e))) from e
     return {"id": r.id, "answer": r.answer, "chat_id": r.chat_id, "put_back": r.put_back, "state": r.state,
+            "left": r.left, "notes": r.notes, "folder": f"~/{asks.ROOT}/{r.id}",
             "files": [asdict(f) for f in r.files]}
 
 
-@method("code.ask_cancel")
+@method("code.ask_cancel", slow=True)
 def ask_cancel(cluster: str, id: str) -> dict:  # noqa: A002
-    """Stop it. Files the agent touched are put back before it ends."""
+    """Stop it. Files the agent touched are put back once all of it has ended. An answer means that it is stopped, or
+    had ended; otherwise the error says what became of it."""
     asks.check_id(id)
     with _lock:
         p = _pending.get(id)
@@ -172,9 +180,29 @@ def ask_cancel(cluster: str, id: str) -> dict:  # noqa: A002
     st = _fetch(cluster, id)
     if not st:
         raise ValueError(t("backend.code.askGone"))
+    if st.state in asks.ENDED:  # its answer stays
+        return asdict(st)
     s = hub().connected(cluster)
     node = _node_of(s, id)
-    s.ssh.run(tmux.on(node, asks.cancel_command(id)), timeout=30)
+    got = noted.ask(s.ssh, asks.cancel_command(id, there=bool(node)), timeout=60, node=node)
+    if got.unreachable:
+        there = s.ssh.on_login(noted.job_there_command(got.host), timeout=30).stdout.strip()
+        if there != "jobs=":  # your job is still there, or Slurm didn't say: the agent may run on
+            raise RuntimeError(t("backend.code.notReached", node=got.host))
+        s.ssh.run(asks.give_up_command(id), timeout=30)
+        now = _fetch(cluster, id)
+        if now and now.state in ("done", "failed"):  # it ended by itself meanwhile
+            return asdict(now)
+        raise RuntimeError(t("backend.code.nodeGone", node=got.host))
+    if not got.word:
+        raise RuntimeError(t("backend.code.stopNoAnswer"))
+    if got.word == noted.RUNNING:
+        raise RuntimeError(t("backend.code.stillRuns", node=node or s.cfg.name))
+    if got.word == noted.OLD:
+        number = next((x[7:] for x in got.out.splitlines() if x.startswith("number=")), "").strip()
+        applog.note(f"code: {cluster}: ask {id} was started by an earlier version, and its agent ({number}) couldn't "
+                    "be told for certain, so it wasn't stopped")
+        raise RuntimeError(t("backend.code.stopByHand", node=node or s.cfg.name, number=number))
     return asdict(_fetch(cluster, id) or st)
 
 

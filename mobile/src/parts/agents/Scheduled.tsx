@@ -6,7 +6,7 @@ import { useState } from 'react'
 import { useActiveCluster } from '@shared/components/clusters/active'
 import { NotConnected } from '@shared/components/clusters/NotConnected'
 import { Switch } from '@shared/components/e/Switch'
-import { computeText, isBackupCheck, localWhen, status } from '@shared/components/schedules/format'
+import { computeText, isBackupCheck, localWhen, notRenewed, status } from '@shared/components/schedules/format'
 import { LogDialog } from '@shared/components/schedules/LogDialog'
 import { useSchedules } from '@shared/components/schedules/useSchedules'
 import { Spinner } from '@shared/components/ui/Spinner'
@@ -116,6 +116,7 @@ function ScheduleRow({ st, busy, onToggle, onRun, onLog, onEdit, onDelete }: {
           <StatusDot tone={s.kind === 'ok' ? 'busy' : s.kind === 'warn' ? 'error' : st.enabled ? 'on' : 'off'} />
           {[s.label, ...what].join(' · ')}</span>
         <span className="block">{how.join(' · ')}</span>
+        {st.problem && <span className="block">{notRenewed(st.problem)}</span>}
       </>}
       trailing={<>
         {busy ? <span className="grid size-10 place-items-center"><Spinner /></span>

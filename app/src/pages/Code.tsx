@@ -39,6 +39,7 @@ import { discardDraft } from '../components/code/drafts'
 import type { EditorHandle } from '../components/code/Editor'
 import { detect, detectIndent, type Lang } from '../components/code/languages'
 import { withFix } from '../components/code/sbatchEdit'
+import { submitOnce } from '../components/code/submitting'
 import { isMac } from '../components/app/platform'
 import { ImageDialog } from '../components/files/ImageDialog'
 import { kindOf } from '../components/files/format'
@@ -181,14 +182,16 @@ export function Code() {
 
   const submit = async () => {
     if (!file) return
-    if (isDirty(file) && !(await save())) return
-    try {
-      const r = await call<{ job_id: string }>('jobs.submit', { cluster: file.cluster, path: file.path })
-      toast(t('code.page.submitted', { id: r.job_id }),
-        { action: { label: t('code.page.openJobs'), run: () => go('jobs', { cluster: file.cluster }) } })
-    } catch (e) {
-      toast(t('code.page.couldNotSubmit', { error: (e as Error).message }), { kind: 'error' })
-    }
+    await submitOnce(file, async () => {
+      if (isDirty(file) && !(await save())) return
+      try {
+        const r = await call<{ job_id: string }>('jobs.submit', { cluster: file.cluster, path: file.path })
+        toast(t('code.page.submitted', { id: r.job_id }),
+          { action: { label: t('code.page.openJobs'), run: () => go('jobs', { cluster: file.cluster }) } })
+      } catch (e) {
+        toast(t('code.page.couldNotSubmit', { error: (e as Error).message }), { kind: 'error' })
+      }
+    })
   }
 
   // to this computer as it is on the cluster: the open file's edits are saved first, as for Submit
@@ -276,7 +279,7 @@ export function Code() {
             if (!ok) toast(t('code.page.changedAgain', { name: file.name }))
             dropBanner(file.key)
           }}
-          onSaveAgain={() => { dropBanner(file.key); void save(true) }}
+          onSaveAgain={() => { dropBanner(file.key); void save('') }}
           onRestore={(d) => { replaceText(file.key, d.text); dropBanner(file.key) }}
           onCompareDraft={(d) => setDialog(<CompareDialog
             title={t('code.page.draftTitle', { name: file.name, time: time(d.at) })}

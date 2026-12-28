@@ -12,7 +12,10 @@ ROOT = Path(__file__).resolve().parents[1] / "hpc_hub"
 # Modules whose subprocess calls either run strictly on Linux/macOS/Android, launch a visible GUI app (Chrome/browser),
 # or live inside remote shell/cluster scripts.
 EXEMPT_FILES = {
+    "agents/guard_files/answers.py",  # runs on remote Linux clusters
     "agents/guard_files/remote_lock.py",  # runs on remote Linux clusters
+    "agents/guard_files/headless.py",  # runs on remote Linux clusters
+    "agents/guard_files/own_folder.py",  # runs on remote Linux clusters (its ls is for a Mac running the tests)
     "agents/lock/qr.py",  # Linux qrencode helper
     "backup/context.py",  # remote cluster script
     "compute/sizing/size_measure.py",  # remote cluster script
@@ -25,7 +28,6 @@ EXEMPT_FILES = {
 
 # Specific POSIX-only functions in cross-platform files (never reached on Windows).
 EXEMPT_FUNCS = {
-    ("connect/vpn.py", "end_stale_sign_ins"),
     ("connect/vpn.py", "_nmcli"),
     ("connect/vpn_helper.py", "_run_osascript"),  # macOS only
     ("connect/vpn_local.py", "image"),  # macOS ps branch

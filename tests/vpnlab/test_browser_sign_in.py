@@ -20,13 +20,6 @@ from .helpers import Session, key, wait_for
 GW = "vpn4.example.edu"
 
 
-SSO_COOKIE = pytest.mark.xfail(strict=True, reason=(
-    "vpn-sso-ignores-webvpn-cookie (new): ocserv answers the sign-in's last POST with the session cookie in "
-    "Set-Cookie: webvpn=... only (worker-auth.c, as openconnect reads it); an ASA also puts <session-token> in the "
-    "XML. vpn_sso.parse_session reads only <session-token>, so the app's own sign-in page ends with \"VPN server did "
-    "not accept the sign-in\" on an ocserv gateway, though ocserv took it (sec-mod: issue cookie)."))
-
-
 @pytest.fixture
 def app_page(monkeypatch):
     """The app's own sign-in page (vpn_sso), as for an ASA that offers only the embedded sign-in (Yale's): there
@@ -60,7 +53,6 @@ def test_the_sign_in_window_fills_the_login_in_and_the_vpn_comes_up(lab, hub, fa
     assert State.DUO in s.app.states
 
 
-@SSO_COOKIE
 def test_the_apps_own_sign_in_page_signs_in_where_openconnect_cant(lab, hub, app_page):
     """Windows, macOS, the phone (yale-vpn-default-browser): openconnect has no browser, so the app signs in on its
     own page (vpn_sso), and the tunnel starts with the cookie it got."""
@@ -71,7 +63,6 @@ def test_the_apps_own_sign_in_page_signs_in_where_openconnect_cant(lab, hub, app
     assert len(lab.users("gw-sso")) == 1
 
 
-@SSO_COOKIE
 def test_a_gateway_that_answers_302_hands_the_sign_in_to_another_host(lab, hub, app_page):
     """yale-vpn-helper-vpn4: access.example.edu answers the sign-in's POST with 302 to vpn4 (a load balancer). The
     sign-in goes on there with the same POST (vpn_sso._KeepPostRedirect) and the tunnel goes to vpn4."""
@@ -129,11 +120,6 @@ def test_reconnecting_by_itself_never_opens_a_sign_in_page(lab, hub):
     assert len([line for line in hub.browser_said() if "handed back" in line]) == 1  # the window opened once
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "vpn-browser-spawn-fail-waits (new): openconnect 9.12 says \"Failed to spawn external browser\" and then keeps "
-    "waiting for the browser (hpke.c handle_external_browser, cancellable_accept). Vpn.authenticate looks for that "
-    "line only after openconnect ends (vpn.py:356), so the sign-in waits out its 300 s instead of turning to the "
-    "app's own sign-in page or saying why."))
 def test_a_sign_in_window_that_cant_start_ends_the_sign_in_within_a_minute(lab, hub, tmp_path, monkeypatch):
     """Linux with the sign-in window not runnable (or Windows and macOS with a browser profile whose launcher is
     gone): the connect ends, or goes on in the app's page, within a minute."""

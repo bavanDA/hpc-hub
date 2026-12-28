@@ -130,6 +130,24 @@ def test_a_key_refused_long_after_adding_it_says_what_the_cluster_said(env):
     assert s.state == State.ERROR and "Permission denied" in s.detail
 
 
+def test_a_key_added_outside_the_app_gets_the_clusters_words_and_the_possible_wait(env, monkeypatch):
+    """Added in your own browser, or from another computer: HPC Hub has no note of it, so it can't say that is why,
+    only that a new key takes a while there."""
+    from hpc_hub.connect import key_added
+    server, _ = env
+    monkeypatch.setenv("FAKE_SSH_METHODS", "publickey,keyboard-interactive,password")
+    assert not key_added.lately("t")
+    s, rec = connect_with_key(server, "jdoe")
+    assert s.state == State.ERROR and "Permission denied" in s.detail
+    assert s.detail.endswith("Is your SSH key new? Example may take up to 10 minutes to pick it up.")
+    assert s.detail.key == "backend.connect.keyMaybeNew"  # translated, not glued English
+    key_added.added("t")  # then you press "I already added this key": the next refusal says it plainly
+    rec.done.clear()
+    s.connect(Login("jdoe", ""), None)
+    assert rec.done.wait(20)
+    assert s.detail.key == "backend.connect.keyNotYet"
+
+
 def test_an_email_as_the_user_name_says_the_cluster_wants_its_own_id(env):
     server, _ = env
     s, _ = connect_with_key(server, "jdoe@example.edu")
@@ -597,7 +615,7 @@ def test_a_refused_node_request_says_why_on_every_path():
         on_login = run
     s = object.__new__(ClusterSession)
     s.cfg, s.ssh, s.default_account, s.allocation = config.default_clusters()[0], Ssh(), None, None
-    s._cancel = threading.Event()
+    s._mine, s._cancel = threading.local(), threading.Event()
     s.limits = limits.parse(WULVER)
     s.limits.gpu_only = ["gpu"]
     states, logged = [], []
@@ -611,7 +629,7 @@ def test_a_refused_node_request_says_why_on_every_path():
     got = []
     s.extra_node("hpc-hub-claude", lambda a, err: (got.append((a, err)), done.set()),
                  config.ComputeProfile(partition="gpu", time="01:00:00"))
-    assert done.wait(5), "the agent waiting for a node would hang"
+    assert done.wait(30), "the agent waiting for a node would hang"
     assert got[0][0] is None and "gpu queue is for GPU jobs" in got[0][1]
 
 
@@ -673,7 +691,7 @@ def test_stop_waiting_goes_straight_back_to_get_one(monkeypatch):
         on_login = run
     s = object.__new__(ClusterSession)
     s.cfg, s.ssh, s.default_account, s.allocation, s.limits = config.default_clusters()[0], Ssh(), "", None, None
-    s._cancel = threading.Event()
+    s._mine, s._cancel = threading.local(), threading.Event()
     states, logged = [], []
     s._set = lambda state, detail="": states.append((state, detail))
     s._log = logged.append
@@ -1164,3 +1182,10 @@ def test_a_node_asked_for_while_the_first_limits_read_runs_waits_for_them(monkey
     s._read_limits()  # a first sign-in on this computer: none kept
     p = s.fit(config.ComputeProfile(cpus=4, mem_gb=16, time="01:00:00"))
     assert p.qos == "standard"
+
+
+def test_the_stand_in_cluster_says_it_has_slurm(env):
+    """As a real one does: with no answer HPC Hub asks again for 4 seconds, in every test here."""
+    s, rec = connect(env[0], "pw")
+    assert s.state == State.CONNECTED and s.ssh.has_slurm is True
+    assert not any("check where Slurm is" in line for line in rec.lines)

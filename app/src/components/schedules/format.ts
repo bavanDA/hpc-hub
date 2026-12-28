@@ -25,6 +25,9 @@ export function status(st: ScheduleStatus): { kind: Kind; label: string; note: s
   return { kind: 'warn', label: t('terminals.schedules.status.notQueued'), note: t('terminals.schedules.status.notQueuedNote') }
 }
 
+/** Why a schedule an older HPC Hub saved still has its old script. */
+export const notRenewed = (error: string) => t('terminals.schedules.status.notRenewed', { error: error.replace(/\.$/, '') })
+
 export function computeText(c: Compute): string {
   return [c.cpus ? cores(c.cpus) : '', c.mem_gb ? memoryGb(c.mem_gb) : '',
     c.gpus ? gpuAmount(c.gpus, c.gpu_type) : ''].filter(Boolean).join(' · ')

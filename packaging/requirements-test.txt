@@ -3,3 +3,4 @@
 -r requirements-backend.txt
 pytest
 ruff
+pytest-xdist

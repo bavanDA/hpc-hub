@@ -1,9 +1,9 @@
 """The cluster's side of Run on several clusters: the hpchub command in ~/.local/bin, which agents use to reach the
 other clusters through HPC Hub (mailbox.py), and the skill that tells Claude and Codex how to use it."""
 
-import base64
 from pathlib import Path
 
+from ..agents import shipped
 from ..agents.skills import TARGETS
 from ..core.text import t
 
@@ -15,18 +15,9 @@ SKILL_FOR = ("claude", "codex")  # the agents a run's chat and its watchers use
 BUTTON = "{clusters_button}"  # in SKILL.md: the chat's Clusters button, by the words the app shows on it
 
 
-def _put(path: str, text: str, mode: str = "") -> str:
-    """Write the file only when it differs, so a second start changes nothing (as job_size does)."""
-    data = base64.b64encode(text.encode()).decode()
-    f = f'"$HOME"/{path}'
-    keep = f"chmod {mode} {f}.new && " if mode else ""
-    return (f"echo {data} | base64 -d > {f}.new && "
-            f"{{ cmp -s {f}.new {f} && rm -f {f}.new || {{ {keep}mv {f}.new {f}; }}; }}")
-
-
 def command_line() -> str:
     """Puts hpchub (or a newer copy) in ~/.local/bin."""
-    return " && ".join(['mkdir -p "$HOME/.local/bin"', _put(BIN, COMMAND.read_text(encoding="utf-8"), "+x")])
+    return shipped.put("hpchub", COMMAND.read_text(encoding="utf-8"), "+x")
 
 
 def skill_text() -> str:
@@ -40,8 +31,7 @@ def skill_line() -> str:
     text = skill_text()
     steps = []
     for agent in TARGETS:
-        folder = f"{TARGETS[agent][1]}/hpchub"
-        put = f'mkdir -p "$HOME"/{folder} && {_put(f"{folder}/SKILL.md", text)}'
+        put = shipped.put("skill", text, path=f"{TARGETS[agent][1]}/hpchub/SKILL.md")
         if agent not in SKILL_FOR:
             put = f'if [ -d "$HOME"/{TARGETS[agent][1].split("/")[0]} ]; then {put}; fi'
         steps.append(put)

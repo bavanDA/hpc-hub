@@ -6,6 +6,7 @@ import { GROUPS, HOME } from '@shared/components/app/pages'
 import { setReportPage } from '@shared/components/report/open'
 import { DemoCrash, PageBoundary } from '@shared/components/report/PageBoundary'
 import { ReportHost } from '@shared/components/report/ReportHost'
+import { TakenHost } from '@shared/components/files/TakenHost'
 import { startWorkspace } from '@shared/components/terminals/workspace/watch'
 import { Spinner } from '@shared/components/ui/Spinner'
 import { firstPlace, NavProvider, usePhoneNav, type PhonePage } from './nav'
@@ -84,6 +85,7 @@ export default function App() {
         <PhoneWatch />
         {/* the report window, from any error's Report or Settings; Android's Back closes it */}
         <ReportHost wrap={(dialog, close) => <BackLayer onBack={close}>{dialog}</BackLayer>} />
+        <TakenHost wrap={(dialog, close) => <BackLayer onBack={close}>{dialog}</BackLayer>} />
       </NavProvider>
     </ToastProvider>
   )

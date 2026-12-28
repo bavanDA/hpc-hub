@@ -6,6 +6,7 @@ import { t } from '../../i18n'
 import { cancelAsk, isRunning, loadResult, markSeen, useAsks } from './ask'
 import { SECONDARY } from './buttons'
 import { MarkdownView } from '../markdown/MarkdownView'
+import type { AskResult } from '../../types/code'
 import { ProposedFileView } from './ProposedFile'
 
 type Props = {
@@ -23,7 +24,7 @@ export function Result({ askId, languageFor, onKeepTalking, onOpenFile }: Props)
   useEffect(() => {
     if (ask && !isRunning(ask)) {
       markSeen(askId)
-      if (ask.status.state === 'done' && !ask.result) void loadResult(askId)
+      if (ask.status.state !== 'failed' && !ask.result) void loadResult(askId)
     }
   }, [askId, ask?.status.state])  // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -40,10 +41,12 @@ export function Result({ askId, languageFor, onKeepTalking, onOpenFile }: Props)
     )
   }
 
+  if (ask.status.state === 'cancelled') return <Stopped result={ask.result} />
+
   if (ask.status.state !== 'done') {
     return (
       <p className="text-base text-dim">
-        {ask.status.state === 'cancelled' ? t('code.result.youStopped') : ask.status.detail || t('code.result.couldNotFinish')}
+        {ask.status.detail || t('code.result.couldNotFinish')}
       </p>
     )
   }
@@ -65,6 +68,25 @@ export function Result({ askId, languageFor, onKeepTalking, onOpenFile }: Props)
           <MessagesSquare size={16} /> {t('code.result.keepTalking')}
         </button>
       )}
+    </div>
+  )
+}
+
+/** An ask you stopped: which files were put back, which weren't, and where the copies are. */
+function Stopped({ result }: { result: AskResult | null }) {
+  const lists = [[t('code.result.putBack'), result?.put_back ?? []], [t('code.result.leftAsIs'), result?.left ?? []]] as const
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-base text-dim">{t('code.result.youStopped')}</p>
+      {lists.map(([title, names]) => names.length > 0 && (
+        <div key={title} className="text-sm">
+          <p>{title}</p>
+          <ul className="list-disc pl-5">{names.map((n) => <li key={n} className="break-all">{n}</li>)}</ul>
+        </div>
+      ))}
+      {result?.notes.map((n) => <p key={n} className="text-sm">{n}</p>)}
+      {lists.some(([, names]) => names.length > 0)
+        && <p className="text-sm text-dim">{t('code.result.copies', { folder: result?.folder ?? '' })}</p>}
     </div>
   )
 }

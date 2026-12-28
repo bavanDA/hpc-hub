@@ -10,10 +10,21 @@ DUO = "duo"
 CODE = "code"  # a one-time code from an authenticator app (TOTP), e.g. SDSC Expanse
 GROUP = "group"
 PASSPHRASE = "passphrase"
+CHANGE = "change"  # an expired password to change (PAM: "Current password:", "New password:"), after the right one
 UNKNOWN = "unknown"
 
-_DUO = re.compile(r"duo|passcode|second password|secondary password|push", re.I)
+# "Password2:": ocserv's field for a RADIUS challenge (Duo's menu as the form's message), a second factor too
+_DUO = re.compile(r"duo|passcode|second password|secondary password|push|password ?[2-9]\b", re.I)
+# PAM's questions when the password has expired: "(current) UNIX password:", "Current password:", "New password:",
+# "Retype new password:", "Old Password:". They come after the right password, so they never mean a wrong one.
+_CHANGE = re.compile(r"\b(current|old|new|retype|re-enter|reenter|confirm)\b", re.I)  # with "password" before a colon
+_PASSWORD = re.compile("password", re.I)
 _CODE = re.compile(r"totp|verification code|one[- ]time|\botp\b|authenticator|token code", re.I)
+
+
+def _asks_for_a_new_one(p: str) -> bool:
+    """Is there one of those words, and "password" after it before the next colon? The first word of each part tells."""
+    return any((m := _CHANGE.search(part)) and _PASSWORD.search(part, m.end()) for part in p.split(":"))
 
 
 def classify(prompt: str) -> str:
@@ -24,6 +35,8 @@ def classify(prompt: str) -> str:
         return CODE
     if _DUO.search(p):
         return DUO
+    if _asks_for_a_new_one(re.sub(r"(?<!\S)\S*@\S*", "", p)):  # not the user's name in "(new@host) Password:"
+        return CHANGE
     if "password" in p:
         return PASSWORD
     if re.search(r"user ?name|login:", p):
@@ -33,9 +46,19 @@ def classify(prompt: str) -> str:
     return UNKNOWN
 
 
+# Duo's own menu, as pam_duo and a RADIUS challenge show it: " 1. Duo Push to ...", "Passcode or option (1-3):".
+# Only this makes a password field after it Duo's question: a notice that names Duo or a passcode doesn't.
+_DUO_MENU = re.compile(r"^[^\S\n]*\d+\.\s*(duo push|phone call|sms passcodes?)\b|passcode or option\b", re.I | re.M)
+
+
+def duo_menu(text: str) -> bool:
+    """Is text (a form's message, a question) Duo's menu of ways to answer?"""
+    return bool(_DUO_MENU.search(text))
+
+
 def group_choice(prompt: str, wanted: str) -> str:
     """Answer an openconnect 'GROUP: [a|b]:' prompt."""
-    m = re.search(r"\[([^\]]*)\]", prompt)
+    m = re.search(r"\[([^\]]*)\]", prompt[:prompt.rfind("]") + 1])  # after the last ] none can match: read once
     options = [o.strip() for o in m.group(1).split("|")] if m else []
     if wanted and (not options or wanted in options):
         return wanted
@@ -50,7 +73,7 @@ def duo_reply(prompt: str, answer: str) -> str:
         return answer
     nth = int(want[len(kind):] or 1)
     label = r"duo push" if kind == "push" else r"phone call"
-    found = re.findall(rf"^\s*(\d+)\.\s*{label}", prompt, re.I | re.M)
+    found = re.findall(rf"^[^\S\n]*(\d+)\.\s*{label}", prompt, re.I | re.M)
     return found[nth - 1] if len(found) >= nth else answer
 
 
@@ -74,7 +97,7 @@ def duo_method(answer: str) -> str:
 
 
 def _sms_option(prompt: str) -> str:
-    m = re.search(r"^\s*(\d+)\.\s*SMS passcodes", prompt, re.I | re.M)
+    m = re.search(r"^[^\S\n]*(\d+)\.\s*SMS passcodes", prompt, re.I | re.M)
     return m.group(1) if m else ""
 
 

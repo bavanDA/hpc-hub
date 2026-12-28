@@ -10,9 +10,9 @@ import { noted } from '../report/recent'
 import { CheckRow } from '../e/CheckRow'
 
 /** Where this system keeps a remembered password (hpc_hub/core/credentials.py store_name). */
-export type PasswordStore = 'gnome-keyring' | 'kwallet' | 'keychain' | 'windows' | 'phone'
+export type PasswordStore = 'gnome-keyring' | 'kwallet' | 'keychain' | 'windows' | 'phone' | 'none'
 
-const NAMES: Record<Exclude<PasswordStore, 'phone'>, TextKey> = {
+const NAMES: Record<Exclude<PasswordStore, 'phone' | 'none'>, TextKey> = {
   'gnome-keyring': 'clusters.passwordStore.gnomeKeyring',
   kwallet: 'clusters.passwordStore.kwallet',
   keychain: 'clusters.passwordStore.keychain',
@@ -21,6 +21,7 @@ const NAMES: Record<Exclude<PasswordStore, 'phone'>, TextKey> = {
 
 /** The note's four lines for this store: on the phone the encrypted file has no name of its own. */
 export function storeLines(store: PasswordStore): string[] {
+  if (store === 'none') return [t('clusters.passwordStore.noKeyring')]
   if (store === 'phone') {
     return [t('clusters.passwordStore.savedOnPhone'), t('clusters.passwordStore.onlyUsed'),
       t('clusters.passwordStore.leaveUnchecked'), t('clusters.passwordStore.removeOnPhone')]
@@ -74,6 +75,8 @@ export function RememberPasswordRow({ checked, onChange, store }:
   { checked: boolean; onChange: (on: boolean) => void; store: PasswordStore | null }) {
   const [open, setOpen] = useState(false)
   const id = useId()
+  // Linux without a keyring: nothing to remember it in, so no box that says it will
+  if (store === 'none') return <p className="py-1.5 text-[13px] text-dim">{t('clusters.passwordStore.noKeyring')}</p>
   return (
     <CheckRow label={t('clusters.question.rememberPassword')} checked={checked} onChange={onChange}
       after={store ? <InfoButton open={open} onToggle={() => setOpen((o) => !o)} controls={id} /> : null}>

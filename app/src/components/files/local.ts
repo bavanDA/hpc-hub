@@ -6,6 +6,7 @@ import type { Transfer } from '../../types/files'
 import { inTauri } from '../app/platform'
 import { useToast } from '../useToast'
 import { copiedName } from './messages'
+import { uploadInto } from './taken'
 
 type Mine = { kind: 'upload' | 'download'; path?: string; open?: boolean }
 
@@ -56,13 +57,13 @@ export function useLocalFiles(cluster: string, clusterName: string) {
       toast(x.cancelled ? t(up ? 'code.files.local.uploadCancelled' : 'code.files.local.downloadCancelled')
         : t(up ? 'code.files.local.uploadFailed' : 'code.files.local.downloadFailed', { error: x.error }))
     } else if (up) {
-      toast(t('code.files.local.uploaded', { name: copiedName(x) }))
+      toast(x.note || t('code.files.local.uploaded', { name: copiedName(x) }))
     } else if (m.open && m.path && inTauri) {
       openHere(m.path)
         .then((how) => { const said = openedWords(how, m.path ?? ''); if (said) toast(said) })
         .catch((e: Error) => toast(t('code.files.local.savedCouldNotOpen', { path: m.path ?? '', error: e.message ?? String(e) })))
     } else {
-      toast(t('code.files.local.saved', { path: m.path ?? '' }))
+      toast(x.note || t('code.files.local.saved', { path: m.path ?? '' }))
     }
   }, [toast])
 
@@ -76,7 +77,9 @@ export function useLocalFiles(cluster: string, clusterName: string) {
   const uploadPaths = useCallback(async (dir: string, paths: string[]): Promise<string | null> => {
     if (!paths.length) return null
     try {
-      const { id } = await call<{ id: string }>('files.upload', { cluster, local_paths: paths, remote_dir: dir })
+      const id = await uploadInto({ cluster, dir }, paths)
+      if (id === '') toast(t('code.files.taken.skippedAll'))
+      if (!id) return null
       started(id, { kind: 'upload' })
       toast(t('code.files.local.uploading', { what: paths.length === 1 ? base(paths[0]) : tn('code.files.items', paths.length) }))
       return id

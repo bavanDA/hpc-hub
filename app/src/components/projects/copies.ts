@@ -10,9 +10,19 @@ export function setCopies(next: Transfer[]) {
   listeners.forEach((fn) => fn())
 }
 
+// A done copy can still get a note (the links Globus left out) some seconds later: it doesn't bring a cleared one back.
+const cleared = new Set<string>()
+
+/** Take a finished copy off the list, for good. */
+export function clearCopy(id: string) {
+  cleared.add(id)
+  setCopies(copies.filter((x) => x.id !== id))
+}
+
 on('transfer', (d) => {
   const got = d as Transfer
   if (!got.id.startsWith('project-')) return  // the Files page shows its own
+  if (cleared.has(got.id)) return
   setCopies(copies.some((x) => x.id === got.id) ? copies.map((x) => x.id === got.id ? got : x) : [got, ...copies])
 })
 

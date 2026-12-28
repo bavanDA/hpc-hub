@@ -22,7 +22,7 @@ def keyed(said, key: str) -> Text:
 
 def test_a_files_error_is_raised_with_its_key():
     with pytest.raises(remote_fs.FsError) as e:
-        remote_fs.zip_many_command(["/home/jdoe/a.txt", "/scratch/jdoe/b.txt"], "both")
+        remote_fs.zip_many(None, ["/home/jdoe/a.txt", "/scratch/jdoe/b.txt"], "both")
     said = keyed(text.message(e.value), "backend.files.pickFromOneFolder")
     assert said == "Pick files and folders from one folder"
     assert text.wire({"error": said}) == {"error": {"$t": "backend.files.pickFromOneFolder",

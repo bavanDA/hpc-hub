@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { en, fromWire, setLanguage, t } from '../i18n'
+import phoneCard from '../../../mobile/src/parts/ClusterCard.tsx?raw'
 import card from './ClusterCard.tsx?raw'
-import { dropped, reconnectStep } from './clusters/dropped'
+import { dropped, lostWhy, reconnectStep } from './clusters/dropped'
 import panel from './clusters/NotConnected.tsx?raw'
 
 // A connection lost after the laptop slept is not a failed sign-in: the card says Dropped (or that it is waiting
@@ -62,5 +63,24 @@ describe('a dropped connection', () => {
       'clusters.notConnected.lostReconnecting'] as const) {
       expect(t(key, { detail: 'Connection lost', name: 'Wulver' })).toMatch(/if your sign-in is still open/)
     }
+  })
+
+  // Two reports said only "Connection lost": the reason stopped at the log.
+  it('gives the reason the backend found, and only while the connection is lost', () => {
+    const why = 'The VPN went down.'
+    expect(lostWhy({ id: 'wulver', state: 'Error', detail: 'Connection lost', lost_why: why })).toBe(why)
+    expect(lostWhy({ id: 'wulver', state: 'Error', detail: 'Connection lost' })).toBe('')  // an older backend, or unknown
+    expect(lostWhy({ id: 'wulver', state: 'Error', detail: 'Permission denied (publickey)', lost_why: why })).toBe('')
+    expect(lostWhy({ id: 'wulver', state: 'Connected', detail: '', lost_why: why })).toBe('')
+    for (const source of [card, phoneCard]) expect(source).toMatch(/\{why && <p [^>]*>\{why\}<\/p>\}/)
+  })
+
+  it('sends the reason with a report from the phone card, which has a Report link there', () => {
+    expect(phoneCard).toContain("error={[`${c.name}: ${s.detail}`, why].filter(Boolean).join('. ')}")
+  })
+
+  it('says what to do about a VPN that carries nothing', () => {
+    expect(t('backend.connect.lostWhy.vpnSilent')).toBe('The VPN is on, but nothing gets through it. Connect again to '
+      + 'restart the VPN. Still no answer? The cluster may be down.')
   })
 })

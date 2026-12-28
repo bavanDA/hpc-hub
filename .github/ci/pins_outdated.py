@@ -1,6 +1,6 @@
 """Two pins in .github/workflows/test.yml that nothing else moves, checked each week (.github/workflows/pins.yml):
 
-- fedora: python-fedora's container, mirror.gcr.io/library/fedora:latest@sha256:<digest> (Docker Hub's official
+- fedora: python-fedora-part's container, mirror.gcr.io/library/fedora:latest@sha256:<digest> (Docker Hub's official
   Fedora image through Google's mirror). It is called behind once Docker Hub's latest moved on from it more than
   GRACE_DAYS ago (the tag's tag_last_pushed).
 - rust: RUST_LINT_TOOLCHAIN, the Rust of the fmt and clippy steps: is it still the newest stable?
@@ -113,7 +113,7 @@ def check_fedora(text: str, latest: Callable[[], tuple[str, float]], now: float)
     days = (now - pushed) / 86400
     if days > GRACE_DAYS:
         return 1, (f"::error::Fedora: fedora:latest moved on from test.yml's {pinned} to {digest} {days:.0f} days "
-                   f"ago. Change python-fedora's image to {FEDORA}:latest@{digest}")
+                   f"ago. Change python-fedora-part's image to {FEDORA}:latest@{digest}")
     return 0, (f"Fedora: fedora:latest moved on from test.yml's {pinned} to {digest} {days:.1f} days ago; "
                f"called behind after {GRACE_DAYS} days")
 

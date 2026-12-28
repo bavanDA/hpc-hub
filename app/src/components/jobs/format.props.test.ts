@@ -59,15 +59,20 @@ const jobs = fc.uniqueArray(fc.integer({ min: 1, max: 10 ** 7 }), { maxLength: 2
     name: word, user: word, partition: word, qos: word, reason: word, where: word, seconds: fc.nat({ max: 10 ** 6 }),
     cpus: fc.nat({ max: 512 }).map(String), su_spent: fc.nat({ max: 10 ** 4 }),
     state: fc.constantFrom('RUNNING', 'PENDING', 'COMPLETING', 'CONFIGURING', 'SUSPENDED'),
+    estimated_start: fc.constantFrom('', '2026-12-22T21:00:00-05:00', '2026-12-22T20:30:00-06:00', '2027-01-02T08:00:00-05:00'),
   }).map((over) => job(id, over)))))
 const KEYS: SortKey[] = ['id', 'name', 'user', 'queue', 'state', 'time', 'res', 'su', 'where']
 
 describe('sorting and finding jobs', () => {
-  it('a sort keeps every job, and sorting the other way is the same list backwards', async () => {
+  it('a sort keeps every job, and sorting the other way is the same list backwards, jobs without a start time last', async () => {
     await fc.assert(fc.property(jobs, fc.constantFrom(...KEYS), (list, key) => {
       const up = sortJobs(list, key, false), down = sortJobs(list, key, true)
       expect(up.map((j) => j.job_id).sort()).toEqual(list.map((j) => j.job_id).sort())
-      expect(down.map((j) => j.job_id)).toEqual(up.map((j) => j.job_id).reverse())
+      // by start time, waiting jobs without an estimate stay last both ways; each part is the other backwards
+      const last = (j: Job) => key === 'where' && j.state === 'PENDING' && !j.estimated_start
+      const ids = (l: Job[]) => l.map((j) => j.job_id)
+      expect(ids(down)).toEqual([...ids(up.filter((j) => !last(j))).reverse(), ...ids(up.filter(last)).reverse()])
+      expect(ids(up)).toEqual([...ids(up.filter((j) => !last(j))), ...ids(up.filter(last))])
     }), { seed: 9103, numRuns: 500 })
   })
 

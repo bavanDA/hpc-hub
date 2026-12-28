@@ -12,12 +12,14 @@ import subprocess
 from collections.abc import Callable
 from typing import Any
 
+from ..agents import permissions
 from ..agents.ask_all import shell_path
 from ..compute import limits as slurm_limits
-from ..core import applog
+from ..core import applog, git_look
 from ..core.config import AgentSettings
 from ..core.text import message, t
 from . import run_files
+from .mailbox import PRIVATE_HOME
 from .plan import label
 
 GH_PATH = 'export PATH="$HOME/.local/bin:$PATH"'  # where HPC Hub's Tools put gh (agents/research.py)
@@ -28,6 +30,12 @@ Say = Callable[[str], None]
 # git needs a name for a commit; a cluster where you never told git yours gets HPC Hub's on these commits
 IDENTITY = ("who=''; git config user.email >/dev/null 2>&1 || "
             "who='-c user.name=HPC-Hub -c user.email=hpc-hub@localhost'")
+
+
+def _fetch(folder: str) -> str:
+    """For the lists of runs, which open by themselves: git starts no hook for it, and looks into no submodule.
+    It fails where a file of the project holds settings for git (core/git_look.py): what was fetched last is shown."""
+    return f'{git_look.LOOK} "{folder}" fetch -q --no-recurse-submodules'
 
 
 def _kv(text: str) -> dict[str, list[str]]:
@@ -72,7 +80,7 @@ def same_repo(a: str, b: str) -> bool:
     def key(u: str) -> str:
         u = re.sub(r"^(https?://|ssh://|git://)", "", u.strip().lower())
         u = re.sub(r"^[^@/]+@", "", u).replace(":", "/")
-        return re.sub(r"(\.git)?/*$", "", u)
+        return u.rstrip("/").removesuffix(".git")
     return bool(a.strip()) and key(a) == key(b)
 
 
@@ -95,13 +103,19 @@ def source_script(run: dict, folder: str, files: dict[str, str]) -> str:
         # a folder inside another repo (a home kept in git) gets a repo of its own
         '[ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ] || git init -q || fail git-init',
         "new=no; git rev-parse -q --verify HEAD >/dev/null || new=yes",
-        f"for l in {ignore}; do grep -qxF \"$l\" .gitignore 2>/dev/null || {{ echo \"$l\" >> .gitignore; "
-        "echo \"ignored=$l\"; }; done",
+        # each rule on a line of its own, also after a file without a final newline
+        "endline() { if [ -s \"$1\" ] && [ -n \"$(tail -c 1 \"$1\")\" ]; then echo >> \"$1\"; fi; }",
+        f"for l in {ignore}; do grep -qxF \"$l\" .gitignore 2>/dev/null || "
+        "{ endline .gitignore; echo \"$l\" >> .gitignore; echo \"ignored=$l\"; }; done",
         'if [ "$new" = yes ]; then',
         # big files stay out of git (kept out in .git/info/exclude, not in your .gitignore): the data copy has them
         "  mkdir -p .git/info",
-        f"  find . -path ./.git -prune -o -type f -size +{BIG_MB}M -print | sed 's|^\\./||' | while IFS= read -r b; do",
-        '    echo "/$b" >> .git/info/exclude; echo "big=$b"; done',
+        f"  find . -path ./.git -prune -o -type f -size +{BIG_MB}M -print | sed 's|^\\./||' | "
+        "while LC_ALL=C IFS= read -r b; do",
+        # the name as a pattern that matches only itself: [ ] * ? \\ are glob characters there, and a trailing space
+        # is dropped unless escaped
+        "    e=$(printf '%s' \"$b\" | sed 's/[][*?\\\\]/\\\\&/g; s/ $/\\\\ /')",
+        '    endline .git/info/exclude; echo "/$e" >> .git/info/exclude; echo "big=$b"; done',
         '  git add -A && git $who commit -q -m "Project files" || fail commit "$(git status --short | head -n 5)"',
         "elif ! git diff --quiet -- .gitignore 2>/dev/null || ! git ls-files --error-unmatch .gitignore "
         ">/dev/null 2>&1; then",
@@ -124,6 +138,7 @@ def source_script(run: dict, folder: str, files: dict[str, str]) -> str:
         '[ "$(gh repo view "$url" --json isPrivate --jq .isPrivate 2>/dev/null)" = true ] && private=yes || private=no',
         'echo "private=$private"',
         # the run's own branch, in this cluster's sync clone
+        PRIVATE_HOME + " || fail sync",  # the sync clone may be the first thing in ~/.hpc-hub: yours only
         f"S={sync}",
         'if [ ! -d "$S/.git" ]; then',
         f"  if git ls-remote -q --exit-code --heads origin {run_files.BRANCH} >/dev/null 2>&1; then",
@@ -139,8 +154,11 @@ def source_script(run: dict, folder: str, files: dict[str, str]) -> str:
         f'if [ "$private" = yes ]; then mkdir -p "$S/{reports}" && '
         f"printf '%s\\n' {shlex.quote(str(t('backend.multirun.reportsReadme')))} > \"$S/{reports}/README.md\"; fi",
         f'git -C "$S" add -A -- {run_files.folder(rid)} && {{ git -C "$S" diff --cached --quiet || '
-        f'git -C "$S" $who commit -q -m "Run {rid}"; }} || fail sync',
-        f'out=$(git -C "$S" push -q -u origin {run_files.BRANCH} 2>&1) || fail push "$out"',
+        # no hook of yours: they are for your work, not the run's own files
+        f'git -C "$S" $who -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q --no-verify '
+        f'-m "Run {rid}"; }} || fail sync',
+        f'out=$(git -C "$S" -c core.hooksPath=/dev/null push -q --no-verify -u origin {run_files.BRANCH} '
+        '2>&1) || fail push "$out"',
         "echo ok=yes",
     ]) + "\n"
 
@@ -283,7 +301,7 @@ def prepare_script(run: dict, cid: str) -> str:
         '[ -d "$F/.git" ] || fail no-project',
         'url=$(git -C "$F" remote get-url origin 2>/dev/null) || fail no-project',
         'out=$(git -C "$F" pull -q --ff-only 2>&1) || echo "pull=$(printf \'%s\' "$out" | tr \'\\n\' \' \')"',
-        'mkdir -p "$B/logs"',
+        PRIVATE_HOME + ' && mkdir -p "$B/logs"',
         'if [ -d "$S/.git" ]; then out=$(git -C "$S" pull -q --rebase 2>&1) || fail sync "$out"',
         f'else out=$(git clone -q --single-branch -b {run_files.BRANCH} "$url" "$S" 2>&1) || fail sync "$out"; fi',
         f'[ -f "$S/{run_files.folder(rid)}/run.json" ] || fail no-run',
@@ -384,6 +402,8 @@ def _submit_one(s: Any, run: dict, plan: dict, entry: dict, say: Say) -> dict:
             _send(s, rid, cid, name, entry["order"], res_out, say)
         if not watched:
             return res_out
+        if (c.get("agent") or "claude") == "claude":  # it runs with nobody watching: an older broad list narrowed
+            permissions.migrate_quietly(s.ssh)
         if scron:
             w = _kv(_run(s, install_scrontab_command(rid, run_files.scrontab_entry(rid, cid, small, home))).stdout)
             res_out["watcher"] = _one(w, "watcher")
@@ -446,9 +466,11 @@ def status_script(run_id: str, folder: str, cid: str = "") -> str:
         "fi",
         *([f'if [ -f "$S/{d}/bin/cap.sh" ]; then echo "@@SU"; sh "$S/{d}/bin/cap.sh" {run_id} {shlex.quote(cid)} '
            "</dev/null 2>/dev/null; fi"] if cid else []),
-        'if [ -d "$S/.git" ]; then G="$S"; git -C "$G" fetch -q 2>/dev/null </dev/null && ref="@{u}" || ref=HEAD',
-        f'elif [ -d "$F/.git" ]; then G="$F"; git -C "$G" fetch -q origin {run_files.BRANCH} 2>/dev/null </dev/null '
-        "&& ref=FETCH_HEAD || ref=''",
+        f'if [ -d "$S/.git" ]; then G="$S"; {_fetch("$G")} 2>/dev/null </dev/null '
+        '&& ref="@{u}" || ref=HEAD',
+        f'elif [ -d "$F/.git" ]; then G="$F"; {_fetch("$G")} origin {run_files.BRANCH} '
+        "2>/dev/null </dev/null "
+        f"&& ref=FETCH_HEAD || ref=$(git -C \"$G\" rev-parse -q --verify origin/{run_files.BRANCH})",
         "else G=''; fi",
         'if [ -n "$G" ] && [ -n "$ref" ]; then',
         f'  echo "@@RUN"; git -C "$G" show "$ref:{d}/run.json" 2>/dev/null',
@@ -666,7 +688,7 @@ def stop_command(run_id: str, cid: str) -> str:
             f"{shlex.quote(cid)}; else squeue -h -u \"${{USER:-$(id -un)}}\" -t PENDING -o '%i|%j|%T' </dev/null | "
             f"while IFS='|' read -r i n st; do case \"$n\" in {prefix}watch) scancel \"$i\" ;; "
             f"{prefix}*) scancel \"$i\" && echo \"cancelled ${{n#{prefix}}} $i\" ;; esac; done; "
-            f"scancel --name={prefix}watch 2>/dev/null; true; fi")
+            f"scancel --name={prefix}watch --user=\"$(id -un)\" 2>/dev/null; true; fi")
 
 
 def stop(sessions: dict[str, Any], run: dict, say: Say) -> dict:
@@ -703,7 +725,7 @@ def runs_script(folder: str) -> str:
     return "\n".join([
         f"F={f}",
         '[ -d "$F/.git" ] || exit 0',
-        f'if git -C "$F" fetch -q origin {run_files.BRANCH} 2>/dev/null </dev/null; then ref=FETCH_HEAD; '
+        f'if {_fetch("$F")} origin {run_files.BRANCH} 2>/dev/null </dev/null; then ref=FETCH_HEAD; '
         f'else ref=origin/{run_files.BRANCH}; fi',
         f'for p in $(git -C "$F" ls-tree -r --name-only "$ref" {run_files.RUNS}/ 2>/dev/null | '
         "grep '/run.json$'); do",

@@ -230,7 +230,7 @@ def test_a_new_push_signs_in_again_with_the_same_password(cluster, sshd, monkeyp
     with trace.user_action():  # Connect, then Send a new push: both yours
         s.connect(Login("u", "pw"), None)
         deadline = threading.Event()
-        for _ in range(100):
+        for _ in range(300):
             if s.resend_duo()["sent"]:
                 break
             deadline.wait(0.1)

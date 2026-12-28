@@ -10,6 +10,7 @@ import { openLimits } from './limits'
 import view from './ChatView.tsx?raw'
 import usage from '../../pages/Usage.tsx?raw'
 import app from '../../App.tsx?raw'
+import phone from '../../../../mobile/src/screens/Usage.tsx?raw'
 
 const words = en.terminals.chat.view
 
@@ -34,17 +35,16 @@ describe("the chat's Limits button", () => {
     expect(viewOf('nonsense')).toBe('overview')
   })
   it('both Usage pages start on the asked tab, and go() makes the cluster the shown one', async () => {
-    const phone = (await import('../../../../mobile/src/screens/Usage.tsx?raw')).default
     for (const page of [usage, phone]) expect(page).toContain('useState<View>(() => viewOf(params.tab))')
     expect(app).toContain('if (with_.cluster) setActiveCluster(with_.cluster)')
   })
   it('is in the chat header, on the computer and the phone, and opens no window', () => {
     expect(view).toContain('onClick={() => openLimits(go, tab.cluster)}')
-    expect(view).toContain("<Gauge size={14} aria-hidden />{t('terminals.chat.view.limits')}")
+    expect(view).toContain("<Gauge size={14} aria-hidden /><span className=\"group-data-narrow/bar:sr-only\">{t('terminals.chat.view.limits')}</span>")
     // the computer's header row (Turbo, the runs' clusters, just before it)
-    expect(view).toMatch(/<span className="flex-1" \/>\s*\{runClusters\}\s*\{limits\}\s*\{controls\}/)
-    expect(view).toContain('{controls}{limits}{restart}</div>')  // the phone's row, with Claude's switches
-    expect(view).toContain('{(limits || restart) && <div className="flex shrink-0 gap-2 pr-3">{limits}{restart}</div>}')  // without
+    expect(view).toMatch(/\{promptNav\}\s*\{runClusters\}\s*\{limits\}\s*\{!tight && <>\{controls\}/)
+    expect(view).toContain('{controls}{limits}{usage}{restart}</div>')  // the phone's row, with Claude's switches
+    expect(view).toContain('{(limits || restart) && <div className="flex shrink-0 gap-2 pr-3">{limits}{usage}{restart}</div>}')  // without
   })
   it('its words are plain, with no dashes', () => {
     expect(words.limits).toBe('Queue limits')

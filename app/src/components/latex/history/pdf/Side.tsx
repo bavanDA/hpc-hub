@@ -5,6 +5,7 @@ import { shortHash } from '../format'
 import type { Where } from '../git'
 import { Building } from './Building'
 import { Failed } from './Failed'
+import { LeftOut } from './LeftOut'
 import { Pages } from './Pages'
 import { useBuilt } from './useBuilt'
 
@@ -30,6 +31,7 @@ export function Side({ where, main, clusterName, current, from, to, zoom, guard 
           {t('latex.history.side.builtOn', { cluster: clusterName, s: st.seconds })}</span>}
         {st.cached && v && <span className="text-dim">{t('latex.history.side.fromBefore')}</span>}
       </div>
+      {st.data && <LeftOut note={st.note} />}
       {data ? <Pages data={data} zoom={zoom} box={box} onScroll={() => follow(box.current, other.current)} />
         : <div className="grid flex-1 place-items-center bg-inset p-6">{st.error ? <Failed error={st.error} retry={st.retry} />
           : <Building what={t('latex.history.side.thatVersion')} clusterName={clusterName} started={st.started} />}</div>}

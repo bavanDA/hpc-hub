@@ -115,3 +115,16 @@ def test_agent_replies_and_command_output_are_not_limit_warnings():
         "  GPT-6.3-Astra medium · /home/jdoe/thesis",
     ])
     assert "warning" not in chat_codex.parse_screen(codex_pane)
+
+
+def test_your_own_message_on_the_screen_is_not_a_limit_warning():
+    edge = "──────────────────────────"
+    said = ["❯ Please look at this mail:", "  you have hit your usage limit", "", "  weekly limit reached, what now?"]
+    foot = [edge, "❯ ", edge, "  ? for shortcuts"]
+    assert "warning" not in chat_view.parse_screen("\n".join([*said, "", *foot]))
+    # the agent's own notice under it still counts
+    notice = "  ⎿  You've hit your weekly limit · resets 3pm"
+    assert "hit your weekly limit" in chat_view.parse_screen("\n".join([*said, notice, "", *foot]))["warning"]
+    # and the one under ChatGPT's input box, after an empty row
+    codex = "\n".join(["› Ask Codex to do anything", "", "  You've hit your usage limit"])
+    assert chat_view.limit_warning(codex.splitlines()) == "You've hit your usage limit"

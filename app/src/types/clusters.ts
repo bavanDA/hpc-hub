@@ -124,6 +124,7 @@ export type Session = {
   // the Duo push can be sent again: how many times it was, the seconds until it may be, and whether one is on its way
   // (connect/duo_resend.py). null: this one can't be sent again from here. Missing: an older backend
   duo_resend?: DuoResend | null
+  lost_why?: string  // the connection was lost: why, in a sentence, when the backend knows ("" or missing: it doesn't)
   detail_link?: string  // a page about the error (the cluster's maintenance page): Details
   needs_password?: boolean  // reconnecting by itself stopped: no password kept (Remember password off), Reconnect asks
   slurm?: boolean  // signed in: whether it runs Slurm now (a server may not)

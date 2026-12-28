@@ -9,7 +9,7 @@ import pytest
 
 from hpc_hub.code import edit
 from hpc_hub.files.remote_fs import FsError
-from tests.helpers import LocalShell
+from tests.helpers import LocalShell, Without
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the stand-in cluster needs GNU stat, sha256sum, "
                                                                 "find and base64; clusters run Linux")
@@ -59,6 +59,14 @@ def test_big_file_shows_its_end(sh, tmp_path):
     assert not o.writable and o.readonly_reason.startswith("Bigger than")
     assert o.text.endswith("step 999\n") and not o.text.startswith("ep")  # the cut first line is dropped
     assert o.sha == sha(f.read_bytes()) and o.size == f.stat().st_size
+
+
+def test_a_save_that_arrived_before_the_connection_broke_is_no_conflict(sh, tmp_path):
+    f = tmp_path / "a.py"
+    f.write_text("one\n")
+    o = edit.open_file(sh, str(f))
+    first = edit.save(sh, str(f), "two\n", o.sha)  # its answer never came, so the app still has o.sha
+    assert edit.save(sh, str(f), "two\n", o.sha) == first
 
 
 def test_no_write_permission(sh, tmp_path):
@@ -130,6 +138,12 @@ def test_new_file_never_overwrites(sh, tmp_path):
     with pytest.raises(FsError, match="exists"):
         edit.new_file(sh, str(f), "other")
     assert f.read_text() == "def test_x():\n    pass\n"
+
+
+def test_opening_without_a_way_to_check_says_so(tmp_path):
+    (tmp_path / "a").write_text("a")
+    with pytest.raises(FsError, match="no sha256sum, shasum, python3 or openssl here"):
+        edit.open_file(Without("sha256sum", "shasum", "python3", "openssl"), str(tmp_path / "a"))
 
 
 def test_find_files_skips_noise(sh, tmp_path):

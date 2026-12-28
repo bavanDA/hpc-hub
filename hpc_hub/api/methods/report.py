@@ -197,7 +197,20 @@ def _log(cluster: str, lines: list[str]) -> str:
             for f in failed))
     if lines:
         parts.append("In the app\n" + "\n".join(str(x) for x in lines[-40:]))
-    return "\n\n".join(parts + _app_logs() + _cluster_logs(cluster))
+    return "\n\n".join(parts + _app_logs() + _cluster_logs(cluster) + _lost(cluster))
+
+
+def _lost(cluster: str) -> list[str]:
+    """Why a cluster's connection is lost now, as its card says it: last, since a long log keeps its end. Two reports
+    said "Connection lost" and nothing else."""
+    from ..hub import hub, session_lost_why
+    try:
+        found = dict(getattr(hub(), "sessions", None) or {})
+    except RuntimeError:  # quiet: no hub, so no connections
+        return []
+    lines = [f"{s.cfg.name}: {why}" for cid, s in found.items()
+             if (not cluster or cid == cluster) and (why := session_lost_why(s))]
+    return ["Lost connections\n" + "\n".join(lines)] if lines else []
 
 
 def _app_logs() -> list[str]:

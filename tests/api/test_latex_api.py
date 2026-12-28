@@ -69,7 +69,7 @@ def paper(tmp_path):
     return d
 
 
-def _wait(h, name, bid, seconds=10):
+def _wait(h, name, bid, seconds=30):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         got = [d for n, d in h.events if n == name and d["id"] == bid]
@@ -138,8 +138,9 @@ def test_short_names():
 
 def test_files_read_write_and_manage_inside_the_project_only(h, paper):
     f = str(paper)
-    assert files.read("wulver", f + "/main.tex")["text"].startswith("\\documentclass")
-    files.write("wulver", f + "/main.tex", "é\n")
+    opened = files.read("wulver", f + "/main.tex")
+    assert opened["text"].startswith("\\documentclass")
+    assert files.write("wulver", f + "/main.tex", "é\n", opened["sha"], opened["eol"])["saved"]
     assert (paper / "main.tex").read_text() == "é\n"
     assert files.new_file("wulver", f, f + "/sections", "methods.tex") == f + "/sections/methods.tex"
     with pytest.raises(FileExistsError):
@@ -204,7 +205,7 @@ def test_issues_errors_first_then_warnings_in_their_file():
 
 def test_build_streams_the_log_and_ends_with_issues(h, paper, monkeypatch):
     script = f"cd {paper} && printf '%s' {shlex.quote(LOG)} && echo oops >&2 && : > main.pdf"
-    monkeypatch.setattr(build.latexmk, "build_script", lambda main, s: script)
+    monkeypatch.setattr(build.latexmk, "build_script", lambda main, s, run="": script)
     bid = build.build("wulver", str(paper / "main.tex"))["id"]
     done = _wait(h, "latex-build", bid)
     assert done["ok"] and done["code"] == 0 and not done["stopped"]
@@ -216,17 +217,18 @@ def test_build_streams_the_log_and_ends_with_issues(h, paper, monkeypatch):
     assert build._builds == {}
 
 
+@pytest.mark.alone_on_macos
 def test_build_fails_or_stops(h, paper, monkeypatch):
-    monkeypatch.setattr(build.latexmk, "build_script", lambda main, s: "echo bad; exit 3")
+    monkeypatch.setattr(build.latexmk, "build_script", lambda main, s, run="": "echo bad; exit 3")
     bid = build.build("wulver", str(paper / "main.tex"))["id"]
     done = _wait(h, "latex-build", bid)
     assert not done["ok"] and done["code"] == 3
-    monkeypatch.setattr(build.latexmk, "build_script", lambda main, s: "sleep 20")
+    monkeypatch.setattr(build.latexmk, "build_script", lambda main, s, run="": "sleep 120")
     bid = build.build("wulver", str(paper / "main.tex"))["id"]
     with pytest.raises(RuntimeError, match="building already"):
         build.build("wulver", str(paper / "main.tex"))
     build.stop(bid)
-    done = _wait(h, "latex-build", bid)
+    done = _wait(h, "latex-build", bid, seconds=60)  # what doesn't end when asked is ended after 10 seconds
     assert done["stopped"] and not done["ok"]
 
 

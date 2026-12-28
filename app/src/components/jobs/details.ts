@@ -1,5 +1,6 @@
 import { t } from '../../i18n'
 import type { DetailGroup, Job } from '../../types/jobs'
+import { reasonText } from './format'
 
 const SHOWN_ON_TOP = new Set(['state', 'runTime'])
 
@@ -9,7 +10,7 @@ const BEFORE_IDS: Record<string, string> = { State: 'state', 'Run time': 'runTim
 const rowId = (r: DetailGroup['rows'][number]) => r.id ?? BEFORE_IDS[r.label]
 export const isWorkFolder = (r: DetailGroup['rows'][number]) => rowId(r) === 'workFolder'
 
-/** The groups as the details window lists them: the job's id first (alone while the details load), the SU cost
+/** The groups as the details window lists them: the job's id (and wait reason, when pending) first, the SU cost
  * with the resources, and without what the top of the window already says. */
 export function detailGroups(groups: DetailGroup[], j: Job): DetailGroup[] {
   const found = groups.map((g) => ({
@@ -18,5 +19,8 @@ export function detailGroups(groups: DetailGroup[], j: Job): DetailGroup[] {
       ...(isGroup(g, 'resources', 'Resources') && j.su ? [{ label: t('clusters.jobs.details.su'), value: j.su }] : [])],
   }))
   const id = { label: t('clusters.jobs.details.jobId'), value: j.job_id }
-  return found.length ? [{ ...found[0], rows: [id, ...found[0].rows] }, ...found.slice(1)] : [{ title: '', rows: [id] }]
+  const reason = j.reason ? [{ id: 'reason', label: t('clusters.jobs.details.reason'), value: reasonText(j.reason) }] : []
+  if (!found.length) return [{ title: '', rows: [id, ...reason] }]
+  const hasReason = found[0].rows.some((r) => rowId(r) === 'reason')
+  return [{ ...found[0], rows: [id, ...(hasReason ? [] : reason), ...found[0].rows] }, ...found.slice(1)]
 }

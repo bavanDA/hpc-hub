@@ -2,6 +2,7 @@
 
 from ...core.text import t
 from ..git import GitError
+from ..saved import with_ends
 
 
 def blocks(text: str, size: int = 7, mine_first: bool = False) -> list[dict]:
@@ -39,10 +40,9 @@ def resolve(text: str, picks: list[dict], size: int = 7, mine_first: bool = Fals
         if rows[i].startswith("<" * size):
             b, p = found[n], picks[n]
             take = p.get("take")
-            end = "\r" if rows[i].endswith("\r") else ""
-            typed = [x.rstrip("\r") + end for x in str(p.get("text", "")).split("\n")]
             out += (b["mine"] if take == "mine" else b["theirs"] if take == "theirs"
-                    else b["mine"] + b["theirs"] if take == "both" else typed)
+                    else b["mine"] + b["theirs"] if take == "both"
+                    else with_ends(str(p.get("text", "")).split("\n"), b["mine"] + b["theirs"], text))
             i, n = b["end"], n + 1
             continue
         out.append(rows[i])

@@ -5,6 +5,7 @@ import { call } from '../../rpc'
 import type { GlobusCluster, GlobusStatus, Task } from '../../types/globus'
 import { shortName } from '../clusters/loginCopy'
 import { join } from '../files/format'
+import { askTaken, type There } from '../files/taken'
 import { Button } from '../ui/Button'
 import { IconButton } from '../ui/IconButton'
 import { useToast } from '../useToast'
@@ -23,9 +24,16 @@ export function Board({ status, left, right, tasks, tasksError, loadTasks, check
     const it = src.selected
     if (!it) return
     if (!dst.path) { toast(t('clusters.globus.board.openFolderFirst')); return }
-    call('globus.transfer', { src_cluster: src.cluster, src_path: join(src.path, it.name),
-      dst_cluster: dst.cluster, dst_path: join(dst.path, it.name), recursive: it.is_dir })
-      .then(() => { toast(t('clusters.globus.board.sent', { name: it.name })); loadTasks() })
+    const send = (exists: string) => call<{ task_id: string }>('globus.transfer', { src_cluster: src.cluster,
+      src_path: join(src.path, it.name), dst_cluster: dst.cluster, dst_path: join(dst.path, it.name),
+      recursive: it.is_dir, exists })
+    call<There[]>('globus.taken', { cluster: dst.cluster, folder: dst.path, names: [it.name] }).then(askTaken)
+      .then(async (got) => {
+        if (!got) return  // closed without an answer
+        const { task_id } = await send(got.answers[it.name] ?? '')
+        if (!task_id) { toast(t('code.files.taken.skippedAll')); return }
+        toast(t('clusters.globus.board.sent', { name: it.name })); loadTasks()
+      })
       .catch((e: Error) => { toast(t('clusters.globus.board.transferFailed', { error: e.message })); check() })
   }
 

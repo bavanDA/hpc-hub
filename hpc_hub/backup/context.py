@@ -5,6 +5,7 @@ Standard library and old Python 3 only. python3 -I context.py SCRATCH DIR"""
 import fnmatch
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -51,14 +52,27 @@ def tree(root, limit):
     return out
 
 
+PROGRAMS = re.compile(r"filter\..*\.(clean|smudge|process|required)", re.S)
+
+
 def git_facts(repo):
     def run(*args):
         try:
-            return subprocess.run(["git", "--no-optional-locks", "-C", repo, *args], stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, universal_newlines=True, timeout=30).stdout.strip()
+            return subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=",
+                                   "-c", "core.hooksPath=/dev/null", "-c", "safe.bareRepository=explicit", *off,
+                                   "-C", repo, *args],
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True,
+                                  errors="surrogateescape", timeout=30).stdout.strip()
         except (OSError, subprocess.SubprocessError):  # quiet: no git, or a slow one: its facts stay empty
             return ""
-    status = run("status", "-b", "--porcelain")
+    # git runs the file's filter to compare a changed file: off for this look
+    # (core/git_look.py says more)
+    off = []
+    names = {x.split("\n")[0] for x in run("config", "-l", "-z").split("\0")}
+    names = sorted(x for x in names if PROGRAMS.fullmatch(x))
+    off = [y for x in names for y in ("-c", x + "=")]
+    # one with = in its name can't be switched off
+    status = "" if any("=" in x for x in names) else run("status", "-b", "--porcelain", "--ignore-submodules=dirty")
     return {"remote": run("remote", "get-url", "origin"), "status": status[:2000],
             "unpushed": run("rev-list", "--count", "@{u}..HEAD"), "dirty": len(status.splitlines()) > 1}
 

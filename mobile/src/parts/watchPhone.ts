@@ -93,21 +93,23 @@ function lookingAt(about: Notice): boolean {
     && (shownPlace.params.tab === 'backup') === (there.params.tab === 'backup')
 }
 
-async function phoneNotify(title: string, body: string, about?: Notice) {
-  if (!inApp || !prefs.notify) return
-  if (about && (!prefs.kinds[about.kind] || lookingAt(about))) return
-  if (!about && document.visibilityState === 'visible' && document.hasFocus()) return
+/** False: it couldn't be shown (notifications are off here or in Android), so it isn't told yet. */
+async function phoneNotify(title: string, body: string, about?: Notice): Promise<boolean> {
+  if (!inApp || !prefs.notify) return false
+  if (about && !prefs.kinds[about.kind]) return false
+  if (about ? lookingAt(about) : document.visibilityState === 'visible' && document.hasFocus()) return true
+  const n = await plugin()
+  if (!(await n.isPermissionGranted())) return false  // never asked from the background: the first-time sheet does that
   const key = `${title}\n${body}`
   const now = Date.now()
-  if ((recent.get(key) ?? 0) > now - RECENT_MS) return
+  if ((recent.get(key) ?? 0) > now - RECENT_MS) return true
   recent.set(key, now)
-  const n = await plugin()
-  if (!(await n.isPermissionGranted())) return  // never asked from the background: the first-time sheet does that
   channel ??= n.createChannel({ id: CHANNEL, name: 'HPC Hub', description: t('phone.watch.channel'),
     importance: n.Importance.High }).catch(() => {})
   await channel
   n.sendNotification({ title, body, channelId: CHANNEL, autoCancel: true,
     extra: about ? { page: about.page, params: about.params ?? {} } : {} })
+  return true
 }
 
 // -- the part in the app ----------------------------------------------------------------------------------------

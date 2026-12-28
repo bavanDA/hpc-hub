@@ -5,6 +5,8 @@ import os
 import shlex
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 
 import pytest
@@ -16,6 +18,22 @@ AGENT_FOLDERS = {"CURSOR_DATA_DIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_C
                  "XDG_DATA_HOME", "HOMEDRIVE", "HOMEPATH"}
 
 
+def run_here(command: str, env: dict) -> subprocess.CompletedProcess:
+    """The cluster's "python3 -I -c <script> <args>" run by this Python, not through bash: on Windows bash may not find
+    a python3, or finds one that is not this one. The script goes in a file: Windows starts no program with more than
+    32,767 characters after its name, and the app sends the script over SSH, which has no such limit."""
+    argv = shlex.split(command)
+    assert argv[0] == "python3", command
+    at = argv.index("-c")
+    with tempfile.TemporaryDirectory() as folder:
+        script = os.path.join(folder, "script.py")
+        with open(script, "w", encoding="utf-8", newline="") as f:
+            f.write(argv[at + 1])
+        local = [sys.executable, *argv[1:at], script, *argv[at + 2:]]
+        assert len(subprocess.list2cmdline(local)) < 32_767
+        return subprocess.run(local, capture_output=True, text=True, env=env, timeout=120)
+
+
 class LocalHomeSsh:
     def __init__(self, home):
         self.home = str(home)
@@ -25,11 +43,7 @@ class LocalHomeSsh:
         # (CURSOR_DATA_DIR and the like) would point the cluster script at a real folder
         env = {k: v for k, v in os.environ.items() if k not in AGENT_FOLDERS}
         env.update(HOME=self.home, USERPROFILE=self.home)
-        # the cluster's "python3 -c <script> <args>" run by this Python, not through bash: on Windows bash may not
-        # find a python3, or finds one that is not this one
-        argv = shlex.split(command)
-        assert argv[0] == "python3", command
-        return subprocess.run([sys.executable, *argv[1:]], capture_output=True, text=True, env=env, timeout=20)
+        return run_here(command, env)
 
     def read(self, command: str, timeout: float = 20):
         return self._exec(command)
@@ -148,8 +162,7 @@ def test_agent_usage_reads_claude_json_codex_large_and_agy_cli(tmp_path):
         def _exec(self, command: str):
             env = {k: v for k, v in os.environ.items() if k not in AGENT_FOLDERS}
             env.update(HOME=self.home, USERPROFILE=self.home, PATH=str(local_bin))
-            argv = shlex.split(command)
-            return subprocess.run([sys.executable, *argv[1:]], capture_output=True, text=True, env=env, timeout=20)
+            return run_here(command, env)
 
     got = agent_usage.read(IsolatedSsh(tmp_path))
     by_id = {a["id"]: a for a in got["agents"]}
@@ -248,8 +261,7 @@ class BinSsh(LocalHomeSsh):
     def _exec(self, command: str):
         env = {k: v for k, v in os.environ.items() if k not in AGENT_FOLDERS}
         env.update(HOME=self.home, USERPROFILE=self.home, PATH=os.path.join(self.home, ".local", "bin"))
-        argv = shlex.split(command)
-        return subprocess.run([sys.executable, *argv[1:]], capture_output=True, text=True, env=env, timeout=20)
+        return run_here(command, env)
 
 
 def _codex_record(home, used=35.0, day="15", name="rollout-demo.jsonl"):
@@ -301,13 +313,15 @@ def test_one_agents_error_never_blanks_the_others(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the fake agy is a #! script")
-def test_slow_agy_is_cut_short_and_never_blanks_other_agents(tmp_path):
+def test_slow_agy_is_cut_short_and_never_blanks_other_agents(tmp_path, monkeypatch):
+    assert "time_for(12 if FRESH else 5)" in agent_usage.SCRIPT  # agy's own 5 s; without them it had all there is
+    monkeypatch.setattr(agent_usage, "SCRIPT", agent_usage.SCRIPT.replace("else 14)", "else 90)"))
     _codex_record(tmp_path)
     # agy that never answers, with a child of its own that also holds the output open
-    _fake_agy(tmp_path, "import os, time\nif hasattr(os, 'fork'):\n    os.fork()\ntime.sleep(60)")
+    _fake_agy(tmp_path, "import os, time\nif hasattr(os, 'fork'):\n    os.fork()\ntime.sleep(300)")
     start = time.monotonic()
     by_id = {a["id"]: a for a in agent_usage.read(BinSsh(tmp_path))["agents"]}
-    assert time.monotonic() - start < 7.5
+    assert time.monotonic() - start < 30
     assert by_id["codex"]["windows"][0]["left"] == 65
     assert by_id["agy"]["windows"] == []
 
@@ -544,3 +558,211 @@ def test_codex_rollout_prefers_main_codex_bucket_over_secondary_model_bucket(tmp
     (folder / "rollout-multi.jsonl").write_text("\n".join(lines) + "\n")
     by_id = {a["id"]: a for a in agent_usage.read(BinSsh(tmp_path))["agents"]}
     assert [(w["label"], w["left"]) for w in by_id["codex"]["windows"]] == [("Weekly", 99), ("5-hour", 0)]
+
+
+def _limits(home, **used):
+    folder = home / ".claude" / "projects" / "demo"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "abc.jsonl").write_text(json.dumps({"rate_limits": used}) + "\n")
+    return [w["left"] for w in agent_usage.read(LocalHomeSsh(home))["agents"][0]["windows"]]
+
+
+def test_one_percent_used_is_not_all_used(tmp_path):
+    assert _limits(tmp_path, seven_day={"utilization": 1}, five_hour={"utilization": 40}) == [99, 60]
+    assert _limits(tmp_path, seven_day={"utilization": 1}) == [99]
+    assert _limits(tmp_path, seven_day={"used_percent": 0.5}) == [100]
+    # written as parts: 1 beside 0.4 is all of it
+    assert _limits(tmp_path, seven_day={"utilization": 1}, five_hour={"utilization": 0.4}) == [0, 60]
+
+
+def test_a_failed_read_is_not_no_agents():
+    class Broken:
+        def __init__(self, out="", error=None):
+            self.out, self.error = out, error
+
+        def read(self, command, timeout=20):
+            if self.error:
+                raise self.error
+            return subprocess.CompletedProcess(command, 255 if not self.out else 0, self.out, "no route")
+
+    for ssh in (Broken(), Broken("not json"), Broken("[]"), Broken(error=subprocess.TimeoutExpired("x", 1))):
+        with pytest.raises(RuntimeError, match="Couldn't read usage"):
+            agent_usage.read(ssh)
+    with pytest.raises(ValueError):
+        agent_usage.read(Broken(), agent="x; echo")
+
+
+def test_one_agent_alone_is_read(tmp_path):
+    _codex_record(tmp_path, used=35.0)
+    _limits(tmp_path, seven_day={"utilization": 20})
+    got = agent_usage.read(LocalHomeSsh(tmp_path), agent="codex")
+    assert ([a["id"] for a in got["agents"]], got["failed"]) == (["codex"], [])
+
+
+def test_the_same_read_runs_once_for_two_windows(monkeypatch):
+    started, joined, go = threading.Event(), threading.Event(), threading.Event()
+    runs = []
+
+    class Slow:
+        def read(self, command, timeout=20):
+            runs.append(command)
+            started.set()
+            assert go.wait(10)
+            return subprocess.CompletedProcess(command, 0, '{"agents": [], "failed": ["agy"]}', "")
+
+    class Running(dict):
+        def get(self, key):
+            if key in self:
+                joined.set()  # the second one found the first one's read
+            return super().get(key)
+
+    monkeypatch.setattr(agent_usage, "_running", Running())
+    ssh, got = Slow(), []
+    threads = [threading.Thread(target=lambda: got.append(agent_usage.read(ssh, fresh=True, agent="agy")))
+               for _ in range(2)]
+    threads[0].start()
+    assert started.wait(10)
+    threads[1].start()
+    joined.wait(10)
+    go.set()
+    for th in threads:
+        th.join(10)
+    assert (len(runs), got) == (1, [{"agents": [], "failed": ["agy"]}] * 2)
+    agent_usage.read(ssh, fresh=True, agent="agy")
+    assert len(runs) == 2
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agents are POSIX scripts")
+def test_agents_are_asked_side_by_side_and_a_silent_one_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent_usage, "SCRIPT", agent_usage.SCRIPT.replace("26 if FRESH", "7 if FRESH"))
+    (tmp_path / ".claude.json").write_text(json.dumps({"cachedUsageUtilization": {
+        "fetchedAtMs": 1_760_000_000_000, "utilization": {"seven_day": {"utilization": 40}}}}))
+    # each waits until the other runs too, says so and then nothing more: one after the other, the first never does
+    met = ("import os, time\nopen({here!r}, 'w').close()\nend = time.time() + 90\n"
+           "while not os.path.exists({other!r}):\n    time.sleep(0.02)\n    assert time.time() < end\n"
+           "open({here!r} + '-met', 'w').close()\ntime.sleep(60)")
+    claude, codex = str(tmp_path / "claude-runs"), str(tmp_path / "codex-runs")
+    _fake_claude(tmp_path, met.format(here=claude, other=codex))
+    _codex_record(tmp_path, used=35.0)
+    _fake_codex(tmp_path, met.format(here=codex, other=claude))
+    cards = {a["id"]: a for a in agent_usage.read(BinSsh(tmp_path), fresh=True)["agents"]}
+    assert os.path.exists(claude + "-met") and os.path.exists(codex + "-met")
+    assert [(i, cards[i]["stale"], cards[i]["windows"][0]["left"]) for i in ("claude", "codex")] == [
+        ("claude", True, 60), ("codex", True, 65)]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX folders")
+def test_a_folder_that_never_answers_holds_up_only_its_agent(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent_usage, "SCRIPT", agent_usage.SCRIPT.replace("else 14", "else 2"))
+    _codex_record(tmp_path, used=35.0)
+    (tmp_path / ".cursor").mkdir()
+    real = "def cursor_signed_in(cursor_dir):\n"
+    assert real in agent_usage.SCRIPT
+    monkeypatch.setattr(agent_usage, "SCRIPT", agent_usage.SCRIPT.replace(real, real + "    time.sleep(60)\n"))
+    got = agent_usage.read(LocalHomeSsh(tmp_path))
+    assert ([a["id"] for a in got["agents"]], got["failed"]) == (["codex"], ["cursor"])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agent is a POSIX script")
+def test_a_click_asks_antigravity_before_its_saved_file(tmp_path):
+    cache = tmp_path / ".gemini" / "antigravity-cli" / "cache"
+    cache.mkdir(parents=True)
+    (cache / "quota.json").write_text(json.dumps({"buckets": [
+        {"label": "Weekly", "remainingFraction": 0.9, "resetTime": int(time.time()) + 9999}]}))
+    answer = {"command": {"data": {"groups": [{"name": "Gemini models", "buckets": [
+        {"window": "weekly", "remaining_fraction": 0.25, "reset_time": int(time.time()) + 9999}]}]}}}
+    _fake_agy(tmp_path, f"print({json.dumps(answer)!r})")
+    left = [agent_usage.read(BinSsh(tmp_path), fresh=f)["agents"][0]["windows"][0]["left"] for f in (False, True)]
+    assert left == [90, 25]
+
+
+class KeySsh(BinSsh):
+    """An API key (made up) set in the shell the script runs in."""
+
+    def _exec(self, command: str):
+        env = {k: v for k, v in os.environ.items() if k not in AGENT_FOLDERS}
+        env.update(HOME=self.home, PATH=os.path.join(self.home, ".local", "bin"), ANTHROPIC_API_KEY="made-up")
+        return subprocess.run([sys.executable, *shlex.split(command)[1:]], capture_output=True, text=True, env=env,
+                              timeout=20)
+
+
+# as Claude Code does: with the key in the shell it answers for the key, which has no limits; else for the plan
+BY_KEY_OR_PLAN = """import os
+key = os.environ.get("ANTHROPIC_API_KEY")
+print(json.dumps({"type": "system", "apiKeySource": "ANTHROPIC_API_KEY" if key else "none"}))
+limits = None if key or PLAN_SILENT else {"limits": [{"group": "session", "percent": 30}]}
+print(json.dumps({"usage_report": {"session": {}, "rate_limits": limits}}))"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agent is a POSIX script")
+@pytest.mark.parametrize("sign_in,saved,silent,want", [
+    # (no_limits, stale, what is left)
+    (True, True, False, (False, False, [70])),  # both a plan and a key: the plan's numbers, asked now
+    (True, True, True, (False, True, [60])),  # no answer for the plan: its last numbers stay
+    (True, False, True, (False, True, [])),
+    (False, True, False, (False, True, [60])),
+    (False, False, False, (True, False, [])),  # only a key
+])
+def test_an_api_key_beside_a_plan_never_takes_the_plans_numbers(tmp_path, sign_in, saved, silent, want):
+    (tmp_path / ".claude").mkdir()
+    if sign_in:
+        (tmp_path / ".claude" / ".credentials.json").write_text("made up, never read")
+    if saved:
+        (tmp_path / ".claude.json").write_text(json.dumps({"cachedUsageUtilization": _claude_cached(40)}))
+    _fake_claude(tmp_path, BY_KEY_OR_PLAN.replace("PLAN_SILENT", str(silent)))
+    card = agent_usage.read(KeySsh(tmp_path), fresh=True, agent="claude")["agents"][0]
+    assert (card["no_limits"], card["stale"], [w["left"] for w in card["windows"]]) == want
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agent is a POSIX script")
+@pytest.mark.parametrize("why,signed,want", [
+    ("chatgpt authentication required to read rate limits", "after", (True, False, [])),
+    ("chatgpt authentication required to read rate limits", "before", (False, True, [65])),
+    ("failed to fetch codex rate limits", "after", (False, True, [65])),
+])
+def test_codex_with_an_api_key_has_no_plan_limits(tmp_path, why, signed, want):
+    _codex_record(tmp_path, used=35.0)
+    rollout = next((tmp_path / ".codex").rglob("*.jsonl"))
+    row = json.loads(rollout.read_text().splitlines()[0])
+    rollout.write_text(json.dumps({**row, "timestamp": 1_790_000_000}) + "\n")
+    auth = tmp_path / ".codex" / "auth.json"
+    auth.write_text("made up, never read")
+    at = 1_790_000_000 + (100 if signed == "after" else -100)
+    os.utime(auth, (at, at))
+    _fake_codex(tmp_path, f"""
+import json, sys
+for raw in sys.stdin:
+    msg = json.loads(raw)
+    if msg.get("id") == 1:
+        print(json.dumps({{"id": 1, "result": {{}}}}), flush=True)
+    elif msg.get("id") == 2:
+        print(json.dumps({{"id": 2, "error": {{"code": -32600, "message": {why!r}}}}}), flush=True)
+""")
+    card = agent_usage.read(BinSsh(tmp_path), fresh=True, agent="codex")["agents"][0]
+    assert (card["no_limits"], card["stale"], [w["left"] for w in card["windows"]], card["since"]) == (*want, at)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agent is a POSIX script")
+@pytest.mark.parametrize("auth,no_plan", [('{"loggedIn": false, "authMethod": "none"}', True),
+                                          ('{"loggedIn": true, "authMethod": "claude.ai"}', False), ("unknown", False)])
+def test_a_sign_in_file_without_a_plan_is_not_a_plan(tmp_path, auth, no_plan):
+    """The file can hold only an MCP server's sign-in: Claude itself says whether there is a plan."""
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / ".credentials.json").write_text("made up, never read")
+    _fake_claude(tmp_path, f"""import os
+assert "ANTHROPIC_API_KEY" not in os.environ
+if sys.argv[1:3] == ["auth", "status"]:
+    print({auth!r})
+    sys.exit(1)
+print(json.dumps({{"type": "system", "apiKeySource": "none"}}))
+print(json.dumps({{"type": "result", "is_error": False, "local_command": "usage"}}))""")
+    card = agent_usage.read(KeySsh(tmp_path), fresh=True, agent="claude")["agents"][0]
+    assert (card["no_limits"], card["stale"]) == (no_plan, not no_plan)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agent is a POSIX script")
+def test_a_key_alone_without_a_usage_report_has_no_plan_limits(tmp_path):
+    (tmp_path / ".claude").mkdir()
+    _fake_claude(tmp_path, "print(json.dumps({'type': 'system', 'apiKeySource': 'ANTHROPIC_API_KEY'}))\n"
+                           "print(json.dumps({'type': 'result', 'is_error': False, 'local_command': 'usage'}))")
+    assert agent_usage.read(KeySsh(tmp_path), fresh=True, agent="claude")["agents"][0]["no_limits"] is True

@@ -97,7 +97,7 @@ def test_a_copy_you_cancelled_is_not_sent_again(w):
     assert sent(w) == [] and not (w.base("bouchet") / "ids" / "g00").exists()
 
 
-@pytest.mark.parametrize("state", ["TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL"])
+@pytest.mark.parametrize("state", ["TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL", "PREEMPTED"])
 def test_a_job_slurm_killed_is_said_with_the_end_of_its_output(w, state):
     all_sent(w)
     assert w.claim("bouchet", "g00", 1000).returncode == 0
@@ -195,3 +195,12 @@ def test_never_runs_an_agent(w):
     tidy(w)
     assert w.prompts("bouchet") == []
     assert not (w.base("bouchet") / "agent.sh").exists() and not (w.base("bouchet") / "last-look").exists()
+
+
+def test_an_id_that_is_another_job_now_is_left_alone(w):
+    """Slurm counts from the start again after its highest id: the noted id is a job of yours with another name."""
+    assert w.claim("wulver", "g00", 1000).returncode == 0
+    all_sent(w)
+    w.queue("bouchet", "101|bench|PENDING", f"102|{NAME}g01|PENDING", f"103|{NAME}g02|PENDING")
+    tidy(w)
+    assert w.log("bouchet", "scancel.log") == ""

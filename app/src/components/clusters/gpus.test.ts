@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { Profile } from '../../types/clusters'
 import { chosen, fitting, gpuAmount, gpuForQueue, gpuName, gpuSummary, isPreset, presets, withGpu, type Gpu } from './gpus'
+import src from './node/NodeFields.tsx?raw'
 
 const gpu = (change: Partial<Gpu>): Gpu =>
   ({ type: 'a100', label: 'A100', memory_gb: 80, slice: false, partitions: ['gpu'], max_per_job: 4, ...change })
@@ -83,7 +84,6 @@ describe('picking a queue with a GPU picked', () => {
     expect(gpuForQueue(elsewhere, all)).toBe(elsewhere)
   })
   it('is wired to the queue window, and the GPU part starts over on the new GPU', async () => {
-    const src = (await import('./node/NodeFields.tsx?raw')).default
     expect(src).toContain('onChange={changeQueue}')
     expect(src).toContain('<GpuPart key={switched}')
   })

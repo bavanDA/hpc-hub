@@ -2,6 +2,7 @@
 // until you turn it on (2026-11-30, owner's ask: "only when I enable the dictionary").
 import { describe, expect, it } from 'vitest'
 
+import { t } from '../../i18n'
 import view from './ChatView.tsx?raw'
 import setting from './dictionarySetting.ts?raw'
 import prefs from '../app/Preferences.tsx?raw'
@@ -72,7 +73,7 @@ describe('it is off until you turn it on', () => {
     expect(view).toMatch(/onDoubleClick=\{\(e\) => \{[^\n]*\n\s*if \(!dictionary/)
     expect(view).not.toMatch(/onClick=\{\(e\) => \{\s*\n\s*if \(!dictionary/)
     expect(prefs).toContain("t('app.settings.lookUp'), t('app.settings.lookUpNote')")  // its words are in the text file
-    expect((await import('../../i18n')).t('app.settings.lookUpNote')).toContain('Double-click a word in a chat')
+    expect(t('app.settings.lookUpNote')).toContain('Double-click a word in a chat')
     expect(view).toContain('{word && dictionary && area.current && <WordCard')
   })
 })

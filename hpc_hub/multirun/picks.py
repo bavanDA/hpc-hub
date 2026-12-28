@@ -57,6 +57,23 @@ def su_cap(value) -> int | None:
     raise ValueError(value)
 
 
+YES, NO = ("true", "yes", "1", "on"), ("false", "no", "0", "off")
+
+
+def flag(value, default: bool, field: str) -> bool:
+    """A yes or no an agent sent (copy_chats, wait, apply_fixes_to_waiting): true or false, or the words for them
+    ("false", "no", "0"). Anything else is ValueError, never read as yes (bool("false") is True)."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str) and value.strip().lower() in YES + NO:
+        return value.strip().lower() in YES
+    raise ValueError(t("backend.multirun.picks.notYesNo", field=field))
+
+
 def cleaned(picks: object) -> list[dict]:
     """The picks in their order, ranks 1, 2, 3...: each {"id", "rank", "folder", "partition", "account", "qos",
     "agent", "su_cap"}, and "jobs": False where Jobs here is off (only false turns it off). One of them has the agent:
@@ -89,21 +106,27 @@ def cleaned(picks: object) -> list[dict]:
             for n, p in enumerate(ordered, 1)]
 
 
-def load(cluster: str, folder: str, path: Path | None = None) -> list[dict]:
-    """The picks for the project at folder on cluster, or for the nearest folder above it that has some (the agent
-    may run hpchub in a subfolder). [] when there are none."""
+def project(cluster: str, folder: str, path: Path | None = None) -> tuple[str, list[dict]]:
+    """The project you picked clusters for that folder on cluster is in (the agent may run hpchub in a subfolder): its
+    folder as HPC Hub kept it, and its picks. ("", []) when there is none."""
     saved = load_all(path)
-    at = folder.rstrip("/") or "/"
+    at = posixpath.normpath(folder) if folder else "/"
     while True:
         got = saved.get(key(cluster, at))
         if got:
             try:
-                return cleaned(got)
+                return at, cleaned(got)
             except ValueError:  # quiet: a hand-edited entry that isn't picks: as if none were kept
-                return []
-        if at in ("/", "", "."):
-            return []
+                return "", []
+        if at in ("/", "", ".") or not at.startswith("/"):
+            return "", []
         at = posixpath.dirname(at) or "/"
+
+
+def load(cluster: str, folder: str, path: Path | None = None) -> list[dict]:
+    """The picks for the project at folder on cluster, or for the nearest folder above it that has some. [] when
+    there are none."""
+    return project(cluster, folder, path)[1]
 
 
 def save(cluster: str, folder: str, picks: object, path: Path | None = None) -> list[dict]:

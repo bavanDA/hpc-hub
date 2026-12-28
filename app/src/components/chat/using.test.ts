@@ -25,8 +25,8 @@ describe("the model and effort Claude uses", () => {
   })
 
   it("the menus show it, and what you pick until Claude's next answer", () => {
-    expect(view).toContain('value={model || modelFamily(used.model)}')
-    expect(view).toContain('value={effort || used.effort}')
+    expect(view).toContain('value={model || picked.model || modelFamily(used.model)}')
+    expect(view).toContain('value={effort || picked.effort || used.effort}')
     expect(view).not.toContain("'As started'")
   })
 })

@@ -162,7 +162,7 @@ def test_a_server_logs_in_with_its_key_only(monkeypatch):
 
 def test_find_slurm_tells_whether_slurm_is_there(monkeypatch):
     m = ssh.SshMaster(server(), "jdoe", {}, lambda line: None)
-    answers = iter([subprocess.CompletedProcess("", 1, "", ""), subprocess.CompletedProcess("", 0, "@ok\n", "")])
+    answers = iter([subprocess.CompletedProcess("", 0, "@none\n", ""), subprocess.CompletedProcess("", 0, "@ok\n", "")])
     monkeypatch.setattr(m, "_run_plain", lambda command, timeout: next(answers))
     assert m.has_slurm is None
     assert m.find_slurm() and m.has_slurm is False

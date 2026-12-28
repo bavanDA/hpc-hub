@@ -11,14 +11,15 @@ vi.mock('../../rpc', () => ({
   }),
 }))
 
+import { getFile, openFile } from './store'
+import { startWatch } from './watch'
+
 describe('the watch and a PDF tab', () => {
   it('reads the PDF again only when its sha changes', async () => {
     vi.useFakeTimers()
     const quiet = { addEventListener: () => {}, removeEventListener: () => {} }  // no page here: just timers
     vi.stubGlobal('window', { ...quiet, setInterval: (f: () => void, ms: number) => setInterval(f, ms) })
     vi.stubGlobal('document', { ...quiet, visibilityState: 'visible' })
-    const { openFile, getFile } = await import('./store')
-    const { startWatch } = await import('./watch')
     await openFile('wulver', '/home/jdoe/paper_draft.pdf')
     const key = 'wulver:/home/jdoe/paper_draft.pdf'
     const v = getFile(key)!.version

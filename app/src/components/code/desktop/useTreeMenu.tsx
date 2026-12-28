@@ -13,6 +13,7 @@ import { basename, isArchive, isDir, parent } from '../../files/format'
 import { pickFiles, useLocalFiles } from '../../files/local'
 import { NameDialog } from '../../files/NameDialog'
 import type { How } from '../../files/PasteDialog'
+import { copyInto, extractHere } from '../../files/taken'
 import { usePaste } from '../../files/usePaste'
 import { noted } from '../../report/recent'
 import { copyText } from '../../terminals/xterm'
@@ -51,12 +52,13 @@ export function useTreeMenu({ cluster, root, load, expand, forget, upload, lande
   // where Paste goes: the folder right-clicked (a file: its folder), else the tree's folder
   const into = menu ? (menu.entry && !isDir(menu.entry) ? parent(menu.path) : menu.path) : root
 
-  const start = (c: Clip, skip: string[], how: How, total: number) => {
+  const start = (clips: Clip[], skip: string[], how: How, total: number) => {
     const dir = into
-    call<{ id: string }>('files.copy', { src_cluster: c.cluster, src_path: c.path, dst_cluster: cluster, dst_dir: dir,
-      skip, how, folder: c.folder, total })
-      .then(({ id }) => { landed(id, dir); expand(dir); toast(t('code.treeMenu.copying', { name: c.name, dir: basename(dir) })) })
-      .catch((e: Error) => toast(t('code.files.ops.couldNotStart', { error: e.message })))
+    return copyInto({ cluster, dir }, clips, { skip, how, total }, {
+      started: (id, c) => { landed(id, dir); expand(dir); toast(t('code.treeMenu.copying', { name: c.name, dir: basename(dir) })) },
+      failed: (e) => toast(t('code.files.ops.couldNotStart', { error: e.message })),
+      none: toast,
+    })
   }
   const moveInto = (paths: string[], folder: string) => {
     call<string[]>('files.move', { cluster, paths, folder })
@@ -109,8 +111,8 @@ export function useTreeMenu({ cluster, root, load, expand, forget, upload, lande
         setDialog(<NameDialog title={tn('code.treeMenu.zipTitle', n)} action={t('code.treeMenu.makeZip')}
           initial={basename(dir) || 'files'} onClose={close} onDone={(name) => {
             toast(tn('code.treeMenu.zippingMany', n, { cluster: here }))
-            call('files.zip_many', { cluster, paths, name })
-              .then(() => { toast(t('code.treeMenu.made', { name: `${name.replace(/\.zip$/, '')}.zip` })); load(dir) })
+            call<string>('files.zip_many', { cluster, paths, name })
+              .then((made) => { toast(t('code.treeMenu.made', { name: made })); load(dir) })
               .catch(failed)
           }} />)
       },
@@ -188,8 +190,12 @@ export function useTreeMenu({ cluster, root, load, expand, forget, upload, lande
       zip: () => {
         const unzip = !!entry && isArchive(entry)
         toast(unzip ? t('code.files.ops.extracting', { name }) : t('code.files.ops.zipping', { name, cluster: here }))
-        call(unzip ? 'files.extract' : 'files.zip', { cluster, path })
-          .then(done(unzip ? t('code.files.ops.extracted', { name }) : t('code.files.ops.zipped', { name }))).catch(failed)
+        if (unzip) {
+          extractHere(cluster, path).then((went) => went && done(t('code.files.ops.extracted', { name }))()).catch(failed)
+        } else {
+          call<string>('files.zip', { cluster, path })
+            .then((zip) => done(t('code.files.ops.zipped', { name, zip }))()).catch(failed)
+        }
       },
       copy: () => entry && put(entry, path, false),
       move: () => entry && put(entry, path, true),

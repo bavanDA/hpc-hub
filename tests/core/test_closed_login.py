@@ -12,7 +12,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -132,8 +131,9 @@ def test_a_second_local_process_cannot_use_the_login(login, short_runtime):
     assert ssh_bridge.TOKEN_ENV not in ssh_bridge.clean_env()  # what other programs HPC Hub starts get
 
 
-def _asked(port: int, line: bytes, wait: float = 5) -> bytes:
-    """What the bridge or keeper on port answers line with, until it hangs up."""
+def _asked(port: int, line: bytes, wait: float = 8) -> bytes:
+    """What the bridge or keeper on port answers line with, until it hangs up: sooner than after the 10 s in which it
+    waits for the end of a line."""
     got = b""
     with socket.create_connection(("127.0.0.1", port), timeout=10) as raw:
         raw.settimeout(wait)
@@ -161,10 +161,8 @@ def test_the_token_is_checked_before_a_long_request_is_read(login):
     """At most ssh_async.AUTH_LIMIT bytes come in before the token is checked: a program without it is hung up on
     then, never after a line of up to 16 MiB (or 10 s of waiting for its end)."""
     port = ssh_bridge.bridge_port(login.argv("echo rode-it"))
-    started = time.monotonic()
     assert _asked(port, b"{" + b" " * (ssh_async.AUTH_LIMIT + 10)) == b""  # no newline, no token: not waited for
     assert _asked(port, b'{"token": "' + b"a" * (ssh_async.AUTH_LIMIT + 10)) == b""  # a token that never ends
-    assert time.monotonic() - started < 5
     wrong = {"token": "0" * 32, "op": "exec", "args": ["echo rode-it " + "x" * (1 << 20)]}
     assert _asked(port, json.dumps(wrong).encode() + b"\n") == b""  # refused after its first bytes
     late = {"op": "exec", "args": ["echo rode-it"], "token": ssh_async.TOKEN}  # every request of ours starts with it

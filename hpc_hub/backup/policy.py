@@ -11,7 +11,7 @@ from .model import Purge
 # Wulver forbids changing dates to dodge the timer; Yale forbids it without their OK. HPC Hub never does (the
 # backup page says so: backend.backup.noTricks in the words file).
 
-PURGED = re.compile(r"^\s*scratch\b.*?\b(\d+)\s+days?\s*$", re.I | re.M)
+PURGED = re.compile(r"^[^\S\n]*scratch\b.*?\b(\d+)\s+days?\s*$", re.I | re.M)
 
 
 def parse_purged(getquota: str) -> int:

@@ -82,6 +82,8 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
     } else if (push && strcmp(mode, "deny") == 0) {
         ok = 0;
     }
+    if (!ok && push)
+        pam_info(pamh, "%s", "Login request denied.");  /* pam_duo's status line when the push is refused */
     note(user, answer, ok ? "approved" : "denied");
     free(answer);
     return ok ? PAM_SUCCESS : PAM_AUTH_ERR;

@@ -6,7 +6,8 @@ Everything HPC Hub does, so you can focus on your research instead of the cluste
 **Contents:** [Connect](#connect) · [Compute nodes](#compute-nodes) · [VS Code](#vs-code) ·
 [Terminals and AI agents](#terminals-and-ai-agents) · [Projects](#projects) · [Files and transfers](#files-and-transfers) ·
 [Jobs and usage](#jobs-and-usage) · [Back up scratch](#back-up-scratch) · [Android](#android) ·
-[Install and updates](#install-and-updates) · [Safety and privacy](#safety-and-privacy) · [Experimental](#experimental)
+[Server engine](#server-engine) · [Install and updates](#install-and-updates) ·
+[Safety and privacy](#safety-and-privacy) · [Experimental](#experimental)
 
 ## Connect
 
@@ -95,7 +96,7 @@ Browse, preview and edit files on each cluster, and copy them anywhere.
 See what your jobs are doing and what your group has left.
 
 - Your jobs, your group's, your history or everyone's, with search and filters.
-- Why a job waits, in plain words, its output files, and cancel jobs. A notification tells you when a job ends.
+- When a waiting job should start and why it waits, in plain words, its output files, and cancel jobs. A notification tells you when a job ends.
 - Every finished job is measured: its details say how much memory and how many cores it used of what it asked for.
   Before you submit a script that asks for much more than its earlier runs used, Code says so, with a one-click fix
   like **Use 46 GB**. You can always submit as it is.
@@ -122,6 +123,15 @@ The same pages on your phone (preview, not in a store yet).
 - Sign in by scanning a QR code from the desktop app; Duo asks on the phone.
 - The phone and the computer see the same sessions, marks and jobs.
 - Notifications for Duo, a node's time, a finished job or copy, and files close to deletion.
+
+## Server engine
+
+A command for a Linux server without a screen, so a connection stays open while your laptop is closed.
+
+- `hpc-hub-engine connect CLUSTER` signs in from a terminal: the VPN, your password and Duo.
+- `hpc-hub-engine run CLUSTER 'COMMAND'` runs a command on the cluster, for you or an AI agent on that server.
+- It opens no network port, and only your own account on the server can use it. After a restart you sign in again.
+- See the [guide](https://hpchub.staylazy.app/server-engine/) for how to install it and what it can't do yet.
 
 ## Install and updates
 
@@ -158,10 +168,14 @@ curl -fsSL https://github.com/bavanDA/hpc-hub/releases/latest/download/install.s
 Off until you turn them on in Settings, under Experimental. They may change.
 
 - **Papers:** a LaTeX editor for a project on the cluster, built with latexmk (your own latexmkrc, never the
-  repository's; no shell escape), with git history. Pull and push to
+  repository's; no shell escape; builds write only in the paper's folder), with git history. Pull and push to
   GitHub sign in with GitHub's own gh when it is signed in; when GitHub turns a sign-in down, the paper says why and
   signs you in with gh in a terminal (installing gh in your home folder first, no root needed). **Download PDF**
   saves the built PDF on your computer, named after the paper (thesis.pdf), in Downloads/HPC Hub.
+  When a co-author or an agent changed the open file, saving asks first: compare, use theirs, or save yours. Compare
+  shows your edits on top of their version, so their new lines stay. Text you didn't save is kept on your device and
+  is back when you open the paper again. 30 days after you last opened the paper, HPC Hub says that it is old, and
+  it goes a week or more after that. Opening the paper keeps the text of all its files.
 - **Skills:** add instructions to your agents on each cluster.
 - **Scheduled agents:** an agent runs a task at set times, for example every night, as a Slurm job.
 
