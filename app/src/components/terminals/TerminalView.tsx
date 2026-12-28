@@ -140,7 +140,7 @@ export function TerminalView({ tab, shown, rail = false, plain = false }: { tab:
         onCode={() => { setViewing(null); go('code', { cluster: tab.cluster, path: viewing }) }}
         onFolder={() => { setViewing(null); go('files', { cluster: tab.cluster, path: parent(viewing) }) }} />}
       {menu && shown && (
-        <Popover x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
+        <Popover key={`${menu.x},${menu.y}`} x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
           <MenuItem onClick={() => { setMenu(null); copy(tab, toast) }}>{t('common.copy')}</MenuItem>
           <MenuItem onClick={() => { setMenu(null); paste(tab, toast); tab.term.focus() }}>{t('terminals.view.paste')}</MenuItem>
           <MenuItem onClick={() => { setMenu(null); tab.term.selectAll() }}>{t('terminals.view.selectAll')}</MenuItem>

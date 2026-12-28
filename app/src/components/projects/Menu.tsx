@@ -25,11 +25,15 @@ export function Menu({ groups, trigger, label, className = '' }:
   useEffect(() => {
     if (!open) return
     const close = (e: Event) => {
-      if (e.type === 'keydown' && (e as KeyboardEvent).key !== 'Escape') return
+      if (e.type === 'keydown') {
+        if ((e as KeyboardEvent).key !== 'Escape') return
+        e.stopPropagation()  // the window under the menu (Tools) stays
+        return setOpen(false)
+      }
       if (e.target instanceof Node && (menu.current?.contains(e.target) || button.current?.contains(e.target))) return
       setOpen(false)
     }
-    const events = ['mousedown', 'keydown', 'resize', 'scroll'] as const
+    const events = ['mousedown', 'keydown', 'resize'] as const  // its list's scroll: useMenuFocus
     events.forEach((n) => window.addEventListener(n, close, true))
     return () => events.forEach((n) => window.removeEventListener(n, close, true))
   }, [open])
