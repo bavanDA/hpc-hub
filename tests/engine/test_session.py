@@ -4,6 +4,7 @@ what it leaves alone on the cluster, how often a command goes out, and what is l
 import asyncio
 import gc
 import os
+import queue
 import subprocess
 import sys
 import threading
@@ -215,6 +216,13 @@ def test_the_longest_and_the_shortest_time_are_taken(engine):
     engine.connect()
     for timeout in (1, engine_calls.LONGEST):
         assert engine.calls._ready({"cluster": "fake", "command": "true", "timeout": timeout})[2:] == ("true", timeout)
+
+
+def test_a_command_that_reads_gets_the_end_of_its_input_at_once(engine):
+    """Nobody can type for it: it would hang until its time is over."""
+    engine.connect()
+    got = engine.run("cat; echo done", timeout=60)
+    assert (got["ran"], got["exit"], got["stdout"], got["late"]) == ("yes", 0, "done\n", False)
 
 
 def test_output_of_just_the_kept_length_is_whole(engine, monkeypatch):
@@ -469,6 +477,19 @@ def test_status_and_run_find_out_together_that_the_login_ended(engine, sshd, fir
         assert time.monotonic() < end
         time.sleep(0.02)
     assert engine.s.state == State.ERROR and len(sshd.duo) == 1
+
+
+def test_too_little_memory_does_not_end_the_wait_for_the_end():
+    """The engine would then end without closing its connections."""
+    ended, left = engine_calls.Ended(), [MemoryError, queue.Empty, MemoryError]
+
+    def get(timeout):
+        if left:
+            raise left.pop()
+        ended.set()
+    ended._said = SimpleNamespace(get=get, put=lambda _x: None)
+    ended.wait()
+    assert ended.is_set() and left == []
 
 
 def test_no_sign_in_begins_once_the_engine_ends(engine, sshd):

@@ -119,12 +119,13 @@ SYSTEM = "root:x:0:0::/root:/bin/bash\nnobody:x:65534:65534::/:/bin/sh\nold:x:40
     (SYSTEM + ME, False), (SYSTEM + ME + "ann:x:4001:1::/home/ann:/bin/bash\n", True),
     (SYSTEM + ME + "first:x:1000:1::/home/first:/bin/bash\n", True),
     (SYSTEM + ME + "odd:x:-:1::/:/bin/bash\nshort:x:4001\n\n", False),
+    (SYSTEM + ME + "j\udce9:x:4001:1::/home/j:/bin/bash\n", True),  # no UTF-8
     (SYSTEM, True),  # yours comes over the network, and so may others
     (None, True)])
 def test_who_else_has_an_account_decides_how_a_web_sign_in_comes_back(tmp_path, monkeypatch, accounts, shared):
     path = tmp_path / "passwd"
     if accounts is not None:
-        path.write_text(accounts)
+        path.write_text(accounts, errors="surrogateescape")
     monkeypatch.setattr(place, "ACCOUNTS", path)
     monkeypatch.setattr(os, "getuid", lambda: 4321)
     assert place.others() is shared
@@ -134,8 +135,10 @@ def test_who_else_has_an_account_decides_how_a_web_sign_in_comes_back(tmp_path, 
     assert calls.Calls._web_way({"web": "forward"}) == (False, "")
 
 
-@pytest.mark.parametrize("why,said", [("Address already in use", "in use"), ("Permission denied", "Permission denied"),
-                                      ("Cannot assign requested address", "IPv6 is off")])
+@pytest.mark.parametrize("why,said", [
+    ("Address already in use", "Port 29786 on this server is in use, maybe by another"),
+    ("Permission denied", "to port 29786 on this server (Permission denied)"),
+    ("Cannot assign requested address", "IPv6 is off")])
 def test_a_sign_in_without_its_port_goes_on_by_pasting_and_says_why(hub, monkeypatch, why, said):
     cfg = ClusterConfig(id="x", name="X", host="127.0.0.1", port=1)
     s = engine_hub.EngineSession(cfg, AskpassServer("no.sock"), hub)
@@ -721,6 +724,23 @@ def test_a_request_for_nothing_it_knows_is_not_sent(listener, do):
     assert got["not_sent"] is True and "another version" in got["error"] and listener.got == []
 
 
+def test_a_request_without_an_end_is_not_kept_in_memory(listener):
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect(str(listener.path))
+        s.settimeout(60)
+        with suppress(BrokenPipeError, ConnectionResetError):  # hung up on, before all of it was read
+            s.sendall(b" " * (listen.LINE + 65536))
+            assert s.recv(1) == b""
+    assert listener.got == [] and said(listener.path)
+
+
+def test_a_socket_that_is_gone_already_does_not_stop_the_end(tmp_path):
+    made = listen.Listener(tmp_path / "e.sock", {})
+    made.open()
+    made.path.unlink()
+    made.close()
+
+
 def test_a_closed_listener_leaves_no_socket_and_no_open_file(tmp_path):
     made = listen.Listener(tmp_path / "e.sock", {})
     made.open()
@@ -823,6 +843,17 @@ def test_a_command_that_cannot_be_taken_does_not_end_the_socket(tmp_path):
         made.close() if reach == "engine" else made.stop()
 
 
+def test_the_app_knows_an_engine_that_runs(monkeypatch):
+    from hpc_hub.api import hub as app_hub
+    made = listen.Listener(place.socket_path(), {})
+    made.open()
+    try:
+        assert app_hub.engine_holds()
+    finally:
+        made.close()
+    assert not app_hub.engine_holds()
+
+
 def test_the_app_never_waits_for_an_engine_that_is_stuck(monkeypatch):
     from hpc_hub.api import hub as app_hub
     path = place.socket_path()
@@ -881,11 +912,12 @@ def web(hub, url="https://vpn.example.edu/login", typed="tok-123"):
                                   final_url="https://last.example.edu/done")
     out = []
     with hub.signing_in("x", False) as mine:
-        worker = threading.Thread(target=lambda: out.append(hub.web_login(hub.session("x"), start, None)))
+        worker = threading.Thread(target=lambda: out.append(hub.web_login(hub.session("x"), start, None)), daemon=True)
         worker.start()
         if url.startswith("https://"):
             kind, data = mine.events.get(timeout=60)
-            assert kind == "ask" and data["url"] == url and data["cookie"] == "acSamlv2Token"
+            assert (kind, data["kind"], data["url"]) == ("ask", "web-login", url)
+            assert data["cookie"] == "acSamlv2Token"
             assert (data["cluster"], data["name"], data["why"]) == ("x", "X", "as told")
             assert data["site"] == "vpn.example.edu" and data["last"] == "last.example.edu"
             hub.reply(mine, data, typed)
@@ -896,6 +928,8 @@ def web(hub, url="https://vpn.example.edu/login", typed="tok-123"):
 def test_the_web_sign_ins_token_is_pasted(hub):
     assert web(hub) == ("tok-123", "")
     assert web(hub, typed=" acSamlv2Token=tok-123\n") == ("tok-123", "")
+    longest = "X" * engine_hub.TOKEN_MAX
+    assert web(hub, typed=longest) == (longest, "") and web(hub, typed=longest + "X")[0] == ""
 
 
 @pytest.mark.parametrize("typed", [None, "", "a b", "a;b", 'a"b', "é", "x" * 5000])
@@ -969,7 +1003,7 @@ def test_whether_a_logout_ends_it(monkeypatch, tmp_path):
 
 def test_the_folder_of_a_usual_login_is_found_without_being_told(monkeypatch, tmp_path):
     folder = tmp_path / "run"
-    monkeypatch.setattr(place, "Path", lambda _p: folder)
+    monkeypatch.setattr(place, "Path", lambda p: folder if p == f"/run/user/{os.getuid()}" else pytest.fail(p))
     monkeypatch.delenv("XDG_RUNTIME_DIR")
     place.settle()
     assert "XDG_RUNTIME_DIR" not in os.environ  # there is none

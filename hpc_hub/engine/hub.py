@@ -10,7 +10,7 @@ from contextlib import contextmanager, suppress
 from urllib.parse import urlsplit
 
 from ..api.hub import Hub
-from ..connect import vpn_local
+from ..connect import vpn_android, vpn_local
 from ..connect.askpass_server import AskpassServer
 from ..connect.session import ClusterSession, GivenUp
 from ..connect.state import State
@@ -116,6 +116,13 @@ class EngineSession(ClusterSession):
                 self._go_on()
                 if ssh := self.ssh:  # read once, as above
                     ssh.ask = None
+
+    def _disconnect(self) -> None:
+        """Its VPN too when the sign-in didn't end in time and hadn't said yet that it is up. Only an openconnect that
+        this engine started: one that runs for the cluster can be the app's, which leaves it up when it closes."""
+        began = vpn_android._started.get(self.cfg.id)
+        self.vpn_used = self.vpn_used or began is not None and began.poll() is None
+        super()._disconnect()
 
 
 class SignIn:

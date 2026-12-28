@@ -6,7 +6,6 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable
-from contextlib import suppress
 
 from ..api.methods import clusters, logins
 from ..connect import vpn_local
@@ -48,8 +47,10 @@ class Ended:
         """It looks up each second: a signal that comes just before the thread sleeps doesn't wake it, and its handler
         runs only once it is awake."""
         while not self._set:
-            with suppress(queue.Empty):  # nobody said it yet
+            try:
                 self._said.get(timeout=1)
+            except (queue.Empty, MemoryError):  # quiet: nobody said it yet. An error here would close no connection
+                pass
 
 
 class Calls:
@@ -109,7 +110,9 @@ class Calls:
             self._username(s, conn, mine, req)
             with self.gate:
                 self._goes_on()
-                s.connect(*logins.for_connect(s.cfg))
+                got = logins.for_connect(s.cfg)
+                self._goes_on()  # the keyring may have answered only now, when the end no longer waits for the gate
+                s.connect(*got)
             self._follow(s, conn, mine)
             if s._thread:
                 s._thread.join(STOPPED)  # to its end, where it lets the password go
