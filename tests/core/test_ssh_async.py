@@ -176,7 +176,7 @@ def test_a_known_hosts_that_cant_be_read_when_a_key_is_checked_never_takes_it_as
     monkeypatch.setattr(ssh_async.AsyncSshMaster, "_read_known", unreadable_when_checking)
     with pytest.raises(ssh.SshError, match="couldn't be checked") as e:
         login(sshd, answers([]))
-    assert str(ssh_async.KNOWN_HOSTS) in str(e.value) and "Permission denied" in str(e.value)
+    assert str(ssh_async.KNOWN_HOSTS) in str(e.value) and "you have no access to it" in str(e.value)
     assert not ssh_async.KNOWN_HOSTS.exists() or ssh_async.KNOWN_HOSTS.read_text() == ""
 
 

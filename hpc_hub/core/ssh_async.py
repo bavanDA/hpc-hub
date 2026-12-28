@@ -984,9 +984,14 @@ class AsyncSshMaster(SshMaster):
 
     @staticmethod
     def _unusable(host: str, e: Exception) -> str:
-        """known_hosts (or the computer's) can't be read or made: which file, and what is wrong with it."""
+        """known_hosts (or the computer's) can't be read or made: which file, and what is wrong with it. Never with the
+        system's "Permission denied" or "Connection timed out": those are ssh's words too, and the card took them for
+        a password the cluster refused or a cluster that can't be reached (connect/messages.py)."""
+        why = (t("backend.ssh.fileNoAccess") if isinstance(e, PermissionError)
+               else t("backend.ssh.fileNoAnswer") if isinstance(e, TimeoutError)
+               else str(getattr(e, "strerror", None) or e))
         return t("backend.ssh.knownHostsUnusable", host=host, file=str(getattr(e, "filename", None) or KNOWN_HOSTS),
-                 error=str(getattr(e, "strerror", None) or e))
+                 error=why)
 
     def _accept_in_turn(self, host: str, addr: str, port: int, key: asyncssh.SSHKey) -> bool:
         try:
