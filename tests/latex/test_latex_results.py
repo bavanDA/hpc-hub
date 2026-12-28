@@ -335,23 +335,64 @@ def test_without_a_mark_to_read_a_program_that_left_its_parent_is_not_called_end
     assert gone(first) and not gone(left)
 
 
-@pytest.mark.parametrize("label,code", [("com.apple.cloudphotod", 0), ("org.example.helper", 1), ("", 1)])
-@pytest.mark.alone_on_macos
-def test_what_macos_starts_meanwhile_is_not_the_runs(token, monkeypatch, tmp_path, label, code):
-    """Some of its own programs show only a name in ps, as the run's do: launchd tells them apart."""
-    p = subprocess.Popen(["bash", "-c", remote.stoppable("sleep 300", token)])
-    left = int(subprocess.run([sys.executable, "-c", LEAVES], capture_output=True, text=True, check=True).stdout)
-    try:
-        without_proc(monkeypatch, f"$2 && $1 == {left}")  # only that one is looked at where others run beside this test
-        (tmp_path / "launchctl").write_text(f"#!/bin/sh\n[ '{label}' ] && printf 'PID\\tStatus\\tLabel\\n"
-                                            f"{left}\\t0\\t{label}\\n-\\t0\\tcom.apple.other\\n'\n")
+@pytest.fixture
+def launchd(token, pids, monkeypatch, tmp_path):
+    """As on macOS, with a run, and a program that isn't the run's and has no parent. launchd(label) puts a launchctl in
+    place that gives it this label, and then does what the text after it says."""
+    run = subprocess.Popen(["bash", "-c", remote.stoppable("sleep 300", token)])
+    left = subprocess.run([sys.executable, "-c", LEAVES], capture_output=True, text=True, check=True).stdout.strip()
+    pids.write_text(f"{left}\n")
+    without_proc(monkeypatch, f"$2 && $1 == {left}")  # only that one is looked at where others run beside this test
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+
+    def put(label, then="exit 0"):
+        (tmp_path / "launchctl").write_text(f"#!/bin/sh\nprintf 'PID\\tStatus\\tLabel\\n{left}\\t0\\t{label}\\n"
+                                            f"-\\t0\\tcom.apple.other\\n'\n{then}\n")
         (tmp_path / "launchctl").chmod(0o755)
-        monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
-        assert stopped(token) == code
-        p.wait(10)
-        assert not gone(str(left))
-    finally:
-        os.kill(left, 9)
+    yield put
+    run.wait(10)
+    assert not gone(left)
+
+
+@pytest.mark.parametrize("label,then,code", [
+    ("com.apple.cloudphotod", "exit 0", 0), ("com.apple.cloudphotod", "exit 1", 1), ("org.example.helper", "exit 0", 1),
+    ("application.com.apple.Terminal.1.2", "exit 0", 1), ("com.apple.xpc.launchd.oneshot.0x1.helper", "exit 0", 1)])
+@pytest.mark.alone_on_macos
+def test_what_macos_starts_meanwhile_is_not_the_runs(token, launchd, label, then, code):
+    """Some of its own programs show only a name in ps, as the run's do: launchd tells them apart."""
+    launchd(label, then)
+    assert stopped(token) == code
+
+
+@pytest.mark.alone_on_macos
+def test_a_launchd_that_hangs_holds_nothing_up(token, launchd, pids):
+    launchd("com.apple.cloudphotod", f"echo $$ >> {pids}; exec sleep 300")
+    assert stopped(token) == 1  # within the 60 seconds it has there
+
+
+@pytest.mark.parametrize("slow", ["sleep 3; exec {} \"$@\"", "{} \"$@\"; sleep 3"])
+@pytest.mark.usefixtures("gives_up_early")
+@pytest.mark.alone_on_macos
+def test_with_a_slow_ps_what_may_be_the_runs_is_not_called_ended(token, launchd, tmp_path, slow):
+    """It began just after the run: its age is compared with the run's, which ps said earlier."""
+    launchd("org.example.helper")
+    real = shutil.which("ps")
+    (tmp_path / "ps").write_text(
+        f'#!/bin/sh\ncase "$*" in *etime*) {slow.format(real)}; exit;; esac\nexec {real} "$@"\n')
+    (tmp_path / "ps").chmod(0o755)
+    assert stopped(token) == 1
+
+
+@pytest.mark.alone_on_macos
+def test_launchd_is_asked_after_the_programs_were_listed(token, launchd, tmp_path):
+    """The other way round, a program of the run could get the number of one of macOS's own that ended in between."""
+    asked, real = tmp_path / "asked", shutil.which("ps")
+    launchd("com.apple.cloudphotod", f"echo launchctl >> {asked}")
+    (tmp_path / "ps").write_text(f'#!/bin/sh\necho "$*" >> {asked}\nexec {real} "$@"\n')
+    (tmp_path / "ps").chmod(0o755)
+    assert stopped(token) == 0
+    said = asked.read_text().splitlines()
+    assert "launchctl" in said and all("etime" in said[i - 1] for i, x in enumerate(said) if x == "launchctl")
 
 
 def test_without_a_mark_to_read_nothing_seen_is_not_called_ended(token, monkeypatch):
@@ -511,8 +552,8 @@ def test_without_a_list_of_programs_none_is_called_ended(pids, token, tmp_path, 
         without_proc(monkeypatch, orphans_go_to())
     # with one that left its parent: only its mark tells, or that it is yours
     p = subprocess.Popen(["bash", "-c", remote.stoppable(
-        f"echo $$ >> {pids}; (setsid sleep 300 & echo $! >> {pids}); sleep 300; true", token)])
-    assert until(lambda: len(pids.read_text().split()) == 2)
+        f"echo $$ >> {pids}; (setsid sleep 300 & echo $! >> {pids}); sleep 300 & echo $! >> {pids}; wait", token)])
+    assert until(lambda: len(pids.read_text().split()) == 3)
     (tmp_path / "none").mkdir()
     (tmp_path / "none" / fails).write_text("#!/bin/bash\nexit 127\n")
     (tmp_path / "none" / fails).chmod(0o755)
@@ -1118,7 +1159,7 @@ def test_with_no_name_set_the_login_is_shown(paper):
 
 
 @pytest.mark.parametrize("wrong", ["no perl", "slow", "stuck"])
-def test_a_look_that_fails_or_takes_too_long_costs_only_the_note(paper, latexmk, monkeypatch, tmp_path, wrong):
+def test_a_look_that_fails_or_takes_too_long_costs_only_the_note(paper, latexmk, monkeypatch, tmp_path, pids, wrong):
     latexmk("echo PDF > main.pdf")
     (paper / ".gitignore").write_text("plot.pdf\n")
     more = "\\newcommand{\\a}{" * 20_000 if wrong == "slow" else ""
@@ -1131,9 +1172,9 @@ def test_a_look_that_fails_or_takes_too_long_costs_only_the_note(paper, latexmk,
         monkeypatch.setattr(pdfdiff, "lacks", lambda *a: real(*a, seconds=1))
     else:
         (tmp_path / "no").mkdir()
-        perl = shutil.which("perl")
+        perl, does = shutil.which("perl"), "exit 127" if wrong == "no perl" else f"echo $$ >> {pids}; exec sleep 120"
         (tmp_path / "no" / "perl").write_text(  # only the look for the note has a time to end after
-            f'#!/bin/bash\ncase "$*" in *"alarm "*) {"exit 127" if wrong == "no perl" else "exec sleep 120"} ;; esac\n'
+            f'#!/bin/bash\ncase "$*" in *"alarm "*) {does} ;; esac\n'
             f'exec {perl} "$@"\n')
         (tmp_path / "no" / "perl").chmod(0o755)
         monkeypatch.setenv("PATH", f"{tmp_path / 'no'}{os.pathsep}{os.environ['PATH']}")
