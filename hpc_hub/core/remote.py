@@ -115,12 +115,20 @@ else
     }'
   }
   # Nothing here tells whose a program is that left its parent. So: is there one of yours without a parent that began
-  # since the run did, and is not macOS's own? Also when none of the run was seen.
+  # since the run did, and is not macOS's own? Also when none of the run was seen. macOS starts its own at any time, and
+  # some show only a name, without the folder: those are the ones launchd says it runs as com.apple.* (but it names
+  # others' com.apple.xpc.launchd.*). It is asked after the list was read, so a number it gives is not one of the run's
+  # that ended since. It has 2 seconds (macOS has no timeout), and without its whole answer none is macOS's own.
   unsure() {
-    clock=$(date +%s); [ -n "$since" ] && [ -n "$clock" ] || return 0
-    ages | awk -v me="$(id -u)" -v most="$((clock-since+1))" -v self="$$" '
+    there=$(ages); clock=$(date +%s) # in this order: a slow ps says greater ages than there were before it
+    [ -n "$since" ] && [ -n "$clock" ] || return 0
+    jobs=$(perl -e 'alarm 2; exec @ARGV' launchctl list 2>/dev/null) || jobs=
+    { printf '%s\n' "$jobs" | awk '
+        $3 ~ /^com[.]apple[.]/ && $3 !~ /^com[.]apple[.]xpc[.]launchd[.]/ { print "apple", $1 }'
+      printf '%s\n' "$there"; } | awk -v me="$(id -u)" -v most="$((clock-since+1))" -v self="$$" '
+      $1 == "apple" { apple[$2]; next }
       $1 == self { read = 1 }
-      $2 == 1 && $3 == me && $4 <= most && $5 !~ "^/(System|usr/libexec|usr/sbin)/" { n++ }
+      $2 == 1 && $3 == me && $4 <= most && $5 !~ "^/(System|usr/libexec|usr/sbin)/" && !($1 in apple) { n++ }
       END { exit read && me != "" && !n }'
   }
 fi
@@ -163,9 +171,10 @@ ask() { # each is asked once, also one that began after the others were
 left= n=0 asked= since=
 while look; [ -z "$left" ] && [ $n -lt 4 ]; do n=$((n+1)); sleep 0.5; done
 if [ -n "$left" ] && [ ! -e /proc/self/stat ]; then # since: when the first of the run that is there began
+  clock=$(date +%s) # before a ps that may be slow, so it is never too late
   since=$({ printf 'seen %s\n' $left; ages; } | awk '
     $1 == "seen" { split($2, k, ":"); seen[k[1]]; next } $1 in seen && $4 >= most+0 { most = $4 } END { print most }')
-  clock=$(date +%s); [ -n "$clock" ] || since=
+  [ -n "$clock" ] || since=
   [ -z "$since" ] || since=$((clock-since))
 fi
 ask; SECONDS=0 n=0

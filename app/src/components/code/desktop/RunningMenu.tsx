@@ -6,6 +6,8 @@ import type { TmuxSession } from '../../../types/terminals'
 import { SessionIcon } from '../../terminals/SessionIcon'
 import { tabKey } from '../../terminals/tabKey'
 import { IconButton } from '../../ui/IconButton'
+import { useMenuFocus } from '../../ui/menuFocus'
+import { OnTop } from '../../ui/OnTop'
 import { about } from './about'
 import type { FolderSessions } from './folderSessions'
 import { NewTerminalRow } from './NewTerminalRow'
@@ -27,6 +29,7 @@ export function RunningMenu({ sessions, folder, name, home, node, disabled, open
     window.addEventListener('keydown', key)
     return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', key) }
   }, [at])
+  useMenuFocus(!!at, menu, () => setAt(null), button)
   const toggle = () => {
     if (at) return setAt(null)
     sessions.refresh()
@@ -56,20 +59,22 @@ export function RunningMenu({ sessions, folder, name, home, node, disabled, open
         <IconButton icon={ChevronDown} label={t('code.running.label')} small disabled={disabled} tip={!at} onClick={toggle} />
       </span>
       {at && (
-        <div ref={menu} role="menu" style={at} className="menu-in fixed z-30 w-[340px] overflow-y-auto rounded-lg
-          bg-raised py-1 shadow-[var(--shadow-menu)]">
-          {title(t('code.running.in', { name }))}
-          {sessions.here.length ? sessions.here.map(row)
-            : <p className="px-3 pb-2 text-sm text-dim">{t('code.running.nothing')}</p>}
-          {sessions.others.length > 0 && <div className="mt-1 border-t border-line pt-1">
-            {title(t('code.running.others'))}
-            {sessions.others.map(row)}
-          </div>}
-          <div className="mt-1 border-t border-line pt-1">
-            {node && <NewTerminalRow onClick={pick(() => onNew(true))}>{t('code.running.newOn', { node })}</NewTerminalRow>}
-            <NewTerminalRow onClick={pick(() => onNew(false))}>{t('code.running.newLogin')}</NewTerminalRow>
+        <OnTop>
+          <div ref={menu} role="menu" style={at} className="menu-in fixed z-30 w-[340px] overflow-y-auto rounded-lg
+            bg-raised py-1 shadow-[var(--shadow-menu)]">
+            {title(t('code.running.in', { name }))}
+            {sessions.here.length ? sessions.here.map(row)
+              : <p className="px-3 pb-2 text-sm text-dim">{t('code.running.nothing')}</p>}
+            {sessions.others.length > 0 && <div className="mt-1 border-t border-line pt-1">
+              {title(t('code.running.others'))}
+              {sessions.others.map(row)}
+            </div>}
+            <div className="mt-1 border-t border-line pt-1">
+              {node && <NewTerminalRow onClick={pick(() => onNew(true))}>{t('code.running.newOn', { node })}</NewTerminalRow>}
+              <NewTerminalRow onClick={pick(() => onNew(false))}>{t('code.running.newLogin')}</NewTerminalRow>
+            </div>
           </div>
-        </div>
+        </OnTop>
       )}
     </>
   )
