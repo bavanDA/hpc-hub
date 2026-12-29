@@ -567,8 +567,10 @@ SHARDS = (1, 2, 5, 10, 20, 25)  # how many jobs there can be: these divide 100, 
 # four at a time, each needs a few seconds to start and up to a third of its tests' time, as most are caught early.
 SLOWER, SPARE = 4, 10  # the time limit of one mutant (mutmut_config): so many times its tests' own time, and seconds
 START, PART, AT_ONCE = 5, 0.4, 4
-LIMIT = 130  # minutes that mutmut has in each job (mutation.yml)
-GOAL = 110  # and those a shard may be expected to take, so that there is some time to spare
+LIMIT = 240  # minutes that mutmut has in each job (mutation.yml)
+# and those a shard may be expected to take. Well below LIMIT: a bug that no test notices runs all of its function's
+# tests, not a third, and some shards have many of those (one planned for 110 minutes had not ended after 130)
+GOAL = 110
 # A shard with this many mutants or more, all timed out, proves nothing: more likely its tests are too slow for the
 # limit than that each bug is an endless loop. One or two can be real ones (a loop's own step), so those pass, and the
 # summary says that they timed out.
@@ -707,8 +709,9 @@ def first_run(mutants: Path, made: Made, said: str,
     p = plan(stats, made.names, chosen) if made.names else Plan(1, (0,), 0, 0)
     text = (f"{title}{made.all} mutants, split between {len(p.shards)} job{'s' * (len(p.shards) > 1)}. The fullest "
             f"should take about {p.minutes} minutes, or {p.hung} when a mutant hangs.\n")
-    if p.hung > LIMIT:
-        text += "\nThat is more than there is time for, so some mutants may not be reached: that job is then red.\n"
+    if p.hung > GOAL:  # not LIMIT: a shard can take much longer than planned
+        text += (f"\nThat is over the goal of {GOAL} minutes, and a job is stopped after {LIMIT}, so some mutants may "
+                 "not be reached: that job is then red.\n")
     return p, True, text
 
 
