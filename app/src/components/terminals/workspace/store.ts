@@ -8,9 +8,9 @@ import type { KeptTab, Workspace } from './types'
 /** A bring-back on its way: wait (for the node), node (bringing them back one by one), done. */
 export type Run = {
   cluster: string
-  picks: { session: string; message: string }[]
+  picks: { session: string; message: string; here?: boolean }[]  // here: it ran on the server itself or the login
+                                                                 // node, so there is no node to wait for
   from: string  // the dead job they ran in
-  here?: boolean  // it ran on the server itself or the login node: there is no node to wait for
   phase: 'wait' | 'node' | 'done'
   node: string
   job: string  // the request in the queue, once known
