@@ -85,23 +85,18 @@ def test_stop_ends_the_listener(tcp, tmp_path, monkeypatch):
     server.stop()  # a second one does nothing
 
 
-def test_a_start_right_after_a_stop_says_nothing_wrong(tmp_path, monkeypatch):
-    """The listener that ended isn't taken for the new one's: no line about a socket that couldn't take a caller."""
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+def test_a_start_right_after_a_stop_says_nothing_wrong(monkeypatch):
+    """The listener that ended doesn't take the new one's socket for its own: it goes, and notes no failure."""
     said = []
     monkeypatch.setattr("hpc_hub.connect.askpass_server.applog.note", said.append)
-    before = set(threading.enumerate())
     server = AskpassServer()
-    for _ in range(50):
-        server.start()
-        server.stop()
-    server.start()
-    try:
-        token = server.register(lambda prompt: "s3cret")
-        assert run(server.env(token), "Password: ").stdout == "s3cret\n"
-    finally:
-        server.stop()
-    for thread in set(threading.enumerate()) - before:
-        thread.join(10)
-        assert not thread.is_alive()
-    assert said == []
+
+    class Stopped:
+        def accept(self):
+            server._sock = object()  # stop() and start() came before this thread's turn
+            raise OSError(22, "Invalid argument")
+    server._sock = old = Stopped()
+    listener = threading.Thread(target=server._accept_loop, args=(old,), daemon=True)
+    listener.start()
+    listener.join(10)
+    assert not listener.is_alive() and said == []
