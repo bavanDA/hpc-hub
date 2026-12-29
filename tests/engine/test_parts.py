@@ -820,11 +820,20 @@ def test_a_command_that_cannot_be_taken_does_not_end_the_socket(tmp_path):
 
         def close(self):
             self.sock.close()
+
+        def shutdown(self, how):
+            self.sock.shutdown(how)
+
+    def start(thread, made):  # its listener gets the full one instead of its own
+        if isinstance(made._sock, socket.socket):
+            made._sock = Full(made._sock)
+            if thread._args:
+                thread._args = (made._sock,)
+        real(thread)
     for made, reach in ((listen.Listener(tmp_path / "e.sock", {"hello": lambda _c, _r: {}}), "engine"),
                         (AskpassServer("full.sock"), "askpass")):
         real = threading.Thread.start
-        threading.Thread.start = lambda t, made=made: (
-            setattr(made, "_sock", Full(made._sock)) if isinstance(made._sock, socket.socket) else None, real(t))
+        threading.Thread.start = lambda t, made=made: start(t, made)
         try:
             made.open() if reach == "engine" else made.start()
         finally:

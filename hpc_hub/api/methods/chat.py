@@ -127,6 +127,7 @@ SCREEN_TRIES = 3  # looks at a screen that changes between the look and the keys
 
 class ProgramEnded(RuntimeError):
     """The agent has ended in its tab, so nothing was typed."""
+    kind = "agent-ended"  # the window doesn't offer a bug report for it
 
 
 def _press(ssh, a, line: str) -> bool:
@@ -166,9 +167,7 @@ def _answered(ssh, a, session: str, node: str, ask: dict, line: str, does: tuple
 
 def _there(now: dict, a) -> None:
     """Raises when nobody is there to take a key: the session is gone, or the agent left only its shell."""
-    if now.get("gone"):
-        raise RuntimeError(t("backend.chat.ended", agent=a.name))
-    if now.get("ended"):
+    if now.get("gone") or now.get("ended"):
         raise ProgramEnded(t("backend.chat.programEnded", agent=a.name))
 
 

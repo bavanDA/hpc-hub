@@ -4095,11 +4095,13 @@
         "noJob": "its job ended",
         "ended": "session ended at {time}",
         "waiting": "waiting for a node",
-        "starting": "starting on {node}"
+        "starting": "starting on {node}",
+        "startingHere": "starting again"
       },
       "card": {
         "waiting": "Waiting for a node",
         "starting": "Starting on {node}",
+        "startingHere": "Starting again",
         "chatComes": "This chat comes back by itself.",
         "terminalComes": "This terminal comes back by itself.",
         "closeTab": "Close tab",
@@ -4123,7 +4125,8 @@
         "ended": "Ended at {time}",
         "gone": "{node} is gone",
         "goneAt": "{node} is gone: job {job} ended at {time}",
-        "continued": "Continued on {node} at {time}"
+        "continued": "Continued on {node} at {time}",
+        "continuedHere": "Continued at {time}"
       },
       "row": {
         "finishedAt": "finished at {time}"
@@ -4132,6 +4135,8 @@
         "waiting": "Waiting for a node ({secs} s). Your sessions come back by themselves.",
         "waitingJob": "Job {job} is queued ({secs} s). Your sessions will reopen when a node is ready.",
         "bringing": "Got {node}. Bringing your sessions back: {done} of {total}.",
+        "bringingHere": "Starting your session again.",
+        "waitingHere": "Your session starts again once {cluster} is connected.",
         "back": {
           "one": "{n} session is back on {node}.",
           "other": "{n} sessions are back on {node}."
@@ -7987,7 +7992,7 @@
       "codexSavedNone": "Codex saved no chat for this tab: it may have ended before you sent a message. Start a new one",
       "ended": "This {agent} session has ended",
       "menuOpenSend": "{agent} has a menu open ({menu}). Finish it in the terminal or close it, then send your message",
-      "programEnded": "{agent} has ended here, so nothing was sent. Press Continue to go on with this chat",
+      "programEnded": "{agent} has ended here, so nothing was sent. Press Continue or Open again to go on with this chat",
       "notStopped": "{agent}'s screen keeps changing, so it was not stopped. Try again, or press Esc in the terminal",
       "answerNotTaken": "{agent} did not take the answer. Try it again, or answer in the terminal.",
       "keyNotYet": "{agent} did not take the answer yet, so nothing more was pressed: a key may still be on its way. Look in the terminal, and answer there if it still runs. Here you can try again after 2 minutes",

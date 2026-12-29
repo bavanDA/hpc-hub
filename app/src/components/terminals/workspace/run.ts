@@ -20,10 +20,11 @@ import { noteReplaced } from './sync'
 export const REQUESTING = 'Requesting compute node'
 const ARM_MS = 20000  // how long after the window closed a request may still show up
 
-type Pick = { session: string; message: string }
+type Pick = Run['picks'][number]
 let pending: { cluster: string; picks: Pick[]; from: string; until: number } | null = null
 const quiet = new Set<string>()  // runs of one Continue: no "are back" note after them
 const asked = new Set<string>()  // runs whose request was seen in the queue
+const working = new Set<string>()  // clusters whose sessions are coming back now: one loop each
 
 /** The Get a node window closed with sessions ticked (from: the job they died with). They come back once it is clear
  *  a node was asked for: the window may as well have closed without one. */
@@ -36,6 +37,17 @@ export function afterWindow(cluster: string, picks: Pick[], from: string) {
 const fresh = (cluster: string, picks: Pick[], from: string, phase: Run['phase'], node = ''): Run =>
   ({ cluster, picks, from, phase, node, job: '', since: Date.now(), doing: '', done: [], failed: [] })
 
+const left = (run: Run) => run.picks.filter((p) => !run.done.includes(p.session) && !run.failed.includes(p.session))
+
+/** Ticked sessions wait for the node asked for; what is on its way back already goes on beside them. */
+function waitFor(cluster: string, picks: Pick[], from: string) {
+  const run = getStore().runs[cluster]
+  const going = run && run.phase !== 'done' ? left(run) : []
+  quiet.delete(cluster)
+  putRun(cluster, { ...fresh(cluster, [...going, ...picks.filter((p) => !going.some((g) => g.session === p.session))], from,
+    'wait'), doing: run?.doing ?? '' })
+}
+
 /** Look at the clusters again: a request that went out arms its bring-back, a node that came starts it. */
 export function check(sessions: Record<string, Session>) {
   if (pending && Date.now() > pending.until) pending = null
@@ -44,7 +56,7 @@ export function check(sessions: Record<string, Session>) {
     if (s && (s.state === REQUESTING || (s.connected && s.node && s.job !== pending.from))) {
       const { cluster, picks, from } = pending
       pending = null
-      putRun(cluster, fresh(cluster, picks, from, 'wait'))
+      waitFor(cluster, picks, from)
       call<{ job: string } | null>('clusters.waiting_node', { cluster }).then((w) => {
         const r = getStore().runs[cluster]
         if (w && r?.phase === 'wait') putRun(cluster, { ...r, job: w.job })
@@ -60,8 +72,10 @@ export function check(sessions: Record<string, Session>) {
       void bringAll(run.cluster, s.node)
     } else if (asked.has(run.cluster) && s.state === 'Connected' && (!s.node || s.job === run.from)) {
       asked.delete(run.cluster)  // the request ended without a node (cancelled, or refused): nothing comes back
-      putRun(run.cluster, null)
+      const here = left(run).filter((p) => p.here)
+      putRun(run.cluster, here.length ? { ...run, picks: here, done: [], failed: [] } : null)
     }
+    if (s.connected) void work(run.cluster)  // those that need no node
   }
 }
 
@@ -76,48 +90,68 @@ async function bringOne(cluster: string, p: Pick, node: string) {
 }
 
 async function bringAll(cluster: string, node: string) {
-  const first = getStore().runs[cluster]
-  if (!first || first.phase === 'node') return
+  const run = getStore().runs[cluster]
+  if (!run || run.phase === 'node') return
   asked.delete(cluster)
-  putRun(cluster, { ...first, phase: 'node', node })
-  for (;;) {
-    const run = getStore().runs[cluster]
-    const next = run?.picks.find((p) => !run.done.includes(p.session) && !run.failed.includes(p.session))
-    if (!run || !next) break
-    putRun(cluster, { ...run, doing: next.session })
-    try {
-      await bringOne(cluster, next, node)
-      const now = getStore().runs[cluster]
-      if (now) putRun(cluster, { ...now, done: [...now.done, next.session], doing: '' })
-    } catch (e) {
-      const now = getStore().runs[cluster]
-      if (now) putRun(cluster, { ...now, failed: [...now.failed, next.session], doing: '' })
-      const tab = getTab(tabKey(cluster, next.session))
-      if (tab) {
-        banner(tab, t('terminals.bringBack.failed', { error: e instanceof Error ? e.message : String(e) }),
-          t('common.retry'), () => continueNow(cluster, next.session, next.message))
+  putRun(cluster, { ...run, phase: 'node', node })
+  await work(cluster)
+}
+
+/** Bring back, one by one, what can come now: all of them once the node is there, before that those that need none. */
+async function work(cluster: string) {
+  if (working.has(cluster)) return
+  working.add(cluster)
+  try {
+    for (;;) {
+      const run = getStore().runs[cluster]
+      const next = run && left(run).find((p) => p.here || run.phase === 'node')
+      if (!run || !next) break
+      putRun(cluster, { ...run, doing: next.session })
+      let came = true
+      try {
+        await bringOne(cluster, next, run.node)
+      } catch (e) {
+        came = false
+        const tab = getTab(tabKey(cluster, next.session))
+        if (tab) {
+          banner(tab, t('terminals.bringBack.failed', { error: e instanceof Error ? e.message : String(e) }),
+            t('common.retry'), () => continueNow(cluster, next.session, next.message, next.here))
+        }
       }
+      const now = getStore().runs[cluster]
+      if (now) putRun(cluster, { ...now, doing: '', [came ? 'done' : 'failed']: [...now[came ? 'done' : 'failed'], next.session] })
     }
+  } finally {
+    working.delete(cluster)
   }
   const run = getStore().runs[cluster]
-  if (run) putRun(cluster, quiet.has(cluster) ? null : { ...run, phase: 'done' })
-  quiet.delete(cluster)
+  if (!run || run.phase === 'done') return
+  if (run.phase === 'wait') {  // the others still wait for their node
+    if (!run.done.length && !run.failed.length) return
+    const picks = left(run)
+    putRun(cluster, picks.length ? { ...run, picks, done: [], failed: [] } : null)
+  } else {
+    putRun(cluster, quiet.has(cluster) ? null : { ...run, phase: 'done' })
+  }
+  if (!getStore().runs[cluster] || run.phase === 'node') quiet.delete(cluster)
   readSpace(cluster).catch(noted('Could not read the workspace'))
 }
 
-/** Continue on a dead tab while the cluster has a node: that session comes back on it now, no window. */
-export function continueNow(cluster: string, session: string, message: string) {
+/** Continue on a dead tab while the cluster has a node, or (here) on one that ran without a node: that session comes
+ *  back now, no window. */
+export function continueNow(cluster: string, session: string, message: string, here = false) {
   const s = clusterSnapshot().sessions[cluster]
   const run = getStore().runs[cluster]
-  const p = { session, message }
+  const p: Pick = { session, message, ...(here ? { here } : {}) }
   if (run && run.phase !== 'done') {  // joins the bring-back on its way
     if (!run.picks.some((x) => x.session === session)) putRun(cluster, { ...run, picks: [...run.picks, p] })
     else putRun(cluster, { ...run, failed: run.failed.filter((x) => x !== session) })
+    if (s?.connected) void work(cluster)  // one that needs no node doesn't wait for the others'
     return
   }
   quiet.add(cluster)
   putRun(cluster, fresh(cluster, [p], '', 'wait'))
-  if (s?.connected && s.node) void bringAll(cluster, s.node)
+  if (s?.connected && (s.node || here)) void bringAll(cluster, s.node ?? '')
 }
 
 /** The note about a finished bring-back goes (its OK). */

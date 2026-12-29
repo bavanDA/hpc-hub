@@ -43,10 +43,14 @@ function Bar({ icon, children, onOk }: { icon: React.ReactNode; children: React.
 function RunBar({ run }: { run: Run }) {
   const secs = useSeconds(run.since, run.phase === 'wait')
   if (run.phase === 'wait') {
+    if (run.picks.every((p) => p.here)) {  // no node to wait for: only for the connection
+      return <Bar icon={<Spinner />}>{t('terminals.bringBack.banner.waitingHere', { cluster: clusterLabel(run.cluster) })}</Bar>
+    }
     return <Bar icon={<Spinner />}>{run.job ? t('terminals.bringBack.banner.waitingJob', { job: run.job, secs })
       : t('terminals.bringBack.banner.waiting', { secs })}</Bar>
   }
   if (run.phase === 'node') {
+    if (!run.node) return <Bar icon={<Spinner />}>{t('terminals.bringBack.banner.bringingHere')}</Bar>
     return <Bar icon={<Spinner />}>{t('terminals.bringBack.banner.bringing', { node: run.node,
       done: run.done.length + run.failed.length, total: run.picks.length })}</Bar>
   }
@@ -98,7 +102,9 @@ export function ClusterBringNote({ cluster, node }: { cluster: string; node: str
     )
   }
   if (run?.phase === 'wait') {
-    return <p className={box}>{tn('terminals.bringBack.cardNote.waiting', run.picks.length)}</p>
+    return <p className={box}>{run.picks.every((p) => p.here)
+      ? t('terminals.bringBack.banner.waitingHere', { cluster: clusterLabel(cluster) })
+      : tn('terminals.bringBack.cardNote.waiting', run.picks.length)}</p>
   }
   if (node || !w?.offered.length) return null
   const last = lastNode(w)

@@ -6,6 +6,7 @@ Windows the server listens on a port of 127.0.0.1 instead, and the one-time toke
 address is "tcp:127.0.0.1:<port>". The app's web page can't use it (a browser only speaks HTTP to a port, and a
 request that isn't one JSON line gets no answer), and another program would need the token."""
 
+import contextlib
 import hmac
 import json
 import os
@@ -57,7 +58,7 @@ class AskpassServer:
             sock.listen(8)
             self._sock, self._tcp = sock, True
             self.address = f"tcp:127.0.0.1:{sock.getsockname()[1]}"
-            threading.Thread(target=self._accept_loop, daemon=True).start()
+            threading.Thread(target=self._accept_loop, args=(sock,), daemon=True).start()
             return
         self.path.unlink(missing_ok=True)
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -65,12 +66,14 @@ class AskpassServer:
         os.chmod(self.path, 0o600)
         sock.listen(8)
         self._sock = sock
-        threading.Thread(target=self._accept_loop, daemon=True).start()
+        threading.Thread(target=self._accept_loop, args=(sock,), daemon=True).start()
 
     def stop(self) -> None:
-        if self._sock:
-            self._sock.close()
-            self._sock = None
+        sock, self._sock = self._sock, None
+        if sock:
+            with contextlib.suppress(OSError):  # macOS: "not connected", and there close() alone wakes accept()
+                sock.shutdown(socket.SHUT_RDWR)  # Linux: close() alone leaves the thread in accept() for good
+            sock.close()
         if not WINDOWS and not self._tcp:
             self.path.unlink(missing_ok=True)
 
@@ -105,13 +108,13 @@ class AskpassServer:
                     return handler
         return None
 
-    def _accept_loop(self) -> None:
+    def _accept_loop(self, sock: socket.socket) -> None:
         said = False
-        while self._sock:
+        while self._sock is sock:
             try:
-                conn, _ = self._sock.accept()
+                conn, _ = sock.accept()
             except OSError as e:
-                if not self._sock:  # stop()
+                if self._sock is not sock:  # stop(), or started again since
                     return
                 if not said:  # too many open files, say: it goes on once some are closed
                     said = True

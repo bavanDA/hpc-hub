@@ -60,7 +60,9 @@ export function revive(tab: Tab, c: Command, node: string) {
   const key = tabKey(tab.cluster, c.name)
   const { current } = getState()
   tab.term.writeln('')
-  tab.term.writeln(`\x1b[2m${t('terminals.bringBack.screen.continued', { node: c.node || node, time: clock(Date.now() / 1000) })}\x1b[0m`)
+  const at = c.node || node, time = clock(Date.now() / 1000)
+  tab.term.writeln(`\x1b[2m${at ? t('terminals.bringBack.screen.continued', { node: at, time })
+    : t('terminals.bringBack.screen.continuedHere', { time })}\x1b[0m`)
   Object.assign(tab, { key, session: c.name, node: c.node, title: c.title ?? tab.title, color: c.color ?? tab.color,
     ended: false, error: '', waiting: false, banners: [], lost: '', argv: c.argv, seen: new Set<string>() })
   dropHistory(old)

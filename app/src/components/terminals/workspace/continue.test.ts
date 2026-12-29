@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   sessions: {} as Record<string, Session>,
   open: new Set<string>(),
   fail: '',
+  slow: null as Promise<void> | null,  // bring_back answers once it is over
 }))
 
 vi.mock('../../../rpc', () => ({
@@ -18,6 +19,7 @@ vi.mock('../../../rpc', () => ({
     if (method === 'clusters.waiting_node') return { job: '812399' }
     if (method === 'workspace.read') return { tabs: [], jobs: {}, offered: [], last: '', by: '', updated: 0 }
     if (method === 'workspace.bring_back') {
+      if (h.slow) await h.slow
       if (h.fail === params.session) throw new Error('Claude never saved this chat')
       return { argv: ['ssh'], name: `${params.session}-new`, node: 'n0057' }
     }
@@ -61,6 +63,7 @@ beforeEach(() => {
   h.sessions = {}
   h.open = new Set()
   h.fail = ''
+  h.slow = null
   resetStore()
   closeNodeWindow()
   vi.mocked(openTmux).mockClear()
@@ -108,6 +111,93 @@ describe('Continue on a dead tab', () => {
   it('needs no node for a session that ran on the login node', () => {
     expect(continueWay({ ...kept, node: '' }, '')).toBe('now')
     expect(continueWay(kept, '')).toBe('window')
+  })
+
+  it('on a server, which has no nodes, starts at once instead of waiting for one, and Retry does too', async () => {
+    const here = { ...kept, node: '', job: '', state: 'ended' as const }
+    h.open.add(`mine/${CLAUDE}`)
+    h.fail = CLAUDE
+    h.sessions = { mine: { id: 'mine', state: 'Connected', connected: true } }
+    continueTab('mine', wulver, here, {}, '', true)
+    expect(getStore().runs.mine).toMatchObject({ phase: 'node', node: '' })  // never 'wait'
+    await flush()
+    expect(getStore().runs.mine).toBeUndefined()
+    h.fail = ''
+    vi.mocked(banner).mock.lastCall![3]!()  // Retry
+    await flush()
+    expect(h.calls.filter(([m]) => m === 'workspace.bring_back')).toHaveLength(2)
+    expect(revive).toHaveBeenCalledOnce()
+    expect(getStore().runs.mine).toBeUndefined()
+  })
+
+  it('on a server that is not connected, starts once it is', async () => {
+    h.sessions = { mine: { id: 'mine', state: 'Disconnected', connected: false } }
+    continueTab('mine', wulver, { ...kept, node: '' }, {}, '')
+    check(h.sessions)
+    expect(h.calls).toEqual([])
+    expect(runMark(getStore().runs.mine, CLAUDE)).toBe('starting')  // never "Waiting for node"
+    h.sessions = { mine: { id: 'mine', state: 'Connected', connected: true } }
+    check(h.sessions)
+    await flush()
+    expect(h.calls.filter(([m]) => m === 'workspace.bring_back')).toHaveLength(1)
+    expect(getStore().runs.mine).toBeUndefined()
+  })
+})
+
+describe('A tab that needs no node, while others wait for one', () => {
+  const connected = { id: 'wulver', state: 'Connected' as const, connected: true }
+  const asking = { id: 'wulver', state: 'Requesting compute node' as const, connected: true }
+  const brought = () => h.calls.filter(([m]) => m === 'workspace.bring_back').map(([, p]) => p.session)
+  const onLogin = { ...kept, session: SHELL, node: '', job: '' }
+
+  it('starts at once; the others still wait, and come back on their node', async () => {
+    h.sessions = { wulver: asking }
+    afterWindow('wulver', [{ session: CLAUDE, message: '' }], '812345')
+    continueTab('wulver', wulver, onLogin, {}, '')
+    expect(runMark(getStore().runs.wulver, SHELL)).toBe('starting')
+    expect(runMark(getStore().runs.wulver, CLAUDE)).toBe('waiting')
+    await flush()
+    expect(brought()).toEqual([SHELL])
+    expect(getStore().runs.wulver).toMatchObject({ phase: 'wait', picks: [{ session: CLAUDE }], done: [] })
+    h.sessions = { wulver: { ...connected, node: 'n0057', job: '812399' } }
+    check(h.sessions)
+    await flush()
+    expect(brought()).toEqual([SHELL, CLAUDE])
+    expect(getStore().runs.wulver).toMatchObject({ phase: 'done', node: 'n0057', done: [CLAUDE] })
+  })
+
+  it('goes on when a node is asked for while it starts, once, and also when that request is cancelled', async () => {
+    let over = () => {}
+    h.slow = new Promise((ok) => { over = ok })
+    h.sessions = { wulver: connected }
+    continueTab('wulver', wulver, onLogin, {}, '')
+    h.sessions = { wulver: asking }
+    afterWindow('wulver', [{ session: CLAUDE, message: '' }, { session: SHELL, message: '' }], '812345')
+    check(h.sessions)
+    expect(getStore().runs.wulver).toMatchObject({ phase: 'wait', doing: SHELL })
+    h.sessions = { wulver: connected }
+    check(h.sessions)  // cancelled: only the one that waited is forgotten
+    expect(getStore().runs.wulver.picks.map((p) => p.session)).toEqual([SHELL])
+    over()
+    await flush()
+    expect(brought()).toEqual([SHELL])
+    expect(getStore().runs.wulver).toBeUndefined()
+  })
+
+  it('keeps going when the node comes before it is back', async () => {
+    let over = () => {}
+    h.slow = new Promise((ok) => { over = ok })
+    h.sessions = { wulver: asking }
+    afterWindow('wulver', [{ session: CLAUDE, message: '' }], '812345')
+    continueTab('wulver', wulver, onLogin, {}, '')
+    h.sessions = { wulver: { ...connected, node: 'n0057', job: '812399' } }
+    check(h.sessions)
+    check(h.sessions)
+    expect(brought()).toEqual([SHELL])  // one at a time
+    over()
+    await flush(); await flush()
+    expect(brought()).toEqual([SHELL, CLAUDE])
+    expect(getStore().runs.wulver).toMatchObject({ phase: 'done', done: [SHELL, CLAUDE] })
   })
 })
 
