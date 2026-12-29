@@ -65,6 +65,8 @@ def test_the_slurm_check_answers_in_every_login_shell(shell, has, tmp_path):
     bin_.mkdir()
     for tool in ("bash", "sh"):
         (bin_ / tool).symlink_to(shutil.which(tool))
+    # PackageKit's answer to an unknown command (/etc/profile.d) asks gettext, and itself without end when there is none
+    (bin_ / "gettext").symlink_to(shutil.which("true"))
     if has:
         (bin_ / "sinfo").write_text("#!/bin/sh\n")
         (bin_ / "sinfo").chmod(0o755)

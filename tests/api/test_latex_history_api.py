@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import threading
 import time
 
 import pytest
@@ -99,6 +100,38 @@ def test_a_push_that_must_ask_where_it_goes_says_the_two_branches(h, repo, tmp_p
     end = wait(h, "latex-git", lambda e: e["id"] == job["id"] and e["done"])
     assert end["error_kind"] == "push-where"
     assert end["details"] == {"branch": "work", "target": "main", "remote": "origin"}
+
+
+@pytest.mark.parametrize(("to", "branch"), [("own", "work"), ("upstream", "main")])
+def test_a_push_goes_where_you_said(h, repo, tmp_path, to, branch):
+    origin = tmp_path / "origin.git"
+    git(repo, "clone", "-q", "--bare", str(repo), str(origin))
+    git(repo, "remote", "add", "origin", str(origin))
+    git(repo, "fetch", "-q")
+    git(repo, "switch", "-q", "-c", "work", "--track", "origin/main")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "Mine")
+    job = sync.git_sync("wulver", str(repo), True, to)
+    assert wait(h, "latex-git", lambda e: e["id"] == job["id"] and e["done"])["ok"]
+    assert git(origin, "log", "-1", "--format=%s", branch).strip() == "Mine"
+    assert ("work" in git(origin, "branch", "--list", "work")) == (to == "own")
+
+
+def test_settling_waits_for_the_push_that_still_runs(h, repo):
+    with jobs.alone("push", "wulver", str(repo)), pytest.raises(RuntimeError, match="Wait for the push"):
+        sync.git_settle("wulver", str(repo), "main.tex", [{"take": "mine"}])
+
+
+def test_the_state_of_a_push_names_the_job_that_still_runs(h, repo, monkeypatch):
+    monkeypatch.setattr(sync.sync, "status", lambda _ssh, _folder: {"push": True})
+    go = threading.Event()
+    job = jobs.run("push", "wulver", str(repo), lambda _step: {} if go.wait(30) else {})
+    assert sync.git_sync_state("wulver", str(repo) + "/")["running"] == job["id"]
+    go.set()
+    wait(h, "latex-git", lambda e: e["id"] == job["id"] and e["done"])
+    end = time.time() + 10
+    while sync.git_sync_state("wulver", str(repo))["running"] and time.time() < end:
+        time.sleep(0.02)
+    assert sync.git_sync_state("wulver", str(repo))["running"] == ""
 
 
 def test_old_version_pdf(h, repo):
