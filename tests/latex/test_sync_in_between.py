@@ -279,6 +279,14 @@ def test_rules_that_cant_be_read_make_no_version(tmp_path):
     assert versions(repo) and not on_origin(repo, SECRET)
 
 
+def test_a_gitignore_that_is_a_link_stops_no_version(tmp_path):
+    """git never reads such a one, and warns each time."""
+    repo, _ = pair(tmp_path, {"m.tex": "a\n", "rules": "*.env\n"})
+    (repo / ".gitignore").symlink_to("rules")
+    backed_up(repo)
+    assert on_origin(repo, "an edit")
+
+
 def test_a_remote_branch_that_moves_meanwhile_is_not_what_comes_in(tmp_path, monkeypatch):
     """Something else fetches after the files were looked at: its commit has a file that you ignore."""
     repo, co = pair(tmp_path, {"m.tex": TEXT, ".gitignore": "*.env\n"})
