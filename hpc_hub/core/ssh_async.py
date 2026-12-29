@@ -392,6 +392,7 @@ def pinned_keys(host: str, port: int) -> list:
 
 KNOWN_LOCK = "known-hosts.lock"  # in the runtime folder (yours only)
 KNOWN_WAIT = 2.0  # seconds a sign-in waits for its turn: looking a key up and adding it takes a moment
+KNOWN_PAUSE = 0.1  # seconds before it connects again for its turn, which others may have taken once more
 KNOWN_SPIN = 0.05  # seconds of that in which this process's other connections stand still
 
 
@@ -814,9 +815,13 @@ class AsyncSshMaster(SshMaster):
         # time" (2026-12-06, Windows). The whole login gets timeout now, as OpenSSH's does (SshMaster.start).
         async def once(**more):
             self._client, self._lost, self._reached, self._busy, self._why = None, False, False, False, ""
+            try:
+                known = self._known_hosts()
+            except OSError as e:  # the folder of the computer's own list is closed to you
+                raise self._error(self._unusable(self.cfg.host, e))
             return await asyncssh.create_connection(
                 lambda: _Client(self), self.cfg.host, self.cfg.port, username=self.username,
-                known_hosts=self._known_hosts(), preferred_auth=self._auth,
+                known_hosts=known, preferred_auth=self._auth,
                 keepalive_interval=_pace[0], keepalive_count_max=_pace[1],
                 connect_timeout=timeout, login_timeout=timeout, **{**options, **more})
 
@@ -834,6 +839,7 @@ class AsyncSshMaster(SshMaster):
                     until = until or time.monotonic() + KNOWN_WAIT
                     if time.monotonic() > until or not await _turn_is_free(until):
                         raise
+                    await asyncio.sleep(KNOWN_PAUSE)
         try:
             conn, _ = await connect()
         except OSError as e:
@@ -985,10 +991,11 @@ class AsyncSshMaster(SshMaster):
     @staticmethod
     def _unusable(host: str, e: Exception) -> str:
         """known_hosts (or the computer's) can't be read or made: which file, and what is wrong with it. Never with the
-        system's "Permission denied" or "Connection timed out": those are ssh's words too, and the card took them for
-        a password the cluster refused or a cluster that can't be reached (connect/messages.py)."""
+        system's "Permission denied", "Connection timed out" or "No route to host": those are ssh's words too, and the
+        card took them for a password the cluster refused or a cluster that can't be reached (connect/messages.py)."""
         why = (t("backend.ssh.fileNoAccess") if isinstance(e, PermissionError)
-               else t("backend.ssh.fileNoAnswer") if isinstance(e, TimeoutError)
+               else t("backend.ssh.fileNoAnswer") if isinstance(e, TimeoutError | ConnectionError)
+               or getattr(e, "errno", None) in (errno.EHOSTUNREACH, errno.ENETUNREACH)
                else str(getattr(e, "strerror", None) or e))
         return t("backend.ssh.knownHostsUnusable", host=host, file=str(getattr(e, "filename", None) or KNOWN_HOSTS),
                  error=why)

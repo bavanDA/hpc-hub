@@ -1477,3 +1477,69 @@ def test_a_server_that_hangs_up_changed_its_key_only_when_it_has_none_of_the_kno
             _other_key_known(server, ssh_async.KNOWN_HOSTS, known)
         said, asked = _refused(server)
     assert (CHANGED in said) is changed and asked == [], said
+
+
+def _counted(monkeypatch) -> list:
+    """One entry for each connection a sign-in made."""
+    made, connect = [], asyncssh.create_connection
+
+    async def count(*args, **kw):
+        made.append(1)
+        return await connect(*args, **kw)
+    monkeypatch.setattr(asyncssh, "create_connection", count)
+    return made
+
+
+@pytest.mark.parametrize("why", ["changed", "unreadable"])
+def test_a_refused_key_isnt_tried_again(sshd, monkeypatch, why):
+    """Only a turn that another HPC Hub had is worth another try."""
+    if why == "changed":
+        _other_key_known(sshd, ssh_async.KNOWN_HOSTS)
+    else:
+        ssh_async.KNOWN_HOSTS.mkdir(parents=True)
+    made = _counted(monkeypatch)
+    _refused(sshd)
+    assert len(made) == 1
+
+
+def test_a_turn_that_others_take_each_time_makes_few_connections(sshd, monkeypatch):
+    @contextmanager
+    def taken(spin=1.0):
+        if spin:
+            raise TimeoutError("another HPC Hub is adding a key")
+        yield
+    monkeypatch.setattr(ssh_async, "_known_hosts_turn", taken)
+    monkeypatch.setattr(ssh_async, "KNOWN_WAIT", 1.0)
+    made = _counted(monkeypatch)
+    said, asked = _refused(sshd)
+    assert "Another HPC Hub" in said and asked == [] and 2 <= len(made) <= 11, len(made)
+
+
+def test_a_connection_that_is_reset_says_a_changed_key_too(monkeypatch):
+    """The cluster has no key of the known kind, and its end of the connection came as the system's error."""
+    m = ssh_async.AsyncSshMaster(ClusterConfig(id="t", name="T", host="cluster.example"), "u", {}, lambda said: None)
+    kinds = [b"curve25519-sha256", b"rsa-sha2-512"]
+    said = b"\x14" + bytes(16) + b"".join(len(n).to_bytes(4, "big") + n for n in kinds)
+    known = asyncssh.generate_private_key("ssh-ed25519").convert_to_public()
+
+    async def reset(_timeout):
+        m._client = types.SimpleNamespace(conn=types.SimpleNamespace(
+            get_server_host_key=lambda: None, _server_kexinit=said, _trusted_host_keys=[known], _trusted_ca_keys=[]))
+        raise ConnectionResetError(104, "Connection reset by peer")
+    monkeypatch.setattr(m, "_connect", reset)
+    with pytest.raises(ssh.SshError, match=CHANGED):
+        m.start(timeout=5)
+
+
+def test_a_read_that_fails_halfway_names_its_own_file(sshd, monkeypatch):
+    ssh_async.SYSTEM_KNOWN_HOSTS.parent.mkdir(parents=True, exist_ok=True)
+    ssh_async.SYSTEM_KNOWN_HOSTS.write_text("")
+    read = Path.read_text
+
+    def halfway(self, *args, **kw):
+        if self == ssh_async.SYSTEM_KNOWN_HOSTS:
+            raise OSError(5, "Input/output error")  # names no file
+        return read(self, *args, **kw)
+    monkeypatch.setattr(Path, "read_text", halfway)
+    said, _ = _refused(sshd)
+    assert str(ssh_async.SYSTEM_KNOWN_HOSTS) in said and "Input/output error" in said, said

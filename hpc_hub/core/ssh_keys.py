@@ -115,8 +115,10 @@ old() {
 }
 # still ours: a command that stood still for over a minute lost it, and another one may have written since
 mine() { [ -z "$l" ] || [ -d "$l/$me" ]; }
+began=$(date +%s 2>/dev/null)
+# a second wait gets what is left of 15 s in all, as the sign-in waits 20: it takes no lock early, it gives up
 turn() {
-l=; i=0; since=$(date +%s 2>/dev/null)
+l=; i=0; late=; since=$(date +%s 2>/dev/null)
 until lock; do
 # not a folder, so no lock of ours, and nothing would ever take it away: go on without one
   if [ -h "$f.hpchub.lock" ] || { [ -e "$f.hpchub.lock" ] && [ ! -d "$f.hpchub.lock" ]; }; then break; fi
@@ -125,6 +127,7 @@ until lock; do
     if kill -0 "${h##*.}" 2>/dev/null; then at=1; else i=100; fi
   fi
   if [ $i -ge 10 ] && old; then at=; i=100; fi
+  if [ -n "$late" ] && [ $i -lt 100 ]; then at=1; i=100; fi
   if [ $i -ge 100 ]; then
     [ -z "$at" ] || fail "$same: another HPC Hub is still at work on it. Try again in a moment."
     printf '%s\n' "$h" | while IFS= read -r x; do [ -z "$x" ] || rmdir "$f.hpchub.lock/$x" 2>/dev/null; done
@@ -135,7 +138,8 @@ until lock; do
   if sleep 0.1 2>/dev/null; then i=$((i+1)); else sleep 1; i=$((i+10)); fi
   # by the clock too: on a busy computer a hundred rounds take longer than a sign-in waits
   now=$(date +%s 2>/dev/null)
-  if [ $i -ge 10 ] && [ $((${now:-0}-${since:-0})) -ge 10 ]; then i=100; fi
+  if [ $i -ge 10 ] && [ $((${now:-0}-${since:-0})) -ge 10 ]; then i=100
+  elif [ $i -ge 10 ] && [ $((${now:-0}-${began:-0})) -ge 15 ]; then late=1; fi
 done
 }
 turn
