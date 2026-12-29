@@ -197,7 +197,34 @@ def test_text_that_leaves_a_file_is_named(tmp_path, how):
     clean(repo)
 
 
+def test_a_file_outside_the_sparse_checkout_holds_up_no_stop(tmp_path):
+    """git calls it changed all the time, also when the copy has it."""
+    repo, co = pair(tmp_path, {"m.tex": TEXT, "far/c.txt": "cell\n"})
+    write(co / "m.tex", "theirs\n" + TEXT)
+    commit(co, push=True)
+    write(repo / "m.tex", "mine\n" + TEXT)
+    commit(repo, "Mine")
+    git(repo, "sparse-checkout", "set", "--no-cone", "/*", "!/far/")
+    write(repo / "far/c.txt", "typed\n")
+    assert len(latest(repo)["spots"]) == 1
+    assert stop(repo)["stopped"] and kept_somewhere(repo, "typed")
+    clean(repo)
+
+
 # Text saved just as a step writes over the files
+
+def saves_late(tmp_path, monkeypatch, file):
+    """At git's last look before the files are written an editor saves the file, once."""
+    late, real = tmp_path / "bin/git", shutil.which("git")
+    write(late, f"""#!/bin/bash
+if [ "$*" = "diff-files --quiet --ignore-submodules=all" ] && [ ! -e {tmp_path}/late ]; then
+  : > {tmp_path}/late; echo "saved just now" >> {file}
+fi
+exec {real} "$@"
+""")
+    late.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{late.parent}:{os.environ['PATH']}")
+
 
 @pytest.mark.parametrize("step", ["stop in the pull", "stop after it", "settle"])
 def test_text_saved_as_a_step_writes_is_kept(tmp_path, monkeypatch, step):
@@ -211,22 +238,45 @@ def test_text_saved_as_a_step_writes_is_kept(tmp_path, monkeypatch, step):
         (repo / "m.tex").unlink()
     paused = latest(repo)
     assert len(paused["spots"]) == 1
-    # git's last look before the files are written: the editor saves right before it, once
-    late, real = tmp_path / "bin/git", shutil.which("git")
-    write(late, f"""#!/bin/bash
-if [ "$*" = "diff-files --quiet --ignore-submodules=all" ] && [ ! -e {tmp_path}/late ]; then
-  : > {tmp_path}/late; echo "saved just now" >> {repo}/m.tex
-fi
-exec {real} "$@"
-""")
-    late.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{late.parent}:{os.environ['PATH']}")
+    saves_late(tmp_path, monkeypatch, repo / "m.tex")
     if step == "settle":
         assert pick(repo, paused, "mine")["done"]
     else:
         assert stop(repo)["stopped"]
     assert (tmp_path / "late").exists() and kept_somewhere(repo, "saved just now")
     clean(repo)
+
+
+@pytest.mark.parametrize("step", ["get the latest", "switch"])
+def test_text_saved_as_your_changes_are_put_aside_is_kept(tmp_path, monkeypatch, step):
+    repo, co = pair(tmp_path, {"m.tex": TEXT, "b.tex": TEXT})
+    write(co / "b.tex", "theirs\n" + TEXT)
+    commit(co, push=True)
+    git(repo, "branch", "other")
+    write(repo / "m.tex", "mine\n" + TEXT)
+    saves_late(tmp_path, monkeypatch, repo / "m.tex")
+    if step == "switch":
+        with pytest.raises(GitError):
+            branches.switch(LocalShell(), str(repo), "other", "keep", lambda s: None)
+    else:
+        assert latest(repo)["done"]
+    assert (tmp_path / "late").exists() and (repo / "m.tex").read_text().endswith("saved just now\n")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")
+def test_rules_that_cant_be_read_make_no_version(tmp_path):
+    """git only warns, and takes the file for one that no rule names."""
+    repo, _ = pair(tmp_path, {"m.tex": "a\n"})
+    write(repo / ".git/info/exclude", "*.env\n")
+    write(repo / "key.env", SECRET)
+    (repo / ".git/info/exclude").chmod(0)
+    with pytest.raises(GitError):
+        backed_up(repo)
+    assert not versions(repo)
+    (repo / ".git/info/exclude").chmod(0o600)
+    write(repo / "m.tex", "b\n")
+    backed_up(repo)
+    assert versions(repo) and not on_origin(repo, SECRET)
 
 
 def test_a_remote_branch_that_moves_meanwhile_is_not_what_comes_in(tmp_path, monkeypatch):

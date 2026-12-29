@@ -138,6 +138,7 @@ CLEAR = HEAD + CLOSED + STANDS + STILL.replace("$1", "$4").replace("$2", "$1") +
 sed -z 's#^#./#' "$tmp/touched" | xargs -0 -r sh -c 'find "$@" -maxdepth 0 -type f ! -perm /077 -print0' sh \
   2> /dev/null > "$tmp/closed"
 mv -f -- "$tmp/closed" "$gd/hpc-hub/closed" || exit 1
+still "$(own_of "$3")" || { printf 'changed\0'; exit 0; }
 git reset -q  # unstaged first: a file only staged stays, as a new file
 clear_way && git reset -q --hard && closed || exit 1
 printf 'clear\0'

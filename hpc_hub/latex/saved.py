@@ -82,11 +82,11 @@ SYNC_ORIG, SYNC_ASIDE = "refs/worktree/hpc-hub/sync/orig", "refs/worktree/hpc-hu
 # Shell functions. A step that can change .gitignore first keeps the ones there are in <git dir>/hpc-hub/rules/<id>
 # (files_now.py, hide), until it is over. Of the names in the file $1 (each ./name and a NUL), one a line as built.py
 # has them: hb_before, those that git ignored by any of these; hb_now, those it ignores now. They fail when git can't
-# say. -v -n: git before 2.26 prints a name that a ! rule takes back too. (macOS's own awk ends an expression at a / in
-# brackets.)
+# say, or can't read a list of rules (it only warns then). -v -n: git before 2.26 prints a name that a ! rule takes back
+# too. (macOS's own awk ends an expression at a / in brackets.)
 IGNORED = r"""hb_ask() {
-  git check-ignore -v -n --no-index -z --stdin < "$1" > "$1.said" 2> /dev/null
-  [ $? -le 1 ] && LINES < "$1.said" |
+  LC_ALL=C git check-ignore -v -n --no-index -z --stdin < "$1" > "$1.said" 2> "$1.no"
+  [ $? -le 1 ] && ! grep -q "unable to access" "$1.no" && LINES < "$1.said" |
     LC_ALL=C awk 'NR % 4 == 3 { r = $0 } NR % 4 == 0 && r != "" && r !~ /^!/ { print substr($0, 3) }'
 }
 hb_before() {

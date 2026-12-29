@@ -265,9 +265,16 @@ trees() {
 }
 
 # The files are still what trees() saw, and those that no tree holds what the copy $1 has: asked just before a step
-# writes over them, as someone may write in one at any time
+# writes over them, as someone may write in one at any time. git add passes over a file outside a sparse checkout, so
+# git calls such a file changed all the time: it is what trees() saw when the copy has it as it is
 still() {
-  GIT_INDEX_FILE=$tmp/index git diff-files --quiet --ignore-submodules=all && { [ -z "$1" ] || own_holds "$1"; }
+  GIT_INDEX_FILE=$tmp/index git diff-files --quiet --ignore-submodules=all || {
+    [ -n "$1" ] &&
+      GIT_INDEX_FILE=$tmp/index git diff-files -z --name-only --ignore-submodules=all > "$tmp/other" &&
+      sort -zu "$tmp/raw" > "$tmp/whole" && sort -zu "$tmp/other" | comm -z -23 - "$tmp/whole" > "$tmp/other2" &&
+      [ ! -s "$tmp/other2" ]
+  } || return 1
+  [ -z "$1" ] || own_holds "$1"
 }
 
 # "big" when the files in the list $1 are too much to copy
@@ -599,7 +606,9 @@ staged "$3" "$2" || exit 1
 own_copy || exit 1
 c=$(git commit-tree "$mine" -p "$h" -m "$3" ${token:+-m "own: $token"}) || exit 1
 trees || exit 1
-if [ "$mine" != "$(git rev-parse "$c^{tree}")" ] || ! own_same "$token"; then unhide; printf 'changed\0'; exit 0; fi
+if [ "$mine" != "$(git rev-parse "$c^{tree}")" ] || ! own_same "$token" || ! still "$token"; then
+  unhide; printf 'changed\0'; exit 0
+fi
 git update-ref "$1" "$c" && git reset -q || exit 1
 clear_way && git reset -q --hard || exit 1
 printf 'laid by\0'
