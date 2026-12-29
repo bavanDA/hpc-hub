@@ -217,6 +217,7 @@ GNU_TOOLS = {
     # saving a file: readlink -f, chmod --reference
     "api/test_latex_api.py::test_files_read_write_and_manage_inside_the_project_only",
     "api/test_latex_history_api.py::test_a_save_keeps_a_version",
+    "api/test_latex_history_api.py::test_switch_is_a_job_with_steps",  # sort -z, sed -z
     *(f"api/test_latex_assist_api.py::{t}" for t in (
         "test_write_message_in_the_background", "test_ask_about_a_commit_with_a_one_time_choice",
         "test_a_one_time_choice_keeps_your_agent", "test_ask_about_lines", "test_cancel",
@@ -304,7 +305,11 @@ GNU_TOOLS = {
     *(f"latex/test_history.py::{t}" for t in (  # head -z, chmod --reference
         "test_changes_now_include_new_files_but_not_build_files", "test_saved_versions_leave_index_and_files_alone",
         "test_changes_to_the_same_file_can_still_come_along", "test_safe_push_pulls_first_and_brings_changes_back",
-        "test_a_spot_to_settle_stops_before_the_push", "test_stop_puts_everything_back")),
+        "test_a_spot_to_settle_stops_before_the_push", "test_stop_puts_everything_back",
+        "test_switch_brings_changes_along_when_they_do_not_clash",  # sort -z, sed -z, grep -z
+        "test_a_clash_is_found_and_keep_gives_them_back_on_return",
+        "test_keep_works_on_a_branch_whose_name_has_shell_characters")),
+    "latex/test_latex_build_inside.py::test_saved_versions_leave_out_what_builds_made",  # sort -z
     # a safe pull saves its state with chmod --reference; gh's release is checked with sha256sum
     "latex/test_github.py::test_get_the_latest_turned_down_by_github_says_what_to_do",
     *(f"latex/test_sync_keeps_edits.py::{t}" for t in (  # the scripts of a push: stat -c, uniq -z, sha256sum
