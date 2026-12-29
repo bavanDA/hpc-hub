@@ -2,16 +2,20 @@
 node from salloc (through the bridge), left running on disconnect. The cluster is tests/fake_sshd.py, its Slurm
 three scripts."""
 
+import errno
 import os
 import threading
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
-pytest.importorskip("asyncssh")
+asyncssh = pytest.importorskip("asyncssh")
 
 from hpc_hub.connect.askpass_server import AskpassServer  # noqa: E402
 from hpc_hub.connect.session import ClusterSession, State  # noqa: E402
-from hpc_hub.core import ssh_async  # noqa: E402
+from hpc_hub.core import my_key, ssh_async  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from hpc_hub.core.credentials import Login  # noqa: E402
 
@@ -239,3 +243,93 @@ def test_a_new_push_signs_in_again_with_the_same_password(cluster, sshd, monkeyp
     assert sshd.duo == [["1"], ["1"]] and not s.wrong_password and not rec.asked
     assert State.ERROR not in rec.states and State.DISCONNECTED not in rec.states
     s.disconnect()
+
+
+# -- the card says why the server's key was refused --------------------------------------------------------------------
+
+def _unreadable(sshd, monkeypatch) -> None:
+    def denied(self, path, strict=False, say=True):
+        if strict:
+            raise PermissionError(13, "Permission denied", str(path))
+        return ""
+    monkeypatch.setattr(ssh_async.AsyncSshMaster, "_read_known", denied)
+
+
+def _slow_disk(sshd, monkeypatch, error=TimeoutError(errno.ETIMEDOUT, "Connection timed out")) -> None:
+    def late(self, path, strict=False, say=True):
+        if strict:
+            error.filename = str(path)
+            raise error
+        return ""
+    monkeypatch.setattr(ssh_async.AsyncSshMaster, "_read_known", late)
+
+
+def _no_way_to_the_disk(sshd, monkeypatch) -> None:
+    _slow_disk(sshd, monkeypatch, OSError(errno.EHOSTUNREACH, "No route to host"))
+
+
+def _closed_folder(sshd, monkeypatch) -> None:
+    """The computer's own list is in a folder you can't enter."""
+    is_file = Path.is_file
+
+    def closed(self, **kw):
+        if self == ssh_async.SYSTEM_KNOWN_HOSTS:
+            raise PermissionError(errno.EACCES, "Permission denied", str(self))
+        return is_file(self, **kw)
+    monkeypatch.setattr(Path, "is_file", closed)
+
+
+def _turn_taken(sshd, monkeypatch) -> None:
+    @contextmanager
+    def taken(spin=0.0):
+        raise TimeoutError("another HPC Hub is adding a key")
+        yield
+    monkeypatch.setattr(ssh_async, "_known_hosts_turn", taken)
+    monkeypatch.setattr(ssh_async, "KNOWN_WAIT", 0.1)
+
+
+def _changed(sshd, monkeypatch) -> None:
+    ssh_async.KNOWN_HOSTS.parent.mkdir(parents=True, exist_ok=True)
+    other = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode()
+    ssh_async.KNOWN_HOSTS.write_text(f"[127.0.0.1]:{sshd.port} {other}")
+
+
+REASONS = [(_unreadable, "you have no access to it"), (_slow_disk, "its disk doesn't answer"),
+           (_no_way_to_the_disk, "its disk doesn't answer"), (_closed_folder, "you have no access to it"),
+           (_turn_taken, "Another HPC Hub on this computer"), (_changed, "is not the server it was before")]
+
+
+@pytest.mark.parametrize("factor", ["duo", "code"])
+@pytest.mark.parametrize("refuse,said", REASONS)
+def test_the_card_says_why_the_servers_key_was_refused(cluster, sshd, monkeypatch, refuse, said, factor):
+    """In its own words: never as a password the cluster refused, or a cluster that can't be reached."""
+    cfg, askpass, _ = cluster
+    refuse(sshd, monkeypatch)
+    rec = Recorder()
+    s = ClusterSession(replace(cfg, second_factor=factor), askpass, rec)
+    s.connect(Login("u", "pw"), None)
+    assert rec.done.wait(30)
+    assert s.state == State.ERROR and said in s.detail, s.detail
+    assert not s.wrong_password and not rec.asked and sshd.duo == []
+
+
+@pytest.mark.parametrize("refuse,said", REASONS)
+def test_the_key_test_says_why_the_servers_key_was_refused(cluster, sshd, monkeypatch, refuse, said):
+    cfg, _, tmp = cluster
+    refuse(sshd, monkeypatch)
+    got = my_key.test_asyncssh(my_key.MyKey(str(tmp / "id"), "ed25519", "", 0.0), "u", cfg)
+    if refuse is _changed:
+        assert got.reason == "host_key", got
+    else:
+        assert got.reason == "unfinished" and said in got.last and said in got.text, got
+
+
+def test_the_key_test_names_a_jump_host_that_isnt_known(cluster, monkeypatch):
+    """The cluster itself wasn't reached, so nothing is said of its key."""
+    cfg, _, tmp = cluster
+
+    async def refused(*_a, **_k):
+        raise asyncssh.HostKeyNotVerifiable("Host key is not trusted for host jump.example")
+    monkeypatch.setattr(asyncssh, "create_connection", refused)
+    got = my_key.test_asyncssh(my_key.MyKey(str(tmp / "id"), "ed25519", "", 0.0), "u", cfg)
+    assert got.reason == "unfinished" and "jump host jump.example" in got.last and got.last in got.text, got
