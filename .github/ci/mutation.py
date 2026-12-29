@@ -709,8 +709,9 @@ def first_run(mutants: Path, made: Made, said: str,
     p = plan(stats, made.names, chosen) if made.names else Plan(1, (0,), 0, 0)
     text = (f"{title}{made.all} mutants, split between {len(p.shards)} job{'s' * (len(p.shards) > 1)}. The fullest "
             f"should take about {p.minutes} minutes, or {p.hung} when a mutant hangs.\n")
-    if p.hung > LIMIT:
-        text += "\nThat is more than there is time for, so some mutants may not be reached: that job is then red.\n"
+    if p.hung > GOAL:  # not LIMIT: a shard can take much longer than planned
+        text += (f"\nThat is over the goal of {GOAL} minutes, and a job is stopped after {LIMIT}, so some mutants may "
+                 "not be reached: that job is then red.\n")
     return p, True, text
 
 

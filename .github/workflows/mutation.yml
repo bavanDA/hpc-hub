@@ -11,7 +11,8 @@ name: Mutation
 # mutmut plants no bug outside functions or in most decorated ones: mutation-targets' summary lists such changes.
 # Once a week, at night in New York, the python jobs test whole files on main instead: a portion of hpc_hub/ (by file
 # name), another one each week, so that all of it is gone through in seven months (PORTIONS in mutation.py). It should
-# be over by 8 in the morning there, and as a whole it is red when a job is.
+# be over by 8 in the morning there when its jobs take no longer than planned (GOAL), and as a whole it is red when a
+# job is.
 #
 # One job first finds each function's tests and how long they take. By that time, Python's mutants are split between 1
 # to 25 jobs (shards, by each mutant's number; 10 at once) so that each finishes within its time, and each job's
@@ -177,10 +178,11 @@ jobs:
           # timeout also gives mutmut a process group of its own (so no --foreground): a mutant that signals its group
           # (kill 0) ends mutmut, which the summary says, not the runner's worker beside this step
           limit=$((SECONDS + 240 * 60))
-          # A planted bug can make a loop endless that fills a list: at 3 GB (ulimit -d, for each program) that is a
-          # MemoryError, which its test notices. Without a limit it took the runner's 16 GB, and the job died unsaid
+          # A planted bug can make a loop endless that fills a list. At 6 GB (ulimit -d, for each program) that is a
+          # MemoryError, which most tests notice; without a limit such a job lost its runner, and nothing said why.
+          # Not less: each thread's stack counts with 8 MB, used or not, and healthy tests came to 2.5 GB that way
           mutate() (
-            ulimit -d $((3 * 1024 * 1024))
+            ulimit -d $((6 * 1024 * 1024))
             env -u FILES -u FUNCTIONS -u TESTS -u SHARD timeout --signal=INT --kill-after=2m "$((limit - SECONDS))s" \
               mutmut run --max-children 4 "$@"
           )

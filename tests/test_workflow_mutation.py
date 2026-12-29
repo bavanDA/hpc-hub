@@ -1262,7 +1262,7 @@ def test_a_shard_whose_mutants_all_timed_out_proves_nothing(statuses, passes, tm
 
 
 def test_the_first_job_says_when_there_is_too_much_for_all_the_shards(tmp_path, monkeypatch, capsys):
-    keys = [f"hpc_hub.a.x_f__mutmut_{n}" for n in range(1, 18000)]
+    keys = [f"hpc_hub.a.x_f__mutmut_{n}" for n in range(1, 9000)]
     monkeypatch.setenv("FUNCTIONS", "hpc_hub.a.x_f")
     run = mutmut_run(tmp_path, monkeypatch, keys, {}, 1)
     (run[3] / "mutmut-stats.json").write_text(json.dumps(stats({"hpc_hub.a.x_f": 300})))
@@ -1440,8 +1440,8 @@ def test_a_mutant_that_fills_the_memory_ends_only_itself(tmp_path):
     ask = "import mmap, sys; mmap.mmap(-1, int(sys.argv[1]) << 30, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)"
     (bin_ / "mutmut").write_text(f"""#!/bin/sh
 [ "$1" = run ] || exit 0
-"{sys.executable}" -c "{ask}" 1 && echo "1 GB: yes"
-"{sys.executable}" -c "{ask}" 4 || echo "4 GB: no"
+"{sys.executable}" -c "{ask}" 5 && echo "5 GB: yes"
+"{sys.executable}" -c "{ask}" 8 || echo "8 GB: no"
 exit 7
 """)
     (bin_ / "python").write_text('#!/bin/sh\n[ "$2" != shard-empty ]\n')
@@ -1453,7 +1453,7 @@ exit 7
     env = {**os.environ, "RUNNER_TEMP": str(tmp_path), "PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}"}
     res = subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=60,
                          env=env)
-    assert res.returncode == 0 and "1 GB: yes\n4 GB: no\n" in res.stdout, res.stdout + res.stderr
+    assert res.returncode == 0 and "5 GB: yes\n8 GB: no\n" in res.stdout, res.stdout + res.stderr
     assert (tmp_path / "mutmut-exit").read_text().strip() == "7"  # mutmut's own exit code still gets through
 
 
