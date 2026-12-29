@@ -18,8 +18,10 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 import traceback
@@ -34,7 +36,7 @@ from pathlib import Path
 import asyncssh
 
 from ..clusters import host_keys
-from . import applog, loopback, remote_shell, ssh_bridge, ssh_copy, ssh_turns, stall, tunnels
+from . import applog, known_hosts, loopback, remote_shell, ssh_bridge, ssh_copy, ssh_turns, stall, tunnels
 from .config import ClusterConfig
 from .fastshell import SLOTS, START, FastShellError, stop_line, wrap
 from .paths import runtime_dir
@@ -385,9 +387,62 @@ def known_files() -> list[Path]:
     return files
 
 
+def pinned() -> known_hosts.File:
+    """The keys HPC Hub came with (clusters/host_keys.py)."""
+    return known_hosts.read(host_keys.KNOWN.encode())
+
+
 def pinned_keys(host: str, port: int) -> list:
-    """The keys HPC Hub came with for host (clusters/host_keys.py); none for a host it doesn't know."""
-    return list(asyncssh.import_known_hosts(host_keys.KNOWN).match(host, "", None if port == 22 else port)[0])
+    """The keys HPC Hub came with for host; none for a host it doesn't know."""
+    return known_hosts.Known([pinned()]).match(host, "", port)[0]
+
+
+COPY, COPY_AGE = "known-", 24 * 3600  # the name of a jump host's copy, and the seconds after which one is left over
+
+
+def _clear_copies() -> None:
+    """Copies that a crash, or a program that held them, left behind. Only old ones: a login may use a new one."""
+    for folder in runtime_dir().glob(COPY + "*"):
+        try:
+            if folder.is_dir() and not folder.is_symlink() and time.time() - folder.stat().st_mtime > COPY_AGE:
+                shutil.rmtree(folder, ignore_errors=True)
+        except OSError:  # quiet: gone meanwhile; the next login looks again
+            pass
+
+
+def _settings(host: str, config, port, user):
+    """What your ssh_config says of host, read by asyncssh; more than once when it is read again for a login: with
+    Match final, or under the full name (CanonicalizeHostname)."""
+    def read(name: str, **again):
+        return asyncssh.SSHClientConnectionOptions(host=name, port=port, username=user, config=config,
+                                                   client_keys=None, agent_path=None, **again)
+    first = read(host)
+    final = first.config.has_match_final()
+    full = [f"{host}.{domain}" for domain in first.canonical_domains] if first.canonicalize_hostname else []
+    return [first, *([read(host, final=True)] if final else []),
+            *(read(name, canonical=True, final=final) for name in full)]
+
+
+def _jump_hosts(told: list, config, depth: int = 0) -> list[tuple] | None:
+    """(host, its name in known_hosts, port, files) of each jump host asyncssh may look up on the way that these
+    settings (_settings) describe; a jump host's own jump hosts too. files: the known_hosts OpenSSH reads for it.
+    None: there is no jump host."""
+    found, unsure = [], len(told) > 1
+    for each in told:
+        if not isinstance(each.tunnel, str) or depth > 8:  # deeper: a circle, which asyncssh ends
+            continue
+        for n, hop in enumerate(each.tunnel.split(",")):
+            who, _, place = hop.rpartition("@")
+            name, _, its = place.rpartition(":") if ":" in place else (place, "", "")
+            jump = _settings(name, config, int(its) if its else (), who or ())
+            for one in jump:
+                yours, computers = (one.config.get(k) for k in ("UserKnownHostsFile", "GlobalKnownHostsFile"))
+                found.append((one.host, one.host_key_alias or one.host, one.port, [Path(f).expanduser() for f in (
+                    *([KNOWN_HOSTS] if yours is None else yours),
+                    *(known_files()[1:] if computers is None else computers))]))
+            if n == 0:  # the next ones are reached through the one before, not by their own jump hosts
+                found += _jump_hosts(jump, config, depth + 1) or []
+    return found if found or unsure else None
 
 
 KNOWN_LOCK = "known-hosts.lock"  # in the runtime folder (yours only)
@@ -453,6 +508,33 @@ def jump_host_message(host: str, reason: str) -> str:
     return t("backend.ssh.jumpHostKey", jump=named[1] if named else "", host=host)
 
 
+SHA1_KEYS = {"ssh-rsa", "ssh-dss", "ssh-rsa-cert-v01@openssh.com", "ssh-dss-cert-v01@openssh.com"}
+
+
+def old_key_message(host: str, reason: str) -> str | None:
+    """What to say when all the server can sign its host key with is SHA-1, which asyncssh refuses, as OpenSSH does.
+    reason: asyncssh's, which lists all it knows itself. None: it is about something else."""
+    offered = re.search(r"No matching host key algorithm.* received (\S+)$", reason)
+    if not offered or not set(offered[1].split(",")) <= SHA1_KEYS:
+        return None
+    return t("backend.ssh.oldHostKey", host=host, offered=offered[1].replace(",", ", "))
+
+
+def revoked_key_message(host: str, places: list) -> str:
+    """The server showed a key somebody marked as not to be trusted any more. places: (its name in known_hosts, port,
+    files) where that line may be."""
+    where = next((f for name, port, files in places for f in files
+                  if known_hosts.Known([_parsed(f)]).match(name, "", port)[2]), KNOWN_HOSTS)
+    return t("backend.ssh.hostKeyRevoked", host=host, file=str(where))
+
+
+def _parsed(path: Path) -> known_hosts.File:
+    try:
+        return known_hosts.read(path.read_bytes())
+    except OSError:  # quiet: a file that can't be read says nothing here; a login says so (_read_known)
+        return known_hosts.read(b"")
+
+
 def changed_key_message(host: str, where: Path | None) -> str:
     """A changed host key: whose key it differs from, and how to go on when the cluster really changed it."""
     said = t("backend.ssh.keyShipped") if where is None else t("backend.ssh.keyInFile", file=str(where))
@@ -466,20 +548,11 @@ def warn_unpinned(host: str, port: int, log: Callable[[str], None]) -> None:
     if not pins:
         return
     for f in known_files():
-        try:
-            text = f.read_text(encoding="utf-8", errors="replace")
-        except OSError:  # quiet: a file that can't be read gives no key to warn about
-            continue
-        for line in text.splitlines():
-            try:
-                keys = asyncssh.import_known_hosts(line + "\n").match(host, "", None if port == 22 else port)[0]
-            except ValueError:  # quiet: a line that can't be read trusts nothing (_read_known says so)
-                continue
-            for key in keys:
-                if key not in pins:
-                    log(f"ssh: Warning: {f} has a key for {host} ({key.get_algorithm()} {key.get_fingerprint()}) "
-                        "that isn't the one HPC Hub came with. It is trusted because it is there: if you didn't add "
-                        "it after the cluster's staff said its key changed, take that line out.")
+        for key in known_hosts.Known([_parsed(f)]).match(host, "", port)[0]:
+            if key not in pins:
+                log(f"ssh: Warning: {f} has a key for {host} ({key.get_algorithm()} {key.get_fingerprint()}) "
+                    "that isn't the one HPC Hub came with. It is trusted because it is there: if you didn't add "
+                    "it after the cluster's staff said its key changed, take that line out.")
 
 
 class _Client(asyncssh.SSHClient):
@@ -745,6 +818,8 @@ class AsyncSshMaster(SshMaster):
         self._lost = False
         self._reached = False  # this login got as far as the cluster itself, past any jump host
         self._client: _Client | None = None  # this login's connection, from its first moment
+        self._jumps: list[tuple] = []  # the jump hosts on the way (_jump_hosts)
+        self._name = cfg.host  # the cluster's name in known_hosts: your HostKeyAlias, if one is set
         self._busy = False  # the cluster's key was refused only because another HPC Hub had the turn at known_hosts
         self._why = ""  # why the cluster's key was refused, when it isn't that it changed
         self._bridge: asyncio.Server | None = None
@@ -768,13 +843,24 @@ class AsyncSshMaster(SshMaster):
             raise self._error(t("backend.ssh.permissionDenied", who=f"{self.username}@{self.cfg.host}",
                                 how=self._auth))
         except asyncssh.HostKeyNotVerifiable as e:
+            if e.reason.startswith(("Host key is revoked", "Host CA key is revoked")):
+                named = re.search(r" for host (\S+)", e.reason)
+                host = self.cfg.host if self._reached or not named else named[1]
+                places = [(self._name, self.cfg.port, self._known_files())] if self._reached else [
+                    place for jump, *place in self._jumps if jump == host]
+                raise self._error(revoked_key_message(host, places))
             if not self._reached:
                 raise self._error(jump_host_message(self.cfg.host, e.reason))
+            if e.reason.startswith(("Certificate ", "Host CA ")):  # its key may be the one it always had
+                raise self._error(t("backend.ssh.hostCertificate", host=self.cfg.host, reason=e.reason))
             raise self._error(self._why or changed_key_message(self.cfg.host, self._pinned_in()))
         except asyncssh.Error as e:
             if self._another_kind():
                 raise self._error(changed_key_message(self.cfg.host, self._pinned_in()))
-            raise self._error(e.reason or str(e) or t("backend.ssh.loginFailed"))
+            jumps = {jump[0] for jump in self._jumps}
+            old = (old_key_message(self.cfg.host, e.reason) if self._reached
+                   else old_key_message(jumps.pop(), e.reason) if len(jumps) == 1 else None)
+            raise self._error(old or e.reason or str(e) or t("backend.ssh.loginFailed"))
         except TimeoutError:
             raise self._error(t("backend.ssh.loginTimedOut"))
         except FileNotFoundError as e:
@@ -784,6 +870,8 @@ class AsyncSshMaster(SshMaster):
                 raise self._error(changed_key_message(self.cfg.host, self._pinned_in()))
             raise self._error(t("backend.ssh.connectFailed", host=self.cfg.host, port=self.cfg.port,
                                 error=str(e.strerror or e)))
+        except ValueError as e:  # your ssh_config, or a known_hosts file it names, can't be read: it says which line
+            raise self._error(str(e) or t("backend.ssh.loginFailed"))
         warn_unpinned(self.cfg.host, self.cfg.port, self.log)
 
     @property
@@ -796,7 +884,7 @@ class AsyncSshMaster(SshMaster):
         return SshError(message)
 
     async def _connect(self, timeout: float) -> None:
-        self._client = None
+        self._client, self._jumps, self._name = None, [], self.cfg.host
         try:
             KNOWN_HOSTS.parent.mkdir(parents=True, exist_ok=True)
             KNOWN_HOSTS.touch(exist_ok=True)
@@ -816,12 +904,12 @@ class AsyncSshMaster(SshMaster):
         async def once(**more):
             self._client, self._lost, self._reached, self._busy, self._why = None, False, False, False, ""
             try:
-                known = self._known_hosts()
+                known = await asyncio.to_thread(self._known_ready)
             except OSError as e:  # the folder of the computer's own list is closed to you
                 raise self._error(self._unusable(self.cfg.host, e))
             return await asyncssh.create_connection(
                 lambda: _Client(self), self.cfg.host, self.cfg.port, username=self.username,
-                known_hosts=known, preferred_auth=self._auth,
+                known_hosts=known.match, preferred_auth=self._auth,
                 keepalive_interval=_pace[0], keepalive_count_max=_pace[1],
                 connect_timeout=timeout, login_timeout=timeout, **{**options, **more})
 
@@ -841,7 +929,12 @@ class AsyncSshMaster(SshMaster):
                         raise
                     await asyncio.sleep(KNOWN_PAUSE)
         try:
-            conn, _ = await connect()
+            folder = await asyncio.to_thread(self._jump_hosts_known, options)
+            try:
+                conn, _ = await connect(**({"config": self._with_copy(options, folder)} if folder else {}))
+            finally:
+                if folder:
+                    self._remove_copy(folder)
         except OSError as e:
             if e.errno != errno.ENOENT:  # a network error; ENOENT is always a file here, never the connection
                 raise
@@ -849,6 +942,7 @@ class AsyncSshMaster(SshMaster):
             # skips a missing key, asyncssh gives up. So sign in again without that file, as ssh would.
             self.log(f"ssh: Your SSH settings (.ssh/config) name {e.filename or 'a file'}, which isn't there. "
                      "Signing in without them.")
+            self._jumps, self._name = [], self.cfg.host
             conn, _ = await connect(config=[])
         if BRIDGE:
             await self._open_bridge(conn)
@@ -894,63 +988,102 @@ class AsyncSshMaster(SshMaster):
             if line.strip():
                 self.log(f"ssh: {line.rstrip()}")
 
+    def _jump_hosts_known(self, options: dict) -> str | None:
+        """A folder with a known_hosts of its own for the jump hosts your ssh_config leads through; None without any.
+        asyncssh reads known_hosts for a jump host by itself, with its own rules (known_hosts.py), so it gets a file
+        with only what is known of them. A host that is missing in it is refused, never taken as new."""
+        try:
+            _clear_copies()
+        except (OSError, RuntimeError) as e:  # nothing to do with this login
+            applog.note(f"ssh: old copies of known_hosts weren't looked for ({type(e).__name__}: {e})")
+        config = options.get("config", ())
+        told = _settings(self.cfg.host, config, self.cfg.port, self.username)
+        self._name = told[-1].host_key_alias or self.cfg.host
+        jumps = None if "tunnel" in options else _jump_hosts(told, config)
+        if jumps is None:
+            return None
+        self._jumps = jumps
+        lines = b""
+        for host, name, port, files in jumps:
+            try:
+                lines += known_hosts.Known([known_hosts.read(self._read_known(f, True, False) or b"")
+                                            for f in files]).only(name, port)
+            except OSError as e:
+                raise self._error(self._unusable(host, e))
+        try:
+            folder = tempfile.mkdtemp(prefix=COPY, dir=runtime_dir())
+        except OSError as e:
+            raise self._error(self._unusable(self.cfg.host, e))
+        try:
+            Path(folder, "known_hosts").write_bytes(lines)
+            file = Path(folder, "known_hosts").as_posix()
+            Path(folder, "config").write_text(f'UserKnownHostsFile "{file}"\nGlobalKnownHostsFile "{file}"\n',
+                                              encoding="utf-8")
+        except OSError as e:
+            self._remove_copy(folder)
+            raise self._error(self._unusable(self.cfg.host, e))
+        return folder
+
+    @staticmethod
+    def _with_copy(options: dict, folder: str) -> list[str]:
+        """The settings asyncssh reads: the copy first, as the first value counts, then yours."""
+        yours = Path.home() / ".ssh" / "config"  # what asyncssh reads when it isn't told
+        return [str(Path(folder, "config")),
+                *options.get("config", [str(yours)] if os.access(yours, os.R_OK) else [])]
+
+    @staticmethod
+    def _remove_copy(folder: str) -> None:
+        """Never fails: the login is done by now. What a scanner holds open goes with a later login (_clear_copies)."""
+        try:
+            shutil.rmtree(folder)
+        except OSError as e:
+            applog.note(f"ssh: a copy of known_hosts stays for now ({type(e).__name__}: {e})")
+
     def _known_files(self) -> list[Path]:
         """Your known_hosts, then the computer's (SYSTEM_KNOWN_HOSTS and its ...2) when you can read them."""
         return known_files()
 
-    def _read_known(self, path: Path, strict: bool = False, say: bool = True) -> str:
-        """path's known_hosts lines, ending in a newline. A line that can't be read is skipped, as OpenSSH skips it
-        (asyncssh refuses the whole file over one). A file that can't be read gives none, except when strict
-        (deciding whether a key is new): then its OSError goes up, so a key is never taken as new because its file
-        couldn't be read."""
+    def _read_known(self, path: Path, strict: bool = False, say: bool = True) -> bytes:
+        """What is in the known_hosts file path. A file that can't be read gives nothing, except when strict (deciding
+        whether a key is new): then its OSError goes up, so a key is never taken as new because its file couldn't be
+        read. say: also how many lines are skipped, as OpenSSH skips them."""
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            data = path.read_bytes()
         except FileNotFoundError:  # quiet: none (yet): nothing known from it
-            return ""
+            return b""
         except OSError as e:
             if strict:
                 e.filename = e.filename or str(path)  # a read that fails halfway names no file
                 raise
             if say:
                 self.log(f"ssh: {path} couldn't be read ({e}): its host keys aren't used")
-            return ""
-        if text and not text.endswith("\n"):
-            text += "\n"  # a last line with no newline is still a line of its own
-        try:
-            asyncssh.import_known_hosts(text)
-            return text
-        except ValueError:  # quiet: one bad line or more; the good ones are kept below, and the skip is said
-            pass
-        good, bad = [], 0
-        for line in text.splitlines(keepends=True):
-            try:
-                asyncssh.import_known_hosts(line)
-                good.append(line if line.endswith("\n") else line + "\n")
-            except ValueError:  # quiet: counted, and said below
-                bad += 1
-        if say:
+            return b""
+        if say and (bad := known_hosts.read(data).bad):
             self.log(f"ssh: {path}: {bad} line(s) couldn't be read and were skipped, as OpenSSH skips them")
-        return "".join(good)
+        return data
 
-    def _known_hosts(self, strict: bool = False, say: bool = True) -> "asyncssh.SSHKnownHosts":
-        """The host keys the login trusts: both files, as OpenSSH reads both. Each file is loaded on its own, never
-        joined as text, so no line of one can run into the other's (2026-12-19: a user file with no last newline
-        made the computer's first line, a pin or @revoked, part of a comment)."""
-        known = asyncssh.SSHKnownHosts()
-        for f in self._known_files():
-            known.load(self._read_known(f, strict, say))
-        known.load(host_keys.KNOWN)  # the supported clusters' own keys: never trusted on first use
+    def _known_hosts(self, strict: bool = False, say: bool = True) -> known_hosts.Known:
+        """The host keys the login trusts: both files, as OpenSSH reads both, each on its own, so no line of one can run
+        into the other's (2026-12-19: a user file with no last newline made the computer's first line, a pin or
+        @revoked, part of a comment). Then the supported clusters' own keys: never trusted on first use."""
+        return known_hosts.Known([*(known_hosts.read(self._read_known(f, strict, say) or b"")
+                                    for f in self._known_files()), pinned()])
+
+    def _known_ready(self) -> known_hosts.Known:
+        """_known_hosts with this cluster looked up already: that is remembered, so a very long file takes its time
+        here, in a thread of its own, not on the loop of all connections."""
+        known = self._known_hosts()
+        known.match(self._name, "", self.cfg.port)
         return known
 
     def _pinned_in(self) -> Path | None:
         """The file that holds this cluster's other key, for the message when its key changed; None when it is the
         key HPC Hub came with (clusters/host_keys.py, inside the app, where it can't be changed)."""
-        port = None if self.cfg.port == 22 else self.cfg.port
         for f in self._known_files():
-            known = asyncssh.import_known_hosts(self._read_known(f, say=False)).match(self.cfg.host, "", port)
+            known = known_hosts.Known([_parsed(f)]).match(self._name, "", self.cfg.port)
             if known[0] or known[1]:
                 return f
-        if pinned_keys(self.cfg.host, self.cfg.port):
+        if pinned_keys(self._name, self.cfg.port):
             return None  # the key HPC Hub came with: the cluster's isn't that one
         return KNOWN_HOSTS
 
@@ -971,7 +1104,7 @@ class AsyncSshMaster(SshMaster):
     def _knows_another(self, host: str, addr: str, port: int, key: asyncssh.SSHKey) -> bool:
         """What can be read now knows the host by other keys than this one: that is said first, whatever else is
         wrong."""
-        known = self._known_hosts(say=False).match(host, addr, None if port == 22 else port)
+        known = self._known_hosts(say=False).match(host, addr, port)
         return key in known[2] or bool(known[0] or known[1]) and key not in known[0]
 
     def _another_kind(self) -> bool:
@@ -1002,14 +1135,15 @@ class AsyncSshMaster(SshMaster):
 
     def _accept_in_turn(self, host: str, addr: str, port: int, key: asyncssh.SSHKey) -> bool:
         try:
-            known = self._known_hosts(strict=True, say=False).match(host, addr, None if port == 22 else port)
+            known = self._known_hosts(strict=True, say=False).match(host, addr, port)
         except (OSError, ValueError, asyncssh.Error) as e:  # fail closed: a key whose file couldn't be read isn't new
             self.log(f"ssh: the known hosts couldn't be read ({type(e).__name__}: {e}), so {host}'s key isn't "
                      "accepted")
             if not self._knows_another(host, addr, port, key):
                 self._why = self._unusable(host, e)
             return False
-        if key in known[2]:  # asyncssh refuses a revoked key before asking; refused here too
+        if key in known[2]:  # asyncssh refuses a revoked key before asking; one revoked since then is refused here
+            self._why = revoked_key_message(self.cfg.host, [(host, port, self._known_files())])
             return False
         if known[0] or known[1]:
             return key in known[0]
