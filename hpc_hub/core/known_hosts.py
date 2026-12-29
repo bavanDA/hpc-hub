@@ -92,7 +92,8 @@ class File:
         self._keys: dict[bytes, asyncssh.SSHKey | None] = {}
         for raw in data.split(b"\n"):
             line = raw.partition(b"\0")[0].lstrip(SPACES)
-            if line and not line.startswith(b"#") and not self._add(line):
+            # an empty line that Windows wrote says nothing, and nothing is wrong with it
+            if line.rstrip(b"\r") and not line.startswith(b"#") and not self._add(line):
                 self.bad += 1
 
     def _add(self, line: bytes) -> bool:

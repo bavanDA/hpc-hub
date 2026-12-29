@@ -1553,9 +1553,11 @@ def test_a_long_known_hosts_is_read_away_from_the_other_connections(sshd, tmp_pa
     assert "read" in elsewhere and "looked up" in elsewhere and not on_loop
 
 
-def test_a_good_known_hosts_says_nothing_of_skipped_lines(sshd):
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+def test_a_good_known_hosts_says_nothing_of_skipped_lines(sshd, end):
     ssh_async.KNOWN_HOSTS.parent.mkdir(parents=True)
-    ssh_async.KNOWN_HOSTS.write_text(_lines(f"# mine\n\nrack/3,10.0.0.0/33 OLD\n[127.0.0.1]:{sshd.port} NEW", sshd))
+    text = _lines(f"# mine\n\nrack/3,10.0.0.0/33 OLD\n[127.0.0.1]:{sshd.port} NEW", sshd)
+    ssh_async.KNOWN_HOSTS.write_text(text, newline=end)
     m = login(sshd, answers([]))
     m.stop()
     assert not [line for line in m.lines if "skipped" in line]
