@@ -167,12 +167,19 @@ def test_putting_back_a_line_in_a_file_that_keeps_changing_ends(tmp_path):
     assert f.read_bytes() in texts
 
 
+def back(root):
+    """A sync that brought your changes back, with spots to settle."""
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    return {"root": str(root), "stage": "back", "marks": 7, "join": False, "whole": [], "written": []}
+
+
 def test_settling_a_spot_keeps_what_was_saved_meanwhile(tmp_path, monkeypatch):
     f = tmp_path / "main.tex"
     before = b"start\r\n" + SPOT % (b"theirs", b"mine") + b"end\r\n"
     f.write_bytes(before)
-    monkeypatch.setattr(push, "load", lambda *a: {"root": str(tmp_path), "stage": "back"})
+    monkeypatch.setattr(push, "load", lambda *a, st=back(tmp_path): st)
     monkeypatch.setattr(push, "status", lambda *a: {})
+    monkeypatch.setattr(push.aside, "look", lambda *a: ("ours", ""))
     push.settle(Meanwhile(f, before + b"a co-author's line\r\n"), str(tmp_path), "main.tex", [{"take": "mine"}])
     assert f.read_bytes() == b"start\r\nmine\r\nend\r\na co-author's line\r\n"
     other = SPOT % (b"another spot", b"of theirs")
@@ -188,8 +195,9 @@ def test_settling_a_spot_keeps_the_files_other_bytes(tmp_path, monkeypatch, pick
     f = tmp_path / "old.tex"
     before = b"caf\xe9\r\n" + SPOT % (b"th\xe9irs", b"m\xefn") + b"end\r\n"
     f.write_bytes(before)
-    monkeypatch.setattr(push, "load", lambda *a: {"root": str(tmp_path), "stage": "back"})
+    monkeypatch.setattr(push, "load", lambda *a, st=back(tmp_path): st)
     monkeypatch.setattr(push, "status", lambda *a: None)
+    monkeypatch.setattr(push.aside, "look", lambda *a: ("ours", ""))
     with pytest.raises(GitError):
         push.settle(LocalShell(), str(tmp_path), "old.tex", [{"take": "edit", "text": "m\ufffdn"}])
     assert f.read_bytes() == before

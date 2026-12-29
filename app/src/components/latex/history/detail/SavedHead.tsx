@@ -2,7 +2,7 @@ import { Circle, Copy, RotateCcw, Undo2 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 
 import { t, tn, tx } from '../../../../i18n'
-import type { Changes, SavedVersion } from '../../../../types/history'
+import type { Changes, Restored, SavedVersion } from '../../../../types/history'
 import { Button } from '../../../ui/Button'
 import { useToast } from '../../../useToast'
 import { fileName, lastLine, when } from '../format'
@@ -29,8 +29,8 @@ export function SavedHead(p: DetailProps & { version: SavedVersion; changes: Cha
   const restore = async () => {
     setBusy(true)
     try {
-      await git('restore', where, { version: version.hash })
-      toast(t('latex.history.savedHead.restored'))
+      const { kept } = await git<Restored>('restore', where, { version: version.hash })
+      toast(kept?.length ? t('latex.history.savedHead.restoredBut', { files: kept.join(', ') }) : t('latex.history.savedHead.restored'))
       setAsking(false)
       p.onRestored()
     } catch (e) { toast(lastLine((e as Error).message), { kind: 'error' }) } finally { setBusy(false) }
