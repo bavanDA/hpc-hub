@@ -595,11 +595,15 @@ def test_a_slow_sign_in_keeps_a_fresh_keeper_up(sshd, tmp_path, monkeypatch):
     """2026-12-17 review: the keeper quit after 15 s with no login kept, counting a sign-in still waiting for the
     password or Duo as nothing: the sign-in failed and the approved Duo push was lost."""
     monkeypatch.setattr(ssh_keeper, "_tokens", {})
-    server = ssh_keeper.KeeperServer(tmp_path / "ssh-keeper.json", secrets.token_hex(32), idle_exit=0.5)
+    server = ssh_keeper.KeeperServer(tmp_path / "ssh-keeper.json", secrets.token_hex(32), idle_exit=120.0)
     t = _serve(server)
+    typed = slow(answers([]), 7.0)  # longer than the keeper's step of 5 s between two looks
+
+    def ask(prompt):
+        server.idle_exit = 0.5  # only now: a slow computer took longer than that until the keeper was seen at all
+        return typed(prompt)
     cfg = ClusterConfig(id="wulver", name="Wulver", host="127.0.0.1", port=sshd.port)
-    m = ssh_keeper.PersistentSshMaster(cfg, "u", {}, lambda _: None, ask=slow(answers([]), 2.0),
-                                       keeper_state=server.path)
+    m = ssh_keeper.PersistentSshMaster(cfg, "u", {}, lambda _: None, ask=ask, keeper_state=server.path)
     try:
         m.start(timeout=30)
         assert m.alive() and t.is_alive()
