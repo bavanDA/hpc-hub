@@ -420,6 +420,10 @@ def test_long_output_is_cut_and_the_command_runs_to_its_end(engine, monkeypatch,
 
 # -- the password ----------------------------------------------------------------------------------------------
 def test_no_object_holds_the_password_once_the_sign_in_ended(engine, sshd, monkeypatch):
+    """Only this test's own: an earlier test may have left an app session signed in, and the app's open login keeps
+    what answered its questions."""
+    gc.collect()
+    before = [x for x in gc.get_objects() if isinstance(x, Login) and x.password]  # kept, so no new one gets its id
     held, given, connect = [], [], engine.s.connect
     monkeypatch.setattr(engine.s, "connect", lambda *logins: (given.extend(x for x in logins if x), connect(*logins)))
     for right in (True, False):
@@ -432,7 +436,8 @@ def test_no_object_holds_the_password_once_the_sign_in_ended(engine, sshd, monke
             with pytest.raises(RuntimeError):
                 engine.connect()
         gc.collect()
-        held += [x for x in gc.get_objects() if isinstance(x, Login) and x.password]
+        held += [x for x in gc.get_objects()
+                 if isinstance(x, Login) and x.password and not any(x is old for old in before)]
         assert given and not any(x.password for x in given)  # also while something else still refers to one
         assert held == [] and engine.hub.passwords == {}
 
