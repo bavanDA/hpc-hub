@@ -40,13 +40,19 @@ class LostConnection(GitError):
     """The connection broke under a command: it may have run, half run, or still be running."""
 
 
+# Runs the script that comes first on stdin, with the arguments; the rest of stdin is the script's
+FIRST = ("IFS= LC_ALL=C read -r -d '' hb_script || { echo 'Only part of the script arrived' >&2; exit 1; }; "
+         'eval "$hb_script"')
+
+
 def feed(ssh: SshMaster, script: str, args: list[str], fields: list[str] | None = None,
          timeout: float = 300) -> list[str]:
     """Run a bash script with args and with fields on its stdin, each ended by a NUL (a file name can hold anything
-    else, and a list of them can be too long for a command). Its output, split the same way."""
-    data = b"".join(f.encode("utf-8", "surrogateescape") + b"\0" for f in fields or [])
+    else, and a list of them can be too long for a command). The script goes there first, as Windows starts no program
+    with a command line that long. Its output, split the same way."""
+    data = b"".join(f.encode("utf-8", "surrogateescape") + b"\0" for f in [script, *(fields or [])])
     try:
-        res = remote_fs.pipe_raw(ssh, script, args, data, timeout)
+        res = remote_fs.pipe_raw(ssh, FIRST, args, data, timeout)
     except subprocess.TimeoutExpired as e:
         raise LostConnection(t("backend.latex.gitFailed")) from e
     if res.returncode:
