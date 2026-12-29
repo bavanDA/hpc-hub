@@ -63,7 +63,7 @@ export function PushView({ push, steps, running, paused, error, guide, where, on
         {push ? t('latex.history.pushView.pushIntro') : t('latex.history.pushView.pullIntro')}
         {paused ? ` ${spots.length ? tn('latex.history.pushView.spotsNeed', spots.length) : t('latex.history.pushView.cut')}` : ''}
         {paused?.stage === 'pull' && push ? ` ${t('latex.history.pushView.notPushed')}` : ''}
-        {paused?.stage === 'back' ? ` ${push && !paused.push_error ? t('latex.history.pushView.pushedBack')
+        {paused?.stage === 'back' ? ` ${push && paused.pushed > 0 && !paused.push_error ? t('latex.history.pushView.pushedBack')
           : t('latex.history.pushView.aboutChanges')}` : ''}</p>
       <div className="max-w-[620px] px-6 pt-4">
         <Steps steps={shownSteps} todo={running ? [] : todo} stopped={stopLabel} />

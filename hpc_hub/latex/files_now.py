@@ -18,7 +18,7 @@ from ..core.text import t
 from . import built
 from .git import BUILD_FILES, NO_HOOKS, GitError
 from .git_shell import EMPTY_TREE, SKIP, feed
-from .saved import BIG, BRANCH, HIDDEN, IDENTITY, NAMED_HOOKS_OFF, ROOM, SYNC_ASIDE
+from .saved import BIG, BRANCH, HIDDEN, IDENTITY, IGNORED, NAMED_HOOKS_OFF, OWN, ROOM, SYNC_ASIDE, SYNC_ORIG
 
 BUILD = " ".join(f"':(top)*.{e}'" for e in BUILD_FILES)
 WAY_MOST = 200 * 1024 * 1024  # bytes of files in the way that are copied to come back after
@@ -40,6 +40,8 @@ exec 3< "$tmp/in" < /dev/null
 
 NOW = r"""
 for f in priv raw plain cand later; do : > "$tmp/$f"; done
+token=
+IGNORED
 hb_hidden=$gd/hpc-hub/hidden
 lines() { LINES; }  # names that end with a NUL -> one a line, as built.py has them
 unlines() { UNLINES; }
@@ -107,49 +109,78 @@ RAW="--raw -z --no-renames --no-abbrev"
 # what git reset --hard writes: all that isn't as in the last commit, in the files or only in git's index
 unlike_head() { git diff $RAW --ignore-submodules=dirty HEAD && git diff $RAW --ignore-submodules=dirty --cached HEAD; }
 
-# Which of the names that come in must stay out of a version. hidden: git ignores them, or did when HPC Hub last
-# changed .gitignore; made: a build made them, by its own list.
-hidden() {
-  local r f
+# Which of the names that come in must stay out of a version. hidden: git ignores them, or did by the rules or the list
+# of names kept before HPC Hub changed .gitignore; made: a build made them, by its own list.
+hidden() (
+  set -o pipefail  # a tool that fails must not pass for an empty list, here and below
   cat > "$tmp/asked"
   # ./ first: git takes a name that starts with : for more than a name
-  { sed -z 's#^#./#' "$tmp/asked" | git check-ignore -v -n --no-index -z --stdin > "$tmp/rules"; [ $? -le 1 ]; } ||
-    return 1
-  { while IFS= read -r -d '' r && IFS= read -r -d '' r && IFS= read -r -d '' r && IFS= read -r -d '' f; do
-      case $r in '' | '!'*) ;; *) printf '%s\0' "${f#./}" ;; esac
-    done < "$tmp/rules"
-    [ ! -s "$hb_hidden" ] || lines < "$tmp/asked" | was_hidden | unlines
-  } | sort -zu
-  [ ! -e "$tmp/bad" ]
-}
-made() {
+  sed -z 's#^#./#' "$tmp/asked" > "$tmp/rel" && hb_before "$tmp/rel" > "$tmp/ignored" || return 1
+  if ! hb_now "$tmp/rel" > "$tmp/ignored_now"; then
+    # git has no answer when one name is behind a link, and adds no such file either: without those
+    while IFS= read -r -d '' f; do behind "$f" || printf './%s\0' "$f"; done < "$tmp/asked" > "$tmp/rel"
+    hb_now "$tmp/rel" > "$tmp/ignored_now" || return 1
+  fi
+  { cat -- "$tmp/ignored" "$tmp/ignored_now" | unlines &&
+    { [ ! -s "$hb_hidden" ] || lines < "$tmp/asked" | was_hidden | unlines; }
+  } | sort -zu && [ ! -e "$tmp/bad" ]
+)
+made() (
+  set -o pipefail
   hb_rec=$gd/hpc-hub/built hb_pdf=
-  { MADE || : > "$tmp/bad"; } | unlines | sort -zu
-  [ ! -e "$tmp/bad" ]
-}
+  { MADE || : > "$tmp/bad"; } | unlines | sort -zu && [ ! -e "$tmp/bad" ]
+)
 private() {
   cat > "$tmp/names"
   { hidden < "$tmp/names" && made < "$tmp/names"; } > "$tmp/found" && sort -zu "$tmp/found"
 }
 
-# Before a step can change .gitignore: a file git ignores now stays out of versions after it too, until git has it.
-hide() {
+# The names in the index that are not as in the commit $1 and were not in git as the sync began, if one runs
+fresh() (
+  set -o pipefail
+  start=$(git rev-parse -q --verify SYNC_ORIG) || start=$1
+  { git diff-index -z --cached --no-renames --name-only --diff-filter=A "$start" &&
+    git diff-index -z --cached --no-renames --name-only --diff-filter=d "$1"; } > "$tmp/twice" &&
+    sort -z "$tmp/twice" | uniq -zd
+)
+find_z() { grep -z "$@" || [ $? = 1 ]; }  # none found is no failure
+
+# Before a step can change .gitignore: a file git ignores now stays out of versions after it too, until git has it, and
+# so does one made while the step runs: the .gitignore files there are now are kept for that.
+hide() (
+  set -o pipefail
   mkdir -p "$gd/hpc-hub" && git ls-files -z -o -i --exclude-standard --directory > "$tmp/dirs" || return 1
   # a folder is listed too when all that is in it is ignored; only one that is ignored itself hides what comes in it
-  grep -z '/$' "$tmp/dirs" | sort -zu > "$tmp/folders"
-  sed -z 's#^#./#' "$tmp/folders" | git check-ignore --no-index -z --stdin |
-    sed -z 's#^\./##' | sort -zu > "$tmp/whole"
-  { [ ! -s "$hb_hidden" ] || cat -- "$hb_hidden"
-    grep -zv '/$' "$tmp/dirs"; cat -- "$tmp/whole"
-    only "$tmp/folders" "$tmp/whole" > "$tmp/open"
-    [ ! -s "$tmp/open" ] || xargs -0 git --literal-pathspecs ls-files -z -o -i --exclude-standard -- < "$tmp/open"
-  } | sort -zu > "$tmp/hidden" && mv -f -- "$tmp/hidden" "$hb_hidden"
-}
-# After it: only those that show as new files now are still noted
+  find_z '/$' "$tmp/dirs" | sort -zu > "$tmp/folders" || return 1
+  sed -z 's#^#./#' "$tmp/folders" | { git check-ignore --no-index -z --stdin || [ $? = 1 ]; } |
+    sed -z 's#^\./##' | sort -zu > "$tmp/whole" || return 1
+  { { [ ! -s "$hb_hidden" ] || cat -- "$hb_hidden"; } &&
+    find_z -v '/$' "$tmp/dirs" && cat -- "$tmp/whole" && only "$tmp/folders" "$tmp/whole" > "$tmp/open" &&
+    { [ ! -s "$tmp/open" ] || xargs -0 git --literal-pathspecs ls-files -z -o -i --exclude-standard -- < "$tmp/open"; }
+  } | sort -zu > "$tmp/hidden" || return 1
+  { cat -- "$tmp/hidden" && git ls-files -z -c -o --exclude-standard; } |
+    find_z -E '(^|/)[.]gitignore$' | sort -zu > "$tmp/rule_files" || return 1
+  rm -rf -- "$tmp/rules" && mkdir -- "$tmp/rules" || return 1
+  while IFS= read -r -d '' f; do
+    [ -f "$f" ] && ! behind "$f" || continue
+    case $f in */*) mkdir -p -- "$tmp/rules/${f%/*}" || return 1 ;; esac
+    cat -- "$f" > "$tmp/rules/$f" || return 1
+  done < "$tmp/rule_files"
+  if [ -s "$tmp/rule_files" ]; then
+    id=$(cd -- "$tmp/rules" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum -- | sha256sum | cut -c 1-16)
+    mkdir -p "$gd/hpc-hub/rules" || return 1
+    [ -d "$gd/hpc-hub/rules/$id" ] || mv -- "$tmp/rules" "$gd/hpc-hub/rules/$id" || return 1
+  fi
+  mv -f -- "$tmp/hidden" "$hb_hidden"
+)
+# After it: only those that show as new files now are still noted. Not while a sync waits: it needs them all. The list
+# comes first, then the rules go: a version made meanwhile looks at them the other way round.
 unhide() {
-  [ -s "$hb_hidden" ] || return 0
-  git ls-files -z -o --exclude-standard | lines | was_hidden | unlines > "$tmp/hidden" &&
-    [ ! -e "$tmp/bad" ] && mv -f -- "$tmp/hidden" "$hb_hidden"
+  [ -s "$hb_hidden" ] || [ -d "$gd/hpc-hub/rules" ] || return 0
+  ! git rev-parse -q --verify SYNC_ORIG > /dev/null || return 0
+  git ls-files -z -o --exclude-standard > "$tmp/untracked" && hidden < "$tmp/untracked" > "$tmp/hidden" &&
+    mv -f -- "$tmp/hidden" "$hb_hidden" || return 1
+  [ ! -d "$gd/hpc-hub/rules" ] || mv -- "$gd/hpc-hub/rules" "$tmp/old_rules"
 }
 
 # sums LIST FOLDER: what each of the files is there, to compare with the same files later or elsewhere
@@ -162,6 +193,17 @@ sums() (
   xargs -0 -r sha256sum -- < "$tmp/regular"
 )
 
+# Files marked "assume unchanged" are compared too: no such marks in the index $GIT_INDEX_FILE, a copy of yours
+unmark() {
+  local f
+  if git ls-files -v | grep -q '^[a-z] '; then
+    git ls-files -v -z | while IFS= read -r -d '' f; do
+      case $f in [a-z]\ *) printf '%s\0' "${f#??}" ;; esac
+    done
+  fi > "$tmp/unseen"
+  [ ! -s "$tmp/unseen" ] || git update-index -z --no-assume-unchanged --stdin < "$tmp/unseen"
+}
+
 # The trees of the files now. $tmp/cand: the names the step can write or remove. Sets $now (the files git has), $mine
 # (those, and what is in the way) and $all (new files too). $tmp/way: what is in the way and has to go first;
 # $tmp/priv: those of it that no tree may hold; $tmp/raw: files that hold more than git would write in them. The index
@@ -173,13 +215,7 @@ trees() {
   rm -f -- "$GIT_INDEX_FILE"
   h=$(git rev-parse -q --verify HEAD) || h=EMPTY  # no commit yet
   if [ -f "$gd/index" ]; then cp -p -- "$gd/index" "$GIT_INDEX_FILE"; else git read-tree "$h"; fi || return 1
-  # files marked "assume unchanged" are compared too
-  if git ls-files -v | grep -q '^[a-z] '; then
-    git ls-files -v -z | while IFS= read -r -d '' f; do
-      case $f in [a-z]\ *) printf '%s\0' "${f#??}" ;; esac
-    done
-  fi > "$tmp/unseen"
-  if [ -s "$tmp/unseen" ]; then git update-index -z --no-assume-unchanged --stdin < "$tmp/unseen" || return 1; fi
+  unmark || return 1
   set -- # no git runs in a submodule, by the submodule's own settings
   while IFS= read -r -d '' e; do
     f=${e#*$'\t'}
@@ -188,8 +224,8 @@ trees() {
   git diff-files -z --name-only --ignore-submodules=all > "$tmp/dirty"
   git -c core.safecrlf=false add -u -- . "$@" || return 1
   # what git's index has of an ignored file is no reason to put it in a version: only the last commit is
-  git diff-index -z --cached --no-renames --name-only --diff-filter=A "$h" | private > "$tmp/forced" || return 1
-  taken >> "$tmp/forced" || return 1
+  fresh "$h" > "$tmp/fresh" && private < "$tmp/fresh" > "$tmp/forced" && taken > "$tmp/out" || return 1
+  cat -- "$tmp/out" >> "$tmp/forced"
   [ ! -s "$tmp/forced" ] || git update-index -z --force-remove --stdin < "$tmp/forced" || return 1
   now=$(git write-tree) || return 1
   git ls-files -s -z | grep -zv '^160000 ' | sed -z 's/^[^\t]*\t//' | sort -zu > "$tmp/held"
@@ -206,6 +242,7 @@ trees() {
     [ -f "$f" ] || [ -L "$f" ] || { printf 'odd\0%s\0' "$f"; exit 0; }
   done < "$tmp/loose"
   private < "$tmp/loose" > "$tmp/priv" || return 1
+  both "$tmp/loose" "$tmp/out" | sort -zu - "$tmp/priv" > "$tmp/priv2" && mv -f -- "$tmp/priv2" "$tmp/priv" || return 1
   small "$tmp/loose"
   only "$tmp/loose" "$tmp/priv" > "$tmp/plain"
   if [ -s "$tmp/plain" ]; then
@@ -225,6 +262,12 @@ trees() {
     xargs -0 -r git --literal-pathspecs -c core.safecrlf=false add --ignore-errors -- 2> /dev/null
   all=$(git write-tree) || return 1
   unset GIT_INDEX_FILE
+}
+
+# The files are still what trees() saw, and those that no tree holds what the copy $1 has: asked just before a step
+# writes over them, as someone may write in one at any time
+still() {
+  GIT_INDEX_FILE=$tmp/index git diff-files --quiet --ignore-submodules=all && { [ -z "$1" ] || own_holds "$1"; }
 }
 
 # "big" when the files in the list $1 are too much to copy
@@ -317,11 +360,12 @@ own_raw() { own_dir; [ -z "$1" ] || [ ! -f "$own/$1/raw" ] || cat -- "$own/$1/ra
 # The names that differ between the last commit and each of the commits given, for $tmp/later
 apart() { local c; for c; do git diff-tree -r -z --name-only --no-renames HEAD "$c" || return 1; done; }
 # The copy that a commit's message names
-own_of() { [ -z "$1" ] || git log -1 --format=%b "$1" -- | sed -n 's/^own: \([0-9a-f]\{16\}\)$/\1/p' | tail -n 1; }
+own_of() { [ -z "$1" ] || git log -1 --format=%b "$1" -- | OWN; }
 
-# own_back TOKEN FOLDER: the copies back in place, those in FOLDER ("" for all). One goes only where nothing is; more
-# than git would write in a file only where git sees the same text in it. "kept" and "cut", each with a name: a file
-# that stays as it is, and one without what a filter left out.
+# own_back TOKEN FOLDER COMMIT: the copies back in place, those in FOLDER ("" for all); COMMIT has what git saw in them.
+# One goes only where nothing is; more than git would write in a file only where git sees the same text in it. "kept"
+# and "cut", each with a name: a file that stays as it is, and one that is gone or without what a filter left out
+# (other line ends alone are not said).
 own_back() {
   local d f
   own_dir
@@ -347,7 +391,8 @@ own_back() {
         continue
       fi
     fi
-    case $(lit check-attr filter -- "$f") in *": unspecified" | *": unset") ;; *) printf 'cut\0%s\0' "$f" ;; esac
+    [ -f "$f" ] && [ ! -L "$f" ] && ! behind "$f" &&
+      cmp -s <(git cat-file blob "$3:$f" 2> /dev/null | tr -d '\r') <(tr -d '\r' < "$d/$f") || printf 'cut\0%s\0' "$f"
   done < "$own/$1/raw"
 }
 
@@ -360,15 +405,14 @@ untrack() {
   [ ! -s "$tmp/taken" ] || xargs -0 git --literal-pathspecs ls-tree -r -z --name-only HEAD -- < "$tmp/taken" |
     git update-index -z --force-remove --stdin
 }
-# Those of them that a sync has in the index while it waits, when you wrote in them since: no version may have that text
+# Those a sync has in its copy, when they are in the index and not as in the last commit: no version may have that text
 taken() {
   local a
   a=$(own_of "$(git rev-parse -q --verify SYNC_ASIDE)")
   own_dir
   [ -n "$a" ] && [ -s "$own/$a/priv" ] || return 0
-  hidden < "$own/$a/priv" > "$tmp/taken" || return 1
-  git diff-index -z --cached --no-renames --name-only "$h" | sort -zu > "$tmp/wrote"
-  both "$tmp/taken" "$tmp/wrote"
+  git diff-index -z --cached --no-renames --name-only --diff-filter=d "$h" | sort -zu > "$tmp/wrote"
+  both "$own/$a/priv" "$tmp/wrote"
 }
 
 # keep TREE KIND BRANCH BASE: a saved version of the tree, whatever the setting says; its id in $kept, and in $token
@@ -418,7 +462,8 @@ staged() {
   [ -n "$twice" ] || { unset GIT_INDEX_FILE; return 0; }
   # an ignored file goes in a copy here too, with the text that was staged
   cp -- "$tmp/priv" "$tmp/priv.was" && cp -- "$tmp/raw" "$tmp/raw.was" && : > "$tmp/raw" || return 1
-  git diff-tree -r -z --name-only --no-renames --diff-filter=A HEAD "$s" | private > "$tmp/priv" || return 1
+  fresh HEAD > "$tmp/fresh" && private < "$tmp/fresh" > "$tmp/priv" && h=HEAD taken > "$tmp/out" &&
+    sort -zu "$tmp/priv" "$tmp/out" > "$tmp/priv2" && mv -f -- "$tmp/priv2" "$tmp/priv" || return 1
   own_copy from "$s" || return 1
   if [ -s "$tmp/priv" ]; then
     git update-index -z --force-remove --stdin < "$tmp/priv" && s=$(git write-tree) || return 1
@@ -462,7 +507,7 @@ no_git() { runs=$(ps -u "$(id -u)" -o comm= 2> /dev/null) && [ -n "$runs" ] && !
 """
 WORDS = {"LINES": built.LINES, "UNLINES": built.UNLINES, "MADE": built.made("lines"), "HIDDEN": HIDDEN, "ROOM": ROOM,
          "WAY_MOST": str(WAY_MOST), "EMPTY": EMPTY_TREE, "SKIP": SKIP, "BIG": BIG, "BUILD": BUILD,
-         "SYNC_ASIDE": SYNC_ASIDE}
+         "SYNC_ASIDE": SYNC_ASIDE, "SYNC_ORIG": SYNC_ORIG, "IGNORED": IGNORED, "OWN": OWN}
 NOW = re.sub(rf"\b({'|'.join(WORDS)})\b", lambda m: WORDS[m[0]], NOW)
 
 HEAD = START + NOW + IDENTITY + "\n"
@@ -515,7 +560,7 @@ if [ -s "$tmp/files" ]; then
   [ ! -s "$tmp/set" ] || GIT_INDEX_FILE=$tmp/then git checkout-index -f -z --stdin < "$tmp/set" || exit 1
 else clear_way || exit 1; fi
 printf 'restored\0%s\0' "$kept"
-own_back "$3" "$folder" && unhide
+own_back "$3" "$folder" "$v" && unhide
 """.replace("SKIP", SKIP).replace("BRANCH", BRANCH)
 
 # Before a switch to another branch, whose .gitignore can be another one, and once it or a sync is over
@@ -550,6 +595,7 @@ if was=$(git rev-parse -q --verify "$1"); then
   token=$(own_of "$was")
   version "$was^{tree}" "$3" "$2" "$was^" || exit 1
 fi
+staged "$3" "$2" || exit 1
 own_copy || exit 1
 c=$(git commit-tree "$mine" -p "$h" -m "$3" ${token:+-m "own: $token"}) || exit 1
 trees || exit 1
@@ -565,7 +611,7 @@ LAID_BY = HEAD + r"""
 was=$(git rev-parse "$1") && token=$(own_of "$was") && own_raw "$token" > "$tmp/later" && trees || exit 1
 if ! own_holds "$token"; then keep "$all" "Before switching to $2" "$2" "$h" || exit 1; fi
 token=$(own_of "$was")
-own_back "$token" "" > "$tmp/stays" && untrack "$token" || exit 1
+own_back "$token" "" "$was" > "$tmp/stays" && untrack "$token" || exit 1
 [ ! -s "$tmp/stays" ] || version "$was^{tree}" "$3" "$2" "$was^" || exit 1
 """
 
@@ -604,5 +650,5 @@ def keep(ssh: SshMaster, root: str, kind: str, also: list[str]) -> str:
 
 def own_id(body: str) -> str:
     """The copy that a version's message names ("" for none): any commit can be restored, so only an id counts."""
-    found = re.findall(r"^own: ([0-9a-f]{16})$", body, re.M)
+    found = re.findall(r"(?:\A|\n\n)own: ([0-9a-f]{16})(?=\n|\Z)", body)  # not a file with such a name in its list
     return found[-1] if found else ""

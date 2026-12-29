@@ -76,25 +76,63 @@ HIDDEN = ("{ { " + built.LINES + "; } < \"$hb_hidden\" | LC_ALL=C sed 's/^/h/'; 
               '{ k = substr($0, 1, 1); f = substr($0, 2) } k == "h" { h[f] = 1; next } '
               "f in h { print f; next } { g = f; while (match(g, /\\/[^\\/]*$/)) { g = substr(g, 1, RSTART - 1); "
               'if ((g "/") in h) { print f; next } } }'))
-# What a sync put aside, while it runs (sync/record.py): its message names the copy with your ignored files
-SYNC_ASIDE = "refs/worktree/hpc-hub/sync/aside"
-# Shell, in the repository with its files now in the index: take those out again, and a file you took out of git that
-# it ignores now (the last commit has it still, but what you write in it since is yours), also while a sync waits,
-# which has the index as in that commit. $bad is there when a list could not be made: then there is no version, as it
-# could hold such a file. (macOS's own awk ends an expression at a / in brackets.)
-LEAVE_HIDDEN = (
-    'bad="$GIT_INDEX_FILE.bad"; hb_hidden="$gd/hpc-hub/hidden"; { [ ! -s "$hb_hidden" ] || '
-    f"git diff --cached --name-only --no-renames --diff-filter=A -z | {built.LINES} | "
-    f"{{ {HIDDEN} || : > \"$bad\"; }} | {built.UNLINES}; "
-    '(unset GIT_INDEX_FILE; cd "$(git rev-parse --show-toplevel)" && [ -n "$head" ] && '
-    "{ git diff --cached --name-only --no-renames --diff-filter=D -z; "
-    f"aside=$(git rev-parse -q --verify {SYNC_ASIDE}) && own=$(git log -1 --format=%b \"$aside\" | "
-    "sed -n 's/^own: \\([0-9a-f]\\{16\\}\\)$/\\1/p') && [ -n \"$own\" ] && "
-    f"cat \"$(git rev-parse --git-common-dir)/hpc-hub/own/$own/priv\"; }} | {built.LINES} | "
-    f"LC_ALL=C sed 's#^#./#' | {built.UNLINES} | {{ git check-ignore --no-index -z --stdin; "
-    f"[ $? -le 1 ] || : > \"$bad\"; }} | {built.LINES} | "
-    f"LC_ALL=C sed 's#^[.]/##' | {built.UNLINES}); }} | "
-    'git -C "$(git rev-parse --show-toplevel)" update-index -z --force-remove --stdin || : > "$bad"; ')
+# While a sync runs (sync/record.py): the commit you were on, and what it put aside, whose message names the copy with
+# your ignored files
+SYNC_ORIG, SYNC_ASIDE = "refs/worktree/hpc-hub/sync/orig", "refs/worktree/hpc-hub/sync/aside"
+# Shell functions. A step that can change .gitignore first keeps the ones there are in <git dir>/hpc-hub/rules/<id>
+# (files_now.py, hide), until it is over. Of the names in the file $1 (each ./name and a NUL), one a line as built.py
+# has them: hb_before, those that git ignored by any of these; hb_now, those it ignores now. They fail when git can't
+# say. -v -n: git before 2.26 prints a name that a ! rule takes back too. (macOS's own awk ends an expression at a / in
+# brackets.)
+IGNORED = r"""hb_ask() {
+  git check-ignore -v -n --no-index -z --stdin < "$1" > "$1.said" 2> /dev/null
+  [ $? -le 1 ] && LINES < "$1.said" |
+    LC_ALL=C awk 'NR % 4 == 3 { r = $0 } NR % 4 == 0 && r != "" && r !~ /^!/ { print substr($0, 3) }'
+}
+hb_before() {
+  for hb_r in "$gd"/hpc-hub/rules/*/; do
+    [ ! -d "$hb_r" ] || (cd "$hb_r" && export GIT_DIR="$gd" GIT_WORK_TREE="$hb_r" && hb_ask "$1") ||
+      [ ! -d "$hb_r" ] || return 1
+  done
+}
+hb_now() { (unset GIT_INDEX_FILE; cd "$(git rev-parse --show-toplevel)" && hb_ask "$1"); }
+""".replace("LINES <", f"{{ {built.LINES}; }} <")
+# Shell, in the repository with its files now in the index ($head: its last commit): take out what no version may hold.
+# One rule: a file is in it only when it was in git as the step or the sync began, or when git ignores it by none of
+# the rules since: those kept before the step, those now (asked after them: the step may end meanwhile), and the list
+# of names. A file you took out of git (the last commit has it still, but what you write in it since is yours) counts
+# as not in git, and what a sync has in its copy stays out always. $bad is there when a list could not be made: then
+# there is no version, as it could hold such a file.
+LEAVE_HIDDEN = r"""bad="$GIT_INDEX_FILE.bad"; hb_l="$GIT_INDEX_FILE.names"; hb_hidden="$gd/hpc-hub/hidden"
+IGNOREDhb_sorted() { "$@" > "$hb_l.z" && LINES < "$hb_l.z" | LC_ALL=C sort -u; }
+hb_diff() { git diff-index --cached --name-only --no-renames -z "$@"; }
+hb_real() { (unset GIT_INDEX_FILE; hb_diff "$@"); }
+hb_head=${head:-EMPTY}; hb_start=$(git rev-parse -q --verify ORIG) || hb_start=$hb_head
+( set -o pipefail  # a tool that fails must not pass for an empty list
+  hb_sorted hb_diff --diff-filter=d "$hb_head" > "$hb_l.changed" &&
+  hb_sorted hb_diff --diff-filter=A "$hb_start" > "$hb_l.new" &&
+  hb_sorted hb_real --diff-filter=D "$hb_head" >> "$hb_l.new" &&
+  LC_ALL=C sort -u "$hb_l.new" | LC_ALL=C comm -12 - "$hb_l.changed" > "$hb_l.asked" &&
+  LC_ALL=C sed 's#^#./#' "$hb_l.asked" | UNLINES > "$hb_l.rel" &&
+  { [ ! -s "$hb_l.rel" ] || { hb_before "$hb_l.rel" && hb_now "$hb_l.rel"; }; } > "$hb_l.out" &&
+  { [ ! -s "$hb_hidden" ] || HIDDEN < "$hb_l.asked" >> "$hb_l.out"; } &&
+  { hb_a=$(git rev-parse -q --verify ASIDE) || hb_a=
+    hb_own=; [ -z "$hb_a" ] || hb_own=$(git log -1 --format=%b "$hb_a" | OWN)
+    [ -z "$hb_own" ] || {
+      hb_sorted cat "$(git rev-parse --git-common-dir)/hpc-hub/own/$hb_own/priv" > "$hb_l.own" &&
+      LC_ALL=C comm -12 "$hb_l.own" "$hb_l.changed" >> "$hb_l.out"; }; } &&
+  cat "$hb_l.out" | UNLINES | git -C "$(git rev-parse --show-toplevel)" update-index -z --force-remove --stdin
+) || : > "$bad"
+rm -f "$hb_l".*
+"""
+# The copy that a version's message names, from its body: a line of its own at the start or after an empty one, as a
+# file can have such a name too and be in the list of files
+OWN = (r"sed -n -e '1s/^own: \([0-9a-f]\{16\}\)$/\1/p' -e '/^$/{' -e n -e 's/^own: \([0-9a-f]\{16\}\)$/\1/p' -e '}' "
+       "| tail -n 1")
+for _word, _sh in (("IGNORED", IGNORED), ("UNLINES", built.UNLINES), ("HIDDEN <", f"{{ {HIDDEN}; }} <"),
+                   ("EMPTY", "4b825dc642cb6eb9a060e54bf8d69288fbee4904"), ("ORIG", SYNC_ORIG), ("ASIDE", SYNC_ASIDE),
+                   (" LINES ", f" {{ {built.LINES}; }} "), ("| OWN", "| " + OWN)):
+    LEAVE_HIDDEN = LEAVE_HIDDEN.replace(_word, _sh)
 
 
 def start_script(folder: str) -> str:
@@ -107,7 +145,7 @@ def tree_script(folder: str, new_files: bool = True, made: bool = True, submodul
     new_files only changes to files git has are in it; without made, not the new files builds made (built.py)
     nor those git ignored (HIDDEN);
     without submodules those stay as in HEAD, and git doesn't look into them."""
-    leave_out = "" if made else f"hb_ok=1; {{ {built.leave_out()}; }} || hb_ok=; {LEAVE_HIDDEN}"
+    leave_out = "" if made else f"hb_ok=1; (set -o pipefail; {built.leave_out()}) || hb_ok=; {LEAVE_HIDDEN}"
     check = "" if made else '[ -n "$hb_ok" ] && [ ! -e "$bad" ] || tree=; rm -f "$bad"; '
     return (f"{start_script(folder)} && gd=$(git rev-parse --absolute-git-dir) && "
             'export GIT_INDEX_FILE="$gd/hpc-hub-index.$$" && rm -f "$GIT_INDEX_FILE" && big="$gd/hpc-hub-big.$$" && '
@@ -276,7 +314,7 @@ def restore(ssh: SshMaster, folder: str, version: str) -> dict:
     build = [p for p in also if p.endswith(tuple(f".{e}" for e in BUILD_FILES))]
     out = files_now.said(feed(ssh, files_now.RESTORE, [root, version, prefix, own], build))
     if out[0] == "changed":
-        raise GitError(t("backend.latex.saved.changedSince"))
+        raise GitError(t("backend.latex.saved.filesChanged"))
     return {"before": out[1], "kept": [f for how, f in zip(out[2::2], out[3::2], strict=True) if how == "kept"]}
 
 

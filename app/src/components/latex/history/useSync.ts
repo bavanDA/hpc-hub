@@ -52,13 +52,19 @@ export function useSync({ where, commits, onSave, onPause, onFiles, refresh, set
     if (shown.current) { shown.current = null; setSel({ kind: 'sync' }) }
   }, [setSel])
 
+  // where a push stands: one that still runs elsewhere is followed to its end, any other waits for you
+  const show = useCallback((s: SyncState) => {
+    setPaused(s.running ? null : s)
+    setRun({ id: s.running ?? '', push: s.push, error: '' })
+  }, [setRun])
+
   // a push paused before this tab opened; true when git was mid sync
   const resume = useCallback(async (st: GitState) => {
     if (!st.syncing) return false
     const s = await git<SyncState | null>('sync_state', where)
-    if (s) { setPaused(s); setRun({ id: '', push: s.push, error: '' }); setSel({ kind: 'sync' }); onPause(true) }
+    if (s) { show(s); setSel({ kind: 'sync' }); onPause(true) }
     return true
-  }, [where, onPause, setSel, setRun])
+  }, [where, onPause, setSel, show])
 
   const start = async (push: boolean, to = '') => {
     if (!(await onSave())) return
@@ -110,6 +116,9 @@ export function useSync({ where, commits, onSave, onPause, onFiles, refresh, set
       setPaused(null)
     } catch (e) {
       toast(lastLine((e as Error).message), { kind: 'error' })
+      // the files before the refused one are settled: only the spots that are left can be picked again
+      const s = await git<SyncState | null>('sync_state', where).catch(noted('Could not read where the push stands'))
+      if (s) show(s)
     } finally { setSettling(false) }
   }
   const stop = async () => {

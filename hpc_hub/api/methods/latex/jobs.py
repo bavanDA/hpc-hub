@@ -13,6 +13,7 @@ WAIT = {"switch": lambda: t("backend.latex.jobs.waitSwitch"), "push": lambda: t(
 
 _lock = threading.Lock()
 _busy: dict[tuple[str, str], str] = {}  # (cluster, the paper's top folder) -> the job running there
+_ids: dict[tuple[str, str], str] = {}  # that job's id, when it sends events
 _tops: dict[tuple[str, str], str] = {}
 
 
@@ -35,6 +36,13 @@ def _take(key: tuple[str, str], kind: str) -> None:
         _busy[key] = kind
 
 
+def running(cluster: str, folder: str) -> str:
+    """The id of the job that runs in this paper now (another window's, or from before this one opened), or ""."""
+    key = _key(cluster, folder)
+    with _lock:
+        return _ids.get(key, "")
+
+
 @contextmanager
 def alone(kind: str, cluster: str, folder: str) -> Iterator[None]:
     """For a call that must not run beside a job of the same paper (another window's)."""
@@ -52,6 +60,8 @@ def run(kind: str, cluster: str, folder: str, work: Callable[[Callable[[str], No
     key = _key(cluster, folder)
     _take(key, kind)
     jid, h = secrets.token_hex(6), hub()
+    with _lock:
+        _ids[key] = jid
     steps: list[dict] = []
     clock = [time.monotonic()]
 
@@ -82,6 +92,7 @@ def run(kind: str, cluster: str, folder: str, work: Callable[[Callable[[str], No
                  else "", details=details if isinstance(details, dict) else None)
         finally:
             with _lock:
+                _ids.pop(key, None)
                 _busy.pop(key, None)
     threading.Thread(target=go, daemon=True, name=f"git-{kind}-{jid}").start()
     return {"id": jid}

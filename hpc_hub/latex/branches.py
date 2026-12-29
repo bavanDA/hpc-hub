@@ -114,7 +114,7 @@ def switch(ssh: SshMaster, folder: str, target: str, mode: str, step: Callable[[
     if mode == "keep" and tracked:
         laid = feed(ssh, files_now.LAY_BY, [folder, ASIDE + here, here, f"Kept on {here}", *to])
         if files_now.said(laid)[0] != "laid by":
-            raise GitError(t("backend.latex.saved.changedSince"))
+            raise GitError(t("backend.latex.saved.filesChanged"))
         tracked = []
     feed(ssh, files_now.HIDE, [folder])
     # git writes over a file it ignores without a word, unless told not to

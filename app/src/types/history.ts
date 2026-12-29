@@ -104,6 +104,7 @@ export type SyncState = { push: boolean; stage: 'aside' | 'pull' | 'push' | 'bac
   remote: string; pulled: number; pulled_by: string; pulled_at: number; changes: number; pushed: number
   spots: Spot[]
   cut?: boolean        // nothing to settle: it was cut off, Continue finishes it
+  running?: string     // the id of the job that still runs, from another window or before this one opened
   push_error?: string }  // why nothing was pushed
 /** A push from a branch that follows one with another name: push to a branch of its own, or to that one? */
 export type PushWhere = { branch: string; target: string }

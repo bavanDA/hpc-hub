@@ -5028,7 +5028,7 @@
         "stop": "Stop and put everything back",
         "continuePush": "Continue push",
         "pushIntro": "Before every push, HPC Hub pulls first so you never overwrite a co-author.",
-        "pullIntro": "Your commits go on top of what came in, and your changes come back after.",
+        "pullIntro": "Your commits are joined with what came in, and your changes come back after.",
         "spotsNeed": {
           "one": "One spot needs you.",
           "other": "{n} spots need you."
@@ -7586,6 +7586,7 @@
       "saved": {
         "noSetting": "No setting {mode}",
         "changedSince": "The file changed there since. Open it in the Editor to change it by hand.",
+        "filesChanged": "Your files changed just now, so nothing was done. Try again.",
         "keepsChanging": "The file keeps changing, so nothing was saved. Try again."
       },
       "github": {
@@ -7667,7 +7668,6 @@
         "nothingToSettle": "Nothing to settle",
         "nothingToContinue": "Nothing to continue",
         "settleFirst": "Settle every spot first",
-        "couldNotGoOn": "Could not go on",
         "pickEverySpot": "Pick something for every spot first"
       },
       "history": {

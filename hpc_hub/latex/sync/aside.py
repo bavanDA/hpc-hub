@@ -3,10 +3,14 @@ holds all of them first, and nothing written since is written over: a file that 
 and the change stays in the saved version."""
 
 import hashlib
+import re
+from collections.abc import Callable
 
 from ...core.ssh import SshMaster
+from ...core.text import t
 from ...files.remote_fs import REPLACE_SH
 from ..files_now import HEAD, said
+from ..git import GitError
 from ..git_shell import EMPTY_TREE, feed
 from .record import ASIDE, ORIG
 
@@ -103,24 +107,39 @@ unlock
 [ "$(git symbolic-ref -q HEAD)" = "refs/heads/$1" ] && [ "$(git rev-parse HEAD)" = "$2" ] || moved
 """
 
-# Args: the commit you are on, the ref with what comes in, the version's name, your branch
+# Args: the commit you are on, the one that comes in, the version's name, your branch
 PUT = HEAD + STANDS + STILL.replace("$1", "$4").replace("$2", "$1") + COMING + ASKED + r"""
-staged "$3" "$4" || exit 1
+staged "$3" "$4" && git update-ref ORIG "$1" || exit 1
 if [ "$mine" = "$(git rev-parse "$1^{tree}")" ] && [ -z "$held" ] && [ ! -s "$tmp/priv" ] && [ ! -s "$tmp/raw" ]
-then printf 'clean\0'; exit 0; fi
+then git update-ref -d ASIDE; printf 'clean\0'; exit 0; fi
 keep "$all" "$3" "$4" "$1" || exit 1
 aside=$(git commit-tree "$mine" -p "$1" -m "Put aside" ${token:+-m "own: $token"}) &&
-  git update-ref ORIG "$1" && git update-ref ASIDE "$aside" || exit 1
+  git update-ref ASIDE "$aside" || exit 1
 n=$({ git diff -z --no-renames --name-only "$1" "$aside"; cat -- "$tmp/priv"; } | tr -dc '\0' | wc -c)
 printf 'put\0%s\0%s\0%s\0' "$aside" "$n" "$held"
 """.replace("ORIG", ORIG).replace("ASIDE", ASIDE)
 
-# The files as the last commit has them, if they still are what was put aside. Args: the commit you are on, the ref
-# with what comes in, what was put aside, your branch
-CLEAR = HEAD + STANDS + STILL.replace("$1", "$4").replace("$2", "$1") + COMING + r"""
+# git writes a file anew for everyone to read: those that only you could open are closed again
+CLOSED = r"""
+closed() {
+  local f
+  [ -f "$gd/hpc-hub/closed" ] || return 0
+  while IFS= read -r -d '' f; do
+    [ ! -f "$f" ] || [ -L "$f" ] || behind "${f#./}" || chmod -- go-rwx "$f" || return 1
+  done < "$gd/hpc-hub/closed"
+}
+"""
+
+# The files as the last commit has them, if they still are what was put aside. Args: the commit you are on, the one
+# that comes in, what was put aside, your branch
+CLEAR = HEAD + CLOSED + STANDS + STILL.replace("$1", "$4").replace("$2", "$1") + COMING + r"""
 [ "$mine" = "$(git rev-parse "$3^{tree}")" ] && own_same "$(own_of "$3")" || { printf 'changed\0'; exit 0; }
+# the files that only you may open, for closed()
+sed -z 's#^#./#' "$tmp/touched" | xargs -0 -r sh -c 'find "$@" -maxdepth 0 -type f ! -perm /077 -print0' sh \
+  2> /dev/null > "$tmp/closed"
+mv -f -- "$tmp/closed" "$gd/hpc-hub/closed" || exit 1
 git reset -q  # unstaged first: a file only staged stays, as a new file
-clear_way && git reset -q --hard || exit 1
+clear_way && git reset -q --hard && closed || exit 1
 printf 'clear\0'
 """
 
@@ -170,6 +189,10 @@ put_one() {
 # went. ok: it is in the file; spots: so are both sides of what clashes; whole: not lines of text; kept: the file was
 # left as it is. With $1 "plain" no file gets a spot. $2: how long the marks of a spot are.
 BRING = HEAD + WRITE + r"""
+lfs() { head -c 200 "$1" | grep -aq '^version https://git-lfs[.]github[.]com/spec/'; }  # what git has of a big file
+GIT_INDEX_FILE=$tmp/seen
+export GIT_INDEX_FILE
+cp -p -- "$gd/index" "$GIT_INDEX_FILE" && unmark || exit 1
 git update-index -q --refresh > /dev/null 2>&1
 while IFS= read -r -d '' kind <&3; do
   for v in p tm tb m b yours; do IFS= read -r -d '' "$v" <&3 || exit 1; done
@@ -178,6 +201,7 @@ while IFS= read -r -d '' kind <&3; do
     how=whole
     case $(lit check-attr merge -- "$p") in *": unset") ;; *)
       git cat-file blob "$tb" > "$tmp/t" && git cat-file blob "$yours" > "$tmp/m" || exit 1
+      if lfs "$tmp/t" || lfs "$tmp/m"; then printf '%s\0whole\0' "$p"; continue; fi
       if [ -n "$b" ]; then git cat-file blob "$b" > "$tmp/b" || exit 1; else : > "$tmp/b"; fi
       git merge-file -p --diff3 --marker-size="$2" -L "came in" -L before -L yours \
         "$tmp/t" "$tmp/b" "$tmp/m" > "$tmp/out" 2> /dev/null
@@ -216,9 +240,11 @@ elif [ "$mine" != "$put" ] && { [ "$mine" != "$now" ] || { [ "$now" != "$put" ] 
     [ "$now" != "$(git rev-parse "HEAD^{tree}")" ]; }; }; then
   keep "$all" "Before stopping" "$2" "$1" || exit 1
 fi
-wrote=$kept
+wrote=$kept copy=$token
+[ -n "$wrote" ] || copy=$(own_of "$3")
 staged "Before stopping" "$2" || exit 1
 going_back "$@"  # a commit made just now
+still "$copy" || { printf 'changed\0'; exit 0; }
 if [ -d "$gd/rebase-merge" ] || [ -d "$gd/rebase-apply" ]; then
   git rebase --abort > /dev/null 2>&1 || git rebase --quit > /dev/null 2>&1
 fi
@@ -238,6 +264,7 @@ kept=
 if [ "$now" != "$2" ] || [ -s "$tmp/loose" ] || [ -s "$tmp/raw" ]; then
   keep "$all" "Before stopping" "$1" "$h" || exit 1
 fi
+still "$token" || { printf 'changed\0'; exit 0; }
 clear_way || exit 1
 [ ! -s "$tmp/in" ] || xargs -0 git --literal-pathspecs checkout -q HEAD -- < "$tmp/in" || exit 1
 printf 'left\0%s\0' "$kept"
@@ -254,7 +281,7 @@ printf 'ready\0%s\0' "$kept"
 """
 
 # The files of yours that no tree holds, back in place. Arg: what was put aside
-OWN = HEAD + "token=$(own_of \"$1\")\nown_back \"$token\" '' && untrack \"$token\"\n"
+OWN = HEAD + CLOSED + "token=$(own_of \"$1\")\nown_back \"$token\" '' \"$1\" && untrack \"$token\" && closed\n"
 
 TREE = HEAD + r"""
 trees && printf '%s\0' "$now"
@@ -286,7 +313,8 @@ printf '%s\0' "$n"
 SETTLE = HEAD + WRITE + r"""
 kept=
 if ! behind "$2"; then
-  link=$(inway "$2" | tr '\0' '\n' | head -n 1)  # a file where one of its folders goes: theirs, or with your text in it
+  link=
+  IFS= read -r -d '' link < <(inway "$2")  # a file where one of its folders goes: theirs, or with your text in it
   case $2 in "$link"/*) ;; *) link= ;; esac
 fi
 if [ -n "$link" ]; then  # nothing of this file is on the disk, only what the link leads to, or that other file
@@ -304,6 +332,7 @@ if exists "$2" && ! as_one "$2"; then
 fi
 printf '%s\0' "$2" > "$tmp/cand" && trees || exit 1
 if [ -n "$yours" ] || [ -s "$tmp/raw" ]; then keep "$all" "Before settling" "$7" "$h" || exit 1; fi
+still "$token" || { printf 'changed\0'; exit 0; }
 clear_way || exit 1
 one "$3" "$4" "$2" && put_one "$2" || exit 1
 if [ "$1" = git ]; then
@@ -336,7 +365,18 @@ done
 """
 
 LINK, REPOSITORY = "120000", "160000"
+LFS = re.compile(r"version https://git-lfs\.github\.com/spec/[^\0]*?^size (\d+)$", re.M)
 Entry = tuple[str, str] | None  # a file in a commit: its mode and blob
+
+
+def _while_changing(run: Callable[[], list[str]]) -> list[str]:
+    """What a script answered, again when someone wrote in a file as it was about to write there: it kept a version of
+    the files first, and touched none."""
+    for _ in range(5):
+        out = said(run())
+        if out[0] != "changed":
+            return out
+    raise GitError(t("backend.latex.saved.keepsChanging"))
 
 
 def look(ssh: SshMaster, st: dict) -> tuple[str, str]:
@@ -349,7 +389,7 @@ def put(ssh: SshMaster, st: dict) -> int:
     """Keep the changes as a saved version and in st["aside"]; no file is touched yet. How many there are. st["held"]:
     the name of the version with text that was only staged."""
     st.update(aside="", changes=0, held=[])
-    out = said(feed(ssh, PUT, [st["root"], st["orig"], st["up"], st["version"], st["branch"]]))
+    out = said(feed(ssh, PUT, [st["root"], st["orig"], st["came"], st["version"], st["branch"]]))
     if out[0] == "clean":
         return 0
     st.update(aside=out[1], changes=int(out[2]), held=[f"{st['version']} (staged)"] if out[3] else [])
@@ -358,7 +398,7 @@ def put(ssh: SshMaster, st: dict) -> int:
 
 def clear(ssh: SshMaster, st: dict) -> bool:
     """Take the changes put aside out of the files; False when the files changed since."""
-    return said(feed(ssh, CLEAR, [st["root"], st["orig"], st["up"], st["aside"], st["branch"]]))[0] == "clear"
+    return said(feed(ssh, CLEAR, [st["root"], st["orig"], st["came"], st["aside"], st["branch"]]))[0] == "clear"
 
 
 def marks(ssh: SshMaster, st: dict) -> int:
@@ -452,8 +492,9 @@ def bring(ssh: SshMaster, st: dict, plain: bool = False) -> dict:
 def undo(ssh: SshMaster, st: dict) -> dict:
     """Your commits and your changes as they were. {written: the names of the versions with text that is in no file now;
     kept: files whose change is only in the saved version, or part of it}."""
-    out = said(feed(ssh, UNDO, [st["root"], st["orig"], st["branch"], st["aside"], st.get("left", ""),
-                                st.get("came", ""), st.get("at", ""), "yes" if st.get("yours") else ""]))
+    out = _while_changing(lambda: feed(ssh, UNDO, [
+        st["root"], st["orig"], st["branch"], st["aside"], st.get("left", ""), st.get("came", ""), st.get("at", ""),
+        "yes" if st.get("yours") else ""]))
     written = [name for name, made in (("Before stopping", out[1]), ("Before stopping (staged)", out[2])) if made]
     if not st["aside"]:
         return {"written": written, "kept": []}
@@ -463,14 +504,14 @@ def undo(ssh: SshMaster, st: dict) -> dict:
 
 def leave(ssh: SshMaster, st: dict) -> str:
     """The files with spots as they came in; the version with what was written since the pause, or ""."""
-    return said(feed(ssh, LEAVE, [st["root"], st["branch"], st.get("left", ""), st["orig"]],
-                     st.get("files", [])))[1]
+    return _while_changing(lambda: feed(ssh, LEAVE, [st["root"], st["branch"], st.get("left", ""), st["orig"]],
+                                        st.get("files", [])))[1]
 
 
 def settle(ssh: SshMaster, st: dict, path: str, side: Entry, other: Entry, staged: bool) -> bool:
     """The file as one side has it. True when it held text of neither, now in a version "Before settling"."""
-    return bool(said(feed(ssh, SETTLE, [st["root"], "git" if staged else "", path, *(side or ("", "")),
-                                        *(other or ("", "")), st["branch"]]))[1])
+    return bool(_while_changing(lambda: feed(ssh, SETTLE, [
+        st["root"], "git" if staged else "", path, *(side or ("", "")), *(other or ("", "")), st["branch"]]))[1])
 
 
 def write(ssh: SshMaster, st: dict, path: str, was: bytes, new: bytes, staged: bool) -> bool:
@@ -489,6 +530,9 @@ def peek(ssh: SshMaster, root: str, sides: list[Entry]) -> list[dict]:
             out.append({"is": "deleted", "size": 0, "lines": []})
             continue
         what, size, text = next(got), next(got), next(got)
+        if big := LFS.match(text):  # Git LFS: git has only a note with the size, no text to settle
+            out.append({"is": "binary", "size": int(big[1]), "lines": []})
+            continue
         text = text.encode("utf-8", "surrogateescape").decode("utf-8", "replace").removesuffix("\n")
         out.append({"is": "link" if e[0] == LINK else what, "size": int(size),
                     "lines": text.split("\n")[:200] if what == "text" else []})

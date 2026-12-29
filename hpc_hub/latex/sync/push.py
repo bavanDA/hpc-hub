@@ -179,7 +179,7 @@ def _pull(ssh: SshMaster, st: dict, step: Step) -> dict:
             if not _replay(ssh, st, _first(st)):
                 return _pause(ssh, st)
         else:
-            res = _run(ssh, _git(st, f"merge -q --ff-only --no-overwrite-ignore {up}"))
+            res = _run(ssh, _git(st, f"merge -q --ff-only --no-overwrite-ignore {shlex.quote(st['came'])}"))
             if res.returncode != 0:
                 raise GitError(t("backend.latex.sync.notIn", error=why(res.stderr)))
     except LostConnection as e:
@@ -208,7 +208,12 @@ def _to_join(ssh: SshMaster, st: dict, ahead: int) -> bool:
 def _first(st: dict) -> str:
     """The command that joins your commits with what came in. A rebase otherwise: they were never pushed, and the
     history stays one line; --merge, as git before 2.26 has another way that can drop a change without a word."""
-    return ("merge -q --no-ff --commit --no-edit " if st["join"] else "rebase -q --merge ") + shlex.quote(st["up"])
+    if not st["join"]:
+        return "rebase -q --merge " + shlex.quote(st["came"])
+    # the commit that was looked at, as origin's branch can move any time; the message is git's own for that branch
+    into = "" if st["branch"] in ("main", "master") else f" into {st['branch']}"
+    said = shlex.quote(f"Merge remote-tracking branch '{st['upstream']}'{into}")
+    return f"merge -q --no-ff --commit --no-edit -m {said} {shlex.quote(st['came'])}"
 
 
 def _next(st: dict) -> str:
@@ -249,6 +254,7 @@ def _put_back(ssh: SshMaster, st: dict, error: Exception) -> None:
 
 
 def _waiting(st: dict, error: str | Text) -> Text:
+    error = str(error).removesuffix(".")  # the text goes on with a full stop of its own
     return t("backend.latex.sync.notBack", error=error, version=st["version"]) if st["aside"] \
         else t("backend.latex.sync.notBackClean", error=error)
 
@@ -394,7 +400,9 @@ def settle(ssh: SshMaster, folder: str, path: str, picks: list[dict]) -> dict | 
 def _settle(ssh: SshMaster, folder: str, st: dict, path: str, picks: list[dict]) -> dict | None:
     pull = st["stage"] == "pull"
     now = [s for s in (status(ssh, folder) or {}).get("spots", []) if s["path"] == path]
-    if now and "whole" in now[0]:
+    if not now:  # nothing to settle in it: git add would take any file, an ignored one too
+        raise GitError(t("backend.latex.sync.nothingToSettle"))
+    if "whole" in now[0]:
         take = picks[0].get("take") if len(picks) == 1 else ""
         if take not in ("mine", "theirs"):
             raise GitError(t("backend.latex.sync.pickEverySpot"))
@@ -472,7 +480,8 @@ def _go_on(ssh: SshMaster, folder: str, st: dict, step: Step) -> dict:
                 return _pause(ssh, st)
         except LostConnection as e:
             raise GitError(t("backend.latex.sync.lost")) from e
-    elif ssh.run(f"{g(st['root'])} merge-base --is-ancestor {shlex.quote(st['up'])} HEAD", timeout=30).returncode != 0:
+    elif ssh.run(f"{g(st['root'])} merge-base --is-ancestor {shlex.quote(st['came'] or st['up'])} HEAD",
+                 timeout=30).returncode != 0:
         st["paused"] = False  # someone ended git's rebase in a terminal, without what came in: again from the start
         save(ssh, st)
         return _again(ssh, folder, st, step)

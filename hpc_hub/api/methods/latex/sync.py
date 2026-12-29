@@ -15,7 +15,9 @@ def git_sync(cluster: str, folder: str, push: bool = True, to: str = "") -> dict
 
 @method("latex.git_sync_state")
 def git_sync_state(cluster: str, folder: str) -> dict | None:
-    return sync.status(hub().connected(cluster).ssh, folder)
+    """With running: the id of a push or update that still runs, whose events tell the rest."""
+    st = sync.status(hub().connected(cluster).ssh, folder)
+    return st and {**st, "running": jobs.running(cluster, folder)}
 
 
 @method("latex.git_settle")
