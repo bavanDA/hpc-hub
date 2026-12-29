@@ -472,6 +472,8 @@ def test_the_asyncssh_we_ship_has_every_part_we_use(master, monkeypatch):  # noq
     for part in ("pause_writing", "resume_writing", "data_received", "_make_keepalive_request"):
         assert callable(getattr(type(conn), part, None)), part
     assert callable(getattr(type(chans[0]), "process_open_confirmation", None))  # close_late
+    for part in ("_server_kexinit", "_trusted_host_keys", "_trusted_ca_keys"):  # why a key was refused
+        assert hasattr(conn, part), part
 
 
 def test_late_checks_need_no_part_of_a_channel(master, monkeypatch):  # noqa: F811
