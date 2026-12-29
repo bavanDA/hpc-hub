@@ -1584,3 +1584,12 @@ def test_the_typescript_job_runs_its_mutants_in_shards_within_a_time_limit():
     kill = int(re.search(r'timeout --foreground --signal=INT --kill-after=(\d+)m "\$\(\(limit - SECONDS\)\)s"',
                          run)[1])
     assert limit + kill + 10 <= int(re.search(r"timeout-minutes: (\d+)", ts)[1])  # the summary still runs
+
+
+def test_the_python_lock_has_the_versions_the_test_jobs_have():
+    """An update of the test jobs' lock alone leaves this one behind, and the planted bugs meet another library."""
+    def pins(lock) -> dict[str, str]:
+        return dict(re.findall(r"^([a-z0-9][\w.-]*)==(\S+)", lock.read_text(encoding="utf-8"), re.M))
+    ours, tests = pins(mutation.LOCK), pins(mutation.ROOT / "packaging" / "test-locks" / "test-linux.txt")
+    other = {n: (v, tests[n]) for n, v in ours.items() if tests.get(n, v) != v}
+    assert "asyncssh" in tests and not other, f"run python .github/ci/mutation.py lock: {other}"
