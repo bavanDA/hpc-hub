@@ -26,7 +26,7 @@ import { splitHits } from '../reader/hits'
 import { TextFind } from '../reader/TextFind'
 import { useEvent } from '../../hooks'
 import { useToast } from '../useToast'
-import { call } from '../../rpc'
+import { call, type CallError } from '../../rpc'
 import { codexSlug, effortChoices, effortLine, effortValue, modelChoices, modelLine, type CodexModel } from './codexModels'
 import { AGY_FALLBACK, agentEffortChoices, agentModelChoices, agentModelCommand, CURSOR_FALLBACK, type AgentModel } from './agentModels'
 import { toBase64 } from '../terminals/imageData'
@@ -635,7 +635,8 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     if (state.start === 0) toast(spots.length ? t('terminals.history.firstPrompt') : t('terminals.history.noPrompts'))
   }, [state.start])  // eslint-disable-line react-hooks/exhaustive-deps
 
-  const fail = (e: Error) => toast(e.message, { kind: 'error' })
+  const fail = (e: CallError) =>  // an agent that has ended is no bug: Continue goes on, and there is no Report
+    toast(e.message, { kind: 'error', ...(e.kind === 'agent-ended' ? { report: false } : {}) })
   // a picture pasted into the message box goes up to the cluster and waits above the box, shown small; its path goes
   // with your message when you send it (pasteImage.ts, pictures.tsx)
   const pastePicture = (blob: Blob) => {

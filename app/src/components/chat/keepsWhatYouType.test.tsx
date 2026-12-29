@@ -19,7 +19,8 @@ vi.resetModules()
 
 type Done = { ok: (v: unknown) => void; no: (e: Error) => void }
 const h = vi.hoisted(() => ({ screen: {} as object, down: '', calls: [] as { method: string; args: Record<string, unknown> }[],
-  waits: new Map<string, unknown[]>(), hold: new Set<string>() }))
+  waits: new Map<string, unknown[]>(), hold: new Set<string>(), toasts: [] as unknown[][] }))
+vi.mock('../useToast', () => ({ useToast: () => (...said: unknown[]) => { h.toasts.push(said); return () => {} } }))
 vi.mock('../markdown/MarkdownView', async () => {
   const { createElement } = await import('react')
   return { MarkdownView: ({ text }: { text: string }) => createElement('p', { 'data-md': '' }, text) }
@@ -53,7 +54,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: say, removeItem: (k: string) => say(k, null),
     get length() { return store.size }, key: (n: number) => [...store.keys()][n] ?? null })
   roots = []
-  Object.assign(h, { screen: IDLE, down: '', calls: [], waits: new Map(), hold: new Set() })
+  Object.assign(h, { screen: IDLE, down: '', calls: [], waits: new Map(), hold: new Set(), toasts: [] })
 })
 afterEach(async () => {
   await reactAct(async () => { for (const r of roots) r.unmount() })
@@ -128,6 +129,17 @@ describe('what you pasted', () => {
 })
 
 describe('a message on its way', () => {
+  it('to an agent that has ended is back in the box, and no bug report is offered', async () => {
+    h.hold.add('chat.send')
+    const c = await open()
+    for (const [kind, offered] of [['agent-ended', { report: false }], ['', {}]] as const) {
+      await c.type('go on')
+      await c.press('Enter')
+      await act(() => waiting('chat.send').at(-1)!.no(Object.assign(new Error('Not sent'), { kind })))
+      expect(c.typed()).toBe('go on')
+      expect(h.toasts.at(-1)).toEqual(['Not sent', { kind: 'error', ...offered }])
+    }
+  })
   it('goes once, however fast Enter comes again', async () => {
     const c = await open()
     await c.type('only once')
