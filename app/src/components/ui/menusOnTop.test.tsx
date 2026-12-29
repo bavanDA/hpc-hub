@@ -47,4 +47,8 @@ describe('a menu over a scrolling list', () => {
     expect(close.indexOf('stopPropagation()')).toBeGreaterThan(0)
     expect(close.indexOf('setOpen(false)')).toBeLessThan(close.indexOf('.contains(e.target)'))
   })
+
+  it('closes a menu when its own list scrolls (useMenuFocus), not when a terminal prints', () => {
+    expect(sources['../projects/Menu.tsx'].match(/const events = .*?as const/)?.[0]).toBe("const events = ['mousedown', 'keydown', 'resize'] as const")
+  })
 })
