@@ -263,7 +263,7 @@ def test_text_saved_as_your_changes_are_put_aside_is_kept(tmp_path, monkeypatch,
     assert (tmp_path / "late").exists() and (repo / "m.tex").read_text().endswith("saved just now\n")
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")
+@pytest.mark.skipif(getattr(os, "geteuid", int)() == 0, reason="root reads every file")
 def test_rules_that_cant_be_read_make_no_version(tmp_path):
     """git only warns, and takes the file for one that no rule names."""
     repo, _ = pair(tmp_path, {"m.tex": "a\n"})
@@ -285,6 +285,18 @@ def test_a_gitignore_that_is_a_link_stops_no_version(tmp_path):
     (repo / ".gitignore").symlink_to("rules")
     backed_up(repo)
     assert on_origin(repo, "an edit")
+
+
+@pytest.mark.skipif(getattr(os, "geteuid", int)() == 0, reason="root reads every file")
+def test_a_folder_named_like_that_warning_hides_nothing(tmp_path):
+    repo, _ = pair(tmp_path, {"m.tex": "a\n"})
+    write(tmp_path / "symbolic links/ignore", "*.env\n")
+    git(repo, "config", "core.excludesFile", str(tmp_path / "symbolic links/ignore"))
+    write(repo / "key.env", SECRET)
+    (tmp_path / "symbolic links/ignore").chmod(0)
+    with pytest.raises(GitError):
+        backed_up(repo)
+    assert not versions(repo)
 
 
 def test_a_remote_branch_that_moves_meanwhile_is_not_what_comes_in(tmp_path, monkeypatch):

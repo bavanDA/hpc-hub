@@ -87,7 +87,9 @@ SYNC_ORIG, SYNC_ASIDE = "refs/worktree/hpc-hub/sync/orig", "refs/worktree/hpc-hu
 # a / in brackets.)
 IGNORED = r"""hb_ask() {
   LC_ALL=C git check-ignore -v -n --no-index -z --stdin < "$1" > "$1.said" 2> "$1.no"
-  [ $? -le 1 ] && [ -z "$(grep "unable to access" "$1.no" | grep -v "symbolic links")" ] && LINES < "$1.said" |
+  [ $? -le 1 ] &&
+    [ -z "$(grep "unable to access" "$1.no" | grep -v ": Too many levels of symbolic links\$")" ] &&
+    LINES < "$1.said" |
     LC_ALL=C awk 'NR % 4 == 3 { r = $0 } NR % 4 == 0 && r != "" && r !~ /^!/ { print substr($0, 3) }'
 }
 hb_before() {
