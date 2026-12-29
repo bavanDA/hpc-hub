@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 
 import pytest
 
@@ -64,19 +65,21 @@ def test_a_big_log_moves_aside_at_the_start(tmp_path):
 def test_the_backend_says_how_it_ended(tmp_path):
     """The window says bye before it closes (app/src-tauri/src/backend.rs BYE): the log says closed. A window that
     went away without it crashed or was killed."""
-    env = {**os.environ, "XDG_RUNTIME_DIR": str(tmp_path / "run"), "XDG_CACHE_HOME": str(tmp_path / "c"),
-           "APPDATA": str(tmp_path / "c")}
-    bye = json.dumps({"jsonrpc": "2.0", "method": "app.bye"}) + "\n"
-    res = subprocess.run([sys.executable, "-m", "hpc_hub.api"], input=bye, capture_output=True, text=True, timeout=60,
-                         env=env)
-    assert res.returncode == 0, res.stderr  # it ran at all: one that couldn't start says why here
-    assert _log(tmp_path / "c").rstrip().endswith(applog.ENDED)
-    res = subprocess.run([sys.executable, "-m", "hpc_hub.api"], input="", capture_output=True, text=True, timeout=60,
-                         env=env)
-    assert res.returncode == 0, res.stderr
-    text = _log(tmp_path / "c")
-    assert text.count(applog.STARTED) == 2 and text.rstrip().endswith(applog.DIED)
-    assert "app.bye" in server.METHODS
+    # a short path: a socket file's may have about 100 characters, and pytest's folders can be longer
+    with tempfile.TemporaryDirectory(prefix="hh", dir=None if os.name == "nt" else "/tmp") as run:
+        env = {**os.environ, "XDG_RUNTIME_DIR": run, "XDG_CACHE_HOME": str(tmp_path / "c"),
+               "APPDATA": str(tmp_path / "c")}
+        bye = json.dumps({"jsonrpc": "2.0", "method": "app.bye"}) + "\n"
+        res = subprocess.run([sys.executable, "-m", "hpc_hub.api"], input=bye, capture_output=True, text=True,
+                             timeout=60, env=env)
+        assert res.returncode == 0, res.stderr  # it ran at all: one that couldn't start says why here
+        assert _log(tmp_path / "c").rstrip().endswith(applog.ENDED)
+        res = subprocess.run([sys.executable, "-m", "hpc_hub.api"], input="", capture_output=True, text=True,
+                             timeout=60, env=env)
+        assert res.returncode == 0, res.stderr
+        text = _log(tmp_path / "c")
+        assert text.count(applog.STARTED) == 2 and text.rstrip().endswith(applog.DIED)
+        assert "app.bye" in server.METHODS
 
 
 @pytest.mark.parametrize("said_bye", [True, False])
