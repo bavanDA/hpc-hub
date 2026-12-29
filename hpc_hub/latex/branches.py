@@ -170,7 +170,7 @@ def restore_aside(ssh: SshMaster, folder: str, branch: str) -> str:
     root = run(ssh, f"{G} rev-parse --show-toplevel").removesuffix("\n")
     try:
         files_now.said(feed(ssh, files_now.LAID_BY, [root, ASIDE + branch, branch, f"Kept on {branch}"]))
-    except files_now.Refused:  # too much to keep of what is there now: what waited stays where it is
+    except files_now.Refused:  # quiet: "kept" says it: too much to keep of what is there now, so what waited stays
         return "kept"
     run(ssh, f"{G} update-ref -d {qref}")
     return "back"

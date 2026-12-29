@@ -400,9 +400,7 @@ def settle(ssh: SshMaster, folder: str, path: str, picks: list[dict]) -> dict | 
 def _settle(ssh: SshMaster, folder: str, st: dict, path: str, picks: list[dict]) -> dict | None:
     pull = st["stage"] == "pull"
     now = [s for s in (status(ssh, folder) or {}).get("spots", []) if s["path"] == path]
-    if not now:  # nothing to settle in it: git add would take any file, an ignored one too
-        raise GitError(t("backend.latex.sync.nothingToSettle"))
-    if "whole" in now[0]:
+    if now and "whole" in now[0]:
         take = picks[0].get("take") if len(picks) == 1 else ""
         if take not in ("mine", "theirs"):
             raise GitError(t("backend.latex.sync.pickEverySpot"))
@@ -417,6 +415,8 @@ def _settle(ssh: SshMaster, folder: str, st: dict, path: str, picks: list[dict])
         was = remote_fs.read_bytes(ssh, posixpath.join(st["root"], path))
         text = to_text(was)
         seen.append([(b["mine"], b["theirs"]) for b in blocks(text, st["marks"], pull and st["join"])])
+        if not seen[0]:  # git add would take any file, an ignored one too
+            raise GitError(t("backend.latex.sync.nothingToSettle"))
         if seen[-1] != seen[0]:
             raise GitError(t("backend.latex.saved.changedSince"))
         new = to_bytes(resolve(text, picks, st["marks"], pull and st["join"]))
