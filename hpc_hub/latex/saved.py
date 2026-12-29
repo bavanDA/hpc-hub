@@ -74,24 +74,27 @@ NO_SUBMODULES = ("hb_s=$(printf '\\001'); hb_l=$(git ls-files -s -z | LC_ALL=C t
 HIDDEN = ("{ { " + built.LINES + "; } < \"$hb_hidden\" | LC_ALL=C sed 's/^/h/'; LC_ALL=C sed 's/^/n/'; } | "
           "LC_ALL=C awk " + shlex.quote(
               '{ k = substr($0, 1, 1); f = substr($0, 2) } k == "h" { h[f] = 1; next } '
-              "f in h { print f; next } { g = f; while (match(g, /[/][^/]*$/)) { g = substr(g, 1, RSTART - 1); "
+              "f in h { print f; next } { g = f; while (match(g, /\\/[^\\/]*$/)) { g = substr(g, 1, RSTART - 1); "
               'if ((g "/") in h) { print f; next } } }'))
 # What a sync put aside, while it runs (sync/record.py): its message names the copy with your ignored files
 SYNC_ASIDE = "refs/worktree/hpc-hub/sync/aside"
 # Shell, in the repository with its files now in the index: take those out again, and a file you took out of git that
 # it ignores now (the last commit has it still, but what you write in it since is yours), also while a sync waits,
-# which has the index as in that commit
+# which has the index as in that commit. $bad is there when a list could not be made: then there is no version, as it
+# could hold such a file. (macOS's own awk ends an expression at a / in brackets.)
 LEAVE_HIDDEN = (
-    'hb_hidden="$gd/hpc-hub/hidden"; { [ ! -s "$hb_hidden" ] || '
-    f"git diff --cached --name-only --no-renames --diff-filter=A -z | {built.LINES} | {HIDDEN} | {built.UNLINES}; "
+    'bad="$GIT_INDEX_FILE.bad"; hb_hidden="$gd/hpc-hub/hidden"; { [ ! -s "$hb_hidden" ] || '
+    f"git diff --cached --name-only --no-renames --diff-filter=A -z | {built.LINES} | "
+    f"{{ {HIDDEN} || : > \"$bad\"; }} | {built.UNLINES}; "
     '(unset GIT_INDEX_FILE; cd "$(git rev-parse --show-toplevel)" && [ -n "$head" ] && '
     "{ git diff --cached --name-only --no-renames --diff-filter=D -z; "
     f"aside=$(git rev-parse -q --verify {SYNC_ASIDE}) && own=$(git log -1 --format=%b \"$aside\" | "
     "sed -n 's/^own: \\([0-9a-f]\\{16\\}\\)$/\\1/p') && [ -n \"$own\" ] && "
     f"cat \"$(git rev-parse --git-common-dir)/hpc-hub/own/$own/priv\"; }} | {built.LINES} | "
-    f"LC_ALL=C sed 's#^#./#' | {built.UNLINES} | git check-ignore --no-index -z --stdin | {built.LINES} | "
+    f"LC_ALL=C sed 's#^#./#' | {built.UNLINES} | {{ git check-ignore --no-index -z --stdin; "
+    f"[ $? -le 1 ] || : > \"$bad\"; }} | {built.LINES} | "
     f"LC_ALL=C sed 's#^[.]/##' | {built.UNLINES}); }} | "
-    'git -C "$(git rev-parse --show-toplevel)" update-index -z --force-remove --stdin; ')
+    'git -C "$(git rev-parse --show-toplevel)" update-index -z --force-remove --stdin || : > "$bad"; ')
 
 
 def start_script(folder: str) -> str:
@@ -104,7 +107,8 @@ def tree_script(folder: str, new_files: bool = True, made: bool = True, submodul
     new_files only changes to files git has are in it; without made, not the new files builds made (built.py)
     nor those git ignored (HIDDEN);
     without submodules those stay as in HEAD, and git doesn't look into them."""
-    leave_out = "" if made else built.leave_out() + "; " + LEAVE_HIDDEN
+    leave_out = "" if made else f"hb_ok=1; {{ {built.leave_out()}; }} || hb_ok=; {LEAVE_HIDDEN}"
+    check = "" if made else '[ -n "$hb_ok" ] && [ ! -e "$bad" ] || tree=; rm -f "$bad"; '
     return (f"{start_script(folder)} && gd=$(git rev-parse --absolute-git-dir) && "
             'export GIT_INDEX_FILE="$gd/hpc-hub-index.$$" && rm -f "$GIT_INDEX_FILE" && big="$gd/hpc-hub-big.$$" && '
             'head=$(git rev-parse -q --verify HEAD); { [ -z "$head" ] || git read-tree HEAD; } && '
@@ -115,7 +119,8 @@ def tree_script(folder: str, new_files: bool = True, made: bool = True, submodul
             f" > \"$big\"; "
             f"git add {'-A' if new_files else '-u'} -- . {SKIP} \"$@\" && "
             f"xargs -0 -r git rm -q --cached --ignore-unmatch -- < \"$big\"; {leave_out}"
-            'tree=$(git write-tree); rm -f "$GIT_INDEX_FILE" "$big"; unset GIT_INDEX_FILE; [ -n "$tree" ]')
+            f"tree=$(git write-tree); {check}"
+            'rm -f "$GIT_INDEX_FILE" "$big"; unset GIT_INDEX_FILE; [ -n "$tree" ]')
 
 
 def snapshot(ssh: SshMaster, folder: str, message: str, new_files: bool = True) -> dict:

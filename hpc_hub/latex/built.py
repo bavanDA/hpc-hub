@@ -121,12 +121,13 @@ def after_add(folder: str, main_tex: str, named: list[str]) -> str:
 
 
 def leave_out() -> str:
-    """Shell, in the repository with its files now in the index: take the new ones that builds made out again."""
+    """Shell, in the repository with its files now in the index: take the new ones that builds made out again.
+    It fails when that could not be done."""
     return ('hb_rec="$(git rev-parse --absolute-git-dir)/hpc-hub/built"; hb_pdf=; '
             f"hb_new=$(git diff --cached --name-only --no-renames --diff-filter=A -z | {LINES}); "
-            f"hb_made=$({made(SHOW_NEW)}); "
-            f'[ -z "$hb_made" ] || printf "%s\\n" "$hb_made" | {UNLINES} | '
-            'git -C "$(git rev-parse --show-toplevel)" update-index -z --force-remove --stdin')
+            f"hb_made=$({made(SHOW_NEW)}) && "
+            f'{{ [ -z "$hb_made" ] || printf "%s\\n" "$hb_made" | {UNLINES} | '
+            'git -C "$(git rev-parse --show-toplevel)" update-index -z --force-remove --stdin; }')
 
 
 # a merge is committed even when no file is staged

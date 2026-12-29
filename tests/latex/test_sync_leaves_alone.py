@@ -501,6 +501,35 @@ def test_a_file_that_is_ignored_no_more_stays_out_of_versions(tmp_path, how):
     assert on_origin(repo, "changed on purpose")  # git has it now: a file like any other
 
 
+def test_a_version_that_could_hold_an_ignored_file_is_not_made(tmp_path, monkeypatch):
+    """The tools that look for such files are the cluster's own: when one fails, nothing is backed up."""
+    repo, co = pair(tmp_path, {"m.tex": TEXT, ".gitignore": "*.env\n"})
+    write(co / ".gitignore", "x\n")
+    commit(co, push=True)
+    write(repo / "key.env", SECRET)
+    assert latest(repo)["done"]
+    write(repo / "m.tex", "mine\n")
+    broken = tmp_path / "bin/awk"
+    write(broken, "#!/bin/sh\nexit 2\n")
+    broken.chmod(0o755)
+    path = os.environ["PATH"]
+    monkeypatch.setenv("PATH", f"{broken.parent}:{path}")
+    noted = (repo / ".git/hpc-hub/hidden").read_text()
+    with pytest.raises(GitError):
+        saved.save(LocalShell(), str(repo), force=True)
+    with pytest.raises(GitError):
+        saved.restore(LocalShell(), str(repo), git(repo, "rev-parse", "HEAD").strip())
+    assert (repo / ".git/hpc-hub/hidden").read_text() == noted and (repo / "m.tex").read_text() == "mine\n"
+    monkeypatch.setenv("PATH", path)
+    backed_up(repo)
+    assert not on_origin(repo, SECRET) and on_origin(repo, "mine")
+
+
+def test_every_awk_can_read_the_list_of_ignored_files():
+    """An awk that isn't GNU's ends an expression at the first / also in brackets."""
+    assert "[/]" not in saved.HIDDEN and "[^/]" not in saved.HIDDEN
+
+
 def test_a_file_staged_by_force_stays_out_of_versions(tmp_path):
     repo, co = pair(tmp_path, {"m.tex": TEXT, ".gitignore": "*.env\n"})
     write(co / "m.tex", "theirs\n" + TEXT)

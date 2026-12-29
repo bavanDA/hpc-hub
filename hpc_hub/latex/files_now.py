@@ -33,7 +33,7 @@ export LC_ALL=C {NO_HOOKS}
 export GIT_CONFIG_PARAMETERS="$GIT_CONFIG_PARAMETERS 'submodule.recurse=false'"
 gd=$(git rev-parse --absolute-git-dir) || exit 1
 tmp=$(mktemp -d "$gd/hpc-hub-tmp.XXXXXX") || exit 1
-trap 'chmod -R u+w -- "$tmp" 2> /dev/null; rm -rf -- "$tmp"' EXIT
+trap 'chmod -R -- u+w "$tmp" 2> /dev/null; rm -rf -- "$tmp"' EXIT
 cat > "$tmp/in" || exit 1
 exec 3< "$tmp/in" < /dev/null
 """
@@ -43,7 +43,7 @@ for f in priv raw plain cand later; do : > "$tmp/$f"; done
 hb_hidden=$gd/hpc-hub/hidden
 lines() { LINES; }  # names that end with a NUL -> one a line, as built.py has them
 unlines() { UNLINES; }
-was_hidden() { HIDDEN; }
+was_hidden() { HIDDEN || : > "$tmp/bad"; }  # a list that was not read hides nothing: said, not passed over
 lit() { git --literal-pathspecs "$@"; }
 exists() { [ -e "$1" ] || [ -L "$1" ]; }
 only() { comm -z -23 -- "$1" "$2"; }  # the names in the first sorted list that the second doesn't have
@@ -120,10 +120,12 @@ hidden() {
     done < "$tmp/rules"
     [ ! -s "$hb_hidden" ] || lines < "$tmp/asked" | was_hidden | unlines
   } | sort -zu
+  [ ! -e "$tmp/bad" ]
 }
 made() {
   hb_rec=$gd/hpc-hub/built hb_pdf=
-  MADE | unlines | sort -zu
+  { MADE || : > "$tmp/bad"; } | unlines | sort -zu
+  [ ! -e "$tmp/bad" ]
 }
 private() {
   cat > "$tmp/names"
@@ -147,7 +149,7 @@ hide() {
 unhide() {
   [ -s "$hb_hidden" ] || return 0
   git ls-files -z -o --exclude-standard | lines | was_hidden | unlines > "$tmp/hidden" &&
-    mv -f -- "$tmp/hidden" "$hb_hidden"
+    [ ! -e "$tmp/bad" ] && mv -f -- "$tmp/hidden" "$hb_hidden"
 }
 
 # sums LIST FOLDER: what each of the files is there, to compare with the same files later or elsewhere
