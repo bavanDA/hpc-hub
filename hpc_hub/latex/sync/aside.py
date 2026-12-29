@@ -131,10 +131,11 @@ LIST = HEAD + STANDS + r"""
 unlock
 stands "$1" "$3" "" ""
 [ "$is" = ours ] || [ "$is" = added ] || moved
+{ git diff-tree -r -z --name-only --no-renames "$1" "$2" && own_raw "$(own_of "$2")"; } > "$tmp/later" || exit 1
 trees && staged "$4" "$3" || exit 1
 printf '%s\0' "$held"
 kept=
-if [ -s "$tmp/raw" ] && ! own_same "$(own_of "$2")"; then keep "$all" "$4 (whole files)" "$3" "$h" || exit 1; fi
+if ! own_holds "$(own_of "$2")"; then keep "$all" "$4 (whole files)" "$3" "$h" || exit 1; fi
 printf '%s\0' "$kept"
 git reset -q
 git diff-tree -r -z --no-renames --no-abbrev "$1" "$2" || exit 1
@@ -205,10 +206,11 @@ UNDO = HEAD + STANDS + r"""
 unlock
 going_back() { stands "$1" "$2" "$5" "$6"; [ -z "$7" ] && { [ "$is" = ours ] || [ "$is" = rebase ]; } || moved; }
 going_back "$@"
+own_raw "$(own_of "$3")" > "$tmp/later"
 { git diff-tree -r $RAW HEAD "$1" && unlike_head; } | writes > "$tmp/cand" && hide && trees || exit 1
 kept= put=
 if [ -n "$3" ]; then put=$(git rev-parse "$3^{tree}") || exit 1; fi
-if ! own_same "$(own_of "$3")" && { [ -s "$tmp/priv" ] || [ -s "$tmp/raw" ]; }; then
+if ! own_holds "$(own_of "$3")"; then
   keep "$all" "Before stopping" "$2" "$1" || exit 1
 elif [ "$mine" != "$put" ] && { [ "$mine" != "$now" ] || { [ "$now" != "$put" ] && [ "$now" != "$4" ] &&
     [ "$now" != "$(git rev-parse "HEAD^{tree}")" ]; }; }; then
@@ -241,11 +243,14 @@ clear_way || exit 1
 printf 'left\0%s\0' "$kept"
 """
 
-# Before the rebase goes on: a file git ignores that a commit still to come has too. Args: what came in, your commit
+# Before the rebase goes on: a file git ignores that a commit still to come has too stops it. What ran since in one it
+# writes is a version. Args: what came in, your commit, the version's name, your branch
 READY = HEAD + r"""
 git rev-list "$1..$2" | git diff-tree --stdin -r -m --root --no-commit-id $RAW | writes > "$tmp/cand" && trees || exit 1
 [ ! -s "$tmp/priv" ] || { printf 'ignored\0'; head -z -n 1 "$tmp/priv"; exit 0; }
-printf 'ready\0'
+kept=
+if [ -s "$tmp/raw" ]; then keep "$all" "$3" "$4" "$h" || exit 1; fi
+printf 'ready\0%s\0' "$kept"
 """
 
 # The files of yours that no tree holds, back in place. Arg: what was put aside
@@ -360,9 +365,10 @@ def marks(ssh: SshMaster, st: dict) -> int:
     return int(feed(ssh, MARKS, [st["root"], st["came"], st["orig"], st["aside"]])[0])
 
 
-def ready(ssh: SshMaster, st: dict) -> None:
-    """Refused when git would write over a file it ignores as the rebase goes on."""
-    said(feed(ssh, READY, [st["root"], st["came"], st["orig"]]))
+def ready(ssh: SshMaster, st: dict) -> str:
+    """Refused when git would write over a file it ignores as the rebase goes on. The version with what ran since in a
+    file the rebase writes (a notebook's results), or ""."""
+    return said(feed(ssh, READY, [st["root"], st["came"], st["orig"], "Before going on", st["branch"]]))[1]
 
 
 def sums(ssh: SshMaster, st: dict) -> dict[str, str]:

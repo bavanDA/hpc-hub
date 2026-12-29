@@ -106,9 +106,14 @@ def switch(ssh: SshMaster, folder: str, target: str, mode: str, step: Callable[[
         got = ssh.run(github.net(folder, f"fetch -q {shlex.quote(remote)}"), timeout=300)
         if got.returncode != 0:  # the switch goes on with what was fetched before
             _said(ssh, f"Branches: getting the latest from {remote} failed", got)
+    to = _commits(ssh, folder, tg["ref"])
+    n = _whole(ssh, folder, tg["name"], to)
+    if n and not c["changes"]:
+        step(tn("backend.latex.branches.madeSafeCopy", n))
     step(tn("backend.latex.branches.updating", c["files"]))
     if mode == "keep" and tracked:
-        if files_now.said(feed(ssh, files_now.LAY_BY, [folder, ASIDE + here, here, f"Kept on {here}"]))[0] != "laid by":
+        laid = feed(ssh, files_now.LAY_BY, [folder, ASIDE + here, here, f"Kept on {here}", *to])
+        if files_now.said(laid)[0] != "laid by":
             raise GitError(t("backend.latex.saved.changedSince"))
         tracked = []
     feed(ssh, files_now.HIDE, [folder])
@@ -135,6 +140,20 @@ def switch(ssh: SshMaster, folder: str, target: str, mode: str, step: Callable[[
             "kept": len(c["changes"]) if mode == "keep" else 0, "back": back}
 
 
+def _commits(ssh: SshMaster, folder: str, ref: str) -> list[str]:
+    """What a switch to ref makes of the files: its commit, and the one of the branch it follows, when it has one."""
+    G, q = g(folder), shlex.quote
+    return run(ssh, f"{G} rev-parse --verify {q(ref + '^{commit}')} && "
+                    f"{{ up=$({G} for-each-ref --format='%(upstream)' {q(ref)}); [ -z \"$up\" ] || "
+                    f"{G} rev-parse -q --verify \"$up^{{commit}}\" || true; }}").split()
+
+
+def _whole(ssh: SshMaster, folder: str, target: str, to: list[str]) -> int:
+    """Keep the files that the switch writes and that hold more than git has of them (a notebook's results). How many
+    there are."""
+    return int(files_now.said(feed(ssh, files_now.WHOLE, [folder, f"Before switching to {target}", *to]))[1])
+
+
 def restore_aside(ssh: SshMaster, folder: str, branch: str) -> str:
     """Changes kept with a branch come back when you are on it again: "back", "kept" (they would not apply
     cleanly, so they wait), or "" (none)."""
@@ -149,7 +168,10 @@ def restore_aside(ssh: SshMaster, folder: str, branch: str) -> str:
     if res.returncode != 0:
         return "kept"
     root = run(ssh, f"{G} rev-parse --show-toplevel").removesuffix("\n")
-    feed(ssh, files_now.LAID_BY, [root, ASIDE + branch, branch, f"Kept on {branch}"])
+    try:
+        files_now.said(feed(ssh, files_now.LAID_BY, [root, ASIDE + branch, branch, f"Kept on {branch}"]))
+    except files_now.Refused:  # too much to keep of what is there now: what waited stays where it is
+        return "kept"
     run(ssh, f"{G} update-ref -d {qref}")
     return "back"
 
@@ -162,6 +184,7 @@ def new_branch(ssh: SshMaster, folder: str, name: str, start: str = "") -> str:
         raise GitError(t("backend.latex.branches.notABranchName", name=name))
     if start:
         top = run(ssh, f"{G} rev-parse --show-toplevel").removesuffix("\n")
+        _whole(ssh, top, name, _commits(ssh, top, rev(start)))
         feed(ssh, files_now.HIDE, [top])
         try:
             run(ssh, f"{G} checkout -q --no-overwrite-ignore -b {shlex.quote(name)} {shlex.quote(rev(start))}")

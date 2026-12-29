@@ -39,7 +39,7 @@ exec 3< "$tmp/in" < /dev/null
 """
 
 NOW = r"""
-for f in priv raw plain cand; do : > "$tmp/$f"; done
+for f in priv raw plain cand later; do : > "$tmp/$f"; done
 hb_hidden=$gd/hpc-hub/hidden
 lines() { LINES; }  # names that end with a NUL -> one a line, as built.py has them
 unlines() { UNLINES; }
@@ -235,10 +235,15 @@ small() {
 
 # In $tmp/raw, of the files the step can write and those written since git last looked: the ones that hold more than
 # git would write in them (what a filter leaves out, other line ends). The index is the copy in trees().
+# git calls such a file unchanged once any git looked at it (git add, a newer git's status), and then writes over it
+# without a word. So a name that a step can write must be in $tmp/cand, or in $tmp/later when it is written later on
+# and nothing else about it matters yet; git's word that a file is unchanged is not enough.
 more() {
   local a b f
   sort -zu "$tmp/held" "$tmp/plain" > "$tmp/known"
-  { cat -- "$tmp/there" "$tmp/dirty" "$tmp/plain"; git diff-tree -r -z --name-only --no-renames "$h" "$now"; } |
+  { cat -- "$tmp/there" "$tmp/dirty" "$tmp/plain" "$tmp/later"
+    git diff-tree -r -z --name-only --no-renames "$h" "$now"
+  } |
     sort -zu |
     comm -z -12 - "$tmp/known" | while IFS= read -r -d '' f; do
       [ ! -f "$f" ] || [ -L "$f" ] || printf '%s\0' "$f"
@@ -295,6 +300,20 @@ own_same() {
   sort -zu "$tmp/priv" "$tmp/raw" > "$tmp/list"
   if [ -z "$1" ]; then [ ! -s "$tmp/list" ]; else sums "$tmp/list" . | cmp -s - "$own/$1/sums"; fi
 }
+# Each of them is in the copy $1 as it is now
+own_holds() {
+  local f
+  own_dir
+  while IFS= read -r -d '' f; do
+    [ -n "$1" ] || return 1
+    if [ -L "$f" ]; then [ -L "$own/$1/files/$f" ] && [ "$(readlink -- "$f")" = "$(readlink -- "$own/$1/files/$f")" ]
+    else [ ! -L "$own/$1/files/$f" ] && cmp -s -- "$f" "$own/$1/files/$f"; fi || return 1
+  done < <(cat -- "$tmp/priv" "$tmp/raw")
+}
+# Those that own_back can write from the copy $1, for $tmp/later
+own_raw() { own_dir; [ -z "$1" ] || [ ! -f "$own/$1/raw" ] || cat -- "$own/$1/raw"; }
+# The names that differ between the last commit and each of the commits given, for $tmp/later
+apart() { local c; for c; do git diff-tree -r -z --name-only --no-renames HEAD "$c" || return 1; done; }
 # The copy that a commit's message names
 own_of() { [ -z "$1" ] || git log -1 --format=%b "$1" -- | sed -n 's/^own: \([0-9a-f]\{16\}\)$/\1/p' | tail -n 1; }
 
@@ -500,9 +519,30 @@ own_back "$3" "$folder" && unhide
 # Before a switch to another branch, whose .gitignore can be another one, and once it or a sync is over
 HIDE, UNHIDE = HEAD + "hide\n", HEAD + "unhide\n"
 
+# Before a switch: files that the switch writes and that hold more than git has of them, as a saved version. Those that
+# are as committed but for that are then noted as unchanged, as a newer git does by itself: an older one stops at them.
+# Says how many there are. Args: the version's name, the commits the files will be as
+WHOLE = HEAD + r"""
+kind=$1
+shift
+apart "$@" > "$tmp/later" && trees || exit 1
+sort -zu "$tmp/later" > "$tmp/writes" && both "$tmp/raw" "$tmp/writes" > "$tmp/more" || exit 1
+if [ -s "$tmp/more" ]; then
+  BRANCH
+  keep "$all" "$kind" "$b" "$h" || exit 1
+  { git diff-tree -r -z --name-only --no-renames "$h" "$now"; git diff-index -z --cached --name-only --no-renames "$h"
+  } | sort -zu > "$tmp/edited"
+  only "$tmp/more" "$tmp/edited" > "$tmp/same"
+  [ ! -s "$tmp/same" ] || xargs -0 git --literal-pathspecs -c core.safecrlf=false add -- < "$tmp/same" || exit 1
+fi
+printf 'whole\0%s\0' "$(tr -dc '\0' < "$tmp/more" | wc -c)"
+""".replace("BRANCH", BRANCH)
+
 # Changes that stay with a branch as you leave it: a commit of the files git has on the ref $1, and those files as they
-# were committed. Changes that waited there already are a saved version from now on. Args: the ref, the branch, the name
+# were committed. Changes that waited there already are a saved version from now on. Args: the ref, the branch, the
+# name, the commits the files will be as
 LAY_BY = HEAD + r"""
+apart "${@:4}" > "$tmp/later" || exit 1
 unlike_head | writes > "$tmp/cand" && hide && trees || exit 1
 if was=$(git rev-parse -q --verify "$1"); then
   token=$(own_of "$was")
@@ -517,9 +557,13 @@ clear_way && git reset -q --hard || exit 1
 printf 'laid by\0'
 """
 
-# What no tree holds of them, once the rest is back. What can't go back is a saved version. Args: as LAY_BY
+# What no tree holds of them, once the rest is back, with the files there now kept first. What can't go back is a saved
+# version. Args: as LAY_BY
 LAID_BY = HEAD + r"""
-was=$(git rev-parse "$1") && token=$(own_of "$was") && own_back "$token" "" > "$tmp/stays" && untrack "$token" || exit 1
+was=$(git rev-parse "$1") && token=$(own_of "$was") && own_raw "$token" > "$tmp/later" && trees || exit 1
+if ! own_holds "$token"; then keep "$all" "Before switching to $2" "$2" "$h" || exit 1; fi
+token=$(own_of "$was")
+own_back "$token" "" > "$tmp/stays" && untrack "$token" || exit 1
 [ ! -s "$tmp/stays" ] || version "$was^{tree}" "$3" "$2" "$was^" || exit 1
 """
 

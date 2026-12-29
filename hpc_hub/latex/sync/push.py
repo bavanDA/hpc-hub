@@ -464,7 +464,9 @@ def _go_on(ssh: SshMaster, folder: str, st: dict, step: Step) -> dict:
         wrote = feed(ssh, SETTLED, [st["root"]])
         if wrote:
             raise GitError(t("backend.latex.sync.wroteSince", file=shown_name(wrote[0])))
-        aside.ready(ssh, st)
+        if aside.ready(ssh, st):
+            st["written"].append("Before going on")
+            save(ssh, st)
         try:
             if not _replay(ssh, st, _next(st)):
                 return _pause(ssh, st)
