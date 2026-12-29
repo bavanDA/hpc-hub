@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 from ...core import applog
+from ...core.file_names import shown_name
 from ...core.ssh import SshMaster
 from ...core.text import Text, message, t, tn
 from ...files import remote_fs
@@ -14,9 +15,10 @@ from .. import github
 from ..files_now import Moved, Refused
 from ..git import ENV, GitError
 from ..git_shell import LostConnection, feed, g, marks, run
+from ..saved import to_bytes, to_text
 from . import aside
 from .record import clear, load, save, where
-from .spots import resolve
+from .spots import blocks, resolve
 from .status import status, unmerged, why, why_not_pushed
 from .stop import listed, release
 
@@ -122,7 +124,8 @@ def _look(ssh: SshMaster, folder: str, push: bool, to: str) -> dict:
             "aside": "", "stage": "aside", "paused": False, "changes": 0, "tip": "", "came": "",
             "written": [], "pulled": 0, "pulled_by": "", "pulled_at": 0, "pushed": 0, "said": "",
             "files": [], "whole": [], "kept": [], "left": "",
-            "remember": to == "upstream" and into != own, "join": False, "marks": 7, "to_remote": to_remote, "at": "",
+            "remember": to == "upstream" and into != own, "join": False, "yours": False, "marks": 7,
+            "to_remote": to_remote, "at": "",
             "to_up": f"refs/remotes/{to_remote}/{branch}" if to_remote != remote else up,
             "version": "Before push" if push else "Before getting the latest"}
 
@@ -176,7 +179,7 @@ def _pull(ssh: SshMaster, st: dict, step: Step) -> dict:
             if not _replay(ssh, st, _first(st)):
                 return _pause(ssh, st)
         else:
-            res = _run(ssh, _git(st, f"merge -q --ff-only {up}"))
+            res = _run(ssh, _git(st, f"merge -q --ff-only --no-overwrite-ignore {up}"))
             if res.returncode != 0:
                 raise GitError(t("backend.latex.sync.notIn", error=why(res.stderr)))
     except LostConnection as e:
@@ -265,7 +268,8 @@ def _git(st: dict, args: str) -> str:
             f"git -c core.logAllRefUpdates=true -c merge.conflictStyle=diff3 {longer}{args}")
 
 
-# "yes" while git's rebase or merge goes on, "yes" for files to settle, and HEAD when the last to move it was a rebase
+# "yes" while git's rebase or merge goes on, "yes" for files to settle, HEAD when the last to move it was a rebase, and
+# "yes" when git's log has a commit of yours since the sync's rebase began
 WHERE = aside.HEAD + r"""
 { [ -d "$gd/rebase-merge" ] || [ -d "$gd/rebase-apply" ] || [ -e "$gd/MERGE_HEAD" ]; } &&
   printf 'yes\0' || printf 'no\0'
@@ -273,14 +277,18 @@ WHERE = aside.HEAD + r"""
 printf '\0'
 case $(git log -g -1 --format=%gs HEAD -- 2> /dev/null) in rebase*) git rev-parse HEAD | tr -d '\n' ;; esac
 printf '\0'
-"""
+git log -g --format=%gs HEAD -- 2> /dev/null | awk -v by="BY" '
+  index($0, by " (start)") == 1 { printf "%s", yours; exit } index($0, by) != 1 && !/^checkout:/ { yours = "yes" }'
+printf '\0'
+""".replace("BY", aside.BY)
 
 
 def _replay(ssh: SshMaster, st: dict, args: str) -> bool:
     """Put your commits on top of the latest; False when git stopped on files to settle."""
     for _ in range(1000):
         res = _run(ssh, _git(st, args))
-        going, unsettled, st["at"] = feed(ssh, WHERE, [st["root"]])
+        going, unsettled, st["at"], yours = feed(ssh, WHERE, [st["root"]])
+        st["yours"] = st["yours"] or bool(yours)
         if going == "no":
             if res.returncode != 0:
                 raise GitError(t("backend.latex.sync.notOnTopWhy", error=why(res.stderr)))
@@ -296,7 +304,7 @@ def _replay(ssh: SshMaster, st: dict, args: str) -> bool:
 
 
 def _pause(ssh: SshMaster, st: dict) -> dict:
-    st.update(paused=True, left=aside.tree(ssh, st))
+    st.update(paused=True, left=aside.tree(ssh, st), as_came=aside.sums(ssh, st) if st["stage"] == "pull" else {})
     _note(ssh, st)
     return status(ssh, st["root"]) or {}
 
@@ -344,7 +352,7 @@ def _back(ssh: SshMaster, st: dict, step: Step) -> dict:
             raise
         except GitError as e:
             raise GitError(_waiting(st, _one_line(e))) from e
-        st["written"] += [f"{st['version']} (staged)"] if st["held"] else []
+        st["written"] += [*([st["version"]] if st["bare"] else []), *st["held"]]
         if st["files"] or st["whole"]:
             return _pause(ssh, st)
     return _end(ssh, st)
@@ -366,7 +374,7 @@ def _end(ssh: SshMaster, st: dict) -> dict:
         raise GitError(t("backend.latex.sync.nothingPushedBack", error=error) if back
                        else t("backend.latex.sync.nothingPushed", error=error))
     return {"done": True, "push": st["push"], "branch": st["branch"], "pulled": st["pulled"],
-            "pulled_by": st["pulled_by"], "pushed": st["pushed"], "back": st["changes"] - kept, "kept": kept,
+            "pulled_by": st["pulled_by"], "pushed": st["pushed"], "back": max(0, st["changes"] - kept), "kept": kept,
             "version": st["version"] if kept else "", "written": listed(st["written"])}
 
 
@@ -396,13 +404,17 @@ def _settle(ssh: SshMaster, folder: str, st: dict, path: str, picks: list[dict])
         st["whole"] = [w for w in st["whole"] if w["path"] != path]
         save(ssh, st)
         return status(ssh, folder)
-    was = remote_fs.read_bytes(ssh, posixpath.join(st["root"], path))
-    # bytes that aren't UTF-8 go back as they were
-    text = resolve(was.decode("utf-8", "surrogateescape"), picks, st["marks"], pull and st["join"])
-    new = text.encode("utf-8", "surrogateescape")
-    if not aside.write(ssh, st, path, was, new, pull):
-        raise GitError(t("backend.latex.sync.changedNow", file=path))
-    return status(ssh, folder)
+    seen: list = []  # the spots as first read: a pick is for the same spot, also when the file is read again
+    for _ in range(5):
+        was = remote_fs.read_bytes(ssh, posixpath.join(st["root"], path))
+        text = to_text(was)
+        seen.append([(b["mine"], b["theirs"]) for b in blocks(text, st["marks"], pull and st["join"])])
+        if seen[-1] != seen[0]:
+            raise GitError(t("backend.latex.saved.changedSince"))
+        new = to_bytes(resolve(text, picks, st["marks"], pull and st["join"]))
+        if aside.write(ssh, st, path, was, new, pull):
+            return status(ssh, folder)
+    raise GitError(t("backend.latex.saved.keepsChanging"))
 
 
 # The files settled in the editor go in git too, and those that both sides took away. A file changed besides them is
@@ -431,6 +443,9 @@ def go_on(ssh: SshMaster, folder: str, step: Step) -> dict:
                                           timeout=30).returncode == 0
         if how == "other" or (st["stage"] != "pull" and (how == "rebase" or (st["tip"] and not pushed_on))):
             raise Moved(t("backend.latex.sync.movedOnClean"))
+        if how == "added" and st["stage"] == "pull" and not st["yours"]:
+            st["yours"] = True  # noted before git goes on: from here nothing goes back to before your commit
+            save(ssh, st)
         return _go_on(ssh, folder, st, step)
 
 
@@ -448,7 +463,8 @@ def _go_on(ssh: SshMaster, folder: str, st: dict, step: Step) -> dict:
     if feed(ssh, WHERE, [st["root"]])[0] == "yes":
         wrote = feed(ssh, SETTLED, [st["root"]])
         if wrote:
-            raise GitError(t("backend.latex.sync.wroteSince", file=wrote[0]))
+            raise GitError(t("backend.latex.sync.wroteSince", file=shown_name(wrote[0])))
+        aside.ready(ssh, st)
         try:
             if not _replay(ssh, st, _next(st)):
                 return _pause(ssh, st)

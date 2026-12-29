@@ -7,7 +7,7 @@ import hashlib
 from ...core.ssh import SshMaster
 from ...files.remote_fs import REPLACE_SH
 from ..files_now import HEAD, said
-from ..git_shell import feed
+from ..git_shell import EMPTY_TREE, feed
 from .record import ASIDE, ORIG
 
 BY = "pull (HPC Hub)"  # who moved a branch, in git's own log of it: what the app did is told from what you did
@@ -26,7 +26,9 @@ stands() {
   tip=$(git rev-parse -q --verify "$ref") || return 0
   kept_tip=
   if [ "$tip" = "$1" ] || [ "$tip" = "$4" ] ||
-      { by_us "$ref" && [ "$(git rev-parse -q --verify "$ref@{1}")" = "$1" ]; }; then
+      { by_us "$ref" && [ "$(git rev-parse -q --verify "$ref@{1}")" = "$1" ]; } ||
+      # nothing in that log any more: what came in is on the remote, so no commit of yours is lost with it
+      { [ "$tip" = "$3" ] && [ -z "$(git log -g -1 --format=%H "$ref" -- 2> /dev/null)" ]; }; then
     kept_tip=yes
   fi
   on=$(git symbolic-ref -q HEAD)
@@ -67,14 +69,33 @@ stands "$@"
 printf '%s\0%s\0' "$is" "$tip"
 """
 
-# The names git may write that it doesn't have now: files that are new in what comes in, files your own commits had
-# for a while, and files you took out of git or replaced by a folder. $1: the commit you are on, $2: what comes in
+# Every name that git can write or remove as COMMIT and BRANCH'S REMOTE are joined and your changes come back: what
+# differs in what comes in, in each commit of yours, and in your files. $1: the commit you are on, $2: what comes in
 COMING = r"""
-{ git diff -z --no-renames --name-only --diff-filter=A "$1" "$2" &&
-  git log -z -m --format= --no-renames --name-only --diff-filter=D "$2..$1" &&
-  git diff -z --no-renames --name-only --diff-filter=DT "$1"
-} > "$tmp/cand" && trees || exit 1
+{ git diff-tree -r $RAW "$1" "$2" &&
+  git rev-list "$2..$1" | git diff-tree --stdin -r -m --root --no-commit-id $RAW && unlike_head
+} | writes > "$tmp/cand" && hide && trees || exit 1
 """
+
+# A file you have that git ignores, and that is new in what comes in: git would write over it without a word, and with
+# both texts in one file yours would be in the next version. Only the same text can come. Args: as COMING
+ASKED = r"""
+hidden < "$tmp/priv" > "$tmp/secret" || exit 1
+if [ -s "$tmp/secret" ]; then
+  was=$(git merge-base "$1" "$2") || was=EMPTY
+  git diff-tree -r -z --name-only --no-renames --diff-filter=A "$was" "$2" > "$tmp/comes"
+  while IFS= read -r -d '' c; do
+    ! git cat-file -e "$1:$c" 2> /dev/null || continue
+    inway "$c" > "$tmp/there"
+    while IFS= read -r -d '' f; do
+      grep -zqxF -e "$f" "$tmp/secret" || continue
+      [ "$f" = "$c" ] && [ ! -L "$f" ] && git cat-file --filters "$2:$c" | cmp -s - "./$f" && continue
+      printf 'ignored\0%s\0' "$f"
+      exit 0
+    done < "$tmp/there"
+  done < "$tmp/comes"
+fi
+""".replace("EMPTY", EMPTY_TREE)
 
 # Still where the sync began: on the branch $1, on the commit $2, with no other git at work
 STILL = r"""
@@ -83,33 +104,38 @@ unlock
 """
 
 # Args: the commit you are on, the ref with what comes in, the version's name, your branch
-PUT = HEAD + STANDS + STILL.replace("$1", "$4").replace("$2", "$1") + COMING + r"""
-staged "$3" "$4" && whole "$3" "$4" "$2" || exit 1
-if [ "$mine" = "$(git rev-parse "$1^{tree}")" ] && [ -z "$held$uncut" ]; then printf 'clean\0'; exit 0; fi
+PUT = HEAD + STANDS + STILL.replace("$1", "$4").replace("$2", "$1") + COMING + ASKED + r"""
+staged "$3" "$4" || exit 1
+if [ "$mine" = "$(git rev-parse "$1^{tree}")" ] && [ -z "$held" ] && [ ! -s "$tmp/priv" ] && [ ! -s "$tmp/raw" ]
+then printf 'clean\0'; exit 0; fi
 keep "$all" "$3" "$4" "$1" || exit 1
-aside=$(git commit-tree "$mine" -p "$1" -m "Put aside") &&
+aside=$(git commit-tree "$mine" -p "$1" -m "Put aside" ${token:+-m "own: $token"}) &&
   git update-ref ORIG "$1" && git update-ref ASIDE "$aside" || exit 1
-n=$(git diff -z --no-renames --name-only "$1" "$aside" | tr -dc '\0' | wc -c)
-printf 'put\0%s\0%s\0%s\0%s\0' "$aside" "$n" "$held" "$uncut"
+n=$({ git diff -z --no-renames --name-only "$1" "$aside"; cat -- "$tmp/priv"; } | tr -dc '\0' | wc -c)
+printf 'put\0%s\0%s\0%s\0' "$aside" "$n" "$held"
 """.replace("ORIG", ORIG).replace("ASIDE", ASIDE)
 
 # The files as the last commit has them, if they still are what was put aside. Args: the commit you are on, the ref
 # with what comes in, what was put aside, your branch
 CLEAR = HEAD + STANDS + STILL.replace("$1", "$4").replace("$2", "$1") + COMING + r"""
-[ "$mine" = "$(git rev-parse "$3^{tree}")" ] || { printf 'changed\0'; exit 0; }
+[ "$mine" = "$(git rev-parse "$3^{tree}")" ] && own_same "$(own_of "$3")" || { printf 'changed\0'; exit 0; }
 git reset -q  # unstaged first: a file only staged stays, as a new file
 clear_way && git reset -q --hard || exit 1
 printf 'clear\0'
 """
 
-# What is to come back, next to what came in. First the version with text only staged since, or "". Args: the commit
+# What is to come back, next to what came in. First the versions with text only staged since, and with more than git
+# would write in a file (a notebook that ran since), or "" for each. Args: the commit
 # you were on, what was put aside, your branch, the version's name
 LIST = HEAD + STANDS + r"""
 unlock
 stands "$1" "$3" "" ""
 [ "$is" = ours ] || [ "$is" = added ] || moved
-staged "$4" "$3" || exit 1
+trees && staged "$4" "$3" || exit 1
 printf '%s\0' "$held"
+kept=
+if [ -s "$tmp/raw" ] && ! own_same "$(own_of "$2")"; then keep "$all" "$4 (whole files)" "$3" "$h" || exit 1; fi
+printf '%s\0' "$kept"
 git reset -q
 git diff-tree -r -z --no-renames --no-abbrev "$1" "$2" || exit 1
 printf '\0'
@@ -174,15 +200,17 @@ done
 
 # Everything back as it was before the pull. What was written since is kept as a version first. Args: the commit you
 # were on, your branch, what was put aside ("" for none), the tree of the files when it paused ("" if it didn't), the
-# commit that came in, and where the sync's last rebase left HEAD
+# commit that came in, where the sync's last rebase left HEAD, and "yes" when the sync went on from a commit of yours
 UNDO = HEAD + STANDS + r"""
 unlock
-going_back() { stands "$1" "$2" "$5" "$6"; [ "$is" = ours ] || [ "$is" = rebase ] || moved; }
+going_back() { stands "$1" "$2" "$5" "$6"; [ -z "$7" ] && { [ "$is" = ours ] || [ "$is" = rebase ]; } || moved; }
 going_back "$@"
-git diff -z --no-renames --name-only --diff-filter=A HEAD "$1" > "$tmp/cand" && trees || exit 1
+{ git diff-tree -r $RAW HEAD "$1" && unlike_head; } | writes > "$tmp/cand" && hide && trees || exit 1
 kept= put=
 if [ -n "$3" ]; then put=$(git rev-parse "$3^{tree}") || exit 1; fi
-if [ "$mine" != "$put" ] && { [ "$mine" != "$now" ] || { [ "$now" != "$put" ] && [ "$now" != "$4" ] &&
+if ! own_same "$(own_of "$3")" && { [ -s "$tmp/priv" ] || [ -s "$tmp/raw" ]; }; then
+  keep "$all" "Before stopping" "$2" "$1" || exit 1
+elif [ "$mine" != "$put" ] && { [ "$mine" != "$now" ] || { [ "$now" != "$put" ] && [ "$now" != "$4" ] &&
     [ "$now" != "$(git rev-parse "HEAD^{tree}")" ]; }; }; then
   keep "$all" "Before stopping" "$2" "$1" || exit 1
 fi
@@ -203,17 +231,37 @@ LEAVE = HEAD + STANDS + r"""
 unlock
 stands "$3" "$1" "" ""
 [ "$is" = ours ] || [ "$is" = added ] || moved
-: > "$tmp/cand"
-trees || exit 1
+cp -- "$tmp/in" "$tmp/cand" && hide && trees || exit 1
 kept=
-if [ "$now" != "$2" ]; then keep "$all" "Before stopping" "$1" "$(git rev-parse HEAD)" || exit 1; fi
+if [ "$now" != "$2" ] || [ -s "$tmp/loose" ] || [ -s "$tmp/raw" ]; then
+  keep "$all" "Before stopping" "$1" "$h" || exit 1
+fi
+clear_way || exit 1
 [ ! -s "$tmp/in" ] || xargs -0 git --literal-pathspecs checkout -q HEAD -- < "$tmp/in" || exit 1
 printf 'left\0%s\0' "$kept"
 """
 
+# Before the rebase goes on: a file git ignores that a commit still to come has too. Args: what came in, your commit
+READY = HEAD + r"""
+git rev-list "$1..$2" | git diff-tree --stdin -r -m --root --no-commit-id $RAW | writes > "$tmp/cand" && trees || exit 1
+[ ! -s "$tmp/priv" ] || { printf 'ignored\0'; head -z -n 1 "$tmp/priv"; exit 0; }
+printf 'ready\0'
+"""
+
+# The files of yours that no tree holds, back in place. Arg: what was put aside
+OWN = HEAD + "token=$(own_of \"$1\")\nown_back \"$token\" '' && untrack \"$token\"\n"
+
 TREE = HEAD + r"""
-: > "$tmp/cand"
 trees && printf '%s\0' "$now"
+"""
+
+# The files git has yet to settle, each with the sum of its bytes ("" when it isn't there)
+SUMS = HEAD + r"""
+git ls-files -u -z | sed -z 's/^[^\t]*\t//' | sort -zu | while IFS= read -r -d '' f; do
+  s=
+  if [ -f "$f" ] && [ ! -L "$f" ]; then s=$(sha256sum < "$f"); fi
+  printf '%s\0%s\0' "$f" "${s%% *}"
+done
 """
 
 # The marks around a spot are longer than any line of the text that looks like one (a title underlined with =). Prints
@@ -232,19 +280,26 @@ printf '%s\0' "$n"
 # the other side's MODE BLOB and your branch: a file that is neither (you wrote in it since) is kept as a version.
 SETTLE = HEAD + WRITE + r"""
 kept=
-if behind "$2"; then  # nothing of this file is on the disk, only what the link leads to
-  [ -z "$4" ] || { printf 'link\0%s\0' "$link"; exit 0; }
+if ! behind "$2"; then
+  link=$(inway "$2" | tr '\0' '\n' | head -n 1)  # a file where one of its folders goes: theirs, or with your text in it
+  case $2 in "$link"/*) ;; *) link= ;; esac
+fi
+if [ -n "$link" ]; then  # nothing of this file is on the disk, only what the link leads to, or that other file
+  [ -L "$link" ] && what=link || what=parent
+  [ -z "$4" ] || { printf '%s\0%s\0' "$what" "$link"; exit 0; }
   printf 'settled\0\0'
   [ "$1" != git ] || git update-index --force-remove -- "$2"
   exit
 fi
+yours=
 one "$5" "$6" "$2" || exit 1
 if exists "$2" && ! as_one "$2"; then
   one "$3" "$4" "$2" || exit 1
-  if ! as_one "$2"; then
-    printf '%s\0' "$2" > "$tmp/cand" && trees && keep "$all" "Before settling" "$7" "$(git rev-parse HEAD)" || exit 1
-  fi
+  as_one "$2" || yours=yes
 fi
+printf '%s\0' "$2" > "$tmp/cand" && trees || exit 1
+if [ -n "$yours" ] || [ -s "$tmp/raw" ]; then keep "$all" "Before settling" "$7" "$h" || exit 1; fi
+clear_way || exit 1
 one "$3" "$4" "$2" && put_one "$2" || exit 1
 if [ "$1" = git ]; then
   git update-index --force-remove -- "$2" || exit 1
@@ -287,13 +342,12 @@ def look(ssh: SshMaster, st: dict) -> tuple[str, str]:
 
 def put(ssh: SshMaster, st: dict) -> int:
     """Keep the changes as a saved version and in st["aside"]; no file is touched yet. How many there are. st["held"]:
-    the names of versions with text that was only staged, or that a git filter leaves out."""
+    the name of the version with text that was only staged."""
     st.update(aside="", changes=0, held=[])
     out = said(feed(ssh, PUT, [st["root"], st["orig"], st["up"], st["version"], st["branch"]]))
     if out[0] == "clean":
         return 0
-    made = {"staged": out[3], "whole files": out[4]}
-    st.update(aside=out[1], changes=int(out[2]), held=[f"{st['version']} ({k})" for k, v in made.items() if v])
+    st.update(aside=out[1], changes=int(out[2]), held=[f"{st['version']} (staged)"] if out[3] else [])
     return st["changes"]
 
 
@@ -304,6 +358,17 @@ def clear(ssh: SshMaster, st: dict) -> bool:
 
 def marks(ssh: SshMaster, st: dict) -> int:
     return int(feed(ssh, MARKS, [st["root"], st["came"], st["orig"], st["aside"]])[0])
+
+
+def ready(ssh: SshMaster, st: dict) -> None:
+    """Refused when git would write over a file it ignores as the rebase goes on."""
+    said(feed(ssh, READY, [st["root"], st["came"], st["orig"]]))
+
+
+def sums(ssh: SshMaster, st: dict) -> dict[str, str]:
+    """{file: its sum now}, for the files that git could not settle."""
+    got = feed(ssh, SUMS, [st["root"]])
+    return dict(zip(got[::2], got[1::2], strict=True))
 
 
 def tree(ssh: SshMaster, st: dict) -> str:
@@ -322,20 +387,26 @@ def _raw(fields: list[str]) -> dict[str, tuple[Entry, Entry]]:
 def bring(ssh: SshMaster, st: dict, plain: bool = False) -> dict:
     """Your changes back in the files, on top of what came in. {files: the ones with spots to settle, whole: [{path,
     mine, theirs}] to settle as a whole (deleted on one side, or not text), kept: the ones that stay in the saved
-    version only, held: a version with text only staged since}. It can run again after it was cut off. plain: nothing
-    is left to settle, it is kept instead."""
-    held, *got = said(feed(ssh, LIST, [st["root"], st["orig"], st["aside"], st["branch"], st["version"]]))
+    version only, bare: the ones without what a git filter leaves out of them, which that version has too, held: names
+    of versions with what was only staged since, or left out by a filter since}. It can run again after it was cut off.
+    plain: nothing is left to settle, it is kept instead."""
+    held, ran, *got = said(feed(ssh, LIST, [st["root"], st["orig"], st["aside"], st["branch"], st["version"]]))
     first = got.index("")
     second = got.index("", first + 1)
     mine, came, moved = _raw(got[:first]), _raw(got[first + 1:second]), got[second + 1:]
     renamed = dict(zip(moved[1::3], moved[2::3], strict=True))
+    files: list[str] = []
+    kept: list[str] = []
     todo: list[list[str]] = []
     whole: list[dict] = []
     sides: dict[str, dict] = {}
     for path, (base, yours) in mine.items():
         theirs = came[path][1] if path in came else base
         if REPOSITORY in [e[0] for e in (base, yours, theirs) if e] or theirs == yours:
-            continue  # a repository inside this one isn't touched by a pull; the same change on both sides is in
+            # a repository inside this one isn't touched by a pull; the same change on both sides is in
+            if theirs != yours and yours and yours[0] != REPOSITORY:
+                kept.append(path)  # your file where a submodule goes
+            continue
         if theirs == base:
             todo.append(["set", path, *(theirs or ("", "")), *(yours or ("", "")), ""])
             continue
@@ -354,7 +425,6 @@ def bring(ssh: SshMaster, st: dict, plain: bool = False) -> dict:
             todo.append(["set", at, *theirs, mode, yours[1], ""])
         else:
             todo.append(["merge", at, *theirs, mode, base[1] if base else "", yours[1]])
-    files, kept = [], []
     todo.sort(key=lambda x: x[4] != "")  # the deleted ones first: a file may take the place of their folder
     out = feed(ssh, BRING, [st["root"], "plain" if plain else "", str(st["marks"])], [f for x in todo for f in x],
                timeout=900) if todo else []
@@ -365,16 +435,24 @@ def bring(ssh: SshMaster, st: dict, plain: bool = False) -> dict:
             (files if how == "spots" else kept).append(path)
     if plain:
         whole, kept = [], kept + [w["path"] for w in whole]
-    return {"files": files, "whole": whole, "kept": kept, "held": held}
+    own = feed(ssh, OWN, [st["root"], st["aside"]])
+    ends = list(zip(own[::2], own[1::2], strict=True))
+    made = {"staged": held, "whole files": ran}
+    return {"files": files, "whole": whole, "kept": kept + [f for how, f in ends if how == "kept"],
+            "bare": [f for how, f in ends if how == "cut"],
+            "held": [f"{st['version']} ({k})" for k, v in made.items() if v]}
 
 
 def undo(ssh: SshMaster, st: dict) -> dict:
     """Your commits and your changes as they were. {written: the names of the versions with text that is in no file now;
-    kept: files whose change is only in the saved version}."""
+    kept: files whose change is only in the saved version, or part of it}."""
     out = said(feed(ssh, UNDO, [st["root"], st["orig"], st["branch"], st["aside"], st.get("left", ""),
-                                st.get("came", ""), st.get("at", "")]))
+                                st.get("came", ""), st.get("at", ""), "yes" if st.get("yours") else ""]))
     written = [name for name, made in (("Before stopping", out[1]), ("Before stopping (staged)", out[2])) if made]
-    return {"written": written, "kept": bring(ssh, st, plain=True)["kept"] if st["aside"] else []}
+    if not st["aside"]:
+        return {"written": written, "kept": []}
+    end = bring(ssh, st, plain=True)
+    return {"written": written + end["held"], "kept": end["kept"] + end["bare"]}
 
 
 def leave(ssh: SshMaster, st: dict) -> str:

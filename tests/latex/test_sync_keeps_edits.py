@@ -14,7 +14,7 @@ import pytest
 
 from hpc_hub.latex import branches, saved, sync
 from hpc_hub.latex.git import GitError
-from hpc_hub.latex.sync import push
+from hpc_hub.latex.sync import aside, push
 from tests.helpers import LocalShell, on_linux_cluster
 
 pytestmark = on_linux_cluster
@@ -141,13 +141,11 @@ def test_a_figure_both_changed_is_asked_about(tmp_path, take):
 
 # A new file of yours that the co-author pushed too
 
-@pytest.mark.parametrize("ignored", [False, True])
-def test_a_new_file_of_yours_that_came_in_too(tmp_path, ignored):
-    """git refuses the pull for a new file, and silently writes over one it ignores."""
-    repo, co = pair(tmp_path, {"m.tex": TEXT, ".gitignore": "gen/\n"})
-    name = "gen/fig.tex" if ignored else "fig.tex"
+def test_a_new_file_of_yours_that_came_in_too(tmp_path):
+    """git refuses the pull for a new file."""
+    repo, co = pair(tmp_path, {"m.tex": TEXT})
+    name = "fig.tex"
     write(co / name, "theirs\n")
-    git(co, "add", "-f", name)
     commit(co, push=True)
     write(repo / name, "mine\n")
     write(repo / "m.tex", TEXT + "mine\n")
@@ -158,7 +156,7 @@ def test_a_new_file_of_yours_that_came_in_too(tmp_path, ignored):
     assert sync.stop(LocalShell(), str(repo))["kept"]
     assert (repo / name).read_text() == "theirs\n"
     saved.restore(LocalShell(), str(repo), named(repo, "Before getting the latest"))
-    assert (repo / name).read_text() == "mine\n"  # also when git ignores it
+    assert (repo / name).read_text() == "mine\n"
     clean(repo)
 
 
@@ -410,7 +408,7 @@ def let_go(repo, how):
         with pytest.raises(GitError) as e:
             latest(repo) if how == "again" else go_on(repo)
         said = str(e.value)
-    assert "changed outside HPC Hub" in said
+    assert "only it moved the branch" in said
     assert (git(repo, "rev-parse", "HEAD"), git(repo, "branch", "--show-current")) == (head, branch)
     assert {p.name: p.read_bytes() for p in repo.glob("*.tex")} == files
     assert sync.load(LocalShell(), str(repo)) is None and git(repo, "for-each-ref", "refs/worktree") == ""
@@ -525,7 +523,7 @@ def test_a_spot_is_not_settled_on_another_branch(tmp_path):
     assert len(latest(repo)["spots"]) == 1
     text = (repo / "m.tex").read_text()
     git(repo, "switch", "-q", "-c", "draft")
-    with pytest.raises(GitError, match="changed outside HPC Hub"):
+    with pytest.raises(GitError, match="only it moved the branch"):
         sync.settle(LocalShell(), str(repo), "m.tex", [{"take": "mine"}])
     assert (repo / "m.tex").read_text() == text
 
@@ -545,7 +543,7 @@ def test_a_spot_whose_file_changed_since_is_not_written_over(tmp_path, monkeypat
     now = sync.status(LocalShell(), str(repo))
     monkeypatch.setattr(push, "status", lambda *a: now)
     monkeypatch.setattr(push.remote_fs, "read_bytes", slow)
-    with pytest.raises(GitError, match="changed just now"):
+    with pytest.raises(GitError, match="keeps changing"):
         pick(repo, paused, "mine")
     assert (repo / "m.tex").read_text().endswith("typed just now\n")
 
@@ -572,20 +570,20 @@ def test_an_error_names_the_text_typed_since_too(tmp_path):
 
 
 @pytest.mark.parametrize("own", [False, True])
-def test_files_that_keep_changing_stay_as_they_are(tmp_path, own):
+def test_files_that_keep_changing_stay_as_they_are(tmp_path, monkeypatch, own):
     repo, _ = behind(tmp_path, own)
 
     class Typing(LocalShell):
         n = 0
+    ssh, feed = Typing(), aside.feed
 
-        def argv(self, command, tty=False):
-            if "Put aside" in command or "clear\\0" in command:
-                self.n += 1
-                with open(repo / "m.tex", "a", encoding="utf-8") as f:
-                    f.write(f"typed {self.n}\n")
-            return super().argv(command)
-        node_argv = argv
-    ssh = Typing()
+    def typing(ssh, script, *args, **kw):
+        if script in (aside.PUT, aside.CLEAR):
+            ssh.n += 1
+            with open(repo / "m.tex", "a", encoding="utf-8") as f:
+                f.write(f"typed {ssh.n}\n")
+        return feed(ssh, script, *args, **kw)
+    monkeypatch.setattr(aside, "feed", typing)
     with pytest.raises(GitError, match="keeps changing"):
         latest(repo, ssh=ssh)
     assert ssh.n >= 3
@@ -895,8 +893,10 @@ def test_text_that_a_git_filter_leaves_out_is_kept(tmp_path, change):
     end = latest(repo)
     if "spots" in end:
         end = pick(repo, end, "mine")
-    assert end["written"] == "Before getting the latest (whole files)"
-    saved.restore(LocalShell(), str(repo), named(repo, end["written"]))
+    assert bool(end["written"]) == (change != "yours")  # what came in took its place: said
+    if change == "yours":
+        assert (repo / "nb.txt").read_text() == text
+    saved.restore(LocalShell(), str(repo), named(repo, "Before getting the latest"))
     assert (repo / "nb.txt").read_text() == text
 
 
@@ -997,7 +997,19 @@ def everywhere(repo) -> tuple[set[bytes], set[bytes]]:
             data = subprocess.run(["git", "-C", str(repo), "cat-file", "blob", f"{v['hash']}:{name}"],
                                   capture_output=True, check=True).stdout
             kept |= marks_in(data)
+        for path in copy_of(repo, v["hash"]).values():
+            kept |= marks_in(path.read_bytes())
     return now, kept
+
+
+def copy_of(repo, version) -> dict:
+    """{name: file} of what a version leaves out: its copy, which only this clone has."""
+    body = git(repo, "log", "-1", "--format=%b", version)
+    found = re.search("^own: (.*)$", body, re.M)
+    if not found:
+        return {}
+    files = repo / ".git/hpc-hub/own" / found[1] / "files"
+    return {str(p.relative_to(files)): p for p in files.rglob("*") if p.is_file()}
 
 
 class Broken(LocalShell):

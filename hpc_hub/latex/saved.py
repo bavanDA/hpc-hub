@@ -67,6 +67,33 @@ NO_SUBMODULES = ("hb_s=$(printf '\\001'); hb_l=$(git ls-files -s -z | LC_ALL=C t
                  'for hb_k in $hb_l; do set -- "$@" ":(exclude,literal)$hb_k"; done; set +f; IFS=$hb_i; ')
 
 
+# Files git ignored when HPC Hub last wrote a .gitignore (<git dir>/hpc-hub/hidden, files_now.py). Yours has the line,
+# the one that came in or an older version may not: such a file would look new, and be in the next version, which can be
+# pushed. Shell: of the names on stdin, one a line as built.py has them, those in the list $hb_hidden or in a folder of
+# it (that one ends with /).
+HIDDEN = ("{ { " + built.LINES + "; } < \"$hb_hidden\" | LC_ALL=C sed 's/^/h/'; LC_ALL=C sed 's/^/n/'; } | "
+          "LC_ALL=C awk " + shlex.quote(
+              '{ k = substr($0, 1, 1); f = substr($0, 2) } k == "h" { h[f] = 1; next } '
+              "f in h { print f; next } { g = f; while (match(g, /[/][^/]*$/)) { g = substr(g, 1, RSTART - 1); "
+              'if ((g "/") in h) { print f; next } } }'))
+# What a sync put aside, while it runs (sync/record.py): its message names the copy with your ignored files
+SYNC_ASIDE = "refs/worktree/hpc-hub/sync/aside"
+# Shell, in the repository with its files now in the index: take those out again, and a file you took out of git that
+# it ignores now (the last commit has it still, but what you write in it since is yours), also while a sync waits,
+# which has the index as in that commit
+LEAVE_HIDDEN = (
+    'hb_hidden="$gd/hpc-hub/hidden"; { [ ! -s "$hb_hidden" ] || '
+    f"git diff --cached --name-only --no-renames --diff-filter=A -z | {built.LINES} | {HIDDEN} | {built.UNLINES}; "
+    '(unset GIT_INDEX_FILE; cd "$(git rev-parse --show-toplevel)" && [ -n "$head" ] && '
+    "{ git diff --cached --name-only --no-renames --diff-filter=D -z; "
+    f"aside=$(git rev-parse -q --verify {SYNC_ASIDE}) && own=$(git log -1 --format=%b \"$aside\" | "
+    "sed -n 's/^own: \\([0-9a-f]\\{16\\}\\)$/\\1/p') && [ -n \"$own\" ] && "
+    f"cat \"$(git rev-parse --git-common-dir)/hpc-hub/own/$own/priv\"; }} | {built.LINES} | "
+    f"LC_ALL=C sed 's#^#./#' | {built.UNLINES} | git check-ignore --no-index -z --stdin | {built.LINES} | "
+    f"LC_ALL=C sed 's#^[.]/##' | {built.UNLINES}); }} | "
+    'git -C "$(git rev-parse --show-toplevel)" update-index -z --force-remove --stdin; ')
+
+
 def start_script(folder: str) -> str:
     """Shell that cds to the project; git starts no hook from then on."""
     return f"cd {shlex.quote(folder)} && export {NO_HOOKS} && {{ {NAMED_HOOKS_OFF}}}"
@@ -74,9 +101,10 @@ def start_script(folder: str) -> str:
 
 def tree_script(folder: str, new_files: bool = True, made: bool = True, submodules: bool = True) -> str:
     """Shell that cds to the project and leaves the tree of its files now in $tree (and HEAD in $head). Without
-    new_files only changes to files git has are in it; without made, not the new files builds made (built.py);
+    new_files only changes to files git has are in it; without made, not the new files builds made (built.py)
+    nor those git ignored (HIDDEN);
     without submodules those stay as in HEAD, and git doesn't look into them."""
-    leave_out = "" if made else built.leave_out() + "; "
+    leave_out = "" if made else built.leave_out() + "; " + LEAVE_HIDDEN
     return (f"{start_script(folder)} && gd=$(git rev-parse --absolute-git-dir) && "
             'export GIT_INDEX_FILE="$gd/hpc-hub-index.$$" && rm -f "$GIT_INDEX_FILE" && big="$gd/hpc-hub-big.$$" && '
             'head=$(git rev-parse -q --verify HEAD); { [ -z "$head" ] || git read-tree HEAD; } && '
@@ -231,26 +259,20 @@ def setting(ssh: SshMaster, folder: str, mode: str) -> str:
 
 def restore(ssh: SshMaster, folder: str, version: str) -> dict:
     """Make the files what they were in a saved version (or any commit). What you have now is saved first, as a
-    version, so you can come back to it. Nothing is committed and the index stays as it is."""
+    version, whatever the setting says, so you can come back to it. Nothing is committed and the index stays as it is.
+    {before: that version, kept: files of yours that stayed as they are, as another file is in their place}."""
     from . import files_now  # it builds on this module
     G, version = g(folder), rev(version)
-    q = shlex.quote(version)
     root = run(ssh, f"{G} rev-parse --show-toplevel").removesuffix("\n")
-    also = names("\n".join(_after(run(ssh, f"{G} log -1 --format=%b {q} --"), "also:")))
-    if also:  # made around a push or Get the latest, of the whole repository
-        prefix = ""
-    else:
-        prefix = run(ssh, f"{G} rev-parse --show-prefix").removesuffix("\n")
-    there = files_now.said(feed(ssh, files_now.THERE, [root, version]))[1:]
-    if also or there:
-        before = files_now.keep(ssh, root, "Before restoring", also + there)
-    else:
-        now = save(ssh, folder, "Before restoring", force=True)
-        before = now["saved"] or now.get("last") or snapshot(ssh, folder, "Before restoring")["commit"]
+    body = run(ssh, f"{G} log -1 --format=%b {shlex.quote(version)} --")
+    also, own = names("\n".join(_after(body, "also:"))), files_now.own_id(body)
+    # with either it was made around a push or Get the latest, of the whole repository
+    prefix = "" if also or own else run(ssh, f"{G} rev-parse --show-prefix").removesuffix("\n")
     build = [p for p in also if p.endswith(tuple(f".{e}" for e in BUILD_FILES))]
-    if feed(ssh, files_now.RESTORE, [root, before, version, prefix], build)[0] == "changed":
+    out = files_now.said(feed(ssh, files_now.RESTORE, [root, version, prefix, own], build))
+    if out[0] == "changed":
         raise GitError(t("backend.latex.saved.changedSince"))
-    return {"before": before}
+    return {"before": out[1], "kept": [f for how, f in zip(out[2::2], out[3::2], strict=True) if how == "kept"]}
 
 
 def to_text(data: bytes) -> str:

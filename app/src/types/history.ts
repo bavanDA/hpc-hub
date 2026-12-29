@@ -109,6 +109,8 @@ export type SyncState = { push: boolean; stage: 'aside' | 'pull' | 'push' | 'bac
 export type PushWhere = { branch: string; target: string }
 export type Pick = { take: 'mine' | 'theirs' | 'both' | 'edit'; text?: string }
 
+// a restore: the version with what was there before, and your files that stayed as another one is in their place
+export type Restored = { before: string; kept?: string[] }
 export type SavedVersion = { hash: string; time: number; kind: string; files: string[]; previous: string
   base: string }
 

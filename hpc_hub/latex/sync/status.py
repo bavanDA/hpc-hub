@@ -12,30 +12,23 @@ from . import aside
 from .record import load
 from .spots import blocks
 
-# git's entries for the files it could not settle, each with "same" when the file still is as it came in
-UNMERGED = aside.HEAD + r"""
-git ls-files -u -z | while IFS= read -r -d '' e; do
-  f=${e#*$'\t'} entry=${e%%$'\t'*}
-  is=
-  case $entry in *" 2") [ -L "$f" ] || [ ! -f "$f" ] || [ "$(git hash-object --path="$f" -- "$f")" != "$(
-    printf %s "$entry" | cut -d ' ' -f 2)" ] || is=same ;; esac
-  printf '%s\0%s\0' "$e" "$is"
-done
-"""
+# git's entries for the files it could not settle
+UNMERGED = aside.HEAD + "git ls-files -u -z\n"
 
 
 def unmerged(ssh: SshMaster, st: dict) -> dict[str, dict]:
     """The files of your commit that git could not settle: {file: {theirs, mine (None for a side without it), same:
-    the file still is as it came in}}."""
+    the file still is as git left it}}. This is also a look the app takes by itself, so no filter runs."""
     out: dict[str, dict] = {}
-    got = feed(ssh, UNMERGED, [st["root"]])
-    for line, same in zip(got[::2], got[1::2], strict=True):
+    lines = feed(ssh, UNMERGED, [st["root"]])
+    now = aside.sums(ssh, st) if lines else {}
+    for line in lines:
         head, path = line.split("\t", 1)
         mode, blob, stage = head.split(" ")
-        sides = out.setdefault(path, {"theirs": None, "mine": None, "same": False})
+        sides = out.setdefault(path, {"theirs": None, "mine": None,
+                                      "same": bool(now.get(path)) and now[path] == st["as_came"].get(path)})
         if stage != "1":  # to git "ours" is what came in in a rebase, and yours in a merge
             sides["theirs" if (stage == "2") != st["join"] else "mine"] = (mode, blob)
-        sides["same"] = sides["same"] or bool(same)
     return out
 
 

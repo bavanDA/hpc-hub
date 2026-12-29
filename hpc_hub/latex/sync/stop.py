@@ -36,9 +36,9 @@ def stop(ssh: SshMaster, folder: str) -> dict:
             written += ["Before stopping"] if aside.leave(ssh, st) else []
             kept = True
         elif st["stage"] == "back" or (st["stage"] == "push" and _sent(ssh, st)):
-            end = aside.bring(ssh, st, plain=True) if st["aside"] else {"kept": [], "held": ""}
-            written += [f"{st['version']} (staged)"] if end["held"] else []
-            kept = bool(end["kept"])
+            end = aside.bring(ssh, st, plain=True) if st["aside"] else {"kept": [], "bare": [], "held": []}
+            written += end["held"]
+            kept = bool(end["kept"] or end["bare"])
         else:
             end = aside.undo(ssh, st)
             written += end["written"]
