@@ -26,7 +26,8 @@ export function EndCard({ tab, facts }: { tab: Tab; facts: TabFacts }) {
     return (
       <Card>
         <h4 className="flex items-center gap-2 font-semibold"><Spinner />
-          {mark === 'waiting' || !node ? t('terminals.bringBack.card.waiting')
+          {mark === 'waiting' ? t('terminals.bringBack.card.waiting')
+            : !node ? t('terminals.bringBack.card.startingHere')
             : t('terminals.bringBack.card.starting', { node })}</h4>
         <p className="text-sm text-dim">
           {chat ? t('terminals.bringBack.card.chatComes') : t('terminals.bringBack.card.terminalComes')}</p>

@@ -47,6 +47,7 @@ function RunBar({ run }: { run: Run }) {
       : t('terminals.bringBack.banner.waiting', { secs })}</Bar>
   }
   if (run.phase === 'node') {
+    if (!run.node) return <Bar icon={<Spinner />}>{t('terminals.bringBack.banner.bringingHere')}</Bar>
     return <Bar icon={<Spinner />}>{t('terminals.bringBack.banner.bringing', { node: run.node,
       done: run.done.length + run.failed.length, total: run.picks.length })}</Bar>
   }

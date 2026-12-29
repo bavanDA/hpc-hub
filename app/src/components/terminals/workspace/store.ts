@@ -10,6 +10,7 @@ export type Run = {
   cluster: string
   picks: { session: string; message: string }[]
   from: string  // the dead job they ran in
+  here?: boolean  // it ran on the server itself or the login node: there is no node to wait for
   phase: 'wait' | 'node' | 'done'
   node: string
   job: string  // the request in the queue, once known

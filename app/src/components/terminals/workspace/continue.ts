@@ -18,6 +18,6 @@ export function continueTab(id: string, cluster: Cluster | undefined, kept: Kept
   again = false, fresh = false) {
   // a tab's own window has no Get a node window, and the session that takes over belongs to the main one's tab
   if (tabWindow) return void askMain({ what: 'continue', kept, job, node, again, ...(fresh ? { fresh: true } : {}) })
-  if (!fresh && continueWay(kept, node) === 'now') continueNow(id, kept.session, '')
+  if (!fresh && continueWay(kept, node) === 'now') continueNow(id, kept.session, '', !kept.node)
   else if (cluster) openNodeWindow(cluster, job, kept.session, fresh)
 }

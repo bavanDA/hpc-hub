@@ -56,8 +56,8 @@ export function check(sessions: Record<string, Session>) {
     const s = sessions[run.cluster]
     if (!s) continue
     if (s.state === REQUESTING) asked.add(run.cluster)
-    if (s.connected && s.node && s.job !== run.from) {
-      void bringAll(run.cluster, s.node)
+    if (s.connected && (run.here || (s.node && s.job !== run.from))) {
+      void bringAll(run.cluster, s.node ?? '')
     } else if (asked.has(run.cluster) && s.state === 'Connected' && (!s.node || s.job === run.from)) {
       asked.delete(run.cluster)  // the request ended without a node (cancelled, or refused): nothing comes back
       putRun(run.cluster, null)
@@ -95,7 +95,7 @@ async function bringAll(cluster: string, node: string) {
       const tab = getTab(tabKey(cluster, next.session))
       if (tab) {
         banner(tab, t('terminals.bringBack.failed', { error: e instanceof Error ? e.message : String(e) }),
-          t('common.retry'), () => continueNow(cluster, next.session, next.message))
+          t('common.retry'), () => continueNow(cluster, next.session, next.message, run.here))
       }
     }
   }
@@ -105,8 +105,9 @@ async function bringAll(cluster: string, node: string) {
   readSpace(cluster).catch(noted('Could not read the workspace'))
 }
 
-/** Continue on a dead tab while the cluster has a node: that session comes back on it now, no window. */
-export function continueNow(cluster: string, session: string, message: string) {
+/** Continue on a dead tab while the cluster has a node, or (here) on one that ran without a node: that session comes
+ *  back now, no window. */
+export function continueNow(cluster: string, session: string, message: string, here = false) {
   const s = clusterSnapshot().sessions[cluster]
   const run = getStore().runs[cluster]
   const p = { session, message }
@@ -116,8 +117,8 @@ export function continueNow(cluster: string, session: string, message: string) {
     return
   }
   quiet.add(cluster)
-  putRun(cluster, fresh(cluster, [p], '', 'wait'))
-  if (s?.connected && s.node) void bringAll(cluster, s.node)
+  putRun(cluster, { ...fresh(cluster, [p], '', 'wait'), ...(here ? { here } : {}) })
+  if (s?.connected && (s.node || here)) void bringAll(cluster, s.node ?? '')
 }
 
 /** The note about a finished bring-back goes (its OK). */

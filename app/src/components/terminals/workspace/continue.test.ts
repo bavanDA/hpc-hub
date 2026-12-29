@@ -109,6 +109,35 @@ describe('Continue on a dead tab', () => {
     expect(continueWay({ ...kept, node: '' }, '')).toBe('now')
     expect(continueWay(kept, '')).toBe('window')
   })
+
+  it('on a server, which has no nodes, starts at once instead of waiting for one, and Retry does too', async () => {
+    const here = { ...kept, node: '', job: '', state: 'ended' as const }
+    h.open.add(`mine/${CLAUDE}`)
+    h.fail = CLAUDE
+    h.sessions = { mine: { id: 'mine', state: 'Connected', connected: true } }
+    continueTab('mine', wulver, here, {}, '', true)
+    expect(getStore().runs.mine).toMatchObject({ phase: 'node', node: '' })  // never 'wait'
+    await flush()
+    expect(getStore().runs.mine).toBeUndefined()
+    h.fail = ''
+    vi.mocked(banner).mock.lastCall![3]!()  // Retry
+    await flush()
+    expect(h.calls.filter(([m]) => m === 'workspace.bring_back')).toHaveLength(2)
+    expect(revive).toHaveBeenCalledOnce()
+    expect(getStore().runs.mine).toBeUndefined()
+  })
+
+  it('on a server that is not connected, starts once it is', async () => {
+    h.sessions = { mine: { id: 'mine', state: 'Disconnected', connected: false } }
+    continueTab('mine', wulver, { ...kept, node: '' }, {}, '')
+    check(h.sessions)
+    expect(h.calls).toEqual([])
+    h.sessions = { mine: { id: 'mine', state: 'Connected', connected: true } }
+    check(h.sessions)
+    await flush()
+    expect(h.calls.filter(([m]) => m === 'workspace.bring_back')).toHaveLength(1)
+    expect(getStore().runs.mine).toBeUndefined()
+  })
 })
 
 describe('Request new node while another node runs', () => {
