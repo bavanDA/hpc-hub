@@ -315,6 +315,8 @@ def test_asyncssh(key: MyKey, user: str, cfg, command: str = "") -> Result:
     except ssh_async.SshError as e:
         if SECOND_STEP.search(" ".join(asked)):
             return Result("ok", cfg.who)
+        if "Host key verification failed" in str(e) and not master._reached:  # a jump host's key, not the cluster's
+            return Result("unfinished", cfg.who, str(e))
         return verdict(str(e).replace("SSH login timed out", "Connection timed out"), 255, cfg.who, cfg.vpn.enabled)
     try:
         if not command:

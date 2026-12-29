@@ -563,3 +563,31 @@ def test_the_new_file_takes_the_old_ones_label(tmp_path):
     res = _with(tmp_path, ssh_keys.restrict_command(), _shims(tmp_path, chcon='echo "$1" >> "$N"; exit 1'))
     assert res.returncode == 0 and ssh_keys.OPTIONS in keys.read_text()
     assert (tmp_path / "chcon.n").read_text().split() == [f"--reference={os.path.realpath(keys)}"]
+
+
+@posix
+def test_a_lock_that_became_something_else_holds_nothing_up(tmp_path):
+    """The lock was taken, and what is there now is no lock: the command goes on without one."""
+    keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    lock = keys.with_name("authorized_keys.hpchub.lock")
+    taken = f"[ -e \"$N\" ] || {{ : > \"$N\"; rmdir {lock}/* {lock}; : > {lock}; }}; exec $REAL/cp \"$@\""
+    res = _with(tmp_path, ssh_keys.restrict_command(), _shims(tmp_path, cp=taken))
+    assert res.returncode == 0 and ssh_keys.OPTIONS in keys.read_text() and lock.is_file(), res
+
+
+@posix
+def test_two_waits_for_the_lock_end_before_the_sign_in_gives_up(tmp_path):
+    """The clock runs by the rounds here, ten a second. The lock is free after 9 s, and is lost again to a command on
+    another computer: 20 s is all the sign-in waits, so the second wait ends early and changes nothing."""
+    keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    before = keys.read_bytes()
+    lock = _lock_of(keys, "elsewhere.1")
+    slept = tmp_path / "sleep.n"
+    res = _with(tmp_path, ssh_keys.restrict_command(), _shims(
+        tmp_path, sleep=f"echo >> \"$N\"; [ $(wc -l < \"$N\") -ne 90 ] || rmdir {lock}/* {lock}",
+        date=f"[ -e {slept} ] || : > {slept}; echo $((1000 + $(wc -l < {slept}) / 10))",
+        cp=f"[ -e \"$N\" ] || {{ : > \"$N\"; rmdir {lock}/* {lock}; mkdir -p {lock}/elsewhere.2; }}; "
+           "exec $REAL/cp \"$@\""))
+    assert res.returncode != 0 and "another" in res.stderr.lower(), res
+    assert 90 < len(slept.read_text()) <= 160
+    assert keys.read_bytes() == before and [p.name for p in lock.iterdir()] == ["elsewhere.2"]

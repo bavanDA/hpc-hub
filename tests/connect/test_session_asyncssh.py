@@ -2,10 +2,12 @@
 node from salloc (through the bridge), left running on disconnect. The cluster is tests/fake_sshd.py, its Slurm
 three scripts."""
 
+import errno
 import os
 import threading
 from contextlib import contextmanager
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -253,12 +255,28 @@ def _unreadable(sshd, monkeypatch) -> None:
     monkeypatch.setattr(ssh_async.AsyncSshMaster, "_read_known", denied)
 
 
-def _slow_disk(sshd, monkeypatch) -> None:
+def _slow_disk(sshd, monkeypatch, error=TimeoutError(errno.ETIMEDOUT, "Connection timed out")) -> None:
     def late(self, path, strict=False, say=True):
         if strict:
-            raise TimeoutError(110, "Connection timed out", str(path))
+            error.filename = str(path)
+            raise error
         return ""
     monkeypatch.setattr(ssh_async.AsyncSshMaster, "_read_known", late)
+
+
+def _no_way_to_the_disk(sshd, monkeypatch) -> None:
+    _slow_disk(sshd, monkeypatch, OSError(errno.EHOSTUNREACH, "No route to host"))
+
+
+def _closed_folder(sshd, monkeypatch) -> None:
+    """The computer's own list is in a folder you can't enter."""
+    is_file = Path.is_file
+
+    def closed(self, **kw):
+        if self == ssh_async.SYSTEM_KNOWN_HOSTS:
+            raise PermissionError(errno.EACCES, "Permission denied", str(self))
+        return is_file(self, **kw)
+    monkeypatch.setattr(Path, "is_file", closed)
 
 
 def _turn_taken(sshd, monkeypatch) -> None:
@@ -277,6 +295,7 @@ def _changed(sshd, monkeypatch) -> None:
 
 
 REASONS = [(_unreadable, "you have no access to it"), (_slow_disk, "its disk doesn't answer"),
+           (_no_way_to_the_disk, "its disk doesn't answer"), (_closed_folder, "you have no access to it"),
            (_turn_taken, "Another HPC Hub on this computer"), (_changed, "is not the server it was before")]
 
 
@@ -303,3 +322,14 @@ def test_the_key_test_says_why_the_servers_key_was_refused(cluster, sshd, monkey
         assert got.reason == "host_key", got
     else:
         assert got.reason == "unfinished" and said in got.last and said in got.text, got
+
+
+def test_the_key_test_names_a_jump_host_that_isnt_known(cluster, monkeypatch):
+    """The cluster itself wasn't reached, so nothing is said of its key."""
+    cfg, _, tmp = cluster
+
+    async def refused(*_a, **_k):
+        raise asyncssh.HostKeyNotVerifiable("Host key is not trusted for host jump.example")
+    monkeypatch.setattr(asyncssh, "create_connection", refused)
+    got = my_key.test_asyncssh(my_key.MyKey(str(tmp / "id"), "ed25519", "", 0.0), "u", cfg)
+    assert got.reason == "unfinished" and "jump host jump.example" in got.last and got.last in got.text, got
