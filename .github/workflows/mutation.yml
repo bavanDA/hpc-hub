@@ -131,7 +131,7 @@ jobs:
     needs: [targets, python-tests]
     if: needs.python-tests.outputs.ready == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 260
     continue-on-error: ${{ github.event_name == 'pull_request' }}  # a failed weekly run is red
     strategy:
       fail-fast: false
@@ -176,11 +176,14 @@ jobs:
           # was tested. The tests run without this step's settings: the workflow's own tests would read them.
           # timeout also gives mutmut a process group of its own (so no --foreground): a mutant that signals its group
           # (kill 0) ends mutmut, which the summary says, not the runner's worker beside this step
-          limit=$((SECONDS + 130 * 60))
-          mutate() {
+          limit=$((SECONDS + 240 * 60))
+          # A planted bug can make a loop endless that fills a list: at 3 GB (ulimit -d, for each program) that is a
+          # MemoryError, which its test notices. Without a limit it took the runner's 16 GB, and the job died unsaid
+          mutate() (
+            ulimit -d $((3 * 1024 * 1024))
             env -u FILES -u FUNCTIONS -u TESTS -u SHARD timeout --signal=INT --kill-after=2m "$((limit - SECONDS))s" \
               mutmut run --max-children 4 "$@"
-          }
+          )
           code=0
           mutate "${globs[@]}" || code=$?
           # mutmut stops when no mutant is this shard's: it then tests all of them (few: no function has many)

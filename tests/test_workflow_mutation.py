@@ -1024,7 +1024,7 @@ def test_the_tests_run_without_the_jobs_own_settings():
     assert "SHARD:" not in python[:python.index("    steps:")]
     assert python.count("mutmut run") == 1
     before = python[:python.index("mutmut run")]
-    assert "env -u FILES -u FUNCTIONS -u TESTS -u SHARD timeout" in before[before.index("mutate() {"):]
+    assert "env -u FILES -u FUNCTIONS -u TESTS -u SHARD timeout" in before[before.index("mutate() ("):]
 
 
 @pytest.mark.parametrize("said", ["0/5", "1/5", "4/5"])
@@ -1262,7 +1262,7 @@ def test_a_shard_whose_mutants_all_timed_out_proves_nothing(statuses, passes, tm
 
 
 def test_the_first_job_says_when_there_is_too_much_for_all_the_shards(tmp_path, monkeypatch, capsys):
-    keys = [f"hpc_hub.a.x_f__mutmut_{n}" for n in range(1, 9000)]
+    keys = [f"hpc_hub.a.x_f__mutmut_{n}" for n in range(1, 18000)]
     monkeypatch.setenv("FUNCTIONS", "hpc_hub.a.x_f")
     run = mutmut_run(tmp_path, monkeypatch, keys, {}, 1)
     (run[3] / "mutmut-stats.json").write_text(json.dumps(stats({"hpc_hub.a.x_f": 300})))
@@ -1429,6 +1429,32 @@ def test_the_stryker_step_keeps_strykers_own_exit_code(tmp_path, exit_code):
     assert res.returncode == 0, res.stderr
     assert (temp / "stryker-exit").read_text().strip() == str(exit_code)
     assert "Found 1 of 9" in (temp / "stryker.log").read_text()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the mutation job runs on Linux")
+def test_a_mutant_that_fills_the_memory_ends_only_itself(tmp_path):
+    """An endless loop that adds to a list took all the memory: the runner was lost, twice, and nothing said why."""
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    # asks for memory without using it, so that the test needs none itself when the limit is gone
+    ask = "import mmap, sys; mmap.mmap(-1, int(sys.argv[1]) << 30, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)"
+    (bin_ / "mutmut").write_text(f"""#!/bin/sh
+[ "$1" = run ] || exit 0
+"{sys.executable}" -c "{ask}" 1 && echo "1 GB: yes"
+"{sys.executable}" -c "{ask}" 4 || echo "4 GB: no"
+exit 7
+""")
+    (bin_ / "python").write_text('#!/bin/sh\n[ "$2" != shard-empty ]\n')
+    for tool in bin_.iterdir():
+        tool.chmod(0o755)
+    (tmp_path / ".github" / "ci").mkdir(parents=True)
+    (tmp_path / ".github" / "ci" / "mutation.py").write_text("")
+    script = run_block(job("python"), "Mutants of the changed functions")
+    env = {**os.environ, "RUNNER_TEMP": str(tmp_path), "PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}"}
+    res = subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=60,
+                         env=env)
+    assert res.returncode == 0 and "1 GB: yes\n4 GB: no\n" in res.stdout, res.stdout + res.stderr
+    assert (tmp_path / "mutmut-exit").read_text().strip() == "7"  # mutmut's own exit code still gets through
 
 
 @pytest.mark.skipif(shutil.which("setsid") is None, reason="the mutation job runs on Linux")
