@@ -4,6 +4,7 @@
 import asyncio
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -1358,7 +1359,8 @@ def test_a_host_key_alias_with_a_slash_keeps_its_key(sshd, tmp_path, monkeypatch
 def _lines(text: str, sshd) -> str:
     """OLD: the key that was known; NEW: the one the server shows now."""
     old = _pub(asyncssh.generate_private_key("ssh-ed25519"))
-    return text.replace("OLD", old).replace("NEW", _pub(sshd.key)) + "\n"
+    keys = {"OLD": old, "NEW": _pub(sshd.key)}  # both at once: a key may have these letters in it
+    return re.sub("OLD|NEW", lambda found: keys[found[0]], text) + "\n"
 
 
 ONE_HASHED = "|1|////MzQ1Njc4OTAxMjM0NTY3ODk=|////MzQ1Njc4OTAxMjM0NTY3ODk="
@@ -1471,7 +1473,7 @@ def test_a_jump_hosts_own_known_hosts_file_is_the_one_that_counts(sshd, tmp_path
     """UserKnownHostsFile in your ssh_config: that file, and not your usual one, as with OpenSSH."""
     theirs = tmp_path / "theirs"
     yours, its = ("localhost OLD", "localhost NEW") if right else ("localhost NEW", "localhost OLD")
-    theirs.write_text(_lines(its, sshd))
+    theirs.write_text(_lines(f"junk\n{its}", sshd))  # asyncssh alone would give up on this file
     _jumping(sshd, tmp_path, monkeypatch, _lines(yours, sshd), more=f"  UserKnownHostsFile {theirs.as_posix()}\n")
     if right:
         login(sshd, answers([])).stop()
@@ -1557,6 +1559,13 @@ def test_a_good_known_hosts_says_nothing_of_skipped_lines(sshd):
     m = login(sshd, answers([]))
     m.stop()
     assert not [line for line in m.lines if "skipped" in line]
+
+
+@pytest.mark.parametrize("offered,old", [("ssh-rsa", True), ("ssh-rsa,ssh-dss", True), ("ssh-rsa,ssh-ed25519", False),
+                                         ("rsa-sha2-256", False)])
+def test_only_a_server_with_nothing_but_sha1_is_called_outdated(offered, old):
+    said = ssh_async.old_key_message("h", f"No matching host key algorithm found, sent a,b and received {offered}")
+    assert bool(said) is old
 
 
 def test_a_jump_host_with_only_sha1_signatures_is_the_one_named(sshd, own_sshd, tmp_path, monkeypatch):

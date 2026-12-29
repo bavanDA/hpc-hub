@@ -76,6 +76,12 @@ def test_only_a_line_that_says_nothing_is_counted_as_skipped(line, bad):
     assert known_hosts.File(line.replace(b"KEY", KEYS[0])).bad == bad
 
 
+@pytest.mark.parametrize("sign", [b"\r", b"\x0b", b"\x0c", b"\xc2\x85", b"\xe2\x80\xa8"])
+def test_only_a_newline_ends_a_line(sign):
+    text = b"other " + KEYS[0] + b" a comment" + sign + b"login3 " + KEYS[1]
+    assert _match(text, "other")[0] and not _match(text, "login3")[0]
+
+
 # -- beside the real ssh -----------------------------------------------------------------------------------------------
 
 HOSTS = ["login3", "login3.example.org", "rack/3", "rack1.example.org", "10.1.2.3", "rack/login", "@x", "é/x", ""]
