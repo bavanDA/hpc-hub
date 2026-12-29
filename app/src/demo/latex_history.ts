@@ -497,19 +497,18 @@ export const answers: Record<string, unknown> = {
     const n = st.changes.length
     const aside: [string, number][] = n ? [[`Put your ${n} ${n === 1 ? 'change' : 'changes'} not committed yet aside`, 250]] : []
     if (push && ahead && pushTries++ === 0) {
-      return job('push', [...aside, ['Get the latest from origin', 1300, GET_LATEST]], async () => {
+      return job('push', [['Get the latest from origin', 1300, GET_LATEST], ...aside], async () => {
         paused = { push: true, stage: 'pull', branch, upstream: `origin/${branch}`, remote: 'origin', pulled: 1,
           pulled_by: 'asmith', pulled_at: now() - 600, changes: n, pushed: 0, spots: [spot()] }
         return { ok: true, result: paused }
       })
     }
-    return job(push ? 'push' : 'pull', [...aside, ['Get the latest from origin', 1100, GET_LATEST],
-      ...(push && ahead ? [[`Push your ${ahead} ${ahead === 1 ? 'commit' : 'commits'}`, 900]] as [string, number][] : []),
-      ...(n ? [['Bring your changes back', 200]] as [string, number][] : [])], async () => {
+    return job(push ? 'push' : 'pull', [['Get the latest from origin', 1100, GET_LATEST],
+      ...(push && ahead ? [[`Push your ${ahead} ${ahead === 1 ? 'commit' : 'commits'}`, 900]] as [string, number][] : [])], async () => {
       const pushed = push ? ahead : 0
       if (push) ahead = 0
       fetched = now()
-      return { ok: true, result: { done: true, push, branch, pulled: 0, pulled_by: '', pushed, back: n } }
+      return { ok: true, result: { done: true, push, branch, pulled: 0, pulled_by: '', pushed, back: 0, kept: 0, version: '', written: '' } }
     })
   },
   'latex.git_sync_state': () => paused,
@@ -519,9 +518,9 @@ export const answers: Record<string, unknown> = {
     paused = null
     return job('push', [['Push your 1 commit', 900], ...(n ? [['Bring your changes back', 200]] as [string, number][] : [])],
       async () => { const pushed = ahead; ahead = 0; fetched = now()
-        return { ok: true, result: { done: true, push: true, branch, pulled: 1, pulled_by: 'asmith', pushed, back: n } } })
+        return { ok: true, result: { done: true, push: true, branch, pulled: 1, pulled_by: 'asmith', pushed, back: n, kept: 0, version: '', written: '' } } })
   },
-  'latex.git_sync_stop': () => { paused = null; return { stopped: true, kept: false } },
+  'latex.git_sync_stop': () => { paused = null; return { stopped: true, kept: false, written: '', said: '' } },
   'latex.git_saved': async () => { await setup(); return savedVersions },
   'latex.git_saved_setting': ({ mode }: { mode: GitState['saved'] }) => (savedSetting = mode),
   'latex.git_restore': async ({ version }: { version: string }) => {

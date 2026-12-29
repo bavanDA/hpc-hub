@@ -5,7 +5,7 @@ import { busyLabel, switchedText, switchSteps, syncedText } from './jobText'
 
 const done = (r: Partial<SwitchDone>): SwitchDone => ({ branch: 'main', from: 'draft', brought: 0, kept: 0, back: '', ...r })
 const synced = (r: Partial<SyncDone>): SyncDone =>
-  ({ done: true, push: true, branch: 'main', pulled: 0, pulled_by: '', pushed: 0, back: 0, ...r })
+  ({ done: true, push: true, branch: 'main', pulled: 0, pulled_by: '', pushed: 0, back: 0, kept: 0, version: '', written: '', ...r })
 
 describe('switchSteps', () => {
   it('lists the safe copy and the fetch only when they happen', () => {
@@ -40,6 +40,17 @@ describe('syncedText', () => {
   })
 })
 
+describe('syncedText with changes that stayed out', () => {
+  it('names the saved version they are in, and never says they are back', () => {
+    expect(syncedText(synced({ push: false, pulled: 1, back: 2, kept: 1, version: 'Before getting the latest' })))
+      .toBe('Got 1 new commit. 1 of your changes could not go back in the files. It is in Saved versions, as "Before getting the latest".')
+  })
+  it('names the versions with text that is in no file any more', () => {
+    expect(syncedText(synced({ push: false, pulled: 1, back: 1, written: 'Before stopping' })))
+      .toBe('Got 1 new commit, your 1 change is back. Text of yours that is in no file now is in Saved versions, as "Before stopping".')
+  })
+})
+
 describe('busyLabel', () => {
   const paused = { push: true, spots: [{}, {}] } as unknown as SyncState
   it('puts a switch first, then a running or paused push', () => {
@@ -48,6 +59,12 @@ describe('busyLabel', () => {
     expect(busyLabel(null, { push: false, error: '' }, null)).toEqual({ label: 'Getting the latest' })
     expect(busyLabel(null, { push: true, error: '' }, paused)).toEqual({ label: 'Push paused: 2 spots to settle' })
     expect(busyLabel(null, { push: false, error: '' }, paused)).toEqual({ label: 'Update paused: 2 spots to settle' })
+  })
+
+  it('says a sync that was cut off is not finished', () => {
+    const cut = { push: true, spots: [] } as unknown as SyncState
+    expect(busyLabel(null, { push: true, error: '' }, cut)).toEqual({ label: 'Push not finished' })
+    expect(busyLabel(null, { push: false, error: '' }, cut)).toEqual({ label: 'Update not finished' })
   })
 
   it('is idle without a job or after a failed one', () => {

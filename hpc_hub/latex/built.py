@@ -45,7 +45,7 @@ KEEP = ("{ k = substr($0, 1, 1); f = substr($0, 2) } k == \"b\" { builds++; next
         'f != "" && f != ENVIRON["hb_pdf"] && (o[f] < builds || (f in r)) { print f }')
 
 
-def _made(now: str) -> str:
+def made(now: str) -> str:
     """Shell that prints those of the files that `now` prints which builds made. $hb_rec: <git dir>/hpc-hub/built."""
     return (f'{{ [ ! -f "$hb_rec" ] || {_each("r")} "$hb_rec"; '
             'for hb_f in "${hb_rec%/built}"/building.*; do [ ! -f "$hb_f" ] || { echo b; cat "$hb_f"; }; done; '
@@ -59,7 +59,7 @@ def recorded(main_tex: str, script: str) -> str:
     """The build script, run in main_tex's folder, with the files it made noted. Its output and exit code stay as
     they are. main_tex's own PDF is not noted: a paper's PDF belongs in its repository."""
     pdf = posixpath.splitext(posixpath.basename(main_tex))[0] + ".pdf"
-    end = (f'{_made(NEW)} > "$hb_rec.$$" && mv -f "$hb_rec.$$" "$hb_rec" && rm -f "$hb_was"; '
+    end = (f'{made(NEW)} > "$hb_rec.$$" && mv -f "$hb_rec.$$" "$hb_rec" && rm -f "$hb_was"; '
            f'find "${{hb_rec%/built}}" -name "building.*" -mmin +{OLD} -delete')
     end = f"hb_code=$?; trap - EXIT; {{ {end}; }} 2>/dev/null; exit $hb_code"
     return ('if hb_rec=$(git rev-parse --absolute-git-dir 2>/dev/null); then hb_rec="$hb_rec/hpc-hub/built"; '
@@ -91,7 +91,7 @@ def before_add(folder: str, main_tex: str) -> str:
     pdf = posixpath.splitext(posixpath.relpath(main_tex, folder))[0] + ".pdf" if main_tex else ""
     return ('hb_rec="$(git rev-parse --absolute-git-dir)/hpc-hub/built"; '
             f'hb_pdf="$(git rev-parse --show-prefix)"{shlex.quote(pdf)}; '
-            f"hb_new=$({NEW}); hb_made=$({_made(SHOW_NEW)}); ")
+            f"hb_new=$({NEW}); hb_made=$({made(SHOW_NEW)}); ")
 
 
 def after_add(folder: str, main_tex: str, named: list[str]) -> str:
@@ -121,12 +121,13 @@ def after_add(folder: str, main_tex: str, named: list[str]) -> str:
 
 
 def leave_out() -> str:
-    """Shell, in the repository with its files now in the index: take the new ones that builds made out again."""
+    """Shell, in the repository with its files now in the index: take the new ones that builds made out again.
+    It fails when that could not be done."""
     return ('hb_rec="$(git rev-parse --absolute-git-dir)/hpc-hub/built"; hb_pdf=; '
             f"hb_new=$(git diff --cached --name-only --no-renames --diff-filter=A -z | {LINES}); "
-            f"hb_made=$({_made(SHOW_NEW)}); "
-            f'[ -z "$hb_made" ] || printf "%s\\n" "$hb_made" | {UNLINES} | '
-            'git -C "$(git rev-parse --show-toplevel)" update-index -z --force-remove --stdin')
+            f"hb_made=$({made(SHOW_NEW)}) && "
+            f'{{ [ -z "$hb_made" ] || printf "%s\\n" "$hb_made" | {UNLINES} | '
+            'git -C "$(git rev-parse --show-toplevel)" update-index -z --force-remove --stdin; }')
 
 
 # a merge is committed even when no file is staged
