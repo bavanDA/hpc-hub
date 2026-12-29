@@ -610,9 +610,20 @@ def with_notebook(tmp_path):
     return repo, co
 
 
+def looked(repo, how):
+    """Any git of yours, or an editor's, can note the notebook as unchanged: only its results are not as committed.
+    "add" does so with every git, "status" with a newer one."""
+    if how:
+        git(repo, *({"add": ["add", "c.ipynb"], "status": ["status"]}[how]))
+
+
+looks = pytest.mark.parametrize("look", ["", "status", "add"])
+
+
+@looks
 @pytest.mark.parametrize("own", [False, True])
 @pytest.mark.parametrize("edited", [False, True])
-def test_results_a_filter_leaves_out_stay_in_the_notebook(tmp_path, own, edited):
+def test_results_a_filter_leaves_out_stay_in_the_notebook(tmp_path, own, edited, look):
     repo, co = with_notebook(tmp_path)
     write(co / "b.tex", "theirs\n" + TEXT)
     commit(co, push=True)
@@ -621,11 +632,140 @@ def test_results_a_filter_leaves_out_stay_in_the_notebook(tmp_path, own, edited)
         commit(repo, "Own")
     mine = notebook(2 if edited else 1, "hours of work")
     write(repo / "c.ipynb", mine)
+    looked(repo, look)
     end = latest(repo)
     assert end["done"] and end["kept"] == 0 and not end["written"]
     assert (repo / "c.ipynb").read_text() == mine
-    git(repo, "checkout", "-q", "--", "c.ipynb")
-    restore(repo, "Before getting the latest")
+    if edited:  # else no step writes the file, and git may see nothing to keep
+        git(repo, "checkout", "-q", "--", "c.ipynb")
+        restore(repo, "Before getting the latest")
+        assert (repo / "c.ipynb").read_text() == mine
+    backed_up(repo)
+    assert not on_origin(repo, "hours of work")
+
+
+@looks
+@pytest.mark.parametrize("own", [False, True])
+def test_results_of_a_notebook_only_they_changed_are_kept(tmp_path, own, look):
+    repo, co = with_notebook(tmp_path)
+    write(co / "c.ipynb", notebook(3))
+    commit(co, push=True)
+    if own:
+        write(repo / "own.tex", "own\n")
+        commit(repo, "Own")
+    write(repo / "c.ipynb", notebook(1, "hours of work"))
+    looked(repo, look)
+    with pytest.raises(GitError):
+        latest(repo, ssh=failing("rebase -q" if own else "merge -q --ff-only"))
+    assert (repo / "c.ipynb").read_text() == notebook(1, "hours of work")
+    looked(repo, look)
+    end = latest(repo)
+    assert end["done"] and end["written"] == "Before getting the latest"
+    assert (repo / "c.ipynb").read_text() == notebook(3)
+    restore(repo, end["written"])
+    assert (repo / "c.ipynb").read_text() == notebook(1, "hours of work")
+
+
+@looks
+@pytest.mark.parametrize("act", ["stop", "go on"])
+@pytest.mark.parametrize("writes", ["a commit to come", "your change", "your results", "their commit"])
+def test_results_made_in_a_pause_are_kept_when_the_notebook_is_written_again(tmp_path, act, writes, look):
+    repo, co = with_notebook(tmp_path)
+    write(co / "m.tex", "theirs\n" + TEXT)
+    if writes == "their commit":
+        write(co / "c.ipynb", notebook(3))
+    commit(co, push=True)
+    write(repo / "m.tex", "mine\n" + TEXT)
+    git(repo, "commit", "-qam", "Mine")
+    if writes != "their commit":
+        write(repo / "c.ipynb", notebook(1) + ("RESULT older\n" if writes == "your results" else "my cell\n"))
+        if writes == "a commit to come":
+            git(repo, "commit", "-qam", "Cell")
+    paused = latest(repo)
+    assert paused["spots"]
+    now = (repo / "c.ipynb").read_text().replace("RESULT older\n", "")
+    write(repo / "c.ipynb", now + "RESULT ran meanwhile\n")
+    looked(repo, look)
+    if act == "stop":
+        end = stop(repo)
+    else:
+        try:
+            end = pick(repo, paused, "mine")
+        except GitError as e:  # it changed while this was open
+            assert "Press Stop" in str(e)
+            end = stop(repo)
+    if b"ran meanwhile" not in (repo / "c.ipynb").read_bytes():
+        kinds = [k for k in (v["kind"] for v in versions(repo)) if k in end["written"]]
+        assert any(b"ran meanwhile" in p.read_bytes() for k in kinds for p in copy_of(repo, named(repo, k)).values())
+    backed_up(repo)
+    assert not on_origin(repo, "ran meanwhile")
+    clean(repo)
+
+
+@looks
+def test_restore_keeps_the_results_of_a_notebook_it_writes(tmp_path, look):
+    repo, _ = with_notebook(tmp_path)
+    first = git(repo, "rev-parse", "HEAD").strip()
+    write(repo / "c.ipynb", notebook(2))
+    commit(repo, "Cell")
+    write(repo / "c.ipynb", notebook(2, "hours of work"))
+    looked(repo, look)
+    saved.restore(LocalShell(), str(repo), first)
+    assert (repo / "c.ipynb").read_text() == notebook(1)
+    restore(repo, "Before restoring")
+    assert (repo / "c.ipynb").read_text() == notebook(2, "hours of work")
+
+
+@looks
+def test_results_made_on_another_branch_are_kept_when_older_ones_come_back(tmp_path, look):
+    repo, _ = with_notebook(tmp_path)
+    git(repo, "branch", "other")
+    write(repo / "b.tex", "mine\n" + TEXT)
+    write(repo / "c.ipynb", notebook(1, "older"))
+    branches.switch(LocalShell(), str(repo), "other", "keep", lambda s: None)
+    put_away = "older" not in (repo / "c.ipynb").read_text()  # a git that sees no change leaves them in the file
+    write(repo / "c.ipynb", notebook(1, "ran meanwhile"))
+    looked(repo, look)
+    assert branches.switch(LocalShell(), str(repo), "main", "keep", lambda s: None)["back"] == "back"
+    assert (repo / "b.tex").read_text() == "mine\n" + TEXT
+    assert b"ran meanwhile" in everywhere_here(repo)
+    assert not put_away or b"older" in everywhere_here(repo)
+
+
+@looks
+@pytest.mark.parametrize("change", [False, True])
+@pytest.mark.parametrize("to", ["bring", "keep", "their commit", "new"])
+def test_a_switch_keeps_the_results_of_a_notebook_it_writes(tmp_path, to, change, look):
+    repo, co = with_notebook(tmp_path)
+    first = git(repo, "rev-parse", "HEAD").strip()
+    git(repo, "push", "-q", "origin", "main:other")
+    git(repo, "fetch", "-q")
+    git(repo, "branch", "-q", "--track", "other", "origin/other")
+    if to == "their commit":  # the branch moves up to it after the switch
+        git(co, "fetch", "-q")
+        git(co, "switch", "-q", "other")
+        write(co / "c.ipynb", notebook(3))
+        commit(co)
+        git(co, "push", "-q")
+    else:
+        write(repo / "c.ipynb", notebook(2))
+        commit(repo, "Cell")
+    mine = (repo / "c.ipynb").read_text() + "RESULT hours of work\n"
+    write(repo / "c.ipynb", mine)
+    if change:
+        write(repo / "b.tex", "mine\n" + TEXT)
+    looked(repo, look)
+    if to == "new":
+        branches.new_branch(LocalShell(), str(repo), "older", first)
+        kind = "Before switching to older"
+    else:
+        # with your changes along, the branch is not moved up
+        branches.switch(LocalShell(), str(repo), "other", "bring" if to == "bring" else "keep", lambda s: None)
+        kind = "Before switching to other"
+    assert (repo / "c.ipynb").read_text() == notebook(3 if to == "their commit" else 1)
+    git(repo, "stash", "-q") if change and to in ("bring", "new") else None
+    git(repo, "switch", "-q", "main")
+    restore(repo, kind)
     assert (repo / "c.ipynb").read_text() == mine
     backed_up(repo)
     assert not on_origin(repo, "hours of work")
