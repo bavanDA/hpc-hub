@@ -1,6 +1,10 @@
 import os
 import socket
 import subprocess
+import threading
+import time
+
+import pytest
 
 from hpc_hub.connect.askpass_server import AskpassServer, peer_uid
 from hpc_hub.core.paths import ASKPASS_BIN
@@ -64,3 +68,18 @@ def test_windows_listens_on_loopback_for_the_sign_in_window():
         assert gone["ok"] is False
     finally:
         server.stop()
+
+
+@pytest.mark.parametrize("tcp", [False, True])
+def test_stop_ends_the_listener(tcp, tmp_path, monkeypatch):
+    """close() alone leaves the thread that waits for a caller there for good on Linux: one more for each server."""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    before = set(threading.enumerate())
+    server = AskpassServer()
+    server.start(tcp=tcp)
+    listener, = set(threading.enumerate()) - before
+    time.sleep(0.2)  # it waits in accept() now
+    server.stop()
+    listener.join(10)
+    assert not listener.is_alive()
+    server.stop()  # a second one does nothing

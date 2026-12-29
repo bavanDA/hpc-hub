@@ -6,6 +6,7 @@ Windows the server listens on a port of 127.0.0.1 instead, and the one-time toke
 address is "tcp:127.0.0.1:<port>". The app's web page can't use it (a browser only speaks HTTP to a port, and a
 request that isn't one JSON line gets no answer), and another program would need the token."""
 
+import contextlib
 import hmac
 import json
 import os
@@ -68,9 +69,11 @@ class AskpassServer:
         threading.Thread(target=self._accept_loop, daemon=True).start()
 
     def stop(self) -> None:
-        if self._sock:
-            self._sock.close()
-            self._sock = None
+        sock, self._sock = self._sock, None
+        if sock:
+            with contextlib.suppress(OSError):  # macOS: "not connected", and there close() alone wakes accept()
+                sock.shutdown(socket.SHUT_RDWR)  # Linux: close() alone leaves the thread in accept() for good
+            sock.close()
         if not WINDOWS and not self._tcp:
             self.path.unlink(missing_ok=True)
 
@@ -107,9 +110,9 @@ class AskpassServer:
 
     def _accept_loop(self) -> None:
         said = False
-        while self._sock:
+        while sock := self._sock:
             try:
-                conn, _ = self._sock.accept()
+                conn, _ = sock.accept()
             except OSError as e:
                 if not self._sock:  # stop()
                     return
