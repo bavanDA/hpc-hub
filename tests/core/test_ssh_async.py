@@ -1504,6 +1504,8 @@ def test_a_copy_that_cant_be_removed_never_fails_the_login(sshd, tmp_path, monke
         assert master.alive() and len(_copies()) == 1 and any("stays for now" in line for line in said), said
     finally:
         master.stop()
+        for folder in _copies():  # the other tests look for leftovers, in whatever order they run
+            ssh_async.shutil.rmtree(folder)
 
 
 def test_copies_that_were_left_behind_go_once_they_are_old(sshd):
