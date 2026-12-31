@@ -10,11 +10,11 @@ import { dismissRun } from './run'
 import { getStore, setStore, useStore, type Run } from './store'
 
 /** A finished bring-back, in words: "4 sessions are back on n0057." and whether each agent got its message. */
-function backText(run: Run): string {
+export function backText(run: Run): string {
   const n = run.done.length
   const total = run.picks.length
   if (n < total) return t('terminals.bringBack.banner.backSome', { n, total, node: run.node })
-  return run.picks.some((p) => chatOf(p.session) && p.message.trim())
+  return !run.unsent && run.picks.some((p) => chatOf(p.session) && p.message.trim())
     ? tn('terminals.bringBack.banner.backMessaged', n, { node: run.node })
     : tn('terminals.bringBack.banner.back', n, { node: run.node })
 }

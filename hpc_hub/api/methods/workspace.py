@@ -10,6 +10,7 @@ import re
 import subprocess
 import threading
 
+from ...agents import chat_view
 from ...connect.session import say
 from ...core.text import t
 from ...files import remote_fs
@@ -109,7 +110,8 @@ def bring_back(cluster: str, session: str, message: str = "") -> dict:
     """One tab whose session died (or ended) as a new session: a Claude or ChatGPT chat resumed in its folder, then
     sent message (none when it is empty); a shell opened again in its folder, on a compute node if it had one. Both on
     the session's node, also a chat whose agent starts on a new node of its own: that node is the one you got for it.
-    Answers the new session's command line, as terminals.command does. Waits for the node when there is none."""
+    A tab whose agent saved no chat gets a new one there (new_chat: its folder), without the message. Answers the new
+    session's command line, as terminals.command does. Waits for the node when there is none."""
     s = hub().connected(cluster)
     tab = next((x for x in _load(s)["tabs"] if x["session"] == session), None)
     if tab is None:
@@ -119,9 +121,15 @@ def bring_back(cluster: str, session: str, message: str = "") -> dict:
     agent = ws.agent_of(session)
     message = " ".join(message.split())[:2000]
     if agent in ws.CONTINUE_AGENTS:
-        at = chat_methods.where(cluster, session, tab["title"])
-        return tool_methods.agent_start(cluster, agent, folder=at.get("folder") or tab["folder"],
-                                        chat_id=at["chat_id"], label=_label(tab["title"]), task=message,
-                                        session_node=True)
+        try:
+            at = chat_methods.where(cluster, session, tab["title"])
+        except chat_view.NotSure:  # its chat may be there: the tab stays, to try again
+            raise
+        except chat_view.NotSaved:  # nothing said to it yet: the agent starts anew, and no "go on" is sent to it
+            at = {"chat_id": "", "folder": ""}
+        got = tool_methods.agent_start(cluster, agent, folder=at.get("folder") or tab["folder"],
+                                       chat_id=at["chat_id"], label=_label(tab["title"]),
+                                       task=message if at["chat_id"] else "", session_node=True)
+        return got if at["chat_id"] else {**got, "new_chat": tab["folder"] or "~"}
     return terminal_methods.command(cluster, new={"name": tab["title"] or "Terminal", "color": tab["color"],
                                                   "folder": tab["folder"] or "~", "node": bool(tab["node"])})

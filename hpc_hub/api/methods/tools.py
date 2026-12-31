@@ -204,7 +204,7 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
         c.remote = bool(remote_control)
     if picked:
         c.compute = picked
-    if not chat_id:
+    if not chat_id and not session_node:  # the folder you chose, not one a session came back in
         c.workdir = folder
     hub().save_clusters()
 

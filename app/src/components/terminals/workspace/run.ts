@@ -7,9 +7,9 @@ import { call } from '../../../rpc'
 import type { Session } from '../../../types/clusters'
 import type { Command } from '../../../types/terminals'
 import { clusterSnapshot, watchClusters } from '../../clusters/store'
-import { moveDraft } from '../../chat/draft'
+import { loadDraft, moveDraft, saveDraft } from '../../chat/draft'
 import { noted } from '../../report/recent'
-import { banner } from '../banners'
+import { addBanner, banner } from '../banners'
 import { tabKey } from '../tabKey'
 import { openTmux } from '../tabs'
 import { getTab } from '../tabStore'
@@ -79,14 +79,24 @@ export function check(sessions: Record<string, Session>) {
   }
 }
 
-/** One session back (c: its new command line): into its old tab, else a new one. */
+/** One session back (c: its new command line): into its old tab, else a new one. False when its message was kept back. */
 async function bringOne(cluster: string, p: Pick, node: string) {
   const c = await call<Command>('workspace.bring_back', { cluster, session: p.session, message: p.message })
   noteReplaced(cluster, c.name, p.session)
+  const message = c.new_chat ? p.message.trim() : ''  // written for the old chat: yours to send to the new one or not
+  const old = { cluster, session: p.session }
+  if (message) saveDraft(old, [message, loadDraft(old)].filter(Boolean).join('\n\n'))
   moveDraft(cluster, p.session, c.name)  // what was in its message box, not sent
   const tab = getTab(tabKey(cluster, p.session))
   if (tab) revive(tab, c, node)
   else openTmux(cluster, c)
+  if (c.new_chat) {
+    const folder = c.new_chat, waits = loadDraft({ cluster, session: c.name }).includes(message)  // not when storage is full
+    addBanner(tabKey(cluster, c.name), !message ? t('terminals.bringBack.newChat', { folder })
+      : waits ? t('terminals.bringBack.newChatMessage', { folder })
+      : t('terminals.bringBack.newChatUnkept', { folder, message }))
+  }
+  return !message
 }
 
 async function bringAll(cluster: string, node: string) {
@@ -107,9 +117,9 @@ async function work(cluster: string) {
       const next = run && left(run).find((p) => p.here || run.phase === 'node')
       if (!run || !next) break
       putRun(cluster, { ...run, doing: next.session })
-      let came = true
+      let came = true, sent = true
       try {
-        await bringOne(cluster, next, run.node)
+        sent = await bringOne(cluster, next, run.node)
       } catch (e) {
         came = false
         const tab = getTab(tabKey(cluster, next.session))
@@ -119,7 +129,8 @@ async function work(cluster: string) {
         }
       }
       const now = getStore().runs[cluster]
-      if (now) putRun(cluster, { ...now, doing: '', [came ? 'done' : 'failed']: [...now[came ? 'done' : 'failed'], next.session] })
+      if (now) putRun(cluster, { ...now, doing: '', ...(sent ? {} : { unsent: true }),
+        [came ? 'done' : 'failed']: [...now[came ? 'done' : 'failed'], next.session] })
     }
   } finally {
     working.delete(cluster)

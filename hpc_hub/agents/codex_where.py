@@ -47,8 +47,14 @@ if job:
         pass
 root = os.path.realpath(os.path.expanduser("~/.codex/sessions"))
 hexed = len(tag) == 8
-since = (start or now - 3 * 86400) - 86400
+since = start - 86400 if start else 0  # no start known: all of them, for look to say whether one may be the tab's
 found = []
+try:
+    os.listdir(root)
+except FileNotFoundError:  # quiet: no chat was ever saved here
+    pass
+except OSError as e:  # it can't be read now, which doesn't say that there is no chat
+    sys.exit("%s: %s" % (e.filename, e.strerror))
 for path in glob.glob(os.path.join(root, "*", "*", "*", "rollout-*.jsonl")):
     name = os.path.basename(path)
     m = re.match(r"rollout-(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d)-([0-9a-fA-F-]{36})\.jsonl$", name)
@@ -153,8 +159,14 @@ def pick(tag: str, chats: list[Rollout], start: int, end: int, folder: str = "",
 
 
 def find(ssh: SshMaster, session: str, title: str = "", tz: tzinfo | None = None) -> Rollout | None:
+    """The tab's chat, as look finds it."""
+    return look(ssh, session, title, tz)[0]
+
+
+def look(ssh: SshMaster, session: str, title: str = "", tz: tzinfo | None = None) -> tuple[Rollout | None, bool]:
     """The chat of a ChatGPT tab (running or ended), or None while Codex has saved none for it. title: the tab's,
-    which names its folder."""
+    which names its folder. And whether None is sure: without the job's start only the last days are searched, so
+    a chat begun before them, at the time of day the tab was, may be its own."""
     job, tag = parse_tab(session)
     res = ssh.run(f"python3 -I -c {shlex.quote(SCRIPT)} {shlex.quote(tag)} {shlex.quote(job)}", timeout=60)
     try:
@@ -163,6 +175,7 @@ def find(ssh: SshMaster, session: str, title: str = "", tz: tzinfo | None = None
         raise RuntimeError(res.stderr.strip().splitlines()[-1] if res.stderr.strip() else t("backend.chat.notFound"))
     now = int(data.get("now") or 0)
     start, end = int(data.get("start") or 0), int(data.get("end") or 0)
+    known = bool(start)
     if not start:  # no job, or sacct no longer knows it: the days before now
         start, end = now - 3 * 86400, now
     elif not end:  # the job still runs (the tab ended, the job didn't)
@@ -170,13 +183,17 @@ def find(ssh: SshMaster, session: str, title: str = "", tz: tzinfo | None = None
     chats = [Rollout(str(c.get("id", "")), int(c.get("ts") or 0), int(c.get("mtime") or 0), str(c.get("cwd") or ""),
                      str(c.get("path") or ""))
              for c in data.get("chats") or [] if isinstance(c, dict) and c.get("id")]
-    return pick(tag, chats, start, end, folder_of(title), tz)
+    found = pick(tag, chats, start, end, folder_of(title), tz)
+    sure = known or len(tag) == 8 or not any(moments(tag, c.ts - STARTUP, c.ts, tz) for c in chats)
+    return found, sure
 
 
 def where(ssh: SshMaster, session: str, title: str = "", tz: tzinfo | None = None) -> dict:
     """{chat_id, folder} of an ended ChatGPT tab, for codex resume in the same folder. title: the tab's, which
     names its folder."""
-    found = find(ssh, session, title, tz)
+    found, sure = look(ssh, session, title, tz)
+    if not found and not sure:
+        raise chat_view.NotSure(t("backend.chat.codexNotSure"))
     if not found:
         raise chat_view.NotSaved(t(NONE))
     return {"chat_id": found.id, "folder": found.cwd}

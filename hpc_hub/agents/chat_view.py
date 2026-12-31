@@ -142,7 +142,14 @@ print(json.dumps({"file": shown, "offset": start + done, "start": start + skip, 
 
 class NotSaved(RuntimeError):
     """A tab's agent has saved no chat yet (no message went to it): there is nothing to resume. where() raises it, so
-    Restart (tools.agent_restart) starts the agent as it first started instead."""
+    Restart (tools.agent_restart) and Continue (workspace.bring_back) start the agent as it first started instead."""
+    kind = "chat-not-saved"
+
+
+class NotSure(NotSaved):
+    """No chat was found, but one may be there: the search couldn't cover the tab's whole time. Restart starts the agent
+    as it first started; Continue says so instead of putting a new chat in the tab's place."""
+    kind = "chat-not-sure"
 
 
 def tag_of(session: str) -> str:
@@ -412,6 +419,12 @@ found = [p for _, p in aged(glob.glob(os.path.join(root, "*", sys.argv[1] + "*.j
          if os.path.realpath(p).startswith(root + os.sep)]
 path, cwd = now_in(sys.argv[2], found[-1] if found else ""), ""
 if not path:
+    try:
+        os.listdir(root)
+    except FileNotFoundError:  # quiet: no chat was ever saved here
+        pass
+    except OSError as e:  # it can't be read now, which doesn't say that there is no chat
+        sys.exit("%s: %s" % (e.filename, e.strerror))
     print("{}")
     sys.exit(0)
 try:
@@ -446,7 +459,7 @@ def where(ssh: SshMaster, session: str) -> dict:
     except (ValueError, IndexError):
         raise RuntimeError(res.stderr.strip().splitlines()[-1] if res.stderr.strip() else t("backend.chat.notFound"))
     if not data.get("chat_id"):
-        raise NotSaved(t("backend.chat.neverSaved"))
+        raise NotSaved(t("backend.chat.neverSaved", agent="Claude"))
     return {"chat_id": data["chat_id"], "folder": data.get("folder") or ""}
 
 

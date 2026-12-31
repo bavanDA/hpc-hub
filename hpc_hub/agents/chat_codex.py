@@ -634,9 +634,9 @@ def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, ago: fl
             return {"waiting": True, "unknown": True}
         if time.monotonic() - _looked.get(session, -LOOK_EVERY) < LOOK_EVERY:
             return {"waiting": True}
+        _looked[session] = time.monotonic()  # before it: a look that fails waits for the next one too
         found = codex_where.find(ssh, session)
         if not found or not found.path:
-            _looked[session] = time.monotonic()
             return {"waiting": True}
         _looked.pop(session, None)
         file = found.path
