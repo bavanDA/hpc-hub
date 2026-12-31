@@ -28,8 +28,7 @@ STARTUP = 300  # Codex starts its chat within this long of the tab (a cold start
 NONE = "backend.chat.codexSavedNone"
 
 # Runs on the cluster (python3 3.6+). argv: tag, job id ("" for none). Prints one JSON object: the job's start and
-# end (epoch seconds, from sacct; 0 when unknown), the cluster's clock, the rollouts that may be the tab's, and how
-# many were left out as older.
+# end (epoch seconds, from sacct; 0 when unknown), the cluster's clock, and the rollouts that may be the tab's.
 SCRIPT = r'''
 import calendar, glob, json, os, re, subprocess, sys, time
 tag, job = sys.argv[1], sys.argv[2]
@@ -48,8 +47,8 @@ if job:
         pass
 root = os.path.realpath(os.path.expanduser("~/.codex/sessions"))
 hexed = len(tag) == 8
-since = (start or now - 3 * 86400) - 86400
-found, older = [], 0
+since = start - 86400 if start else 0  # no start known: all of them, for look to say whether one may be the tab's
+found = []
 try:
     os.listdir(root)
 except FileNotFoundError:  # quiet: no chat was ever saved here
@@ -67,7 +66,6 @@ for path in glob.glob(os.path.join(root, "*", "*", "*", "rollout-*.jsonl")):
     except OSError:  # quiet: gone while looked at
         continue
     if (hexed and not cid.startswith(tag)) or (not hexed and mtime < since):
-        older += not hexed
         continue
     meta = {}
     try:
@@ -88,7 +86,7 @@ for path in glob.glob(os.path.join(root, "*", "*", "*", "rollout-*.jsonl")):
             shown = "~" + path[len(home):]
             break
     found.append({"id": str(meta.get("id") or cid), "ts": ts, "mtime": mtime, "cwd": cwd, "path": shown})
-print(json.dumps({"start": start, "end": end, "now": now, "chats": found, "older": older}))
+print(json.dumps({"start": start, "end": end, "now": now, "chats": found}))
 '''
 
 
@@ -167,8 +165,8 @@ def find(ssh: SshMaster, session: str, title: str = "", tz: tzinfo | None = None
 
 def look(ssh: SshMaster, session: str, title: str = "", tz: tzinfo | None = None) -> tuple[Rollout | None, bool]:
     """The chat of a ChatGPT tab (running or ended), or None while Codex has saved none for it. title: the tab's,
-    which names its folder. And whether None is sure: without the job's start only the last days were searched, so an
-    older chat may be the tab's."""
+    which names its folder. And whether None is sure: without the job's start only the last days are searched, so
+    a chat begun before them, at the time of day the tab was, may be its own."""
     job, tag = parse_tab(session)
     res = ssh.run(f"python3 -I -c {shlex.quote(SCRIPT)} {shlex.quote(tag)} {shlex.quote(job)}", timeout=60)
     try:
@@ -177,7 +175,7 @@ def look(ssh: SshMaster, session: str, title: str = "", tz: tzinfo | None = None
         raise RuntimeError(res.stderr.strip().splitlines()[-1] if res.stderr.strip() else t("backend.chat.notFound"))
     now = int(data.get("now") or 0)
     start, end = int(data.get("start") or 0), int(data.get("end") or 0)
-    sure = bool(start) or not data.get("older")
+    known = bool(start)
     if not start:  # no job, or sacct no longer knows it: the days before now
         start, end = now - 3 * 86400, now
     elif not end:  # the job still runs (the tab ended, the job didn't)
@@ -185,7 +183,9 @@ def look(ssh: SshMaster, session: str, title: str = "", tz: tzinfo | None = None
     chats = [Rollout(str(c.get("id", "")), int(c.get("ts") or 0), int(c.get("mtime") or 0), str(c.get("cwd") or ""),
                      str(c.get("path") or ""))
              for c in data.get("chats") or [] if isinstance(c, dict) and c.get("id")]
-    return pick(tag, chats, start, end, folder_of(title), tz), sure
+    found = pick(tag, chats, start, end, folder_of(title), tz)
+    sure = known or len(tag) == 8 or not any(moments(tag, c.ts - STARTUP, c.ts, tz) for c in chats)
+    return found, sure
 
 
 def where(ssh: SshMaster, session: str, title: str = "", tz: tzinfo | None = None) -> dict:

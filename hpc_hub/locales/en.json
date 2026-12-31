@@ -7992,7 +7992,7 @@
       "notOurClaudeChat": "Not a Claude chat started by HPC Hub",
       "notOurCodexChat": "Not a ChatGPT chat started by HPC Hub",
       "neverSaved": "{agent} never saved this chat, so there is nothing to continue. Start a new one",
-      "codexNotSure": "HPC Hub could not tell which chat this tab had. Try again later, or pick it under Continue a chat",
+      "codexNotSure": "HPC Hub could not tell which chat this tab had. Pick it under Continue a chat, or start a new one",
       "codexSavedNone": "Codex saved no chat for this tab: it may have ended before you sent a message. Start a new one",
       "ended": "This {agent} session has ended",
       "menuOpenSend": "{agent} has a menu open ({menu}). Finish it in the terminal or close it, then send your message",

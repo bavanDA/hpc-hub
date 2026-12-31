@@ -7,7 +7,7 @@ import json
 import os
 import subprocess
 import sys
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -186,17 +186,33 @@ def test_a_tab_named_by_its_start_and_a_random_tail_is_still_ours():
     assert tools.AGENT_TAB.match("hpchub-codex-1659999-143015ab12")
 
 
-def test_without_the_jobs_start_an_older_chat_leaves_it_open_whether_one_was_saved(tmp_path):
-    """No sacct: only the last days are searched, so a chat before them may be the tab's: not "never saved"."""
+def ago(days: float, clock: str = "14:30:20") -> str:
+    day = datetime.now(UTC) - timedelta(days=days)
+    return f"{day:%Y-%m-%d}T{clock}"
+
+
+@pytest.mark.parametrize("session", [SESSION, "hpchub-codex-host-143015ab12"])
+@pytest.mark.parametrize("begun, clock, written, sure", [
+    (10, "14:30:20", 9, False),  # begun when the tab was, on a day not searched
+    (10, "14:30:20", 0.5, False),  # and written to since
+    (5, "14:30:20", 0.5, False),
+    (10, "09:10:00", 9, True),  # begun at another time of day: not the tab's
+    (10, "09:10:00", 0.5, True)])
+def test_without_the_jobs_start_a_chat_that_may_be_the_tabs_is_not_never_saved(
+        tmp_path, session, begun, clock, written, sure):
+    """No sacct: only the last days are searched, and a tab's name has its time of day, not its day."""
+    rollout(tmp_path, A, ago(begun, clock), "/home/jdoe/thesis", ago(written))
+    with pytest.raises(chat_view.NotSaved) as e:
+        where(tmp_path, session)
+    assert isinstance(e.value, chat_view.NotSure) is not sure
+    assert e.value.kind == ("chat-not-saved" if sure else "chat-not-sure")
+
+
+def test_no_chat_at_all_or_a_job_whose_start_is_known_is_never_saved(tmp_path):
     with pytest.raises(chat_view.NotSaved) as none:
         where(tmp_path)
-    assert not isinstance(none.value, chat_view.NotSure)  # no chat at all
+    assert not isinstance(none.value, chat_view.NotSure)
     rollout(tmp_path, A, "2026-11-01T14:30:20", "/home/jdoe/thesis")
-    with pytest.raises(chat_view.NotSure) as older:
-        where(tmp_path)
-    assert older.value.kind == "chat-not-sure"
-    with pytest.raises(chat_view.NotSure):
-        where(tmp_path, "hpchub-codex-host-143015ab12")
     sacct(tmp_path, "2026-11-24T14:00:00", "2026-11-24T16:00:00")
     with pytest.raises(chat_view.NotSaved) as known:
         where(tmp_path)
