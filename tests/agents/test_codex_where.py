@@ -11,7 +11,7 @@ from datetime import timezone
 
 import pytest
 
-from hpc_hub.agents import catalog, codex_where
+from hpc_hub.agents import catalog, chat_agy, chat_cursor, chat_view, codex_where
 from hpc_hub.agents.codex_where import Rollout
 from hpc_hub.core.cluster_settings import AgentSettings
 
@@ -184,3 +184,42 @@ def test_a_tab_named_by_its_start_and_a_random_tail_is_still_ours():
     assert codex_where.parse_tab("hpchub-codex-host-1430150f9e") == ("", "143015")
     assert codex_where.parse_tab("hpchub-codex-1659999-01a2b3c4") == ("1659999", "01a2b3c4")  # resumed: the id's start
     assert tools.AGENT_TAB.match("hpchub-codex-1659999-143015ab12")
+
+
+def test_without_the_jobs_start_an_older_chat_leaves_it_open_whether_one_was_saved(tmp_path):
+    """No sacct: only the last days are searched, so a chat before them may be the tab's: not "never saved"."""
+    with pytest.raises(chat_view.NotSaved) as none:
+        where(tmp_path)
+    assert not isinstance(none.value, chat_view.NotSure)  # no chat at all
+    rollout(tmp_path, A, "2026-11-01T14:30:20", "/home/jdoe/thesis")
+    with pytest.raises(chat_view.NotSure) as older:
+        where(tmp_path)
+    assert older.value.kind == "chat-not-sure"
+    with pytest.raises(chat_view.NotSure):
+        where(tmp_path, "hpchub-codex-host-143015ab12")
+    sacct(tmp_path, "2026-11-24T14:00:00", "2026-11-24T16:00:00")
+    with pytest.raises(chat_view.NotSaved) as known:
+        where(tmp_path)
+    assert not isinstance(known.value, chat_view.NotSure)
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root reads any folder")
+@pytest.mark.parametrize("module, folder, session", [
+    (chat_view, ".claude/projects", "hpchub-claude-812345-3f2a9c1e"),
+    (chat_cursor, ".cursor/projects", "hpchub-cursor-812345-3f2a9c1e"),
+    (chat_cursor, ".grok/sessions", "hpchub-cursor-812345-3f2a9c1e"),
+    (chat_agy, ".gemini/antigravity-cli/conversations", "hpchub-agy-812345-3f2a9c1e"),
+    (chat_agy, ".hpc-hub/agy", "hpchub-agy-812345-3f2a9c1e"),
+    (codex_where, ".codex/sessions", SESSION)])
+def test_chats_that_cannot_be_read_now_are_not_taken_for_never_saved(tmp_path, module, folder, session):
+    place = tmp_path / folder
+    place.mkdir(parents=True)
+    with pytest.raises(chat_view.NotSaved):
+        module.where(Here(tmp_path), session)
+    place.chmod(0)
+    try:
+        with pytest.raises(RuntimeError, match="Permission denied") as e:
+            module.where(Here(tmp_path), session)
+        assert not isinstance(e.value, chat_view.NotSaved)
+    finally:
+        place.chmod(0o700)

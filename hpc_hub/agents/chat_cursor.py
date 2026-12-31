@@ -203,6 +203,13 @@ found += [p for p in glob.glob(os.path.join(groot, "*", tag + "*", "updates.json
           if os.path.realpath(p).startswith(groot + os.sep)]
 found = [p for _, p in aged(found)]
 cid, folder = "", ""
+for place in () if found else (root, groot):
+    try:
+        os.listdir(place)
+    except FileNotFoundError:  # quiet: no chat was ever saved here
+        pass
+    except OSError as e:  # it can't be read now, which doesn't say that there is no chat
+        sys.exit("%s: %s" % (e.filename, e.strerror))
 if found and os.path.basename(found[-1]) == "updates.jsonl":  # Grok Build: the folder names the session's own
     cid = os.path.basename(os.path.dirname(found[-1]))
     group = os.path.dirname(os.path.dirname(found[-1]))

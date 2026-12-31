@@ -4166,8 +4166,9 @@
         "getNodeOne": "Get a node to bring it back."
       },
       "failed": "Could not bring this session back: {error}",
-      "newChat": "No saved chat was found for this tab, so this is a new one in the same folder.",
-      "newChatMessage": "No saved chat was found for this tab, so this is a new one in the same folder. Your message was not sent: it waits in the box in Chat."
+      "newChat": "No saved chat was found for this tab, so this is a new one in {folder}.",
+      "newChatMessage": "No saved chat was found for this tab, so this is a new one in {folder}. Your message was not sent: it waits in the box in Chat.",
+      "newChatUnkept": "No saved chat was found for this tab, so this is a new one in {folder}. Your message was not sent: {message}"
     }
   },
   "latex": {
@@ -7991,6 +7992,7 @@
       "notOurClaudeChat": "Not a Claude chat started by HPC Hub",
       "notOurCodexChat": "Not a ChatGPT chat started by HPC Hub",
       "neverSaved": "{agent} never saved this chat, so there is nothing to continue. Start a new one",
+      "codexNotSure": "HPC Hub could not tell which chat this tab had. Try again later, or pick it under Continue a chat",
       "codexSavedNone": "Codex saved no chat for this tab: it may have ended before you sent a message. Start a new one",
       "ended": "This {agent} session has ended",
       "menuOpenSend": "{agent} has a menu open ({menu}). Finish it in the terminal or close it, then send your message",

@@ -18,6 +18,7 @@ export type Run = {
   doing: string  // the session coming back now
   done: string[]
   failed: string[]
+  unsent?: boolean  // a message was kept back: the chat it was for was never saved
 }
 
 type State = {

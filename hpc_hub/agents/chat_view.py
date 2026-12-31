@@ -146,6 +146,12 @@ class NotSaved(RuntimeError):
     kind = "chat-not-saved"
 
 
+class NotSure(NotSaved):
+    """No chat was found, but one may be there: the search couldn't cover the tab's whole time. Restart starts the agent
+    as it first started; Continue says so instead of putting a new chat in the tab's place."""
+    kind = "chat-not-sure"
+
+
 def tag_of(session: str) -> str:
     """The session id's first 8 characters, from a Claude tab's tmux name; "" for other tabs."""
     m = TAG.match(session)
@@ -413,6 +419,12 @@ found = [p for _, p in aged(glob.glob(os.path.join(root, "*", sys.argv[1] + "*.j
          if os.path.realpath(p).startswith(root + os.sep)]
 path, cwd = now_in(sys.argv[2], found[-1] if found else ""), ""
 if not path:
+    try:
+        os.listdir(root)
+    except FileNotFoundError:  # quiet: no chat was ever saved here
+        pass
+    except OSError as e:  # it can't be read now, which doesn't say that there is no chat
+        sys.exit("%s: %s" % (e.filename, e.strerror))
     print("{}")
     sys.exit(0)
 try:

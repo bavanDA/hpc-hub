@@ -108,24 +108,38 @@ def test_a_chatgpt_chat_resumes_with_the_message_you_wrote(cluster, started):
     assert started[1][2]["label"] == "thesis"
 
 
-@pytest.mark.parametrize("session, agent", [(CLAUDE, "claude"), (CODEX, "codex")])
+@pytest.mark.parametrize("session, agent", [(CLAUDE, "claude"), (CODEX, "codex"),
+                                            ("hpchub-agy-812345-3f2a9c1e", "agy"),
+                                            ("hpchub-cursor-812345-3f2a9c1e", "cursor")])
 def test_a_tab_whose_chat_was_never_saved_gets_a_new_one_there(cluster, started, monkeypatch, session, agent):
     """2026-12-31 report: a tab nothing was said in stayed on its ended node, and each try only failed again."""
     def where(cluster, session, title=""):
         raise chat_view.NotSaved("never saved")
 
     monkeypatch.setattr(methods.chat_methods, "where", where)
-    folder = next(x["folder"] for x in cluster["file"]["tabs"] if x["session"] == session)
+    folder = "/home/jdoe/there"
+    cluster["file"]["tabs"][0].update(session=session, folder=folder)
+    cluster["file"]["tabs"] = cluster["file"]["tabs"][:1]
     got = methods.bring_back("wulver", session, "go on")
-    assert got["new_chat"] is True and got["node"] == "n0057"
+    assert got["new_chat"] == folder and got["node"] == "n0057"
     (_, name, how), = started
-    assert name == agent and folder and how["folder"] == folder
+    assert name == agent and how["folder"] == folder
     assert how["chat_id"] == "" and how["task"] == "" and how["session_node"]  # "go on" means nothing to a new chat
 
 
-def test_any_other_failure_to_find_the_chat_is_said(cluster, started, monkeypatch):
+def test_a_new_chat_in_the_home_folder_is_said_to_be_there(cluster, started, monkeypatch):
     def where(cluster, session, title=""):
-        raise RuntimeError("no route to host")
+        raise chat_view.NotSaved("never saved")
+
+    monkeypatch.setattr(methods.chat_methods, "where", where)
+    cluster["file"]["tabs"][0]["folder"] = ""  # its node ended before the tab was looked at
+    assert methods.bring_back("wulver", CLAUDE)["new_chat"] == "~"
+
+
+@pytest.mark.parametrize("error", [RuntimeError, chat_view.NotSure])
+def test_any_other_failure_to_find_the_chat_is_said(cluster, started, monkeypatch, error):
+    def where(cluster, session, title=""):
+        raise error("no route to host")
 
     monkeypatch.setattr(methods.chat_methods, "where", where)
     with pytest.raises(RuntimeError, match="no route"):
@@ -270,5 +284,5 @@ def test_a_chat_set_to_its_own_node_comes_back_on_the_node_you_got(monkeypatch):
 
     s.cfg.codex.workdir = "~/chosen"
     monkeypatch.setattr(methods.chat_methods, "where", where)
-    assert methods.bring_back("wulver", CODEX)["new_chat"] is True
+    assert methods.bring_back("wulver", CODEX)["new_chat"] == "/home/jdoe/thesis"
     assert s.cfg.codex.workdir == "~/chosen"  # nor the folder new chats start in

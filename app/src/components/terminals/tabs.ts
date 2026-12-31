@@ -23,6 +23,7 @@ import { screenText } from './screenText'
 import { nextCurrent, tabKey } from './tabKey'
 import { changed, getState, getTab, select, subscribe } from './tabStore'
 import { askMain } from './window/ask'
+import { noteReplaced } from './workspace/sync'
 import { chatTeller } from '../multirun/chatTabs'
 
 // the run of a tab's terminal that counts: one let go of (or started again) while it was still opening must close
@@ -183,10 +184,12 @@ export async function continueChat(tab: Tab) {
     const c = at ? await call<Started>('tools.agent_start', { cluster, agent, folder: at.folder,
       chat_id: at.chat_id, label: continueLabel(title) })
       : await call<Command>('workspace.bring_back', { cluster, session, message: '' })  // a new one in its folder
+    if (!at) noteReplaced(cluster, c.name, session)  // a chat resumed is known by its id
     moveDraft(cluster, session, c.name)  // what was in its message box, not sent
     close(tab.key)
     openTmux(cluster, c)
-    if (!at) addBanner(tabKey(cluster, c.name), t('terminals.bringBack.newChat'))
+    const folder = 'new_chat' in c && c.new_chat
+    if (folder) addBanner(tabKey(cluster, c.name), t('terminals.bringBack.newChat', { folder }))
   } catch (e) {
     if (!getState().tabs.includes(tab)) return
     lostNote(tab, `Could not continue: ${e instanceof Error ? e.message : String(e)}`, 'Try again',

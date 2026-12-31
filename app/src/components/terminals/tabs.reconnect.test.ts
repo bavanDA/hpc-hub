@@ -4,7 +4,7 @@ type Handlers = { data: (b: Uint8Array) => void; exit: (code: number) => void }
 const h = vi.hoisted(() => ({
   listeners: {} as Record<string, (d: unknown) => void>, opened: [] as Handlers[], typed: [] as string[][],
   connected: false, listing: null as unknown, argv: ['ssh', 'attach'],
-  where: null as (Error & { kind?: string }) | null, asked: [] as string[],
+  where: null as (Error & { kind?: string }) | null, asked: [] as string[], swapped: [] as string[][],
 }))
 
 vi.mock('../../rpc', () => ({
@@ -13,7 +13,7 @@ vi.mock('../../rpc', () => ({
     if (method === 'chat.where' && h.where) throw h.where
     if (method === 'workspace.bring_back' || method === 'tools.agent_start') {
       h.asked.push(method)
-      return { argv: h.argv, name: 'hpchub-cursor-2-new', node: 'n2', new_chat: true }
+      return { argv: h.argv, name: 'hpchub-cursor-2-new', node: 'n2', new_chat: '~/survey' }
     }
     if (method === 'terminals.command') return { argv: h.argv, name: 'tmux-1', node: 'n1' }
     if (h.listing === null) throw new Error('Connect first')
@@ -31,6 +31,7 @@ vi.mock('./pty', () => ({
   ptyOpen: vi.fn(async (_a: string[], _c: number, _r: number, x: Handlers) => { h.opened.push(x); return h.opened.length }),
   ptyClose: vi.fn(async () => {}), ptyWrite: vi.fn(async () => {}), ptyResize: vi.fn(async () => {}),
 }))
+vi.mock('./workspace/sync', () => ({ noteReplaced: (...a: string[]) => { h.swapped.push(a) } }))
 vi.mock('./makeTab', () => ({
   makeTab: (key: string, f: object) => {
     const hooks: ((d: string) => void)[] = []
@@ -183,7 +184,8 @@ describe('Continue on an agent tab that ended', () => {
     await continueChat(tab)
     expect(h.asked).toEqual(['workspace.bring_back'])
     expect(getState().tabs.map((x) => x.session)).toEqual(['hpchub-cursor-2-new'])
-    expect(getState().tabs[0].banners.map((b) => b.text)).toEqual([expect.stringContaining('this is a new one')])
+    expect(h.swapped).toEqual([['wulver', 'hpchub-cursor-2-new', 'tmux-1']])  // so its folder and place are kept
+    expect(getState().tabs[0].banners.map((b) => b.text)).toEqual([expect.stringContaining('this is a new one in ~/survey')])
   })
 
   it('stays and offers another try when the chat could not be looked for', async () => {
