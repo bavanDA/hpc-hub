@@ -230,7 +230,7 @@ def where(ssh: SshMaster, session: str) -> dict:
     except (ValueError, IndexError):
         raise RuntimeError(res.stderr.strip().splitlines()[-1] if res.stderr.strip() else t("backend.chat.notFound"))
     if not data.get("chat_id"):
-        raise chat_view.NotSaved(t("backend.chat.neverSaved"))
+        raise chat_view.NotSaved(t("backend.chat.neverSaved", agent=NAME))
     return {"chat_id": data["chat_id"], "folder": data.get("folder") or ""}
 
 

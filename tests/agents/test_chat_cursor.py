@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from hpc_hub.agents import chat_agents, chat_cursor
+from hpc_hub.agents import chat_agents, chat_cursor, chat_view
 from tests.agents.test_agent_usage import LocalHomeSsh
 
 CID = "0ebb16f4-0000-4000-8000-000000000001"
@@ -385,6 +385,11 @@ def test_a_grok_build_chat_is_continued_in_its_folder(grok):
     chat.write_text(GROK)
     assert chat_cursor.where(LocalHomeSsh(h), f"hpchub-cursor-812345-{CID[:8]}") == {"chat_id": CID,
                                                                                     "folder": "/home/jdoe/survey"}
+
+
+def test_a_chat_never_saved_is_named_after_its_agent(tmp_path):
+    with pytest.raises(chat_view.NotSaved, match="^Cursor never saved this chat"):
+        chat_cursor.where(LocalHomeSsh(tmp_path), f"hpchub-cursor-812345-{CID[:8]}")
 
 
 def test_grok_builds_sign_in_screen_says_to_sign_in():

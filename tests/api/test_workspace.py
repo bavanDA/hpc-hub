@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hpc_hub.agents import catalog, notes
+from hpc_hub.agents import catalog, chat_view, notes
 from hpc_hub.api.methods import workspace as methods
 from hpc_hub.compute.slurm import Allocation
 from hpc_hub.core.cluster_settings import AgentSettings
@@ -106,6 +106,31 @@ def test_a_chatgpt_chat_resumes_with_the_message_you_wrote(cluster, started):
     assert started[0] == ("where", CODEX, "ChatGPT · thesis")
     assert started[1][1] == "codex" and started[1][2]["task"] == "pick up where you stopped"
     assert started[1][2]["label"] == "thesis"
+
+
+@pytest.mark.parametrize("session, agent", [(CLAUDE, "claude"), (CODEX, "codex")])
+def test_a_tab_whose_chat_was_never_saved_gets_a_new_one_there(cluster, started, monkeypatch, session, agent):
+    """2026-12-31 report: a tab nothing was said in stayed on its ended node, and each try only failed again."""
+    def where(cluster, session, title=""):
+        raise chat_view.NotSaved("never saved")
+
+    monkeypatch.setattr(methods.chat_methods, "where", where)
+    folder = next(x["folder"] for x in cluster["file"]["tabs"] if x["session"] == session)
+    got = methods.bring_back("wulver", session, "go on")
+    assert got["new_chat"] is True and got["node"] == "n0057"
+    (_, name, how), = started
+    assert name == agent and folder and how["folder"] == folder
+    assert how["chat_id"] == "" and how["task"] == "" and how["session_node"]  # "go on" means nothing to a new chat
+
+
+def test_any_other_failure_to_find_the_chat_is_said(cluster, started, monkeypatch):
+    def where(cluster, session, title=""):
+        raise RuntimeError("no route to host")
+
+    monkeypatch.setattr(methods.chat_methods, "where", where)
+    with pytest.raises(RuntimeError, match="no route"):
+        methods.bring_back("wulver", CLAUDE)
+    assert started == []
 
 
 def test_open_again_without_a_message_sends_none(cluster, started):
@@ -239,3 +264,11 @@ def test_a_chat_set_to_its_own_node_comes_back_on_the_node_you_got(monkeypatch):
     got = methods.bring_back("wulver", CODEX)
     assert got["node"] == "n0057" and s.asked == [("main", None)]
     assert s.cfg.codex.new_node  # the agent's own choice stays as it was, for the chats you start
+
+    def where(cluster, session, title=""):
+        raise chat_view.NotSaved("never saved")
+
+    s.cfg.codex.workdir = "~/chosen"
+    monkeypatch.setattr(methods.chat_methods, "where", where)
+    assert methods.bring_back("wulver", CODEX)["new_chat"] is True
+    assert s.cfg.codex.workdir == "~/chosen"  # nor the folder new chats start in

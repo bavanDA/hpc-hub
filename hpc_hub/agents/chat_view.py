@@ -142,7 +142,8 @@ print(json.dumps({"file": shown, "offset": start + done, "start": start + skip, 
 
 class NotSaved(RuntimeError):
     """A tab's agent has saved no chat yet (no message went to it): there is nothing to resume. where() raises it, so
-    Restart (tools.agent_restart) starts the agent as it first started instead."""
+    Restart (tools.agent_restart) and Continue (workspace.bring_back) start the agent as it first started instead."""
+    kind = "chat-not-saved"
 
 
 def tag_of(session: str) -> str:
@@ -446,7 +447,7 @@ def where(ssh: SshMaster, session: str) -> dict:
     except (ValueError, IndexError):
         raise RuntimeError(res.stderr.strip().splitlines()[-1] if res.stderr.strip() else t("backend.chat.notFound"))
     if not data.get("chat_id"):
-        raise NotSaved(t("backend.chat.neverSaved"))
+        raise NotSaved(t("backend.chat.neverSaved", agent="Claude"))
     return {"chat_id": data["chat_id"], "folder": data.get("folder") or ""}
 
 

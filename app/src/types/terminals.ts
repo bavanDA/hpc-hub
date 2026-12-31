@@ -28,7 +28,8 @@ export type Listing = {
 }
 
 /** The local command line that opens a terminal, from terminals.command. */
-export type Command = { argv: string[]; name: string; node: string; title?: string; color?: string }
+export type Command = { argv: string[]; name: string; node: string; title?: string; color?: string
+  new_chat?: boolean }  // workspace.bring_back: no saved chat was found, so the agent began a new one
 
 export type NewTerminal = { name: string; node: boolean; folder: string; color: string }
 

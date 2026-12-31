@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   sessions: {} as Record<string, Session>,
   open: new Set<string>(),
   fail: '',
+  unsaved: '',  // the session whose agent saved no chat: a new one starts
   slow: null as Promise<void> | null,  // bring_back answers once it is over
 }))
 
@@ -21,7 +22,8 @@ vi.mock('../../../rpc', () => ({
     if (method === 'workspace.bring_back') {
       if (h.slow) await h.slow
       if (h.fail === params.session) throw new Error('Claude never saved this chat')
-      return { argv: ['ssh'], name: `${params.session}-new`, node: 'n0057' }
+      return { argv: ['ssh'], name: `${params.session}-new`, node: 'n0057',
+        ...(h.unsaved === params.session ? { new_chat: true } : {}) }
     }
     return null
   }),
@@ -35,17 +37,22 @@ vi.mock('../tabs', () => ({ openTmux: vi.fn() }))
 vi.mock('../tabStore', () => ({
   getTab: (key: string) => (h.open.has(key) ? { key, banners: [] } : undefined),
 }))
-vi.mock('../banners', () => ({ banner: vi.fn() }))
+vi.mock('../banners', () => ({ banner: vi.fn(), addBanner: vi.fn() }))
 vi.mock('./open', () => ({ revive: vi.fn() }))
 vi.mock('./sync', () => ({ noteReplaced: vi.fn() }))
+
+const box = new Map<string, string>()  // what the chat boxes keep
+vi.stubGlobal('localStorage', { getItem: (k: string) => box.get(k) ?? null, setItem: (k: string, v: string) => box.set(k, v),
+  removeItem: (k: string) => box.delete(k) })
 
 const { continueTab, continueWay } = await import('./continue')
 const { nodeWindowNow, closeNodeWindow } = await import('./askNode')
 const { afterWindow, check } = await import('./run')
 const { getStore, resetStore } = await import('./store')
 const { runMark } = await import('./marks')
-const { banner } = await import('../banners')
+const { addBanner, banner } = await import('../banners')
 const { openTmux } = await import('../tabs')
+const { loadDraft } = await import('../../chat/draft')
 const { revive } = await import('./open')
 
 const CLAUDE = 'hpchub-claude-812345-3f2a9c1e'
@@ -63,11 +70,14 @@ beforeEach(() => {
   h.sessions = {}
   h.open = new Set()
   h.fail = ''
+  h.unsaved = ''
   h.slow = null
+  box.clear()
   resetStore()
   closeNodeWindow()
   vi.mocked(openTmux).mockClear()
   vi.mocked(revive).mockClear()
+  vi.mocked(addBanner).mockClear()
 })
 
 describe('Continue on a dead tab', () => {
@@ -278,6 +288,18 @@ describe('Get node with sessions ticked', () => {
     h.sessions = { wulver: { id: 'wulver', state: 'Connected', connected: true } }
     check(h.sessions)
     expect(getStore().runs.wulver).toBeUndefined()
+  })
+
+  it('says so when no chat was saved, and keeps the message you wrote for the old one in the box', async () => {
+    h.unsaved = CLAUDE
+    h.open.add(`wulver/${CLAUDE}`)
+    h.sessions = { wulver: { id: 'wulver', state: 'Connected', connected: true, node: 'n0057', job: '812399' } }
+    afterWindow('wulver', [{ session: CLAUDE, message: 'go on' }, { session: SHELL, message: '' }], '812345')
+    await flush(); await flush()
+    expect(vi.mocked(revive)).toHaveBeenCalledTimes(1)  // the old tab is on the new node, not left on the old one
+    expect(vi.mocked(addBanner).mock.calls).toEqual([[`wulver/${CLAUDE}-new`, expect.stringContaining('not sent')]])
+    expect(loadDraft({ cluster: 'wulver', session: `${CLAUDE}-new` })).toBe('go on')
+    expect(getStore().runs.wulver).toMatchObject({ done: [CLAUDE, SHELL], failed: [] })
   })
 
   it('goes on with the others when one can\'t come back, and says so on its tab', async () => {

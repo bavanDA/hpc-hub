@@ -7,9 +7,9 @@ import { call } from '../../../rpc'
 import type { Session } from '../../../types/clusters'
 import type { Command } from '../../../types/terminals'
 import { clusterSnapshot, watchClusters } from '../../clusters/store'
-import { moveDraft } from '../../chat/draft'
+import { loadDraft, moveDraft, saveDraft } from '../../chat/draft'
 import { noted } from '../../report/recent'
-import { banner } from '../banners'
+import { addBanner, banner } from '../banners'
 import { tabKey } from '../tabKey'
 import { openTmux } from '../tabs'
 import { getTab } from '../tabStore'
@@ -83,10 +83,16 @@ export function check(sessions: Record<string, Session>) {
 async function bringOne(cluster: string, p: Pick, node: string) {
   const c = await call<Command>('workspace.bring_back', { cluster, session: p.session, message: p.message })
   noteReplaced(cluster, c.name, p.session)
+  const kept = !!c.new_chat && !!p.message.trim()  // written for the old chat: yours to send to the new one or not
+  const old = { cluster, session: p.session }
+  if (kept) saveDraft(old, [p.message.trim(), loadDraft(old)].filter(Boolean).join('\n\n'))
   moveDraft(cluster, p.session, c.name)  // what was in its message box, not sent
   const tab = getTab(tabKey(cluster, p.session))
   if (tab) revive(tab, c, node)
   else openTmux(cluster, c)
+  if (c.new_chat) {
+    addBanner(tabKey(cluster, c.name), t(kept ? 'terminals.bringBack.newChatMessage' : 'terminals.bringBack.newChat'))
+  }
 }
 
 async function bringAll(cluster: string, node: string) {
