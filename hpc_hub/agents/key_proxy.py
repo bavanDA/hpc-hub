@@ -365,7 +365,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(answer.status)
             for name, value in answer.getheaders():
                 if name.lower() not in NOT_BACK:
-                    self.send_header(name, value)
+                    # a value may go over several lines in HTTP/1.1; here each header is one line
+                    self.send_header(*(x.replace("\r", "").replace("\n", "") for x in (name, value)))
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
             for data in filter(None, pieces):  # an empty one would end the answer
