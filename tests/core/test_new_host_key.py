@@ -231,7 +231,7 @@ def test_another_port_is_another_server(sshd):
 def test_an_ipv6_address_is_saved_as_openssh_writes_it(monkeypatch, tmp_path, port, entry):
     monkeypatch.setattr(ssh_async, "KNOWN_HOSTS", tmp_path / "known_hosts")
     key = a_key().convert_to_public()
-    monkeypatch.setattr(new_host_key, "_shown", lambda m, kinds: ("::1", "::1", port, key))
+    monkeypatch.setattr(new_host_key, "_shown", lambda m, config, kinds: ("::1", "::1", port, key))
     new_host_key.trust("::1", port, new_host_key.look("::1", port).fingerprint)
     assert saved().startswith(entry) and new_host_key.look("::1", port).state == "known"
 
@@ -316,10 +316,60 @@ def test_a_missing_program_in_your_ssh_config_is_no_dead_end(sshd, tmp_path, mon
     assert once(config(sshd)) == 1
 
 
-def test_a_server_known_by_its_address_alone_is_no_question(sshd):
-    know(line(sshd.key, sshd))
-    new_host_key.settle(config(sshd, host="localhost"), None)
-    sign_in(config(sshd, host="localhost")).stop()
+@pytest.mark.parametrize("names", ["HostKeyAlias zed", "HostName localhost"])
+@pytest.mark.parametrize("picked", [False, True])
+def test_a_missing_key_file_in_your_ssh_config_is_no_dead_end(sshd, tmp_path, monkeypatch, names, picked):
+    conf = settings(tmp_path, monkeypatch, f"Host {HOST}\n  {names}\n  IdentityFile /nonexistent/id\n")
+    monkeypatch.setattr(ssh_async, "OPTIONS", {"config": [str(conf)], "agent_path": None})  # IdentityFile is read
+    key = ""
+    if picked:
+        key, sshd.takes_keys = str(tmp_path / "id"), True
+        a_key().write_private_key(key)
+        (tmp_path / "id").chmod(0o600)
+    assert once(config(sshd, ssh_key=key)) == 1
+    assert once(config(sshd, ssh_key=key)) == 0
+
+
+@pytest.mark.parametrize("missing", ["IdentityFile /nonexistent/id", "ProxyCommand /nonexistent/proxy %h %p"])
+def test_a_key_known_by_the_alias_of_settings_that_are_left_out_is_asked_about(sshd, tmp_path, monkeypatch, missing):
+    conf = settings(tmp_path, monkeypatch, f"Host {HOST}\n  HostKeyAlias zed\n  {missing}\n")
+    monkeypatch.setattr(ssh_async, "OPTIONS", {"config": [str(conf)], "agent_path": None})
+    know(f"zed {line(sshd.key, sshd).split(' ', 1)[1]}")
+    assert once(config(sshd)) == 1
+
+
+@pytest.mark.parametrize("names", ["*", ""])
+def test_an_authority_for_a_server_without_a_certificate_leaves_a_question(sshd, names):
+    authority = line(a_key(), sshd, mark="@cert-authority ")
+    know(authority.replace(f"[{HOST}]:{sshd.port}", "*") if names else authority)
+    assert new_host_key.look(HOST, sshd.port).state == "new"
+    assert once(config(sshd)) == 1
+
+
+def test_a_server_with_a_certificate_of_a_known_authority_is_no_question(tmp_path, sshd):
+    authority, key = a_key(), a_key()
+    other = fake_sshd.FakeSshd(tmp_path / "own")
+    other.key = (key, authority.generate_host_certificate(key, "h", principals=[HOST]))
+    other.start()
+    try:
+        know(line(authority, other, mark="@cert-authority "))
+        before = saved()
+        assert new_host_key.look(HOST, other.port).state == "known" and other.users == []
+        new_host_key.settle(config(other), None)
+        sign_in(config(other)).stop()
+        assert saved() == before
+    finally:
+        other.stop()
+
+
+@pytest.mark.parametrize("how", ["its address", "no port"])
+def test_a_server_known_another_way_is_no_question_and_looked_at_once(sshd, how):
+    know(line(sshd.key, sshd) if how == "its address" else f"{HOST} {line(sshd.key, sshd).split(' ', 1)[1]}")
+    cfg = config(sshd, **({"host": "localhost"} if how == "its address" else {}))
+    for _ in range(3):
+        new_host_key.settle(cfg, None)
+    assert len(sshd.conns) == 1 and sshd.users == []
+    sign_in(cfg).stop()
 
 
 def test_the_same_key_trusted_in_another_window_meanwhile_is_fine(sshd):
