@@ -297,6 +297,8 @@ def choose(root: Path, files: list[str], changed: list[tuple[str, str]]) -> tupl
             continue
         if not (file.endswith(".py") and (file.startswith(f"{PACKAGE}/") or is_test(file))):
             return everything, f"{shown(file)} is not a module or a test file"
+    if odd := [f for f in everything if not f.isprintable()]:  # --list has one name a line
+        return everything, f"{shown(odd[0])} is no name for a list"
     try:
         graph = Graph(root, files)
     except (SyntaxError, ValueError, OSError) as e:
