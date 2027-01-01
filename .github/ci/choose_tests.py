@@ -1,10 +1,13 @@
-"""Which backend tests a change needs, by the imports: python .github/ci/choose_tests.py HEAD^1 HEAD [RECORDS]
+"""Which backend tests a change needs, by the imports: python .github/ci/choose_tests.py [--list] HEAD^1 HEAD [RECORDS]
 
 A test file is chosen when it imports a changed module, directly or through others. All tests are chosen when that
 can't be known: the change touches anything but a module of hpc_hub or a test file (settings, locales, workflows,
-locks, test helpers, data files, a deleted file), or it reaches more than MOST of the tests.
+locks, test helpers, data files, a deleted file), or it reaches more than MOST of the tests. The screens and the
+documents (APART) need only the tests that look at the project's files.
 
-For now this only reports. All tests still run, and RECORDS, the folder with what the parts wrote down
+--list prints the chosen files, one a line, and nothing when all are: a pull request into dev runs only those (dev.yml).
+
+Without it this only reports. All tests run, and RECORDS, the folder with what the parts wrote down
 (tests/parts.py), tells which tests failed: one that failed and was not chosen would have been missed. The report says
 itself whether the run counts for the trial: only one with a real choice, a failed test, and every part's record."""
 
@@ -26,6 +29,7 @@ from tests import parts  # noqa: E402
 PACKAGE = "hpc_hub"
 MOST = 0.5  # of the test files: a change that reaches more is one of shared code, and all run
 COMMON = "tests/conftest.py"
+APART = ("app/", "mobile/", "docs/", "wiki/")  # no module loads these: only tests that look at the project's files
 DYNAMIC = {"import_module", "iter_modules", "walk_packages", "__import__"}
 PATHS = {"Path", "PurePath", "joinpath", "with_name", "join", "open", "glob", "rglob"}  # calls that take a file's name
 PARTS = [re.sub(r" \((\d+)\)$", r"-\1", job) for job, _ in JOBS if "-part (" in job]  # the records there should be
@@ -289,12 +293,15 @@ def choose(root: Path, files: list[str], changed: list[tuple[str, str]]) -> tupl
     for how, file in changed:
         if how not in ("A", "M"):
             return everything, f"{shown(file)} was removed, or changed its kind"
+        if file.startswith(APART):
+            continue
         if not (file.endswith(".py") and (file.startswith(f"{PACKAGE}/") or is_test(file))):
             return everything, f"{shown(file)} is not a module or a test file"
     try:
         graph = Graph(root, files)
     except (SyntaxError, ValueError, OSError) as e:
         return everything, f"the imports could not be read: {shown(f'{type(e).__name__}: {e}')}"
+    changed = [(how, f) for how, f in changed if not f.startswith(APART)]
     if missing := [f for _, f in changed if f not in graph.uses]:
         return everything, f"{shown(missing[0])} is not in the graph"
     reached = {f for f in graph.reached_by(f for _, f in changed) if is_test(f)}
@@ -420,9 +427,14 @@ def read_records(folder: Path) -> tuple[dict[str, dict], dict[tuple[int, str], d
 
 
 def main(argv: list[str]) -> int:
-    old, new, *folder = argv
+    only_list = argv[0] == "--list"
+    old, new, *folder = argv[only_list:]
     files = tracked(ROOT)
     chosen, why = choose(ROOT, files, changes(ROOT, old, new))
+    if only_list:
+        print("".join(f"{f}\n" for f in sorted(chosen)) if not why else "", end="")
+        print(f"{len(chosen)} test files: {why or 'by the imports of the changed files'}", file=sys.stderr)
+        return 0
     records, tried = read_records(Path(folder[0])) if folder else ({}, {})
     text = report(chosen, why, sum(map(is_test, files)), records, tried, os.environ.get("GITHUB_RUN_ATTEMPT", "1"))
     print(text)

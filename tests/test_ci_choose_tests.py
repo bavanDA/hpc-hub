@@ -148,7 +148,7 @@ def test_several_changes_need_the_tests_of_each(tree):
 @pytest.mark.parametrize("how, file", [
     ("M", "hpc_hub/e/words.json"), ("M", "tests/helpers.py"), ("M", "tests/conftest.py"), ("A", "tests/a/world.py"),
     ("M", ".github/workflows/test.yml"), ("M", "packaging/release.py"), ("M", "packaging/test-locks/test-linux.txt"),
-    ("M", "app/src/App.tsx"), ("M", "README.md"), ("D", "hpc_hub/a/low.py"), ("T", "hpc_hub/a/low.py"),
+    ("D", "app/src/App.tsx"), ("M", "README.md"), ("D", "hpc_hub/a/low.py"), ("T", "hpc_hub/a/low.py"),
     ("A", "hpc_hub/not_there.py")])
 def test_all_tests_run_when_what_a_file_does_is_not_known(tree, how, file):
     got, why = ct.choose(tree, list(TREE), [("M", "hpc_hub/a/mid.py"), (how, file)])
@@ -473,3 +473,34 @@ def test_workers_that_find_other_tests_leave_the_failures_open(tmp_path):
     assert res.returncode == got["exit"] != 0 and got["ran"] == [], res.stdout
     text = said(all_parts(python_part_1=got))
     assert NOTHING in text and "python-part-1" in text and "missed: 0" in text
+
+
+def test_a_change_of_the_screens_needs_the_tests_that_look_at_the_files(tree):
+    mine = ct.Graph(tree, TREE).always()
+    got, why = ct.choose(tree, list(TREE), [("M", "app/src/App.tsx"), ("A", "docs/new.md")])
+    assert got == mine and not why
+    got, why = ct.choose(tree, list(TREE), [("M", "app/src/App.tsx"), ("M", "hpc_hub/a/mid.py")])
+    assert got == mine | {"tests/a/test_top.py"} and not why
+
+
+def test_a_list_of_the_chosen_files_for_dev(tmp_path, capsys, monkeypatch):
+    """Nothing when all tests run: pytest then takes them all."""
+    monkeypatch.setattr(ct, "changes", lambda *a: [("M", "tests/test_parts.py")])
+    assert ct.main(["--list", "a", "b"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert "tests/test_parts.py" in lines and all(map(ct.is_test, lines)) and len(lines) < 200
+    monkeypatch.setattr(ct, "changes", lambda *a: [("M", "hpc_hub/locales/en.json")])
+    assert ct.main(["--list", "a", "b"]) == 0 and capsys.readouterr().out == ""
+
+
+def test_dev_runs_the_chosen_tests_and_main_every_one():
+    flows = ROOT / ".github" / "workflows"
+    test, dev = ((flows / f).read_text(encoding="utf-8") for f in ("test.yml", "dev.yml"))
+    assert "  pull_request:" in test and "    branches: [main]\n  workflow_dispatch:" in test
+    assert "paths-ignore" not in test[test.index("  pull_request:"):test.index("  workflow_dispatch:")]
+    assert test.count("choose_tests.py --list HEAD^1 HEAD") == 1 and "        default: false\n" in test
+    assert "    branches: [dev]\n" in dev and "      quick: true\n" in dev
+    # its checks have names of their own: one that is skipped there never stands for one that main requires
+    assert re.findall(r"\n  ([\w-]+):\n", dev[dev.index("\njobs:"):]) == ["quick", "dev-tests", "nightly"]
+    assert "if: ${{ always() && github.event_name == 'pull_request' }}" in dev
+    assert dev.count("actions: write") == 1 and dev.index("actions: write") > dev.index("\n  nightly:")

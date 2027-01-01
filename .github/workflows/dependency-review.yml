@@ -4,7 +4,7 @@ name: Dependency review
 # vulnerability of high or critical severity. The Security checks comment shows the result.
 on:
   pull_request:
-    branches: [main]
+    branches: [main, dev]
 
 permissions:
   contents: read

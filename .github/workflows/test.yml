@@ -4,12 +4,17 @@ on:
   push:
     branches: [main]  # a pull request's commits have their own run below, on what main becomes with them
     paths-ignore: ["docs/**", "**.md"]
-  pull_request:
-    paths-ignore: ["docs/**", "**.md"]
+  pull_request:  # also for documents alone: main requires these checks, and one that never ran keeps it waiting
+    branches: [main]
   workflow_dispatch:
   # Build calls it: a beta or a release publishes only when every system passes (2026-11-24, owner: "release should
   # pass all tests"; quick fixes don't wait for it, to stay quick)
   workflow_call:
+    inputs:
+      quick:
+        description: 'For dev (dev.yml): on Linux alone, and only the backend tests that the change needs'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -39,6 +44,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.quick && 2 || 1 }}  # 2: what is tested, and what it goes into: HEAD^1
       - id: week
         run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
       # the packages of the last install that worked (apt-install.sh APT_SAVE): no mirror needed when they still fit;
@@ -58,12 +64,20 @@ jobs:
           cache-dependency-path: packaging/test-locks/test-linux.txt
       # by hash: the backend's libraries at the versions the build ships, pytest and ruff (packaging/lock_deps.py)
       - run: pip install --require-hashes --only-binary ':all:' -r packaging/test-locks/test-linux.txt
+      # an empty list is every test (pytest's @file: one argument a line)
+      - run: |
+          touch "$RUNNER_TEMP/chosen"
+          if [ "$QUICK" = true ]; then
+            python .github/ci/choose_tests.py --list HEAD^1 HEAD > "$RUNNER_TEMP/chosen"
+          fi
+        env:
+          QUICK: ${{ inputs.quick }}
       # -n auto: one test at a time on each core (pytest-xdist); a worker that is done takes tests from the others.
       # usage.py writes the cores and the memory they used on the run's page. --durations: names what takes long there
       - run: >-
           python .github/ci/usage.py --name "Backend tests, part $PART of 4" --
           python -m pytest -q -n auto --dist worksteal --durations=40
-          --part "$PART/4" --part-record "$RUNNER_TEMP/part-$PART.json"
+          --part "$PART/4" --part-record "$RUNNER_TEMP/part-$PART.json" "@$RUNNER_TEMP/chosen"
         env:
           PART: ${{ matrix.part }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -134,6 +148,7 @@ jobs:
       - run: python3 tests/parts.py "$RUNNER_TEMP/parts" 4
 
   python-windows-part:
+    if: ${{ !inputs.quick }}
     strategy:
       fail-fast: false
       matrix:
@@ -175,7 +190,7 @@ jobs:
   # passes only when every part did, and the parts together ran every test exactly once
   python-windows:
     needs: python-windows-part
-    if: ${{ always() }}  # also when a part failed or the run was cancelled: a skipped job would count as passed
+    if: ${{ always() && !inputs.quick }}  # also when a part failed or the run was cancelled: a skipped job would count as passed
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -258,6 +273,7 @@ jobs:
   # Fedora (newer Python, OpenSSL and glib than Ubuntu's)
   # in parts at once (tests/parts.py), and with the rust job at most five Macs, GitHub's limit
   python-macos-part:
+    if: ${{ !inputs.quick }}
     strategy:
       fail-fast: false
       matrix:
@@ -302,7 +318,7 @@ jobs:
   # passes only when every part did, and the parts together ran every test exactly once
   python-macos:
     needs: python-macos-part
-    if: ${{ always() }}  # also when a part failed or the run was cancelled: a skipped job would count as passed
+    if: ${{ always() && !inputs.quick }}  # also when a part failed or the run was cancelled: a skipped job would count as passed
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -319,6 +335,7 @@ jobs:
       - run: python3 tests/parts.py "$RUNNER_TEMP/parts" 4
 
   python-fedora-part:
+    if: ${{ !inputs.quick }}
     strategy:
       fail-fast: false
       matrix:
@@ -387,7 +404,7 @@ jobs:
   # passes only when every part did, and the parts together ran every test exactly once
   python-fedora:
     needs: python-fedora-part
-    if: ${{ always() }}  # also when one failed or the run was cancelled: a skipped job would count as passed
+    if: ${{ always() && !inputs.quick }}  # also when one failed or the run was cancelled: a skipped job would count as passed
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -407,7 +424,7 @@ jobs:
   # reports, on the run's page: nothing waits for it, and every test runs
   test-choice:
     needs: [python-part, python-windows-part, python-macos-part, python-fedora-part]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && !inputs.quick }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     continue-on-error: true  # nor can the job itself make the run fail
@@ -432,6 +449,7 @@ jobs:
   # the window shell and the VPN helper on the systems they ship on: their Windows and macOS code is only compiled
   # there (the helper ships only on Windows and macOS)
   rust:
+    if: ${{ !inputs.quick }}
     strategy:
       fail-fast: false
       matrix:

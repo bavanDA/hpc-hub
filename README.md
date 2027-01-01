@@ -114,6 +114,9 @@ We welcome contributions of every size. You can:
 - **Add your cluster**: one file makes it built in for everyone who uses it, at a university, a lab or a company.
 - **Improve the docs**: the guides at [hpchub.staylazy.app](https://hpchub.staylazy.app) live in `wiki/docs`.
 
+New work goes into the `dev` branch. `main` holds what was also tested by hand, and every release is built from it. So
+send your pull request to `dev`.
+
 [CONTRIBUTING.md](CONTRIBUTING.md) shows how to set up, test and send your change.
 
 ## Safety

@@ -7,7 +7,8 @@ Thank you for helping. We welcome contributions of every size:
 - **Add your cluster**: see below. It takes one file.
 - **Improve the docs**: the user guides live in `wiki/docs` as Markdown (MkDocs Material).
 
-Every pull request runs the tests below. Keep changes focused, follow the guidelines at the end, and never put real
+Send pull requests to the `dev` branch, not to `main` (see [Branches](#branches)). Every pull request runs the tests
+below. Keep changes focused, follow the guidelines at the end, and never put real
 usernames, passwords or personal paths in code or tests.
 
 ## Add your cluster
@@ -77,6 +78,18 @@ Releasing a version (the update key, the Build workflow's publish option): [docs
 
 Docs: `pip install -r wiki/requirements.txt`, then `mkdocs serve -f wiki/mkdocs.yml` shows the guides at
 http://127.0.0.1:8000 while you edit `wiki/docs`. `mkdocs build -f wiki/mkdocs.yml --strict` catches broken links.
+
+## Branches
+
+| | `dev` | `main` |
+|---|---|---|
+| What is in it | work that passed its checks | what was also tested by hand; releases are built from it |
+| A pull request comes from | your branch or fork | `dev` |
+| Tests | the linters, the screen tests and the backend tests the change needs, on Linux | every test, on every system |
+| Approval | none required | one reviewer, after the manual tests |
+
+A pull request from `dev` to `main` lists what changed and what to test by hand, with a link to the test build. A
+reviewer tests those points and approves. New commits need a new approval.
 
 ## Globus app id
 
