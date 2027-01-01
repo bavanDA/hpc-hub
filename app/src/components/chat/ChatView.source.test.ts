@@ -66,7 +66,7 @@ describe('a picture pasted into the message box', () => {
   it('goes up to the cluster and its path into the message', () => {
     expect(view).toContain('onChange={(e) => setDraft(e.target.value)} onPaste={onPaste}')
     expect(view).toContain("call<string>('terminals.paste_image', { cluster: tab.cluster, data, kind: blob.type })")
-    expect(view).toContain('rememberPicture(path, url)')
+    expect(view).toContain('rememberPicture(tab.cluster, path, url)')
     expect(view).toContain('const said = withPics ? withPictures(text, pics.map((x) => x.path ?? \'\')) : text.trim()')
   })
   it("asks the system's clipboard when the paste itself brings nothing", () => {

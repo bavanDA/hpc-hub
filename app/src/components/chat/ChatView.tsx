@@ -375,7 +375,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   const toast = useToast()
   const input = useRef<HTMLTextAreaElement>(null)
   const go = useGo()
-  const { state, landed, send, key, answer, clear, closeMenu, stop, background, mode, earlier, readingBack } = useChat(tab, barShown)
+  const { state, landed, own, send, key, answer, clear, closeMenu, stop, background, mode, earlier, readingBack } = useChat(tab, barShown, terminal)
   const agent = chatAgentOf(tab.session) ?? CHAT_AGENTS[0]
   const who = agent.name
   const [switching, setSwitching] = useState<Mode | null>(null)  // a mode switch on its way (a few presses)
@@ -429,8 +429,11 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   const editing = useRef('')  // the text of the agent's box that came into yours to edit
   // read since the view opened: what it held from before may be old by now (the tab was in a window of its own)
   const read = landed > 0 || (!!tab.ended && !!state.file)
+  // while the terminal shows, its box is yours to type in there: nothing of it comes here. Back in Chat, only what a
+  // look since then finds in it (an older one may hold half of what you typed and sent there)
+  const fresh = !terminal && (own || !!tab.ended)
   useEffect(() => {
-    if (!read) return
+    if (!read || !fresh) return
     if (echo) { sent.current!.seen = true; return }
     if (!given) {
       took.current = editing.current = ''
@@ -441,7 +444,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     took.current = given
     if (!draft.trim()) editing.current = given
     setDraft((d) => d.trim() ? d : given)
-  }, [given, echo, read])  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [given, echo, read, fresh])  // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {  // Settings > Clear chat previews and drafts: the open box empties too
     const cleared = () => setDraft('')
     window.addEventListener(DRAFTS_CLEARED, cleared)
@@ -656,7 +659,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
       const url = pictureUrl(blob.type, data)
       setPics((ps) => [...ps, { id, url, path: null }])
       void during(call<string>('terminals.paste_image', { cluster: tab.cluster, data, kind: blob.type }).then((path) => {
-        rememberPicture(path, url)
+        rememberPicture(tab.cluster, path, url)
         pasted(id, { path })
       }).catch((e: Error) => {
         pasted(id, null)

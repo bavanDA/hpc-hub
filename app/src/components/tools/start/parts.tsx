@@ -46,7 +46,7 @@ export const summary = (x: StartState) => [x.task.trim() && t('terminals.start.w
 export const chatSub = (x: StartState, c: Chat) => `${when(c.mtime)} · ${short(c.cwd, x.home) || '~'}`
 export const matches = (chats: Chat[], q: string) => {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean)
-  return chats.filter((c) => words.every((w) => `${c.name} ${c.cwd}`.toLowerCase().includes(w)))
+  return chats.filter((c) => words.every((w) => `${c.name} ${c.first} ${c.last} ${c.cwd}`.toLowerCase().includes(w)))
 }
 
 export function SearchBox({ value, onChange }: { value: string; onChange: (s: string) => void }) {
@@ -92,8 +92,8 @@ export function Settings({ x, message = true }: { x: StartState; message?: boole
           <SelectField label={o.label} value={x.values[o.key] ?? ''} options={o.choices} onChange={(v) => x.setValue(o.key, v)} />
         </div>
       ))}
-      {!x.bare && x.setup.node && <ToggleRow label={t('terminals.start.useNewNode')} checked={x.newNode} onChange={x.setNewNode}
-        sub={x.newNode ? t('terminals.start.justFor') : t('terminals.start.shares', { node: x.setup.node })} />}
+      {!x.bare && <ToggleRow label={t('terminals.start.useNewNode')} checked={x.newNode} onChange={x.setNewNode}
+        sub={x.newNode ? t('terminals.start.justFor') : x.setup.node ? t('terminals.start.shares', { node: x.setup.node }) : t('terminals.start.sharesLater')} />}
       {x.agent.remote_label && <ToggleRow label={x.agent.remote_label} sub={x.agent.remote_hint} checked={x.remote}
         onChange={x.setRemote} />}
       {message && <div className="px-5 pt-2 pb-1"><Message x={x} /></div>}

@@ -45,7 +45,10 @@ export function RunCard({ run, open, onOpen, onStatus, twin = false }: { run: Ru
   const clusters = ranked(run.clusters)
   const board = status?.board
   const n = board && counts(board)
-  const going = !!n && n.running + n.waiting > 0
+  const unread = [...(error && board ? [t('multirun.board.couldNotRead', { error })] : []),
+    ...(status?.missing.length ? [t('multirun.board.missing', { clusters: status.missing.join(', ') })] : []), ...(status?.unread ?? [])]
+  // with a part unread, jobs may still run there: Stop stays
+  const going = !!n && (n.running + n.waiting > 0 || unread.length > 0)
   const su = status?.su ?? {}
   const events = recentEvents(board?.events ?? [])
   return (
@@ -65,6 +68,7 @@ export function RunCard({ run, open, onOpen, onStatus, twin = false }: { run: Ru
         <ChevronDown size={16} aria-hidden className={`shrink-0 text-dim transition-transform ${open ? 'rotate-180' : ''}`} />
       </div>
       {twin && <p className="border-t border-line bg-warn-bg px-4 py-2 text-sm text-warn">{t('multirun.page.twin')}</p>}
+      {unread.map((why) => <p key={why} className="border-t border-line px-4 py-2 text-sm text-warn">{why}</p>)}
       {open && board && <div className="border-t border-line">
         <ul className="py-1.5">
           {jobRows(board, clusters).map((j) => (

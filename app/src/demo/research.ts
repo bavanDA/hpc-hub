@@ -150,20 +150,6 @@ export const answers = {
     Object.assign(get(cluster).git, { name, email })
     return { name, email }
   },
-  'tools.agent_update': ({ cluster, agent: id }: { cluster: string; agent: string }) => {
-    const a = find(cluster, id)
-    Object.assign(a, { version: a.update || a.version, update: '' })
-    return { argv: ['bash', '-c', `echo Updating ${a.name}`], name: `hpchub-install-update-${id}`, node: '',
-      title: `Update ${a.name}`, color: '' }
-  },
-  'tools.tool_update': ({ cluster, tool }: { cluster: string; tool: 'gh' | 'uv' }) => {
-    const row = get(cluster)[tool]
-    Object.assign(row, { version: row.update || row.version, update: '' })
-    return { argv: ['bash', '-c', `echo Updating ${tool}`], name: `hpchub-install-update-${tool}`, node: '',
-      title: `Update ${tool === 'gh' ? 'GitHub CLI' : 'uv'}`, color: '' }
-  },
-  'tools.tool_install': ({ tool }: { tool: string }) => ({ argv: ['bash', '-c', `echo Installing ${tool}`],
-    name: `hpchub-install-${tool}`, node: '', title: `Install ${tool === 'lean' ? 'Lean' : 'uv'}`, color: '' }),
   'tools.agent_signout': ({ cluster, agent: id }: { cluster: string; agent: string }) => {
     Object.assign(find(cluster, id), { signed_in: false, can_sign_out: false })
     return { removed: LAYOUT[id].signin, kept: [] }

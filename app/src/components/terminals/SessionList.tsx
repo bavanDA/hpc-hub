@@ -34,7 +34,7 @@ export function SessionList({ live, listings, tabs, current, onRefresh, onNew, o
   const all = live.flatMap((c) => rows[c.id])
   const [picked, setPicked] = useState<Set<string> | null>(null)
   const [asking, setAsking] = useState<RowData[] | null>(null)
-  const chosen = all.filter((r) => picked?.has(r.key))
+  const chosen = all.filter((r) => picked?.has(r.id))
   const pick = (keys: string[], on: boolean) => setPicked((had) => {
     const next = new Set(had)
     for (const k of keys) if (on) next.add(k); else next.delete(k)

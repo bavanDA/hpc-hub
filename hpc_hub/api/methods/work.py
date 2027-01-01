@@ -40,10 +40,24 @@ class Job:
     sent: float = -1e9
     looked: float = 0.0
     dropped: bool = False
+    began: float = field(default_factory=time.monotonic)
+    host: str = ""  # the login node its session is on
 
 
 _jobs: dict[tuple[str, str], Job] = {}
 _lock = threading.Lock()
+# one thing at a time for each tool: a look never finds a session half started, nor ends a newer one
+_busy: dict[tuple[str, str], threading.Lock] = {}
+
+
+def _turn(cluster: str, tool: str) -> threading.Lock:
+    with _lock:
+        return _busy.setdefault((cluster, tool), threading.Lock())
+
+
+def _host(s) -> str:
+    res = s.ssh.on_login("hostname")
+    return res.stdout.strip() if res.returncode == 0 else ""
 
 
 def _fail(job: Job, why: str) -> None:
@@ -68,7 +82,9 @@ def _here(cluster: str, tool: str, kind: str, job: Job) -> None:
         if kind in ("install", "signin") and not job.dropped:
             _gh_sign_in(cluster, job)
             if job.dropped:  # cancelled while GitHub was asked for the code
-                research.gh_login_cancel(cluster)
+                with _turn(cluster, tool):
+                    if (cluster, tool) not in _jobs:  # a newer sign-in is not this one's to end
+                        research.gh_login_cancel(cluster)
         else:
             job.work.step = "done"
     except Exception as e:  # noqa: BLE001 - a thread's last net: the row says it
@@ -85,17 +101,32 @@ def start(cluster: str, tool: str, kind: str) -> dict:
         raise ValueError(t("backend.research.notInstallable", tool=tool))
     in_session = tool != "gh" and kind != "signout"
     job = Job(Work(kind), in_session)
-    with _lock:
+    with _turn(cluster, tool):
         old = _jobs.get((cluster, tool))
         _jobs[cluster, tool] = job
-    if old:
-        _drop(s, cluster, tool, old)
-    if in_session:
-        command = "" if tool in work.NO_LOGIN else getattr(s.cfg, tool).command
-        tmux.run(s.ssh, work.start_line(tool, kind, command))
-    else:
-        threading.Thread(target=_here, args=(cluster, tool, kind, job), daemon=True).start()
+        if old:
+            _drop(s, cluster, tool, old)
+        if in_session:
+            try:
+                _begin(s, tool, kind, job)
+            except BaseException:
+                _jobs.pop((cluster, tool), None)
+                raise
+        else:
+            threading.Thread(target=_here, args=(cluster, tool, kind, job), daemon=True).start()
     return {}
+
+
+def _begin(s, tool: str, kind: str, job: Job) -> None:
+    command = "" if tool in work.NO_LOGIN else getattr(s.cfg, tool).command
+    try:
+        tmux.run(s.ssh, work.start_line(tool, kind, command))
+    except RuntimeError as e:
+        if str(e) != t("backend.terminals.noTmux"):
+            raise
+        line = work.login(tool, command) if kind == "signin" else work.how(tool, kind)
+        raise RuntimeError(t("backend.research.work.noTmux", command=line)) from e
+    job.host = _host(s)
 
 
 def _look_gh(cluster: str, job: Job) -> None:
@@ -112,8 +143,14 @@ def _look_gh(cluster: str, job: Job) -> None:
 def _look(s, tool: str, job: Job) -> None:
     res = tmux.read_on(s.ssh, "", work.read_line(tool))
     w = job.work
-    if res.returncode != 0:  # it was ended, or signing in again reached another login node
-        _fail(job, t("backend.research.work.gone"))
+    if res.returncode != 0:
+        # a connection that broke says nothing about the session, which goes on: asked again at the next look
+        if not tmux.ENDED.search(res.stderr) and time.monotonic() - job.began < work.LONGEST + 60:
+            return
+        now = _host(s) if job.host else ""
+        elsewhere = now and now != job.host  # signing in again reached another login node
+        _fail(job, t("backend.research.work.elsewhere", host=job.host) if elsewhere
+              else t("backend.research.work.gone"))
         return
     got = work.read(tool, res.stdout)
     if got["step"] == "signin":
@@ -131,12 +168,17 @@ def _look(s, tool: str, job: Job) -> None:
 def look(cluster: str, tool: str) -> dict:
     job = _jobs.get((cluster, tool))
     if not job:
-        raise RuntimeError(t("backend.research.work.gone"))
-    if job.work.step in ("run", "signin"):
-        if job.session:
-            _look(hub().connected(cluster), tool, job)
-        else:
-            _look_gh(cluster, job)
+        return asdict(Work("install", step="fail", error=t("backend.research.work.gone")))
+    turn = _turn(cluster, tool)
+    if turn.acquire(blocking=False):  # else another look, or its start, is on its way: what was known
+        try:
+            if job.work.step in ("run", "signin") and _jobs.get((cluster, tool)) is job:
+                if job.session:
+                    _look(hub().connected(cluster), tool, job)
+                else:
+                    _look_gh(cluster, job)
+        finally:
+            turn.release()
     return {**asdict(job.work), "waiting": job.opened or time.monotonic() - job.sent < SENT}
 
 
@@ -153,10 +195,10 @@ def _drop(s, cluster: str, tool: str, job: Job) -> None:
 @method("tools.work_cancel", slow=True)
 def cancel(cluster: str, tool: str) -> dict:
     s = hub().connected(cluster)
-    with _lock:
+    with _turn(cluster, tool):
         job = _jobs.pop((cluster, tool), None)
-    if job:
-        _drop(s, cluster, tool, job)
+        if job:
+            _drop(s, cluster, tool, job)
     return {}
 
 

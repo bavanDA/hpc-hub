@@ -53,7 +53,8 @@ export async function readOn(tab: Pick<Tab, 'key' | 'cluster' | 'session' | 'nod
   return null
 }
 
-export function useChat(tab: Tab, shown: boolean) {
+/** slow: its terminal shows, and only the top bar needs the chat: it is read less often. */
+export function useChat(tab: Tab, shown: boolean, slow = false) {
   const [state, setState] = useState<State>(() => chatState(tab.key))
   useEffect(() => {
     views.set(tab.key, setState)
@@ -63,6 +64,8 @@ export function useChat(tab: Tab, shown: boolean) {
   // goes up once each time the chat is shown, as its first read lands: what comes after that arrives while you
   // watch (arrivals.ts). The state can't tell: a read that found nothing new leaves it as it was
   const [landed, setLanded] = useState(0)
+  // whose look the screen is from: false = taken while the terminal showed, and may be old by the time Chat does
+  const [own, setOwn] = useState(false)
   const where = { cluster: tab.cluster, session: tab.session, node: tab.node }
 
   useEffect(() => {
@@ -89,6 +92,7 @@ export function useChat(tab: Tab, shown: boolean) {
           const shows = stale ? now.screen : sameScreen(now.screen, screen)
           if (!stale) looks.set(tab.key, began)
           if (shows !== now.screen) put({ ...now, screen: shows })
+          if (!stale) setOwn(!slow)
         } while (lookAgain)
       } finally { looking = false }
     }
@@ -119,12 +123,12 @@ export function useChat(tab: Tab, shown: boolean) {
       clearTimeout(timer)
       const soon = again || Date.now() < (soonUntil.get(tab.key) ?? 0)
       again = false
-      timer = setTimeout(tick, soon ? SOON_MS : document.hidden ? EVERY_MS * 4 : EVERY_MS)
+      timer = setTimeout(tick, soon ? SOON_MS : document.hidden || slow ? EVERY_MS * 4 : EVERY_MS)
     }
     kicks.set(tab.key, () => { clearTimeout(timer); void tick() })
     void tick()
     return () => { stop = true; clearTimeout(timer); kicks.delete(tab.key) }
-  }, [shown, tab, tab.key, tab.cluster, tab.session, tab.node, tab.ended, put])
+  }, [shown, slow, tab, tab.key, tab.cluster, tab.session, tab.node, tab.ended, put])
 
   /** Typed into Claude as one paste, then Enter, as if you typed it in the terminal; over: the
    * text in Claude's input box that it takes the place of (takesPlaceOf); any other text there and it is refused. */
@@ -175,7 +179,7 @@ export function useChat(tab: Tab, shown: boolean) {
     }
   }
 
-  return { state, landed, send, key, answer, clear, closeMenu, stop, background, mode, earlier, readingBack }
+  return { state, landed, own, send, key, answer, clear, closeMenu, stop, background, mode, earlier, readingBack }
 }
 
 /** A press in the session: looks that began before it landed are stale, and the chat looks again at once and then

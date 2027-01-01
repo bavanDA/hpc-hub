@@ -133,15 +133,74 @@ def test_cancel_ends_it_and_the_list_of_sessions_never_shows_it(here):
     assert [s.name for s in tmux.parse(f"login\nTMUX_OK\n{row}\n{mine}\nSCREEN_LIST\n").sessions] == ["hpchub-term-1"]
     methods.cancel("wulver", "claude")
     assert here.ssh.on_login("tmux ls").returncode != 0
-    with pytest.raises(RuntimeError):
-        methods.look("wulver", "claude")
+    assert methods.look("wulver", "claude")["step"] == "fail"  # nothing of it is left
 
 
 @linux
 def test_a_session_that_is_gone_fails_instead_of_waiting(here):
     methods.start("wulver", "claude", "install")
     here.ssh.on_login("tmux kill-server")
-    assert methods.look("wulver", "claude")["step"] == "fail"
+    got = methods.look("wulver", "claude")
+    assert got["step"] == "fail" and "no longer running" in got["error"]
+
+
+@linux
+def test_a_connection_that_breaks_is_not_a_failure(here, monkeypatch):
+    methods.start("wulver", "claude", "install")
+    until("signin")
+    real = here.ssh.on_login
+    monkeypatch.setattr(here.ssh, "on_login",
+                        lambda *a, **k: subprocess.CompletedProcess([], 255, "", "Connection closed by 10.0.0.1"))
+    assert methods.look("wulver", "claude")["step"] == "signin"
+    monkeypatch.setattr(here.ssh, "on_login", real)
+    methods.code("wulver", "claude", "right-code")
+    assert until("done")["step"] == "done"
+
+
+@linux
+def test_signing_in_again_on_another_login_node_says_where_it_went_on(here):
+    methods.start("wulver", "claude", "install")
+    methods._jobs["wulver", "claude"].host = "login9"
+    here.ssh.on_login("tmux kill-server")
+    assert "login9" in methods.look("wulver", "claude")["error"]
+
+
+@linux
+def test_a_look_during_the_start_or_another_look_changes_nothing(here):
+    with methods._turn("wulver", "claude"):
+        methods._jobs["wulver", "claude"] = methods.Job(methods.Work("install"), True)
+        assert methods.look("wulver", "claude")["step"] == "run"  # its session isn't there yet
+
+
+@linux
+def test_your_own_command_signs_in(here):
+    (here.home / "opt").mkdir()
+    shutil.copy(here.home / "stand-in", here.home / "opt/claude")
+    os.chmod(here.home / "opt/claude", 0o755)
+    here.s.cfg.claude.command = "~/opt/claude --verbose"
+    methods.start("wulver", "claude", "signin")
+    assert until("signin")["step"] == "signin"
+    assert (here.home / "ran").read_text() == "auth login\n"
+
+
+@linux
+@pytest.mark.parametrize("shell", ["tcsh", "fish", "zsh", "sh"])
+def test_any_login_shell(here, shell):
+    path = shutil.which(shell)
+    if not path:
+        pytest.skip(f"no {shell} here")
+    (here.home / ".tmux.conf").write_text(f"set -g default-shell {path}\n")
+    methods.start("wulver", "claude", "install")
+    assert until("signin")["step"] == "signin"
+
+
+def test_without_tmux_it_says_what_to_run_yourself(here, monkeypatch):
+    def no(ssh, line):
+        raise RuntimeError(methods.t("backend.terminals.noTmux"))
+    monkeypatch.setattr(tmux, "run", no)
+    with pytest.raises(RuntimeError, match="astral.sh/uv/install.sh"):
+        methods.start("wulver", "uv", "install")
+    assert not methods._jobs
 
 
 @pytest.mark.parametrize("tool", catalog.INSTALL)
@@ -198,6 +257,18 @@ def test_only_the_makers_own_page_is_opened(url):
 def test_codes_and_tokens_are_not_in_the_details():
     lines = work.shown("token ghp_" + "a" * 36 + "\nhttps://claude.ai/oauth/authorize?code_challenge=" + "b" * 50)
     assert "ghp_a" not in str(lines) and "bbbb" not in str(lines)
+
+
+@pytest.mark.parametrize("text", ["Paste code here if prompted > short#state",
+                                  "Paste code here if prompted >\nshort#state",
+                                  "enter Y0QM-BL0PC"])
+def test_a_short_code_is_not_in_the_details(text):
+    assert "short" not in str(work.shown(text)) and "Y0QM" not in str(work.shown(text))
+
+
+@pytest.mark.parametrize("text", ["https://[docs]", "https://[::", "https://claude.ai[x"])
+def test_an_odd_address_is_passed_over(text):
+    assert work.page("claude", text + " https://claude.ai/x") == "https://claude.ai/x"
 
 
 @pytest.mark.parametrize("code", ["", "two words", "a\nb", "x" * 5000, "a\x1b[A"])

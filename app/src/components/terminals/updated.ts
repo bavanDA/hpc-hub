@@ -3,7 +3,7 @@
 import { t } from '../../i18n'
 import { call } from '../../rpc'
 import type { Listing } from '../../types/terminals'
-import { restartAgent } from '../chat/restart'
+import { onRestarted, restartAgent } from '../chat/restart'
 import { banner, dismiss, replaceBanner } from './banners'
 import { tabKey } from './tabKey'
 import type { Tab } from './tabs'
@@ -17,6 +17,9 @@ const drop = (key: string) => {
   old.delete(key)
   if (o?.bar && tab) dismiss(tab, o.bar)
 }
+
+// restarted from its own menu too: nothing of it is old any more
+onRestarted.add((key) => { if (old.has(key)) drop(key) })
 
 /** Restarts one chat; while it replies its tab asks first, as Restart in Chat does. */
 async function restart(key: string, force = false): Promise<boolean> {

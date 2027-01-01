@@ -191,7 +191,7 @@ export function FilesManager({ tabs }: { tabs?: ReactNode }) {
       {clip && <ClipBanner held={{ items: [clip], move: false }} canPaste={connected && !!path} onPaste={paste} onDrop={() => setClip(null)} />}
       <div className="flex min-h-0 flex-1 flex-col">{body}</div>
       {/* the desktop's bar, its buttons tall enough for a finger */}
-      {connected && <div className="overflow-x-auto [scrollbar-width:none] [&_button]:h-11"><ActionBar picked={entry ? [entry] : []} count={listing ? entries.length : null}
+      {connected && <div className="overflow-x-auto [scrollbar-width:none] [&_button]:h-11 [&>div]:h-12"><ActionBar picked={entry ? [entry] : []} count={listing ? entries.length : null}
         onAction={(a) => act(a)} /></div>}
       {running.length > 0 && <div className="max-h-[188px] shrink-0 divide-y divide-line overflow-y-auto border-t border-line bg-window">
         {running.map((t) => <TransferRow key={t.id} t={t} onX={stopCopy} />)}</div>}

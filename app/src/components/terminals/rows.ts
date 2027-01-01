@@ -8,7 +8,8 @@ import { isDead, rowMark, runMark, type Mark } from './workspace/marks'
 import { putSpace, type Run } from './workspace/store'
 import type { KeptTab, Workspace } from './workspace/types'
 
-export type RowData = { key: string; cluster: string; s: TmuxSession; mark: Mark; tab?: Tab; kept?: KeptTab }
+/** id: key and node, as two nodes may each have a session of one name. */
+export type RowData = { key: string; id: string; cluster: string; s: TmuxSession; mark: Mark; tab?: Tab; kept?: KeptTab }
 
 /** What a cluster's list shows: its running sessions, and the tabs it keeps whose session ended or died with its node. */
 export function rowsOf(cluster: string, listing: Listing | undefined, tabs: Tab[], space?: Workspace, run?: Run): RowData[] {
@@ -17,7 +18,7 @@ export function rowsOf(cluster: string, listing: Listing | undefined, tabs: Tab[
     const tab = tabs.find((x) => x.key === key)
     const kept = space?.tabs.find((k) => k.session === s.name)
     const listed = !!listing?.sessions.some((x) => x.name === s.name)
-    return { key, cluster, s, tab, kept, mark: rowMark(listed, tab, kept, runMark(run, s.name)) }
+    return { key, id: `${key}@${s.node}`, cluster, s, tab, kept, mark: rowMark(listed, tab, kept, runMark(run, s.name)) }
   })
 }
 

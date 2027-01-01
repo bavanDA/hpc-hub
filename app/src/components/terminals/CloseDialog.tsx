@@ -17,7 +17,7 @@ export function CloseDialog({ rows, onClose, onAct }:
       {over.length > 0 && <p>{tn('terminals.many.over', over.length)}</p>}
       <p>{tn('terminals.many.running', running.length)}</p>
       <ul className="max-h-40 list-disc overflow-auto pl-5 text-sm">
-        {running.map((r) => <li key={r.key}>{r.s.title}</li>)}</ul>
+        {running.map((r) => <li key={r.id}>{r.s.title}</li>)}</ul>
       {over.length > 0 && (
         <label className="flex items-center gap-2 pt-1 text-text">
           <input type="checkbox" checked={stop} onChange={(e) => setStop(e.target.checked)} className="size-4 accent-accent" />

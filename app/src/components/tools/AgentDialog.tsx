@@ -58,7 +58,8 @@ export function AgentDialog({ setup, agent: a, project = '', onClose, onBack }:
   const list = chats?.chats ?? []
   const home = chats?.home ?? ''
   const status = error ? t('terminals.tools.agent.couldNotRead', { error })
-    : chats && !list.length ? t(project ? 'terminals.tools.agent.noneHere' : 'terminals.tools.agent.none') : ''
+    : chats && !list.length ? t(project ? 'terminals.tools.agent.noneHere' : 'terminals.tools.agent.none')
+      : chats?.cached ? t('terminals.tools.agent.checking') : ''
   const folders = [...new Set([project || s.workdir || '~', ...list.map((c) => short(c.cwd, home) || '~')])].slice(0, 5)
   const x: StartState = { setup, agent: a, title, home, folder, setFolder, folders, chats: list, loading: !chats && !error, status,
     task, setTask, options: shownOptions, values: options, setValue: (key, v) => setOptions({ ...options, [key]: v }),

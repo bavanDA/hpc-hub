@@ -22,11 +22,11 @@ export function ClusterSessions({ cluster, listed, rows, current, onRefresh, pic
   const [folded, fold] = useFolded(cluster.id)
   const name = shortName(cluster)
   const tip = listing?.host ? t('terminals.sessions.tip', { host: listing.host }) : undefined
-  const all = rows.length > 0 && rows.every((r) => picked?.has(r.key))
+  const all = rows.length > 0 && rows.every((r) => picked?.has(r.id))
   return (
     <div className="mb-2">
       <div className="flex items-center gap-1 border-b border-line pt-2.5 pr-1.5 pl-2">
-        {picked && rows.length > 0 && <span className="pl-2" onClick={() => onPick(rows.map((r) => r.key), !all)}>
+        {picked && rows.length > 0 && <span className="pl-2" onClick={() => onPick(rows.map((r) => r.id), !all)}>
           <PickBox on={all} label={t('terminals.many.pickAll', { name })} /></span>}
         <h3 title={tip} className="min-w-0 flex-1">
           <button type="button" onClick={fold} aria-expanded={!folded}
@@ -50,11 +50,11 @@ export function ClusterSessions({ cluster, listed, rows, current, onRefresh, pic
         {!listing && !listed?.error && !rows.length && <ListNote>{t('common.loading')}</ListNote>}
         {listing && !listing.has_tmux && !rows.length && <ListNote>{t('terminals.sessions.noTmux')}</ListNote>}
         {listing && listing.has_tmux && !rows.length && <ListNote>{t('terminals.sessions.none')}</ListNote>}
-        {rows.map(({ key, s, tab, kept, mark }) => (
-          <SessionRow key={s.name} cluster={cluster.id} s={s} nodes={listing?.nodes ?? null} homes={listing?.homes}
+        {rows.map(({ key, id, s, tab, kept, mark }) => (
+          <SessionRow key={id} cluster={cluster.id} s={s} nodes={listing?.nodes ?? null} homes={listing?.homes}
             open={!!tab} selected={!picked && current === key} onRefresh={onRefresh} mark={mark} kept={kept}
             job={kept ? jobs?.[kept.job] : undefined}
-            pick={picked ? { on: picked.has(key), flip: () => onPick([key], !picked.has(key)) } : undefined} />
+            pick={picked ? { on: picked.has(id), flip: () => onPick([id], !picked.has(id)) } : undefined} />
         ))}
       </>}
     </div>

@@ -63,7 +63,8 @@ export function startAgent(cluster: string, run: AgentRun, go: Go) {
 export function installAgent(cluster: string, agent: string, name: string) {
   notify(t('terminals.research.work.installing'))
   startWork(cluster, agent, 'install', () => notify(t('terminals.research.work.doneSignin', { name })),
-    () => notify(t('terminals.research.work.installedNext', { name }), { stay: true }))
+    () => notify(t('terminals.research.work.installedNext', { name }), { stay: true }),
+    (why) => notify(`${name}: ${why}`, { kind: 'error' }))
 }
 
 type AskRun = { folder: string; out: string; prompt: string; agents: string[]; discuss: boolean

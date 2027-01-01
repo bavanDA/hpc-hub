@@ -43,9 +43,12 @@ export function ServerPart({ d, info, up, vpnLogin, Choice = ChoiceRow }: {
   const host = (
     <Field label={t('clusters.settings.server.host')} value={d.host} placeholder="login.example.edu"
       onChange={(e) => up({ host: e.target.value.trim() })} />)
+  const port = (
+    <NumberRow label={t('clusters.settings.server.sshPort')} unit="" showUnit={false} value={d.port ?? 22} max={65535}
+      onChange={(n) => up({ port: n })} />)
   if (!v.enabled) return <>
     <div className="px-5 pb-3">{host}</div>
-    <List><ToggleRow label={t('clusters.settings.server.useVpn')} checked={false}
+    <List>{port}<ToggleRow label={t('clusters.settings.server.useVpn')} checked={false}
       onChange={() => { upVpn({ enabled: true }); setMore(!v.gateway) }} /></List>
   </>
   return <>
@@ -80,6 +83,7 @@ export function ServerPart({ d, info, up, vpnLogin, Choice = ChoiceRow }: {
           onChange={(e) => upVpn({ useragent: e.target.value })} />
       </div>
       <List>
+        {port}
         <Choice label={t('clusters.settings.server.protocol')} value={protocol} onChange={(p) => upVpn({ protocol: p })}
           options={[...new Set([...(info?.protocols ?? []), protocol])].map((p) => ({ value: p, label: p }))} />
         <ToggleRow label={t('clusters.settings.server.splitTunnel')} sub={t('clusters.settings.server.splitTunnelSub')}

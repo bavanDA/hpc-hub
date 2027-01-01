@@ -75,14 +75,14 @@ const TALK: ChatEvent[] = [{ kind: 'user', id: 'u1', text: 'Hi' }, { kind: 'text
 /** The app's code as one window has it. After vi.resetModules() the next one is another window: a tab moved out. */
 const appWindow = async () => ({ ...await import('./ChatView'), ...await import('./useChat'), ...await import('./held'), ...await import('./draft') })
 /** A chat on the page; leave: you look at the terminal or another page, and it is gone from this one. */
-async function open(events = TALK, over = false, from?: Awaited<ReturnType<typeof appWindow>>) {
+async function open(events = TALK, over = false, from?: Awaited<ReturnType<typeof appWindow>>, extra: object = {}) {
   const { ChatView, chatState } = from ?? await appWindow()
   Object.assign(chatState('k'), { events, file: 'f', waiting: false, offset: 9, using: { model: 'claude-opus-5-6', effort: 'high' } })
   const host = (page.page.document as unknown as { createElement: (n: string) => PageElement }).createElement('div')
   page.body.appendChild(host)
   const root = createRoot(host as unknown as HTMLElement)
   roots.push(root)
-  await act(() => root.render(<ChatView tab={tab} shown over={over} title="" toggle="" onTerminal={() => {}} />))
+  await act(() => root.render(<ChatView tab={tab} shown over={over} title="" toggle="" onTerminal={() => {}} {...extra} />))
   await wait(1600)
   const box = () => host.querySelector('textarea')!
   const buttons = () => host.querySelectorAll('button')
@@ -103,6 +103,29 @@ const picture = (name: string) => ({ name, type: 'image/png', arrayBuffer: async
 const waiting = (method: string) => h.waits.get(method) as Done[]
 const sent = () => h.calls.filter((c) => c.method === 'chat.send').map((c) => c.args.text)
 const PATHS = ['a', 'b', 'c'].map((x) => `/home/jdoe/.hpc-hub/pastes/paste-${x}.png`)
+
+describe("what you type in the agent's terminal", () => {
+  const TERMINAL = { shown: false, terminal: true, barShown: true, slot: () => {} }
+  it('never comes into the chat box, and back in Chat only what is still there does', async () => {
+    const from = await appWindow()
+    const c = await open(TALK, false, from, TERMINAL)
+    for (const draft of ['rm -r', 'rm -rf old and then', '']) { h.screen = { ...IDLE, draft }; await wait(7000) }
+    expect(c.typed()).toBe('')
+    h.screen = { ...IDLE, draft: 'half' }
+    await wait(7000)
+    h.screen = { ...IDLE, draft: '' }  // sent there just now: the last look still holds the half
+    const back = (extra: object) => act(() => roots[0].render(<from.ChatView tab={tab} shown over={false} title="" toggle="" onTerminal={() => {}} {...extra} />))
+    await back({ slot: () => {} })
+    await wait(1600)
+    expect(c.typed()).toBe('')
+    await back(TERMINAL)
+    h.screen = { ...IDLE, draft: 'still there' }
+    await wait(7000)
+    await back({ slot: () => {} })
+    await wait(1600)
+    expect(c.typed()).toBe('still there')
+  })
+})
 
 describe('what you pasted', () => {
   it('is there after a look at another page, in its order, and goes with your message', async () => {

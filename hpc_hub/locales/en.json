@@ -1567,6 +1567,7 @@
         "splitTunnel": "Split tunnel",
         "splitTunnelSub": "Only the domains and networks below go through this VPN.",
         "domains": "VPN domains",
+        "sshPort": "SSH port",
         "networks": "VPN networks, space separated",
         "userAgent": "User agent (optional)",
         "group": "Group (optional)",
@@ -3610,8 +3611,7 @@
       "openedOnLogin": "Opened on {cluster}'s login node, because you have no compute node there.",
       "title": "New terminal",
       "defaultName": "Terminal {time}",
-      "couldNotOpen": "Could not open the terminal: {error}",
-      "open": "Open terminal"
+      "couldNotOpen": "Could not open the terminal: {error}"
     },
     "menu": {
       "failed": "Failed: {error}",
@@ -3744,6 +3744,7 @@
         "titleOn": "{agent} on {cluster}",
         "couldNotRead": "Could not read chats: {error}",
         "noneHere": "No chats here yet.",
+        "checking": "Checking for newer ones",
         "none": "No chats yet."
       },
       "askAll": {
@@ -4217,6 +4218,7 @@
       "whenReady": "When the node is ready, tell {agent} to (optional)",
       "useNewNode": "Use a new compute node",
       "justFor": "A node just for this agent",
+      "sharesLater": "Shares the node it gets with your terminals",
       "shares": "Shares {node} with your terminals",
       "computeNode": "Compute node",
       "needsNode": "{agent} needs a node to run on. HPC Hub asks for it when you start.",
@@ -6896,7 +6898,9 @@
       "capped": "SU cap reached. No new jobs start here.",
       "changeCap": "Change cap",
       "capTitle": "SU cap for {cluster}",
-      "capEmpty": "Leave blank for no cap."
+      "capEmpty": "Leave blank for no cap.",
+      "couldNotRead": "Could not read the run: {error}",
+      "missing": "Not connected: {clusters}. Their part of the board is not read."
     },
     "cell": {
       "waiting": "Waiting",
@@ -8230,6 +8234,8 @@
       "grokBuild": "Grok Build {version}",
       "work": {
         "gone": "This is no longer running on the cluster. Try again",
+        "elsewhere": "This went on on another login node, {host}, which can't be read from here. It ends there by itself within 30 minutes. Try again",
+        "noTmux": "This needs tmux, which wasn't found on the cluster. To do it yourself, run this in a terminal there: {command}",
         "failed": "It did not finish. The details say why",
         "signInFailed": "The sign-in did not finish. Try again",
         "notACode": "That doesn't look like the code from your browser"

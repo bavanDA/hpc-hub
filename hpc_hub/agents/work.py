@@ -2,6 +2,7 @@
 of the app's on the login node, which the list of sessions leaves out, and the app reads how far it is from there
 (api/methods/work.py). The command has a real terminal, so a sign-in that waits for a code works as it does in one."""
 
+import base64
 import re
 import shlex
 from urllib.parse import urlsplit
@@ -12,7 +13,7 @@ from . import catalog, research
 SESSION = HIDDEN  # + the tool: one at a time for each (tmux.parse leaves them out)
 MARK = "@@hpchub-work "  # then: run, login, done or fail
 LONGEST = 1800  # seconds the whole may take, the wait for you to sign in included
-AFTER = 120  # seconds the ended session stays, for the app to read how it ended
+AFTER = LONGEST  # seconds the ended session stays, for the app to read how it ended (a laptop may sleep meanwhile)
 TOOLS = ("lean", "uv", *catalog.INSTALL)
 KINDS = ("install", "update", "signin", "signout")
 NO_LOGIN = ("lean", "uv")
@@ -34,6 +35,22 @@ def command_of(tool: str, command: str = "") -> str:
     return shlex.split(command)[0] if command.strip() else research.agent_bin(tool)
 
 
+def _word(path: str) -> str:
+    """One word for the shell; your home's ~ is still your home."""
+    return '"$HOME"/' + shlex.quote(path[2:]) if path.startswith("~/") else shlex.quote(path)
+
+
+def login(tool: str, command: str = "") -> str:
+    """The maker's sign-in line, with the program your settings name."""
+    if not command.strip():
+        return catalog.LOGIN[tool]
+    first = command_of(tool, command)
+    if tool == "cursor":
+        return catalog.grok_or_cursor(shlex.quote(first), f"{_word(first)} login --device-auth",
+                                      f"NO_OPEN_BROWSER=1 {_word(first)} login")
+    return f"{_word(first)} {catalog.LOGIN[tool].split(' ', 1)[1]}"
+
+
 def how(tool: str, kind: str) -> str:
     """The shell line that installs or updates it, the maker's own."""
     if kind == "update":
@@ -43,7 +60,9 @@ def how(tool: str, kind: str) -> str:
 
 def script(tool: str, kind: str, command: str = "") -> str:
     """What the session runs. An install goes on to the sign-in, unless you are signed in already."""
-    exe = shlex.quote(command_of(tool, command))
+    if kind == "install":
+        command = ""  # the maker's own program is what it puts there
+    exe = _word(command_of(tool, command))
     say = f"hh() {{ printf '\\n{MARK}%s\\n' \"$1\"; }}"
     end = f"sleep {AFTER}; exit"
     lines = ["hh_path=$PATH", research.PRELUDE, "set -o pipefail", say,
@@ -56,20 +75,25 @@ def script(tool: str, kind: str, command: str = "") -> str:
     if kind in ("install", "signin") and tool not in NO_LOGIN:
         if kind == "install":
             signed = " || ".join(f"[ -s {research.sh(p)} ]" for p in research.LAYOUTS[tool].signin)
+            if tool == "cursor":  # moved to Grok Build, that sign-in is not the one it uses (research.summary)
+                signed = f"{{ {signed}; }} && ! {{ {catalog.is_grok(exe)}; }}"
             lines.append(f"if {signed}; then hh done; {end}; fi")
         # a program only ~/.bashrc knows the place of
         lines.append(f"command -v {exe} >/dev/null 2>&1 || {{ p=$(bash -ic {shlex.quote('type -P ' + exe)} 2>/dev/null "
                      "</dev/null | tail -n 1); [ -z \"$p\" ] || PATH=\"$PATH:${p%/*}\"; }")
-        lines += ["export BROWSER=true", "hh login", f"if ! {{ {catalog.LOGIN[tool]}; }}; then hh fail; {end}; fi"]
+        lines += ["export BROWSER=true", "hh login", f"if ! {{ {login(tool, command)}; }}; then hh fail; {end}; fi"]
     return "\n".join([*lines, "hh done", f"sleep {AFTER}"]) + "\n"
 
 
 def start_line(tool: str, kind: str, command: str = "") -> str:
     """Wide, so a sign-in's long link stays in one row. One that still ran for this tool ends first."""
     name = SESSION + tool
+    # one line without quotes: tmux gives it to your login shell, and csh takes no line ends inside quotes
+    packed = base64.b64encode(script(tool, kind, command).encode()).decode()
+    run = f"exec bash -c 'eval \"$(printf %s {packed} | base64 -d)\"'"
     return (f"tmux kill-session -t {shlex.quote('=' + name)} 2>/dev/null; "
             f"tmux new-session -d -x 2000 -y 50 -s {shlex.quote(name)} "
-            f"{shlex.quote('bash -c ' + shlex.quote(script(tool, kind, command)))}")
+            f"{shlex.quote(run)}")
 
 
 def read_line(tool: str) -> str:
@@ -83,7 +107,10 @@ def end_line(tool: str) -> str:
 def page(tool: str, text: str) -> str:
     """The sign-in page's address, when it is one of the maker's own."""
     for url in _URL.findall(text):
-        host = (urlsplit(url).hostname or "").lower()
+        try:
+            host = (urlsplit(url).hostname or "").lower()
+        except ValueError:  # "https://[docs]": no address at all
+            continue
         if any(host == h or host.endswith("." + h) for h in PAGES.get(tool, ())):
             return url
     return ""
@@ -91,7 +118,17 @@ def page(tool: str, text: str) -> str:
 
 def shown(text: str) -> list[str]:
     """The last lines of what it said, without codes, tokens and long links."""
-    lines = [_LONG.sub("…", research.clean(x.strip())) for x in text.splitlines() if x.strip()]
+    rows, asked = [], False
+    for x in text.splitlines():
+        if not x.strip():
+            continue
+        if ask := _PASTE.search(x):  # what you typed stands after the question, or alone under it
+            x = x[:ask.end()] + "…"
+        elif asked and " " not in x.strip():
+            x = "…"
+        asked = bool(ask)
+        rows.append(x)
+    lines = [_CODE.sub("…", _LONG.sub("…", research.clean(x.strip()))) for x in rows]
     return [x[:300] for x in lines if not x.startswith(MARK.strip())][-40:]
 
 

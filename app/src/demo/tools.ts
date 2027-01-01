@@ -121,8 +121,6 @@ export const answers: Record<string, unknown> = {
     return started(`hpchub-${agent}-123456-${now}`, `${a.name} · ${label || folder.split('/').pop() || folder}`,
       colors[agent])
   },
-  'tools.agent_install': ({ agent }: { agent: string }) =>
-    started(`hpchub-install-${agent}-${now}`, `Install ${AGENTS.find((x) => x.id === agent)!.name}`, '#4285f4'),
   'latex.gh_sign_in': () => started(`hpchub-gh-${now}`, 'Sign in to GitHub', ''),
   // named by its folder, as the backend names it (the prompt stays off the tab's command line)
   'tools.ask_start': ({ folder, out }: { folder: string; out: string }) =>
