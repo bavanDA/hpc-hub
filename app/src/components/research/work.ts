@@ -22,7 +22,7 @@ const turns = new Map<string, () => void>()
 const fails = new Map<string, (why: string) => void>()
 const rounds = new Map<string, number>()  // the newest start of each: an answer to an older one is dropped
 const timers = new Map<string, ReturnType<typeof setTimeout>>()
-const signIns = new Map<string, number>()  // how many sign-ins went through since the window opened
+const signIns = new Map<string, number>()  // when the last sign-in went through, since the window opened
 const listeners = new Set<() => void>()
 const keyOf = (cluster: string, tool: string) => `${cluster}/${tool}`
 
@@ -35,8 +35,8 @@ function set(key: string, w: Work | null) {
 export const useWork = (cluster: string, tool: string) => useSyncExternalStore(
   (fn) => { listeners.add(fn); return () => { listeners.delete(fn) } }, () => all.get(keyOf(cluster, tool)) ?? null)
 
-/** Goes up by one at each sign-in that went through, whichever window began it. */
-export const useSignIns = (cluster: string, tool: string) => useSyncExternalStore(
+/** When the last sign-in went through, whichever window began it; 0: none since HPC Hub opened. */
+export const useSignedInAt = (cluster: string, tool: string) => useSyncExternalStore(
   (fn) => { listeners.add(fn); return () => { listeners.delete(fn) } }, () => signIns.get(keyOf(cluster, tool)) ?? 0,
   () => signIns.get(keyOf(cluster, tool)) ?? 0)
 
@@ -79,7 +79,7 @@ function poll(cluster: string, tool: string, round: number, lost = 0) {
   call<Work>('tools.work', { cluster, tool }).then((w) => {
     if (!mine()) return  // cancelled or begun again meanwhile
     if (w.step === 'done') {
-      if (w.kind === 'signin') signIns.set(key, (signIns.get(key) ?? 0) + 1)
+      if (w.kind === 'signin') signIns.set(key, Date.now())
       set(key, null); ends.get(key)?.(w.kind)
       return
     }

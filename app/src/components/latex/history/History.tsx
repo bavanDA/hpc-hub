@@ -190,7 +190,7 @@ export function History({ where, clusterName, main, pdf, active, ask, guard, onB
             <PushView push={run?.push ?? paused?.push ?? true} steps={sync.job?.steps ?? []} running={!!run && !paused
               && !run.error && !sync.job?.done} paused={paused} error={run?.error ?? ''}
               guide={run?.gh && <GhGuide cluster={where.cluster} details={run.gh} shown={active}
-                onSigned={() => void sync.start(run.push)} />} busy={sync.settling}
+                onSigned={() => sync.start(run.push)} />} busy={sync.settling}
               onStop={sync.stop} onContinue={sync.settle} onRetry={() => void sync.start(run?.push ?? true)}
               where={run?.where} onWhere={(to) => void sync.start(true, to)}
               onOpen={(p, l) => onOpen(`${state.root}/${p}`, l)} />

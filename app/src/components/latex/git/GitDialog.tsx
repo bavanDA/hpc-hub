@@ -82,7 +82,7 @@ export function GitDialog({ where, before, onClose, onPulled }:
                   {busy === 'push' ? <Spinner size={14} /> : <ArrowUp size={14} />} {t('latex.git.gitDialog.push')}</Button>
               </div>
               {turnedDown && <div className="mb-3">
-                <GhGuide cluster={where.cluster} details={turnedDown.gh} onSigned={() => void run(turnedDown.what)} /></div>}
+                <GhGuide cluster={where.cluster} details={turnedDown.gh} onSigned={() => run(turnedDown.what)} /></div>}
               <div className="divide-y divide-line overflow-hidden rounded-xl bg-card shadow-[var(--shadow-card)]">
                 {info.changes.slice(0, 30).map((c) => (
                   <div key={c.path} className="flex items-center gap-3 px-4 py-2 text-sm">

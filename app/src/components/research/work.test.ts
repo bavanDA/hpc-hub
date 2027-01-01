@@ -6,7 +6,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 const call = vi.hoisted(() => vi.fn())
 vi.mock('../../rpc', () => ({ call, on: () => () => {} }))
 vi.mock('../app/openLink', () => ({ openLink: vi.fn() }))
-import { cancelWork, pickWay, startWork, useSignIns } from './work'
+import { cancelWork, pickWay, startWork, useSignedInAt } from './work'
 
 const W = { kind: 'install', step: 'run', percent: -1, lines: [], url: '', code: '', paste: false, waiting: false, error: '' }
 let looks: (() => Promise<unknown>)[]
@@ -63,17 +63,17 @@ it('begun again, the answer to the first one is dropped', async () => {
   expect(second).not.toHaveBeenCalled()
 })
 
-it('counts a sign-in that went through, and neither one that failed nor one you cancelled', async () => {
-  const count = () => { let n = 0; renderToString(createElement(() => { n = useSignIns('wulver', 'gh'); return null })); return n }
+it('notes when a sign-in went through, and neither one that failed nor one you cancelled', async () => {
+  const at = () => { let n = 0; renderToString(createElement(() => { n = useSignedInAt('wulver', 'gh'); return null })); return n }
   looks = [() => Promise.resolve({ ...W, kind: 'signin', step: 'fail', error: 'the code ran out' })]
   startWork('wulver', 'gh', 'signin', () => {})
   await vi.advanceTimersByTimeAsync(10)
   startWork('wulver', 'gh', 'signin', () => {})
   cancelWork('wulver', 'gh')
   await vi.advanceTimersByTimeAsync(3000)
-  expect(count()).toBe(0)
+  expect(at()).toBe(0)
   looks = [() => Promise.resolve({ ...W, kind: 'signin', step: 'done' })]
   startWork('wulver', 'gh', 'install', () => {})
   await vi.advanceTimersByTimeAsync(10)
-  expect(count()).toBe(1)
+  expect(at()).toBe(Date.now() - 10)
 })

@@ -6,9 +6,9 @@ import { ghDetails, ghGuide } from './github'
 describe('a sign-in GitHub turned down', () => {
   it('is a github-auth error with what gh is like', () => {
     expect(ghDetails('github-auth', { gh: 'no-access', account: 'octocat-example', repo: 'example/paper' }))
-      .toEqual({ gh: 'no-access', account: 'octocat-example', repo: 'example/paper' })
-    expect(ghDetails('github-auth', null)).toEqual({ gh: 'signed-out', account: '', repo: '' })
-    expect(ghDetails('github-auth', { gh: 'odd', account: 3 })).toEqual({ gh: 'signed-out', account: '', repo: '' })
+      .toEqual({ gh: 'no-access', account: 'octocat-example', repo: 'example/paper', at: expect.any(Number) })
+    expect(ghDetails('github-auth', null)).toEqual({ gh: 'signed-out', account: '', repo: '', at: expect.any(Number) })
+    expect(ghDetails('github-auth', { gh: 'odd', account: 3 })).toEqual({ gh: 'signed-out', account: '', repo: '', at: expect.any(Number) })
   })
 
   it('is nothing for other errors', () => {
