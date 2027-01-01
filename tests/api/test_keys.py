@@ -132,6 +132,7 @@ class FakeMaster:
     prompts: list[str] = []
     ends: Exception | None = None
     last = None
+    _unknown = False  # the cluster's key is known
 
     def __init__(self, cfg, user, env, log, ask):
         FakeMaster.last = self

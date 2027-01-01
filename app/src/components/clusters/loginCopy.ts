@@ -24,7 +24,7 @@ export const keyHelp = (c: Pick<Cluster, 'key_help'>) => c.key_help || KEY_HELP
 export const KEY_TEST: Record<NonNullable<KeyTest['reason']>, TextKey> = {
   ok: 'clusters.login.test.ok', not_yet: 'clusters.login.test.notYet', no_vpn: 'clusters.login.test.noVpn',
   unreachable: 'clusters.login.test.unreachable', host_key: 'clusters.login.test.hostKey',
-  unfinished: 'clusters.login.test.unfinished', no_ssh: 'clusters.login.test.noSsh',
+  new_key: 'clusters.login.test.newKey', unfinished: 'clusters.login.test.unfinished', no_ssh: 'clusters.login.test.noSsh',
 }
 
 /** What the sign-in test found, in the app's language; the backend's words for a reason this app doesn't know. */

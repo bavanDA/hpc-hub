@@ -73,6 +73,7 @@ def server(tmp_path, monkeypatch):
             except OSError:
                 assert p.poll() is None, (tmp_path / "log").read_text()
                 time.sleep(0.05)
+        (tmp_path / "known_hosts").write_text(f"* {(tmp_path / 'host.pub').read_text()}")
         monkeypatch.setattr(ssh_async, "KNOWN_HOSTS", tmp_path / "known_hosts")
         monkeypatch.setattr(ssh_async, "SYSTEM_KNOWN_HOSTS", tmp_path / "none")
         monkeypatch.setattr(ssh_async, "OPTIONS", {"agent_path": None, "config": []})

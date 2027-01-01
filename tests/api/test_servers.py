@@ -510,7 +510,7 @@ def test_an_ssh_config_with_known_hosts_files_none(sshd, key, tmp_path, monkeypa
     import asyncssh
 
     from hpc_hub.clusters import host_keys
-    from hpc_hub.core import ssh
+    from hpc_hub.core import ssh, ssh_async
     real = shutil.which("ssh")
     if not real:
         pytest.skip("no ssh here")
@@ -530,7 +530,8 @@ def test_an_ssh_config_with_known_hosts_files_none(sshd, key, tmp_path, monkeypa
     wrapper.write_text(f"#!/bin/sh\nexec '{real}' -F '{conf}' \"$@\"\n")
     wrapper.chmod(0o755)
     monkeypatch.setenv("PATH", f"{wrapper.parent}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setattr(ssh, "_global_known_files", ssh._ssh_g_known)
+    monkeypatch.setattr(ssh, "_known_files", ssh._ssh_g_known)
+    ssh_async.KNOWN_HOSTS.write_text("")
 
     result = my_key.test(key, "jdoe", "127.0.0.1", sshd.port, "Lab")
     assert result.reason == reason, result
@@ -635,3 +636,36 @@ def test_a_file_with_something_in_it_is_never_replaced(h, tmp_path, name):
     with pytest.raises(ValueError):
         servers.make_key()
     assert {p.name: p.read_bytes() for p in d.iterdir()} == {name: b"mine"}
+
+
+def test_a_new_servers_key_is_shown_and_saved_over_the_api(sshd):
+    ssh_async.KNOWN_HOSTS.write_text("")
+    found = servers.host_key("127.0.0.1", sshd.port)
+    assert (found["state"], found["kind"], found["fingerprint"]) == ("new", "ED25519", sshd.key.get_fingerprint())
+    with pytest.raises(ValueError):
+        servers.trust_key("127.0.0.1", sshd.port, "SHA256:another")
+    assert ssh_async.KNOWN_HOSTS.read_text() == ""
+    assert servers.trust_key("127.0.0.1", sshd.port, found["fingerprint"]) == {"trusted": True}
+    assert servers.host_key("127.0.0.1", sshd.port)["state"] == "known" and sshd.users == []
+
+
+@pytest.mark.parametrize("answer,trusted", [("yes", True), (None, False)])
+def test_connect_asks_with_the_key_in_words_and_as_data(h, monkeypatch, answer, trusted):
+    """In words too: the phone and the engine show the question's text."""
+    from hpc_hub.core.new_host_key import HostKey
+    asked = []
+    monkeypatch.setattr(h, "question", lambda kind, data, **_: asked.append((kind, data)) or answer)
+    key = HostKey("new", "lab.example.edu", 2222, "ED25519", "SHA256:abc")
+    cfg = config.ClusterConfig(id="lab", name="Lab", host="lab.example.edu", port=2222)
+    assert h.trust_server(cfg, key) is trusted
+    [(kind, data)] = asked
+    assert kind == "confirm" and data["cluster"] == "lab" and data["host_key"]["fingerprint"] == "SHA256:abc"
+    assert all(x in data["prompt"] for x in ("SHA256:abc", "ED25519", "lab.example.edu:2222", "Lab"))
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("ssh"), reason="needs OpenSSH")
+def test_check_says_a_key_is_not_known_and_sends_nothing(sshd, key):
+    """Should anything ask for it before the window did."""
+    ssh_async.KNOWN_HOSTS.write_text("")
+    result = servers.check("127.0.0.1", sshd.port, "jdoe", key.path)
+    assert result["reason"] == "new_key" and "doesn't know" in result["text"] and sshd.users == []

@@ -67,6 +67,9 @@ class App:
         self.asked.append(f"{title}: {text}")
         return True
 
+    def trust_server(self, cfg, key):
+        return True
+
     def held(self, s):
         self.held_count += 1
 

@@ -2378,7 +2378,8 @@
         "unreachable": "Can't get through to {who} from this network.",
         "hostKey": "{who}'s server looks different from last time. Check with {who}'s HPC team before you connect.",
         "unfinished": "That didn't finish: {last}",
-        "noSsh": "This computer has no ssh program, so HPC Hub can't test the key."
+        "noSsh": "This computer has no ssh program, so HPC Hub can't test the key.",
+        "newKey": "This computer doesn't know {who}'s key yet. Press Connect to check it."
       }
     },
     "state": {
@@ -2416,12 +2417,32 @@
       "openTerminal": "Open Terminal",
       "putYourself": "Or add it yourself",
       "putYourselfText": "Put this line in ~/.ssh/authorized_keys on the server.",
+      "readingKey": "Reading the server's key…",
       "checking": "Signing in with the key…",
       "add": "Add server",
       "back": "Once the key is on the server, press Add server again.",
       "signedIn": "Signed in.",
       "notTaken": "The server didn't take the key: put it there, then press Add server again.",
-      "added": "{name} added"
+      "added": "{name} added",
+      "trust": {
+        "title": "Is this your server?",
+        "first": "This is the first time HPC Hub connects to this server. Check that its key is the right one. Nothing was sent yet: no password and no SSH key of yours.",
+        "server": "Server",
+        "address": "Address",
+        "addressPort": "{host}, port {port}",
+        "port": "Port",
+        "kind": "Key type",
+        "fingerprint": "Fingerprint",
+        "how": "How to check",
+        "howText": "Ask the person who runs the server for its SSH key fingerprint, or look on the server's help page. It must be the same, character by character.",
+        "command": "On the server itself, this command shows it:",
+        "yes": "Trust and continue",
+        "changedTitle": "This server's key has changed",
+        "revokedTitle": "This key must not be trusted any more",
+        "before": "Key you trust",
+        "now": "Key shown now",
+        "forget": "If they say the new key is right, remove the old key, then connect again:"
+      }
     },
     "server": {
       "label": "Server",
@@ -7114,7 +7135,8 @@
       "usernameWord": "username",
       "keyNotYet": "{who} may take up to 10 minutes to pick up your new SSH key. Wait a few minutes, then click Try again.",
       "keyMaybeNew": "{error} Is your SSH key new? {who} may take up to 10 minutes to pick it up.",
-      "emailNotId": "Your {who} user name is an email address. Open Settings and replace it with your {who} {label}."
+      "emailNotId": "Your {who} user name is an email address. Open Settings and replace it with your {who} {label}.",
+      "checkLaterKey": "Connect shows you {name}'s key first. Your password is checked after that."
     },
     "duo": {
       "typePasscode": "Type your Duo passcode",
@@ -7204,7 +7226,9 @@
       "noSsh": "SSH could not be started on this computer: {error}. Install OpenSSH and try again.",
       "keeperSlow": "HPC Hub's SSH helper took too long to start. Connect again.",
       "keeperUnreachable": "HPC Hub could not reach its SSH helper: {error}",
-      "keeperStopped": "HPC Hub's SSH helper stopped while you were signing in: {error}"
+      "keeperStopped": "HPC Hub's SSH helper stopped while you were signing in: {error}",
+      "newHostKey": "This computer doesn't know {host}'s key. Press Connect to check it.",
+      "keyNotTrusted": "You didn't trust {host}'s key, so HPC Hub did not sign in and saved nothing."
     },
     "pairing": {
       "wrongCode": "This code was made for another phone code. Type the code shown on this phone on the desktop again.",
@@ -8596,7 +8620,8 @@
         "hostKey": "The host key of {host} has changed. Check with the person who runs the server.",
         "unfinished": "The sign-in didn't finish: {last}",
         "noSsh": "This computer has no ssh program, so HPC Hub can't check the server.",
-        "noAnswer": "Signed in, but the server didn't say what system, cores or memory it has."
+        "noAnswer": "Signed in, but the server didn't say what system, cores or memory it has.",
+        "newKey": "This computer doesn't know {host}'s key yet. Press Add server again to see it."
       },
       "putKey": {
         "title": "Put the key on {host}",
@@ -8604,6 +8629,15 @@
         "there": "Your SSH key was on {host} already. Go back to the Add a server window and press Add server.",
         "failed": "Your SSH key couldn't be added. The lines above say why.",
         "backslash": "The ssh program on this computer doesn't take a user name with a backslash. Put the key on {host} yourself, as shown here."
+      },
+      "hostKey": {
+        "title": "Is this your server?",
+        "ask": "This is the first time HPC Hub connects to {name} from this computer. Check that its key is the right one. Nothing of yours was sent yet: no password and no SSH key.\n\nAddress: {address}\nKey type: {kind}\nFingerprint: {fingerprint}\n\nThe people who run the server can tell you its fingerprint, or it is on their help page. It must be the same, character by character.",
+        "trust": "Trust and continue",
+        "changed": "{host} shows another key than the one you trusted before, so HPC Hub did not sign in. Ask the person who runs the server if they changed it.",
+        "revoked": "{host} shows a key that is marked as not to be trusted any more, so HPC Hub did not sign in. Ask the person who runs the server.",
+        "unreachable": "Can't reach {host} on port {port}. Check the address and the port. Some servers answer only on the campus network or its VPN. Nothing was sent or saved.",
+        "notShown": "{host}'s key is not the one you were shown. Press Add server again to see it."
       }
     },
     "people": {

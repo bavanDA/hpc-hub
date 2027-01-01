@@ -42,6 +42,9 @@ class Recorder:
     def confirm(self, s, title, text):
         return True
 
+    def trust_server(self, cfg, key):
+        return True
+
     def password_refused(self, s, kind):
         self.refused.append(kind)
 

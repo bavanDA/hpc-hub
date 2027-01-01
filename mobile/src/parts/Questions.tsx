@@ -114,8 +114,8 @@ export function Questions() {
         <Sheet title={q.title ?? name} onClose={stop} actions={<>
           <Button className="flex-1" onClick={stop}>{t('phone.questions.stopSigningIn')}</Button>
           <Button kind="primary" className="flex-1" onClick={() => answer(q, 'yes')}>
-            {t('phone.questions.connectAnyway')}</Button></>}>
-          <p>{q.prompt?.trim() || t('phone.questions.goOn')}</p>
+            {q.yes || t('phone.questions.connectAnyway')}</Button></>}>
+          <p className="whitespace-pre-wrap [overflow-wrap:anywhere] select-text">{q.prompt?.trim() || t('phone.questions.goOn')}</p>
         </Sheet>
       )
     }

@@ -10,6 +10,7 @@ import { List } from '../e/List'
 import { MainButton } from '../e/MainButton'
 import { Row } from '../e/Row'
 import { askAnswer } from './askAnswer'
+import { TrustKey } from './addServer/TrustKey'
 import { AuthenticatorHelp } from './AuthenticatorHelp'
 import { ChromeWindowLogin } from './ChromeWindowLogin'
 import { RememberPassword } from './PasswordStoreInfo'
@@ -27,6 +28,8 @@ export function QuestionDialog({ q, cluster, onAnswer }:
 
   if (q.kind === 'chrome-window') return <ChromeWindowLogin q={q} onAnswer={onAnswer} />
   if (q.kind === 'web-login') return <WebLogin q={q} onAnswer={onAnswer} />
+  if (q.kind === 'confirm' && q.host_key)
+    return <TrustKey name={q.name} found={q.host_key} onTrust={() => onAnswer('yes')} onCancel={cancel} />
   if (q.kind === 'confirm') {
     return (
       <EDialog title={q.title ?? q.name} width={440} onClose={cancel} actions={<>

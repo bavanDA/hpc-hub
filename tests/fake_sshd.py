@@ -119,6 +119,10 @@ class FakeSshd:
         if self.server:
             ssh_async.soon(self.server.close)
 
+    def public(self) -> str:
+        """Its host key as a known_hosts line has it: the kind and the key."""
+        return " ".join(self.key.export_public_key().decode().split()[:2])
+
     def drop(self) -> None:
         """Every connection breaks, as when the network goes."""
         for conn in self.conns:

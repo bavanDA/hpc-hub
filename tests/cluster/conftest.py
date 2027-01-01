@@ -13,7 +13,7 @@ import sys
 
 import pytest
 
-from hpc_hub.core import ssh
+from hpc_hub.core import ssh, ssh_async
 
 from . import fake
 from .signin import Sessions
@@ -62,6 +62,7 @@ def sessions(cluster, monkeypatch, tmp_path):
     test), all disconnected after the test. OpenSSH keeps the login's host key in a known_hosts of the test's own,
     never in yours (~/.ssh/known_hosts)."""
     monkeypatch.setattr(ssh, "COMMON", [*ssh.COMMON, "-o", f"UserKnownHostsFile={tmp_path / 'known_hosts'}"])
+    monkeypatch.setattr(ssh_async, "KNOWN_HOSTS", tmp_path / "known_hosts")  # where a key you trust is saved
     made = Sessions(cluster)
     real = made.new
 

@@ -96,7 +96,8 @@ Each step ships with the GTK app still working, until the Tauri app has every pa
       used OpenSSH's ControlMaster before; `HPC_HUB_SSH=openssh` still picks that one, for the tests' OpenSSH
       stand-in; see "The closed login" below). One asyncssh connection per cluster: your keys in
       `%USERPROFILE%\.ssh` (`~/.ssh`) and the agent, then keyboard-interactive or password, answered by the
-      session's own questions (password, Duo push, code); known_hosts like `accept-new`; keepalives every 15 s.
+      session's own questions (password, Duo push, code); only keys in known_hosts (a new server's key is shown
+      first); keepalives every 15 s.
       Quick commands use shells kept open on it (the fastshell protocol), the rest channels of their own;
       `forward()` is asyncssh port forwarding. Code that starts `ssh.argv()` or `copy_argv()` itself (uploads,
       saves, transfers, salloc) gets `core/ssh_bridge.py`, which runs the command, or an SFTP copy, on that
@@ -155,7 +156,7 @@ lsof, Windows GetExtendedTcpTable and the process's token (`core/loopback.py`).
 
 Differences from OpenSSH that remain: asyncssh reads `~/.ssh/config` but ignores the options it doesn't know
 (`ControlMaster`, `ControlPath`, `UseKeychain`, ...); it checks `~/.ssh/known_hosts` and the computer's
-`/etc/ssh/ssh_known_hosts` (not the `known_hosts2` files; a new host is added to yours, `accept-new`), then the
+`/etc/ssh/ssh_known_hosts` (not the `known_hosts2` files; a new server's key is added to yours once you trust it, `new_host_key.py`), then the
 supported clusters' own keys HPC Hub comes with (`clusters/host_keys.py`: one of those hosts showing another key is
 refused, never trusted on first use; Yale's Bouchet still is, until its keys are added); and a key with a passphrase
 that isn't in your SSH agent is skipped instead of asked for. The phone's key goes into `authorized_keys` with

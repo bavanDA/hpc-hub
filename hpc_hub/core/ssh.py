@@ -29,7 +29,7 @@ from .paths import WINDOWS, no_window, runtime_dir
 from .text import t
 
 COMMON = [
-    "-o", "StrictHostKeyChecking=accept-new",
+    "-o", "StrictHostKeyChecking=yes",  # a new key is shown to you before the sign-in (new_host_key.py)
     # a login that doesn't answer for 3 minutes is closed: long enough for the Wi-Fi and the VPN to come back after
     # the laptop wakes, so the same login goes on and Duo isn't asked again (session.py _login_still_open)
     "-o", "ServerAliveInterval=15",
@@ -37,35 +37,41 @@ COMMON = [
 ]
 
 
-def _ssh_g_known(host: str, port: int) -> list[str]:
-    """The computer's known_hosts files OpenSSH reads for host: your ssh_config's GlobalKnownHostsFile, or OpenSSH's
-    default (ssh_known_hosts and ssh_known_hosts2), as ssh -G says them. [] when your config says none."""
-    from .ssh_async import SYSTEM_KNOWN_HOSTS
+def _ssh_g_known(host: str, port: int) -> tuple[list[str], list[str]]:
+    """The known_hosts files OpenSSH reads for host, the computer's and yours: your ssh_config's GlobalKnownHostsFile
+    and UserKnownHostsFile, or OpenSSH's defaults, as ssh -G says them. [] where your config says none."""
+    from .ssh_async import KNOWN_HOSTS, SYSTEM_KNOWN_HOSTS
+    found = {"globalknownhostsfile": [str(SYSTEM_KNOWN_HOSTS), str(SYSTEM_KNOWN_HOSTS) + "2"],
+             "userknownhostsfile": [str(KNOWN_HOSTS), str(KNOWN_HOSTS) + "2"]}
     try:
         res = subprocess.run(["ssh", "-G", "-p", str(port), "--", host], capture_output=True, text=True, timeout=10,
                              stdin=subprocess.DEVNULL, **no_window())
         for line in res.stdout.splitlines() if res.returncode == 0 else []:
             name, _, value = line.partition(" ")
-            if name.lower() == "globalknownhostsfile" and value.split():
-                return [f for f in value.split() if f.lower() != "none"]  # ssh takes "none" only alone
+            if name.lower() in found and value.split():
+                # ssh takes "none" only alone
+                found[name.lower()] = [f for f in value.split() if f.lower() != "none"]
     except (OSError, subprocess.SubprocessError) as e:
-        applog.note(f"ssh: ssh -G couldn't say the computer's known_hosts files ({type(e).__name__}); "
-                    "OpenSSH's defaults are used")
-    return [str(SYSTEM_KNOWN_HOSTS), str(SYSTEM_KNOWN_HOSTS) + "2"]
+        applog.note(f"ssh: ssh -G couldn't say the known_hosts files ({type(e).__name__}); OpenSSH's defaults are used")
+    return found["globalknownhostsfile"], found["userknownhostsfile"]
 
 
-_global_known_files = functools.lru_cache(maxsize=32)(_ssh_g_known)  # asked once per cluster, not per command
+_known_files = functools.lru_cache(maxsize=32)(_ssh_g_known)  # asked once per cluster, not per command
 
 
 def known_hosts_option(host: str, port: int = 22) -> list[str]:
-    """OpenSSH's GlobalKnownHostsFile for a cluster HPC Hub has keys for: those keys (clusters/host_keys.py, written to
-    a file of yours) and the computer's files, so it showing another key is refused, not trusted on first use. The
-    setting replaces the whole list, so the files OpenSSH would read are named too; any other host keeps it as is."""
+    """OpenSSH's own settings for the known_hosts files, where its usual ones miss a key. Each setting replaces a whole
+    list, so the files OpenSSH would read are named too.
+    UserKnownHostsFile: your ssh_config names other files than the one where HPC Hub saves a key you trust.
+    GlobalKnownHostsFile: for a cluster HPC Hub has keys for (clusters/host_keys.py, written to a file of yours)."""
     from ..clusters import host_keys
-    from .ssh_async import pinned_keys
+    from .ssh_async import KNOWN_HOSTS, pinned_keys
+    computer, yours = _known_files(host, port)
+    option = []
+    if os.path.normcase(KNOWN_HOSTS) not in [os.path.normcase(os.path.expanduser(f)) for f in yours]:
+        option = ["-o", "UserKnownHostsFile=" + " ".join(f'"{f}"' for f in (*yours, KNOWN_HOSTS))]
     if not pinned_keys(host, port):
-        return []
-    computer = _global_known_files(host, port)
+        return option
     shipped = runtime_dir() / "known_hosts.hpc-hub"
     try:
         if not shipped.is_file() or shipped.read_text() != host_keys.KNOWN:
@@ -74,8 +80,8 @@ def known_hosts_option(host: str, port: int = 22) -> list[str]:
             os.replace(tmp, shipped)
     except OSError as e:
         applog.note(f"ssh: HPC Hub's known hosts couldn't be written ({e}); the computer's are still read")
-        return []
-    return ["-o", "GlobalKnownHostsFile=" + " ".join(f'"{f}"' for f in (shipped, *computer))]
+        return option
+    return [*option, "-o", "GlobalKnownHostsFile=" + " ".join(f'"{f}"' for f in (shipped, *computer))]
 
 
 FAST_SHELLS = 3  # quick commands share these; more at once (or long ones) use plain ssh

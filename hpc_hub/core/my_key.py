@@ -204,7 +204,7 @@ def test_argv(key: MyKey, user: str, host: str, port: int = 22, command: str = "
     from .ssh import known_hosts_option
     return ["ssh", "-v", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-i", key.path,
             "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ConnectTimeout=15",
-            "-o", "StrictHostKeyChecking=accept-new", *known_hosts_option(host, port),
+            "-o", "StrictHostKeyChecking=yes", *known_hosts_option(host, port),
             "-o", "PreferredAuthentications=publickey",
             "-p", str(port), "-l", user, "--", host, command]
 
@@ -218,12 +218,13 @@ def probe_argv(key: MyKey, user: str, host: str, port: int = 22) -> list[str]:
 # what the sign-in test found, by reason: its words in hpc_hub/locales/en.json (the app shows them by reason too)
 TEST = {"ok": "clusters.login.test.ok", "not_yet": "clusters.login.test.notYet", "no_vpn": "clusters.login.test.noVpn",
         "unreachable": "clusters.login.test.unreachable", "host_key": "clusters.login.test.hostKey",
+        "new_key": "clusters.login.test.newKey",
         "unfinished": "clusters.login.test.unfinished", "no_ssh": "clusters.login.test.noSsh"}
 
 
 @dataclass
 class Result:
-    reason: str  # a key of TEST: ok, not_yet, no_vpn, unreachable, host_key, unfinished, no_ssh
+    reason: str  # a key of TEST: ok, not_yet, no_vpn, unreachable, host_key, new_key, unfinished, no_ssh
     who: str = ""  # "Yale", for the sentence
     last: str = ""  # ssh's last words, for "unfinished"
     output: str = ""  # what the command printed (test's command), never in json()
@@ -258,6 +259,8 @@ def verdict(output: str, code: int, who: str, vpn: bool = False) -> Result:
         return Result("ok", who)  # partial success: the key is in, Duo comes next
     if UNREACHABLE.search(output):
         return Result("no_vpn" if vpn else "unreachable", who)
+    if re.search(r"No \S+ host key is known for ", output):  # OpenSSH, told to take known keys only
+        return Result("new_key", who)
     if "Host key verification failed" in output or "REMOTE HOST IDENTIFICATION HAS CHANGED" in output:
         return Result("host_key", who)
     if "Permission denied" in output:
@@ -315,6 +318,8 @@ def test_asyncssh(key: MyKey, user: str, cfg, command: str = "") -> Result:
     except ssh_async.SshError as e:
         if SECOND_STEP.search(" ".join(asked)):
             return Result("ok", cfg.who)
+        if master._unknown:
+            return Result("new_key", cfg.who)
         if "Host key verification failed" in str(e) and not master._reached:  # a jump host's key, not the cluster's
             return Result("unfinished", cfg.who, str(e))
         return verdict(str(e).replace("SSH login timed out", "Connection timed out"), 255, cfg.who, cfg.vpn.enabled)

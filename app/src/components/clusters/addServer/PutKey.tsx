@@ -8,6 +8,7 @@ import { copyText } from '../../app/clipboard'
 import { EButton } from '../../e/EButton'
 import { Spinner } from '../../ui/Spinner'
 import { setDraft } from './draft'
+import { useTrust } from './useTrust'
 
 const tabs = () => import('../../terminals/tabs')
 
@@ -20,12 +21,15 @@ export function PutKey({ target, publicKey }: { target: Target; publicKey: strin
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState('')
+  const { trusted, ask } = useTrust()
 
   const openTerminal = () => {
     setBusy(true)
     setError('')
-    call<{ argv: string[]; title: string }>('servers.copy_key_terminal', target)
+    trusted(target)  // your password goes only to a server whose key you know
+      .then((yes) => yes ? call<{ argv: string[]; title: string }>('servers.copy_key_terminal', target) : null)
       .then(async (r) => {
+        if (!r) return;
         (await tabs()).openCommand(r.title, r.argv)
         setDraft({ left: true })  // the window comes back on Clusters, asking to press Add server again
         go('terminals')
@@ -60,6 +64,7 @@ export function PutKey({ target, publicKey }: { target: Target; publicKey: strin
         </div>
       </div>
       {error && <p className="pt-1.5 text-sm text-bad">{error}</p>}
+      {ask}
     </div>
   )
 }
