@@ -85,7 +85,7 @@ describe('your pictures, small, with a click to see them whole', () => {
     const img = conf.app.security.csp.split(';').map((x) => x.trim()).find((x) => x.startsWith('img-src')) ?? ''
     expect(img.split(/\s+/)).toContain('data:')
     expect(img).not.toContain('blob:')
-    expect(view).toContain('const url = `data:${blob.type};base64,${data}`')
+    expect(view).toContain('const url = pictureUrl(blob.type, data)')
     expect(view).not.toContain('createObjectURL')
   })
   it('whole, with nothing but the picture: never its file name (2026-12-06 owner: "why do you show the name")', async () => {

@@ -62,7 +62,8 @@ def here(tmp_path, monkeypatch):
     monkeypatch.setattr(methods, "hub", lambda: SimpleNamespace(connected=lambda c: s))
     monkeypatch.setattr(methods, "_jobs", {})
     yield SimpleNamespace(home=tmp_path, ssh=ssh, s=s)
-    ssh.on_login("tmux kill-server")
+    if sys.platform == "linux":  # only the tests with a real tmux started one
+        ssh.on_login("tmux kill-server")
 
 
 def until(step, tool="claude"):

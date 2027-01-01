@@ -31,7 +31,7 @@ import { useToast } from '../useToast'
 import { call, type CallError } from '../../rpc'
 import { codexSlug, effortChoices, effortLine, effortValue, modelChoices, modelLine, type CodexModel } from './codexModels'
 import { AGY_FALLBACK, agentEffortChoices, agentModelChoices, agentModelCommand, CURSOR_FALLBACK, type AgentModel } from './agentModels'
-import { imageIn, toBase64 } from '../terminals/imageData'
+import { pictureUrl, imageIn, toBase64 } from '../terminals/imageData'
 import type { Tab } from '../terminals/tabs'
 import { chatAgentOf, CHAT_AGENTS } from './agents'
 import { change, during, held, landed as pasted, newId, useHeld, type Held } from './held'
@@ -653,7 +653,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     // a data: address, not a blob: one: the app's CSP shows pictures only from itself and data: (tauri.conf.json;
     // 2026-12-06, a blob: one showed only "Pasted picture" in the app, though it showed in the browser)
     return during(toBase64(blob).then((data) => {
-      const url = `data:${blob.type};base64,${data}`
+      const url = pictureUrl(blob.type, data)
       setPics((ps) => [...ps, { id, url, path: null }])
       void during(call<string>('terminals.paste_image', { cluster: tab.cluster, data, kind: blob.type }).then((path) => {
         rememberPicture(path, url)

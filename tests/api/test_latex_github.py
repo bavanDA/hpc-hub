@@ -10,8 +10,8 @@ import tarfile
 
 import pytest
 
+from hpc_hub.agents.work import PATH_LINE
 from hpc_hub.api.methods.latex import github
-from hpc_hub.api.methods.tools import PATH_LINE
 from tests.helpers import GNU_PATH, on_linux_cluster
 
 
