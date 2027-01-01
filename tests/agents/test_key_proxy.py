@@ -16,7 +16,7 @@ import pytest
 
 from hpc_hub.agents import key_links, key_proxy, key_relay
 from hpc_hub.core import credentials
-from hpc_hub.core.ssh import SshError
+from hpc_hub.core.ssh import REFUSED, SshError
 
 KEY = "sk-ant-" + "k" * 40
 TAB = "hpchub-claude-123-ab12cd34"
@@ -252,6 +252,11 @@ def test_an_answer_cut_short_is_never_free(streamed, monkeypatch):
     assert u.end() == {"output_tokens": 20 * key_proxy.A_SECOND, "input_tokens": 10_000}
 
 
+def test_an_answer_nobody_waited_for_counts_from_when_it_was_asked(monkeypatch):
+    monkeypatch.setattr(key_proxy.time, "monotonic", lambda: 130.0)
+    assert key_proxy.Usage(False, "claude-opus-5-6", 400, 100.0).end()["output_tokens"] == 30 * key_proxy.A_SECOND
+
+
 def test_a_big_request_is_set_aside_with_what_it_reads():
     p = a_pass(dollars=5)
     p.begin("claude-opus-5-6", 4_000_000)  # about a million tokens: 4 dollars
@@ -380,11 +385,11 @@ class Node:
         self.home = home
         self.env = {"HOME": str(home), "PATH": os.environ["PATH"]}
         self.streams: list[subprocess.Popen] = []
-        self.away = False
+        self.away, self.why = False, "no way there"
 
     def open_stream(self, command):
         if self.away:
-            raise SshError("no way there")
+            raise SshError(self.why)
         mine, theirs = socket.socketpair()
         with theirs:
             self.streams.append(subprocess.Popen(["sh", "-c", command], stdin=theirs, stdout=theirs, env=self.env))
@@ -558,6 +563,37 @@ def test_a_node_that_is_gone_ends_its_passes(node, monkeypatch):
 
 
 @linux
+def test_a_node_whose_streams_are_all_taken_is_not_gone(node, monkeypatch):
+    monkeypatch.setattr(key_links, "NODE_GONE", 0.3)
+    monkeypatch.setattr(key_links, "TRY_AGAIN", (0.2,))
+    links = key_links.Links()
+    p = a_pass()
+    links.open(p, lambda: node)
+    links.add(p)
+    node.away, node.why = True, f"ssh: {REFUSED} (2 streams are open already)"
+    node.streams[-1].kill()
+    time.sleep(1.5)
+    assert links.live() == [p] and not p.stopped
+    links.stop()
+
+
+@linux
+def test_a_tab_that_ends_while_nobody_is_there_gives_its_pass_back_later(api, node, monkeypatch):
+    monkeypatch.setattr(key_relay, "HOLDER", key_relay.HOLDER.replace("time.sleep(20)", "time.sleep(0.5)"))
+    links = key_links.Links()
+    p = a_pass()
+    node.write(p.token)
+    with node.tab() as tab:
+        tab.stdout.readline()
+        tab.stdin.close()
+        tab.wait(20)
+    time.sleep(4)  # it has noticed, and found nobody
+    links.open(p, lambda: node)
+    links.add(p)
+    until(lambda: p.stopped)
+
+
+@linux
 def test_when_the_time_is_over_the_node_says_so_by_itself(node):
     node.dir.mkdir(parents=True)
     node.write("hpchub-x", seconds=0)
@@ -613,3 +649,17 @@ def test_a_stream_that_is_not_our_link_is_dropped():
         mux = key_relay.Mux(mine, lambda conn: None)
         assert not mux.ready(2)
         mux.close()
+
+
+@linux
+def test_a_chat_without_the_key_is_forgotten_in_every_job(node):
+    """Its file from a job that has ended would turn the key on again when you continue the chat."""
+    def sh(line):
+        return subprocess.run(["bash", "-c", line], env=node.env, capture_output=True, text=True, timeout=30).stdout
+    node.dir.mkdir(parents=True)
+    for name in ("hpchub-claude-1-3f2a9c1e", "hpchub-claude-2-3f2a9c1e", "hpchub-claude-1-other123"):
+        (node.dir / name).write_text("x")
+    assert sh(key_relay.had_file("3f2a9c1e")) == "here\n"
+    sh(key_relay.forget("3f2a9c1e"))
+    assert sh(key_relay.had_file("3f2a9c1e")) == ""
+    assert [f.name for f in node.dir.iterdir()] == ["hpchub-claude-1-other123"]

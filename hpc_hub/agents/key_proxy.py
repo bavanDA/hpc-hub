@@ -151,10 +151,11 @@ class Pass:
 class Usage:
     """Reads the usage out of an answer as it goes by, streamed or whole. Nothing of it is kept."""
 
-    def __init__(self, streamed: bool, model: str, size: int = 0):
-        """size: bytes of the request, for an answer that ends before it says what it read."""
+    def __init__(self, streamed: bool, model: str, size: int = 0, began: float | None = None):
+        """size: bytes of the request, began: when it was sent (time.monotonic()), for an answer that ends before it
+        says what it used."""
         self.streamed, self.model, self.usage = streamed, model, {}
-        self._size, self._began = size, time.monotonic()
+        self._size, self._began = size, time.monotonic() if began is None else began
         self._rest = b""
         self._letters = 0
         self._whole = False  # the last usage of a stream came
@@ -324,7 +325,7 @@ class Handler(BaseHTTPRequestHandler):
         return ask
 
     def _forward(self, p: Pass, body: bytes, ask: dict, key: str, counts: bool) -> float:
-        api = _connect()
+        api, began = _connect(), time.monotonic()
         try:
             try:
                 api.request(self.command, self.path, body or None, headers_for(self.headers, key))
@@ -341,7 +342,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._back(answer, [why])
                 return 0.0
             streamed = "text/event-stream" in (answer.getheader("content-type") or "")
-            usage = Usage(streamed, str(ask.get("model") or ""), len(body))
+            usage = Usage(streamed, str(ask.get("model") or ""), len(body), began)
             try:
                 self._back(answer, self._pieces(answer, p, usage if counts and answer.status == 200 else None))
             finally:

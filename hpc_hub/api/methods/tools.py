@@ -254,7 +254,7 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
             agent_keys.give(s, cluster, node.node, name, title, c)
             line = key_relay.claude_env(name) + line
     elif a is catalog.CLAUDE and chat_id and not tmux.runs(s.ssh, name, node.node):
-        agent_keys.not_here(s, name)
+        agent_keys.not_here(s, chat_id)
     return _tab(s, node, name, line, folder, title,
                 tmux.AGENT_COLORS.get(a.id, ""))
 

@@ -60,12 +60,12 @@ def had(s, chat_id: str) -> bool:
 def ended(s, cluster: str, tab: str) -> None:
     """The tab is gone: so is its pass, and its file there."""
     if LINKS.stop(cluster, tab):
-        not_here(s, tab)
+        s.ssh.run(key_relay.remove(tab), timeout=30)
 
 
-def not_here(s, tab: str) -> None:
-    """The tab starts without the key: no file from before says otherwise to Restart."""
-    s.ssh.run(key_relay.remove(tab), timeout=30)
+def not_here(s, chat_id: str) -> None:
+    """The chat starts without the key: no file from before says otherwise when you restart or continue it."""
+    s.ssh.run(key_relay.forget(chat_id[:8]), timeout=30)
 
 
 @method("agent_keys.state")

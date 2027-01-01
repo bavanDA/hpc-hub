@@ -153,16 +153,29 @@ def watch():
 
 
 def goodbye():
-    # the tab ended: its pass isn't needed any more
-    s = link()
-    if s is not None and not isinstance(s, str):
+    # the tab ended: its pass isn't needed any more. HPC Hub away: again, until the pass is over or not this tab's
+    while True:
         try:
-            s.settimeout(10)
-            s.sendall(b"DELETE /tab HTTP/1.1\r\nAuthorization: Bearer " + token.encode() +
-                      b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-            s.recv(1000)
+            with open(tab) as f:
+                if f.readline().strip() != token:
+                    return
         except OSError:
-            pass
+            return
+        s = link()
+        if isinstance(s, str):
+            return
+        if s is not None:
+            try:
+                s.settimeout(10)
+                s.sendall(b"DELETE /tab HTTP/1.1\r\nAuthorization: Bearer " + token.encode() +
+                          b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                if s.recv(1000):
+                    return
+            except OSError:
+                pass
+            finally:
+                s.close()
+        time.sleep(20)
 
 
 threading.Thread(target=watch, daemon=True).start()
@@ -333,6 +346,11 @@ def had_file(tag: str) -> str:
 
 def remove(tab: str) -> str:
     return f'rm -f "$HOME/{DIR}/{_safe(tab)}"'
+
+
+def forget(tag: str) -> str:
+    """Removes what had_file looks for: the files of all of a chat's tabs, those of jobs that have ended too."""
+    return f'rm -f "$HOME/{DIR}/"*-{_safe(tag)}'
 
 
 def claude_env(tab: str) -> str:

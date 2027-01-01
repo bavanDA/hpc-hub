@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 
 from ..core import applog, credentials
-from ..core.ssh import SshError
+from ..core.ssh import REFUSED, SshError
 from ..core.text import t
 from . import key_proxy, key_relay
 
@@ -136,6 +136,7 @@ class Link(threading.Thread):
         self.links, self.cluster, self.node, self.login = links, cluster, node, login
         self.up = threading.Event()
         self.why = ""
+        self._full = False  # the last try got no stream because other things hold them all
         self.ended = False
         self._mux: key_relay.Mux | None = None
         self._wake = threading.Event()
@@ -157,7 +158,7 @@ class Link(threading.Thread):
                     return
             if self._once():
                 tries, since = 0, None
-            elif self.login() is None:
+            elif self._full or self.login() is None:
                 since = None
             else:
                 since = since or time.monotonic()
@@ -175,8 +176,10 @@ class Link(threading.Thread):
         try:
             stream = ssh.open_stream(key_relay.link_command(link_name(self.node), self.node))  # type: ignore[attr-defined]
         except (SshError, OSError) as e:
+            self._full = REFUSED in str(e)
             self._say(str(e) or type(e).__name__)
             return False
+        self._full = False
         mux = key_relay.Mux(stream, self._serve)
         if not mux.ready(FIRST_WAIT - 5):
             mux.close()

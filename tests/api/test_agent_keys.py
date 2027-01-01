@@ -62,7 +62,7 @@ def test_only_a_chat_that_had_it_goes_on_with_the_key(keyed):
     keyed.links.stop()
     assert "ANTHROPIC_BASE_URL" not in line(tools.agent_start("wulver", "claude", "~/x"))  # a new one
     assert "ANTHROPIC_BASE_URL" not in line(tools.agent_start("wulver", "claude", "~/x", chat_id=chat))
-    assert any("rm -f" in c and "3f2a9c1e" in c for c in keyed.s.ssh.ran)  # so that Restart doesn't find it either
+    assert any("rm -f" in c and "*-3f2a9c1e" in c for c in keyed.s.ssh.ran)  # so that no later start finds it either
     keyed.s.ssh.answers["grep -q -- '-3f2a9c1e$'"] = "here\n"
     assert "ANTHROPIC_BASE_URL" in line(tools.agent_start("wulver", "claude", "~/x", chat_id=chat))
 
