@@ -292,6 +292,16 @@ class Hub:
         return self.question("confirm", {"cluster": cluster, "name": name, "title": title, "prompt": text,
                                          **({"yes": yes} if yes else {})}, sign_in=sign_in) == "yes"
 
+    def trust_server(self, cfg, key) -> bool:
+        """A server's key nobody on this computer knows yet: shown, and trusted only by your own answer
+        (new_host_key.settle)."""
+        address = cfg.host if cfg.port == 22 else f"{cfg.host}:{cfg.port}"
+        return self.question("confirm", {
+            "cluster": cfg.id, "name": cfg.name, "title": t("backend.servers.hostKey.title"),
+            "prompt": t("backend.servers.hostKey.ask", name=cfg.name, address=address, kind=key.kind,
+                        fingerprint=key.fingerprint),
+            "yes": t("backend.servers.hostKey.trust"), "host_key": key.json()}) == "yes"
+
     def pick_browser(self, s: ClusterSession) -> str:
         """Where to sign in to the VPN: the choice saved in the cluster's settings (vpn.browser), never a question
         in the middle of connecting. "" = the app's window, chrome_window.CHOICE = our Chrome window (when there is

@@ -1,7 +1,7 @@
 // Add a server in the browser. ?nodefaultkey: ~/.ssh has no default key. ?newkeythere: ~/.ssh/hpchub_ed25519 is
 // there already. ?servertest=not_yet|unreachable: what Check finds whatever the key. Else a key made here isn't on
 // the server until Open Terminal ran (servers.copy_key_terminal), and every other key signs in.
-import type { Cluster, Machine, MyKey, ServerCheck, ServerKeys } from '../types/clusters'
+import type { Cluster, HostKey, Machine, MyKey, ServerCheck, ServerKeys } from '../types/clusters'
 import { demoAdd, demoClusters, demoRemove, demoServer } from './clusters'
 
 const q = new URLSearchParams(typeof location === 'undefined' ? '' : location.search)
@@ -12,6 +12,7 @@ const MACHINE: Machine = { os: 'Ubuntu 24.04', cores: 32, mem_gb: 125, gpus: ['N
   hostname: 'n0042' }
 
 let made: MyKey | null = null
+const trusted = new Set<string>()  // servers whose key you trusted: "host:port"
 const onServer = new Set<string>()  // keys Open Terminal put on a server: "host key"
 
 const slow = <T>(value: () => T, ms = 900) =>
@@ -53,6 +54,20 @@ export const answers = {
     if (!path.includes('.ssh/')) throw new Error(`${path} isn't an SSH key.`)
     const file = path.split('/').pop() ?? path
     return { ...key(file, 'ExampleOnlyAKeyYouHadBefore', 'Mar 2025'), path }
+  }, 300),
+  'servers.host_key': ({ host, port }: { host: string; port: number }): Promise<HostKey> => slow(() => {
+    const state = (q.get('hostkey') ?? (trusted.has(`${host}:${port}`) ? 'known' : 'new')) as HostKey['state']
+    const words = { known: '', new: '',
+      changed: `${host} shows another key than the one you trusted before, so HPC Hub did not sign in. Ask the person who runs the server if they changed it.`,
+      revoked: `${host} shows a key that is marked as not to be trusted any more, so HPC Hub did not sign in. Ask the person who runs the server.`,
+      unreachable: `Can't reach ${host} on port ${port}. Check the address and the port. Some servers answer only on the campus network or its VPN. Nothing was sent or saved.` }
+    return { state, host, port, kind: 'ED25519', fingerprint: 'SHA256:q7Jm2xVt0sLrYc9eNfWbA4uKzP1dHgTi8oRkXj5MvEw',
+      trusted: state === 'changed' ? [{ kind: 'ED25519', fingerprint: 'SHA256:Zk3hRn8yQpB6wUfT1aXcJe0vLmS9gDoI4iNrY7tHxKu' }] : [],
+      text: words[state], entry: port === 22 ? host : `[${host}]:${port}` }
+  }, 500),
+  'servers.trust_key': ({ host, port }: { host: string; port: number }) => slow(() => {
+    trusted.add(`${host}:${port}`)
+    return { trusted: true }
   }, 300),
   'servers.check': (p: { host: string; port: number; user: string; key: string }) => slow(() => check(p), 1200),
   'servers.copy_key_terminal': ({ host, port, user, key: path }: { host: string; port: number; user: string; key: string }) => {

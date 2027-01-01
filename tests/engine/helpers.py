@@ -119,6 +119,11 @@ class Server:
         who = self.person("connect", "wulver")
         who.sees("UCID on Wulver (NJIT):")
         who.types(user)
+        known = self.home / ".ssh" / "known_hosts"
+        if not known.exists() or not known.stat().st_size:  # the first time: the server's key, before the password
+            who.sees("Fingerprint: SHA256:")
+            who.sees("(y/N)")
+            who.types("y")
         who.sees(f"Password for {user} on Wulver (NJIT):")
         who.types(password)
         return who

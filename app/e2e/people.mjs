@@ -69,6 +69,8 @@ async function people(s) {
     await fill(text('clusters.addServer.user'), 'jdoe')
     await fill(text('clusters.addServer.port'), `\uE010\uE003\uE003${port}`)  // End, then the 22 goes
     await press(text('clusters.addServer.add'))
+    await see(there('ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub').split(' ')[1], 30_000)  // its key is new here
+    await press(text('clusters.addServer.trust.yes'))
     await press(text('clusters.card.connect'), 60_000)
     await see(text('clusters.card.status.connected'), 60_000)
     const { result } = await ask(s, 'clusters.list')

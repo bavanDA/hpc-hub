@@ -179,6 +179,7 @@ export type Question = {
   name: string
   yes?: string  // confirm: the main button's words (else Set up)
   title?: string  // confirm: answered "yes", or null for no; a sign-in that isn't the VPN's (a portal)
+  host_key?: HostKey  // confirm: a server's key to trust (prompt says the same in words)
   prompt?: string
   default?: string
   note?: string  // web-login: what to say under the waiting dialog; code: what to type (else the authenticator's code)
@@ -217,8 +218,13 @@ export type MyKey = { path: string; file: string; kind: string; public: string; 
 /** A login test with only the key (keys.test). kind "wait": the cluster doesn't know the key yet. */
 export type KeyTest = {
   ok: boolean; text: string; kind: 'ok' | 'wait' | 'error'
-  reason?: 'ok' | 'not_yet' | 'no_vpn' | 'unreachable' | 'host_key' | 'unfinished' | 'no_ssh'; last?: string
+  reason?: 'ok' | 'not_yet' | 'no_vpn' | 'unreachable' | 'host_key' | 'new_key' | 'unfinished' | 'no_ssh'; last?: string
 }
+
+/** A server's own key (servers.host_key). Only a new one can be trusted. text: why it is refused, or not reached. */
+export type HostKey = { state: 'known' | 'new' | 'changed' | 'revoked' | 'unreachable'; host: string; port: number
+  kind: string; fingerprint: string; trusted: { kind: string; fingerprint: string }[]; text: string
+  entry: string }  // changed: the name on the known key's line, for ssh-keygen -R
 
 /** The keys an added server can use (servers.keys): only the *.pub files in ~/.ssh are listed. */
 export type ServerKeys = { default: MyKey | null; keys: { file: string; path: string; kind: string }[]

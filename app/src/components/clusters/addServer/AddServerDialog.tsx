@@ -14,9 +14,10 @@ import { clearDraft, setDraft, useDraft } from './draft'
 import { KeyChoice } from './KeyChoice'
 import { addressFields, checkedFor, chosenKey, firstChoice, portOf } from './pick'
 import { PutKey } from './PutKey'
+import { useTrust } from './useTrust'
 
 /** Name, address, user name, port and a key; Add server signs in with the key and reads the machine, and adds it
- *  only if that worked; else it says why (2026-12-15 owner: "just add server is enough, when I click on add server,
+ *  only if that worked; else it says why. A server this computer doesn't know shows its key first (useTrust) (2026-12-15 owner: "just add server is enough, when I click on add server,
  *  it would check it as well"; there was a Check button first). The form lives in draft.ts, so it is still there
  *  after the Terminal tab. */
 export function AddServerDialog() {
@@ -24,8 +25,9 @@ export function AddServerDialog() {
   const d = useDraft()
   const [keys, setKeys] = useState<ServerKeys | null>(null)
   const [check, setCheck] = useState<{ result: ServerCheck; for: string } | null>(null)
-  const [busy, setBusy] = useState<'' | 'check' | 'add'>('')
+  const [busy, setBusy] = useState<'' | 'key' | 'check' | 'add'>('')
   const [error, setError] = useState('')
+  const { trusted, ask } = useTrust(d.name.trim())
 
   useEffect(() => {
     call<ServerKeys>('servers.keys')
@@ -56,12 +58,18 @@ export function AddServerDialog() {
   // sign in and read the machine, then add it with what was read; a sign-in that didn't work adds nothing
   const add = () => {
     if (!canAdd || !target) return
-    setBusy('check')
+    setBusy('key')
     setError('')
     const asked = now
     const name = d.name.trim() || target.host.slice(0, 60)  // a name has at most 60 characters (backend NAME_LIMIT)
-    call<ServerCheck>('servers.check', target)
+    trusted(target)
+      .then((yes) => {
+        if (!yes) return null
+        setBusy('check')
+        return call<ServerCheck>('servers.check', target)
+      })
       .then((result) => {
+        if (!result) return setBusy('')  // not trusted: nothing was sent, and the form stays
         setCheck({ result, for: asked })
         setDraft({ left: false })
         if (!result.ok) return setBusy('')
@@ -74,7 +82,7 @@ export function AddServerDialog() {
 
   const note = result ? null : d.left ? t('clusters.addServer.back') : null
 
-  return (
+  return (<>
     <EDialog title={t('clusters.addServer.title')} width={720} onClose={clearDraft} actions={<>
       <EButton onClick={clearDraft}>{t('common.cancel')}</EButton>
       <EButton kind="primary" disabled={!canAdd} onClick={add}>
@@ -96,12 +104,13 @@ export function AddServerDialog() {
         <button type="submit" hidden />
         <KeyChoice keys={keys} d={d} onPicked={() => setError('')} />
         {showPut && target && key && <PutKey target={target} publicKey={key.public} />}
-        {busy === 'check' && <p className="flex items-center gap-2 text-sm text-dim"><Spinner size={14} />
-          {t('clusters.addServer.checking')}</p>}
-        {busy !== 'check' && result && <CheckResult check={result} />}
-        {busy !== 'check' && note && <p role="status" className="text-sm text-warn">{note}</p>}
+        {(busy === 'key' || busy === 'check') && <p className="flex items-center gap-2 text-sm text-dim"><Spinner size={14} />
+          {t(busy === 'key' ? 'clusters.addServer.readingKey' : 'clusters.addServer.checking')}</p>}
+        {(!busy || busy === 'add') && result && <CheckResult check={result} />}
+        {(!busy || busy === 'add') && note && <p role="status" className="text-sm text-warn">{note}</p>}
         {error && <p className="text-sm text-bad">{error}</p>}
       </form>
     </EDialog>
-  )
+    {ask}
+  </>)
 }

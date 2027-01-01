@@ -29,7 +29,8 @@ def test_every_reason_has_words():
         assert isinstance(text.lookup(key), str), reason
         said = my_key.Result(reason, "Yale", "ssh: something").text
         assert getattr(said, "key", key) == key
-    assert set(my_key.TEST) == {"ok", "not_yet", "no_vpn", "unreachable", "host_key", "unfinished", "no_ssh"}
+    assert set(my_key.TEST) == {"ok", "not_yet", "no_vpn", "unreachable", "host_key", "new_key", "unfinished",
+                                "no_ssh"}
 
 
 def test_the_test_result_reaches_the_app_by_key():

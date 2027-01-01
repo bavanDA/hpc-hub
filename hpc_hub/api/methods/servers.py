@@ -28,7 +28,8 @@ ZONE = re.compile(r"[A-Za-z0-9_.-]{1,32}")  # the network card after an IPv6 add
 USER = re.compile(r"(?:[A-Za-z0-9._][A-Za-z0-9._-]*\\)?[A-Za-z0-9._][A-Za-z0-9._+@-]*")
 # what Check's reasons (my_key.Result) say for a server
 CHECK = {"ok": "ok", "not_yet": "notYet", "no_vpn": "unreachable", "unreachable": "unreachable",
-         "host_key": "hostKey", "unfinished": "unfinished", "no_ssh": "noSsh", "no_answer": "noAnswer"}
+         "host_key": "hostKey", "new_key": "newKey", "unfinished": "unfinished", "no_ssh": "noSsh",
+         "no_answer": "noAnswer"}
 
 
 # -- what you typed ----------------------------------------------------------------------------------------------
@@ -147,6 +148,26 @@ def use_key(path: str) -> dict:
 
 # -- check and put the key there -----------------------------------------------------------------------------------
 
+@method("servers.host_key", slow=True)
+def host_key(host: str, port: int, user: str = "") -> dict:
+    """The server's host key, read without signing in (new_host_key.HostKey): {state: known, new, changed, revoked or
+    unreachable, kind, fingerprint, trusted, text}. The window asks for it before Check and before Open Terminal. user:
+    for the Match lines of your ssh_config; it isn't sent."""
+    from ...core import new_host_key  # only now: it loads asyncssh
+    host, port, user = _address(host, port, user or "user")
+    return new_host_key.look(host, port, user).json()
+
+
+@method("servers.trust_key", slow=True)
+def trust_key(host: str, port: int, fingerprint: str) -> dict:
+    """You compared the key host_key just showed and trust it: saved in your known_hosts. No other key can be saved
+    here, and none that is there is replaced."""
+    from ...core import new_host_key
+    host, port, _ = _address(host, port, "user")
+    new_host_key.trust(host, port, _text(fingerprint, "fingerprint", 200))
+    return {"trusted": True}
+
+
 def _check_json(result: my_key.Result, host: str) -> dict:
     """my_key's result in a server's words, with what PROBE read when it signed in: {ok, reason, text, kind, last,
     machine?, slurm?}."""
@@ -203,7 +224,7 @@ def copy_key_argv(host: str, port: int, user: str, line: str) -> list[str]:
     the key there. No key and no shared login are tried, so the password is asked even where a key works. A
     supported cluster's host keys are the ones HPC Hub came with, as in Check."""
     return ["ssh", "-o", "PubkeyAuthentication=no", "-o", "ControlMaster=no", "-o", "ControlPath=none",
-            "-o", "StrictHostKeyChecking=accept-new", *ssh.known_hosts_option(host, port),
+            "-o", "StrictHostKeyChecking=yes", *ssh.known_hosts_option(host, port),
             "-o", "PreferredAuthentications=keyboard-interactive,password",
             "-p", str(port), "-l", user, "--", host, f"sh -c {shlex.quote(put_key_script(line, host))}"]
 

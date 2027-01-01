@@ -5,7 +5,6 @@ three scripts."""
 import errno
 import os
 import threading
-from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -279,13 +278,9 @@ def _closed_folder(sshd, monkeypatch) -> None:
     monkeypatch.setattr(Path, "is_file", closed)
 
 
-def _turn_taken(sshd, monkeypatch) -> None:
-    @contextmanager
-    def taken(spin=0.0):
-        raise TimeoutError("another HPC Hub is adding a key")
-        yield
-    monkeypatch.setattr(ssh_async, "_known_hosts_turn", taken)
-    monkeypatch.setattr(ssh_async, "KNOWN_WAIT", 0.1)
+def _forgotten(sshd, monkeypatch) -> None:
+    """Nothing is known of the server any more, and nobody is there to be asked."""
+    ssh_async.KNOWN_HOSTS.write_text("")
 
 
 def _changed(sshd, monkeypatch) -> None:
@@ -296,7 +291,7 @@ def _changed(sshd, monkeypatch) -> None:
 
 REASONS = [(_unreadable, "you have no access to it"), (_slow_disk, "its disk doesn't answer"),
            (_no_way_to_the_disk, "its disk doesn't answer"), (_closed_folder, "you have no access to it"),
-           (_turn_taken, "Another HPC Hub on this computer"), (_changed, "is not the server it was before")]
+           (_forgotten, "doesn't know 127.0.0.1's key"), (_changed, "is not the server it was before")]
 
 
 @pytest.mark.parametrize("factor", ["duo", "code"])
@@ -318,8 +313,8 @@ def test_the_key_test_says_why_the_servers_key_was_refused(cluster, sshd, monkey
     cfg, _, tmp = cluster
     refuse(sshd, monkeypatch)
     got = my_key.test_asyncssh(my_key.MyKey(str(tmp / "id"), "ed25519", "", 0.0), "u", cfg)
-    if refuse is _changed:
-        assert got.reason == "host_key", got
+    if refuse in (_changed, _forgotten):
+        assert got.reason == ("host_key" if refuse is _changed else "new_key"), got
     else:
         assert got.reason == "unfinished" and said in got.last and said in got.text, got
 
@@ -333,3 +328,55 @@ def test_the_key_test_names_a_jump_host_that_isnt_known(cluster, monkeypatch):
     monkeypatch.setattr(asyncssh, "create_connection", refused)
     got = my_key.test_asyncssh(my_key.MyKey(str(tmp / "id"), "ed25519", "", 0.0), "u", cfg)
     assert got.reason == "unfinished" and "jump host jump.example" in got.last and got.last in got.text, got
+
+
+# -- a server whose key isn't known yet --------------------------------------------------------------------------------
+
+class Trusting(Recorder):
+    """Somebody is there to be shown a new server's key."""
+
+    def __init__(self, answer: bool, sshd):
+        super().__init__()
+        self.answer, self.sshd, self.shown = answer, sshd, []
+
+    def trust_server(self, cfg, key):
+        self.shown.append((cfg.id, key.fingerprint, list(self.sshd.users)))
+        return self.answer
+
+
+@pytest.mark.parametrize("answer", [True, False], ids=["trusted", "cancelled"])
+def test_connect_shows_a_new_servers_key_before_it_sends_anything(cluster, sshd, answer):
+    cfg, askpass, _ = cluster
+    ssh_async.KNOWN_HOSTS.write_text("")
+    rec = Trusting(answer, sshd)
+    s = ClusterSession(cfg, askpass, rec)
+    s.connect(Login("u", "pw"), None)
+    assert rec.done.wait(30)
+    assert rec.shown == [("t", sshd.key.get_fingerprint(), [])]  # once, and no user name had gone out by then
+    if answer:
+        assert s.state == State.CONNECTED, s.detail
+        assert sshd.public() in ssh_async.KNOWN_HOSTS.read_text()
+        s.disconnect()
+    else:
+        assert s.state == State.ERROR and "didn't trust" in s.detail and not s.wrong_password
+        assert sshd.users == [] and sshd.duo == [] and ssh_async.KNOWN_HOSTS.read_text() == ""
+
+
+def test_a_reconnect_by_itself_never_asks(cluster, sshd):
+    """Nobody may be there: it stops, and the card says what to press."""
+    cfg, askpass, _ = cluster
+    ssh_async.KNOWN_HOSTS.write_text("")
+    rec = Trusting(True, sshd)
+    s = ClusterSession(cfg, askpass, rec)
+    s.connect(Login("u", "pw"), None, auto=True)
+    assert rec.done.wait(30)
+    assert s.state == State.ERROR and "Press Connect" in s.detail, s.detail
+    assert rec.shown == [] and sshd.users == [] and ssh_async.KNOWN_HOSTS.read_text() == ""
+
+
+def test_a_password_is_not_checked_at_a_server_whose_key_is_new(cluster, sshd):
+    from hpc_hub.connect import login_check
+    cfg, askpass, _ = cluster
+    ssh_async.KNOWN_HOSTS.write_text("")
+    got = login_check.check(cfg, askpass, "u", "pw")
+    assert got["ok"] is None and "key first" in got["text"] and sshd.users == []

@@ -86,6 +86,7 @@ def slow(sshd):
     sshd.window = BIG
     sshd.start()
     link = Link(sshd.port)
+    ssh_async.KNOWN_HOSTS.write_text(f"[127.0.0.1]:{link.port} {sshd.public()}\n")
     m = ssh_async.AsyncSshMaster(ClusterConfig(id="t", name="T", host="127.0.0.1", port=link.port), "u", {},
                                  lambda said: None, answers([]))
     m.start(timeout=30)

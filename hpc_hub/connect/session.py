@@ -746,6 +746,11 @@ class ClusterSession(NodesMixin):
                 self._set(State.SIGNING_IN, t("backend.connect.stepSsh", host=self.cfg.host, user=ssh_login.username))
                 if not self.cfg.host:
                     raise SshError(t("backend.connect.loginAddressEmpty"))
+                # a key this computer doesn't know: shown before any password or key of yours goes there
+                from ..core import new_host_key  # only now: it loads asyncssh
+                trusted = getattr(self.listener, "trust_server", None)
+                new_host_key.settle(self.cfg, ssh_login.username, None if self.auto or not trusted
+                                    else lambda key: trusted(self.cfg, key) and not self._cancel.is_set())
                 while True:
                     self.ssh = master = new_master(self.cfg, ssh_login.username, self.askpass.env(token), ssh_log,
                                                    ask=on_prompt)

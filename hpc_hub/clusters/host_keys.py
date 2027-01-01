@@ -1,5 +1,5 @@
 """The host keys of the clusters HPC Hub comes with, checked from their first login on
-(other hosts are trusted on first use, StrictHostKeyChecking=accept-new). Read after your
+(any other host is shown to you first, core/new_host_key.py). Read after your
 known_hosts and the computer's (ssh_async._known_hosts, OpenSSH's GlobalKnownHostsFile): a key of these hosts
 that isn't one of these is refused, as a changed key is, and none of them is ever written to your file.
 
@@ -10,7 +10,7 @@ Collected 2026-12-19 with ssh-keyscan from NJIT's network, every address each na
 A cluster that changes its keys needs this list changed with it (a quick fix ships it)."""
 
 # hosts in clusters.ALL whose keys couldn't be collected: bouchet.ycrc.yale.edu answers only on Yale's network or
-# VPN. Until someone there adds its lines, it is trusted on first use as before.
+# VPN. Until someone there adds its lines, you are shown its key before the first sign-in.
 OWNER_TO_ADD = frozenset({"bouchet.ycrc.yale.edu"})
 
 KNOWN = (

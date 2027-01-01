@@ -85,8 +85,8 @@ def test_the_engine_holds_the_login_itself_whatever_the_environment_says(server,
     assert [x.split()[4:6] for x in limits.splitlines() if x.startswith("Max core file size")] == [["0", "0"]]
     assert "Umask:\t0077\n" in Path(f"/proc/{pid}/status").read_text()
     assert Path(f"/proc/{pid}/task/{pid}/children").read_text() == ""
-    conns = list(sshd.conns)
-    assert len(conns) == 1 and not conns[0].is_closed()
+    assert until(lambda: len([c for c in sshd.conns if not c.is_closed()]) == 1)  # the look at its key has ended
+    conns = [c for c in sshd.conns if not c.is_closed()]
     os.kill(pid, signal.SIGKILL)
     assert until(conns[0].is_closed)
 
@@ -147,6 +147,8 @@ def test_an_agent_cannot_sign_in_and_starts_nothing(server):
 
 def test_a_passcode_is_typed_without_being_shown(server, sshd):
     who = server.person("connect", "wulver", "--user", "jdoe", "--duo", "passcode")
+    who.sees("(y/N)")
+    who.types("y")
     who.sees("Password for jdoe")
     who.types(PASSWORD)
     who.sees("Code (not shown)")
