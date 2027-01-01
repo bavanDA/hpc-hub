@@ -153,7 +153,7 @@ export function UsagePopover({ cluster, agentId, agentName, phone, asked = 0, sh
                     return (
                       <div key={`${w.label}-${i}`} className="flex flex-col gap-1">
                         <div className="flex flex-wrap items-baseline gap-x-2 text-xs whitespace-nowrap">
-                          <span className="font-medium text-text">{w.label}</span>
+                          <span title={w.label} className="max-w-full min-w-0 truncate font-medium text-text">{w.label}</span>
                           <span className={`font-semibold ${tone.text}`}>
                             {w.reset_since ? t('terminals.chat.usage.resetSince')
                               : t('terminals.chat.usage.pctLeft', { pct: w.left })}</span>
