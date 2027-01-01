@@ -13,7 +13,8 @@ from .text import t
 
 STATE_DIR = "/var/lib/hpc-hub"  # root's, 0755; people.tsv 0644: "user<TAB>key 0|1<TAB>locked 0|1" ("-": not known)
 # and locked/USER, as old as the lock, with the end date the account had before; gone/N, an empty file for each number
-# an account that was removed had, as a user or as its group; locks/ (0700): locks/USER while a change of them runs
+# an account that was removed had, as a user or as its group; locks/ (0700): locks/USER, in
+# lowercase, while a change of them runs
 FIRST_UID, LAST_UID = 1000, 59999
 SUDO_GROUPS = ("sudo", "wheel", "admin")  # sudo is given with the first one there that the sudoers files grant
 NEW_USER = re.compile(r"[a-z_][a-z0-9_-]{0,31}")  # what Add takes

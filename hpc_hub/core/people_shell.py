@@ -56,10 +56,12 @@ HELPERS = [
               '>> "$n" && chmod 644 "$n" && mv -f "$n" "$f"; then return 0; fi; rm -f "$n"; return 1; }'),
     # write, one run at a time
     ("keep", 'keep() { ( flock 9 && write "$@" ) 9>"$d/locks/.list"; }'),
-    # one change of $u at a time: the lock is held on descriptor 8 until this script ends, however it ends, so what runs
-    # long closes 8 for itself. In a folder of root's own: anyone who can open a file can lock it. 2: another holds it
+    # one change of $u at a time: the lock is held on descriptor 8 until this script ends, however it ends, so what only
+    # looks or runs as them closes 8 for itself. userdel keeps it until it has ended too. In a folder of root's own:
+    # anyone who can open a file can lock it. Names that differ only in case can be one account (SSSD): one lock. 2:
+    # another holds it
     ("alone_on", 'alone_on() { mkdir -p "$d/locks" && chmod 755 "$d" && chmod 700 "$d/locks" || return 1; '
-                 'exec 8>"$d/locks/$u"; flock -n 8 || return 2; }'),
+                 'exec 8>"$d/locks/$(printf %s "$u" | LC_ALL=C tr A-Z a-z)"; flock -n 8 || return 2; }'),
     # what HPC Hub's line for $u says in column $1, "" when there is none
     ("was", "was() { awk -F'\\t' -v u=\"$u\" -v n=\"$1\" '$1 == u {print $n}' \"$f\" 2>/dev/null | tail -n 1; }"),
     # whether a sudoers file sudo reads has an active "%$1 ..." line (not one commented out)
@@ -69,9 +71,13 @@ HELPERS = [
     ("group", 'group() { g=""; for x in sudo wheel admin; do '
               'if getent group "$x" >/dev/null 2>&1 && grants "$x"; then g=$x; break; fi; done; }'),
     # whether a program of theirs runs (a sign-in that is open is one too): it keeps the groups it started with
-    # True too when /proc shows nothing at all
+    # One under their sub-numbers (/etc/subuid, a container's) counts. True too when /proc shows nothing at all
     ("busy", 'busy() { all=$(stat -c %u /proc/[0-9]* 2>/dev/null); [ -n "$all" ] || return 0; '
-             "printf '%s\\n' \"$all\" | grep -qx \"$uid\"; [ $? -ne 1 ]; }"),
+             'x=/etc/subuid; if [ ! -e "$x" ]; then x=/dev/null; fi; '
+             "printf '%s\\n' \"$all\" | awk -F: -v u=\"$u\" -v id=\"$uid\" "
+             "'t == 1 {if ($1 == u || $1 == id) {a[++n] = $2 + 0; b[n] = $2 + $3}; next} $1 == id {f = 1} "
+             "{for (i = 1; i <= n; i++) if ($1 + 0 >= a[i] && $1 + 0 < b[i]) f = 1} "
+             "END {exit f ? 0 : 3}' t=1 \"$x\" t=2 -; [ $? -ne 3 ]; }"),
     # the account's end date ($old): days since 1970, "" for none, 1 once locked
     ("ends", 'ends() { old=$(getent shadow "$u"); if [ -z "$old" ]; then '
              'echo "the end date of $u can not be read" >&2; return 1; fi; '

@@ -1,6 +1,7 @@
 """One change per person at a time, and never a folder that someone else could swap for a link. On a real server
 (tests/people/README.md); "root's file" is one made up for the test."""
 
+import re
 import threading
 
 import pytest
@@ -23,7 +24,7 @@ def pis_folder(server, mode: str = "755", owner: str = "pi") -> None:
                 "echo secret > /root/made-up && chmod 640 /root/made-up")
 
 
-# -- H1: folders that others can swap -------------------------------------------------------------------------------
+# -- folders that others can swap -------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("mode,owner", [("755", "pi"), ("777", "root"), ("775", "root:pi")])
 def test_a_home_that_others_can_swap_is_never_touched(server, lab, mode, owner):
@@ -60,7 +61,7 @@ def test_no_account_is_made_where_others_can_swap_its_home(server, lab):
     assert server.out("stat -c %a /root/made-up") == "755" and not server.user("lee")
 
 
-# -- H2, H3, H5: one change per person ------------------------------------------------------------------------------
+# -- one change per person ------------------------------------------------------------------------------
 
 def test_nothing_else_changes_someone_who_is_being_removed(server, lab, keys):
     lee(server)
@@ -105,10 +106,9 @@ def test_two_adds_of_one_name_dont_mix_up_the_state(server, lab, keys):
 
 # -- the lock itself ------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("tool", ["find", "userdel"])
-def test_the_lock_goes_with_a_script_that_is_killed(server, lab, tool):
+def test_the_lock_goes_with_a_script_that_is_killed(server, lab):
     date = lee(server)
-    instead(server, tool, "touch /root/waits; exec sleep 60")
+    instead(server, "find", "touch /root/waits; exec sleep 60")
     thread = removing(lab)
     until(lambda: server.has("test -e /root/waits"))
     server.root(f"pkill -9 -f '{GONE}'", check=False)
@@ -116,6 +116,61 @@ def test_the_lock_goes_with_a_script_that_is_killed(server, lab, tool):
     assert server.has("pgrep -x sleep")  # what it had started runs on, and doesn't hold the lock
     people.unlock(lab, "lee")
     assert expiry(server, "lee") == date and not row(lab, "lee")["locked"]
+
+
+def test_userdel_keeps_the_lock_when_the_script_is_killed(server, lab):
+    date = lee(server)
+    instead(server, "userdel", "touch /root/waits; exec sleep 60")
+    thread = removing(lab)
+    until(lambda: server.has("test -e /root/waits"))
+    server.root(f"pkill -9 -f '{GONE}'", check=False)
+    thread.join(30)
+    with pytest.raises(ValueError, match=RUNNING):
+        people.unlock(lab, "lee")
+    server.root("pkill -9 -x sleep")  # userdel runs with TERM ignored
+    until(lambda: server.has("flock -n /var/lib/hpc-hub/locks/lee true"))
+    people.unlock(lab, "lee")
+    assert expiry(server, "lee") == date and not row(lab, "lee")["locked"]
+
+
+def test_the_command_in_the_words_ends_a_search_that_never_ends(server, lab):
+    date = lee(server)
+    instead(server, "find", "touch /root/waits; while :; do sleep 1; done")
+    thread = removing(lab)
+    until(lambda: server.has("test -e /root/waits"))
+    with pytest.raises(ValueError, match=RUNNING) as e:
+        people.unlock(lab, "lee")
+    server.root(re.search(r"run sudo (pkill .*?-print0\")", str(e.value)).group(1))
+    thread.join(30)
+    assert server.out("cat /home/lee/data") == "x"
+    assert expiry(server, "lee") == date and not row(lab, "lee")["locked"]
+
+
+def test_names_that_differ_only_in_case_share_a_lock(server, lab):
+    lee(server)
+    server.root("useradd -m Lee")
+    instead(server, "find", SLOW)
+    thread = removing(lab)
+    until(lambda: server.has("test -e /root/waits"))
+    with pytest.raises(ValueError, match="A change for Lee is still running"):
+        people.lock(lab, "Lee")
+    thread.join(30)
+    assert people.lock(lab, "Lee")["done"]
+
+
+def test_a_program_under_their_sub_numbers_counts(server, lab):
+    lee(server)
+    server.root("sed -i '/^lee:/d' /etc/subuid; echo lee:30000:100 >> /etc/subuid")
+    run = "setpriv --reuid {} --clear-groups sleep 300 >/dev/null 2>&1 &"
+    server.root(run.format(30100))  # the first number after theirs
+    until(lambda: server.has("pgrep -u 30100"))
+    assert people.lock(lab, "lee")["text"] == "lee is locked. Their files stay."
+    server.root(run.format(30099))
+    until(lambda: server.has("pgrep -u 30099"))
+    assert "have a program running" in people.lock(lab, "lee")["text"]
+    with pytest.raises(ValueError, match="has a program running"):
+        people.remove(lab, "lee", True)
+    assert server.out("cat /home/lee/data") == "x"
 
 
 def test_nobody_else_can_take_a_lock(server, lab, keys):
@@ -140,8 +195,10 @@ def test_a_link_put_where_the_new_home_goes_is_not_followed(server, lab):
     server.root("useradd -m pi && mkdir /data && chown root:pi /data && chmod 1775 /data && useradd -D -b /data && "
                 "mkdir -m 755 /root/made-up")
     instead(server, "useradd", '[ "$1" = -D ] || runuser -u pi -- ln -s /root/made-up /data/lee; exec "$real" "$@"')
-    got = people.add(lab, "lee", "", "", False)
-    assert server.out("stat -c %a /root/made-up") == "755" and got["note"]
+    with pytest.raises(ValueError, match="already where their home folder would go"):
+        people.add(lab, "lee", "", "", False)
+    assert server.out("stat -c %a /root/made-up") == "755" and server.has("test -L /data/lee")
+    assert not server.user("lee") and not server.has("getent group lee")
 
 
 def test_a_home_the_person_swaps_after_the_check_stays(server, lab):

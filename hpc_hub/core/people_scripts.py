@@ -79,9 +79,12 @@ _BODIES = {
         # another group took the number in the same moment
         'case "$line" in "$u:"*":$new:$new:"*) ;; *) userdel -r "$u"; fail 1 "$w_failed";; esac',
         _HOME,
-        # the account is there from here on; its home folder is closed before anything else can fail. In a folder with
-        # the sticky bit someone can have put a link or a folder there first: that one isn't the new account's
-        'r=0; if [ "$(stat -c %u -- "$home")" != "$new" ] || ! chmod 700 "$home"; then r=1; fi',
+        # in a folder with the sticky bit someone can have put a link or a folder there first. That one isn't the new
+        # account's, so the account goes again (without -r: the folder stays)
+        'x=$(stat -c %u -- "$home")',
+        'if [ -n "$x" ] && [ "$x" != "$new" ] && userdel "$u"; then fail 11 "$w_homethere"; fi',
+        # the account is there from here on; its home folder is closed before anything else can fail
+        'r=0; if [ "$x" != "$new" ] || ! chmod 700 "$home"; then r=1; fi',
         'if ! keep 0 0 || [ "$r" -ne 0 ]; then fail 19 "$w_half"; fi',
         'if [ -n "$key" ]; then putkey; r=$?; if [ "$r" -ne 0 ] && [ "$r" -ne 10 ]; then fail 19 "$w_half"; fi; '
         'keep 1 0 || fail 19 "$w_half"; fi',
@@ -166,7 +169,8 @@ _BODIES = {
         'if [ "$r" -ne 1 ]; then reopen || fail 1 "$w_failed"; '
         'if [ "$r" -eq 0 ]; then fail 22 "$w_others"; fi; fail 1 "$w_failed"; fi; fi',
         "trap '' INT TERM",
-        'if [ "$wipe" = 1 ]; then x=$(exec 8>&-; userdel -r "$u" 2>&1); else x=$(exec 8>&-; userdel "$u" 2>&1); fi',
+        # userdel keeps the lock: when only this script is killed, nothing else changes them until userdel has ended
+        'if [ "$wipe" = 1 ]; then x=$(userdel -r "$u" 2>&1); else x=$(userdel "$u" 2>&1); fi',
         'r=$?',
         'if [ -n "$x" ]; then say "$x" >&2; fi',
         # userdel -r can fail after the account is gone already; 8: a program of theirs runs after all
