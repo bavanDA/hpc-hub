@@ -4,7 +4,7 @@ import { call } from '../../../rpc'
 import type { HostKey } from '../../../types/clusters'
 import { TrustKey } from './TrustKey'
 
-type Address = { host: string; port: number }
+type Address = { host: string; port: number; user?: string }
 
 /** Before anything is sent to a server: its key is read, and when this computer doesn't know it, shown to you.
  *  trusted(address) is true once the key is known or you trusted it, false when you cancelled; it fails when the
@@ -14,8 +14,8 @@ export function useTrust(name?: string) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  const trusted = async ({ host, port }: Address): Promise<boolean> => {
-    const found = await call<HostKey>('servers.host_key', { host, port })
+  const trusted = async ({ host, port, user = '' }: Address): Promise<boolean> => {
+    const found = await call<HostKey>('servers.host_key', { host, port, user })
     if (found.state === 'known') return true
     if (found.state === 'unreachable') throw new Error(found.text)
     setError('')

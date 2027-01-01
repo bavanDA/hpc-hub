@@ -149,12 +149,13 @@ def use_key(path: str) -> dict:
 # -- check and put the key there -----------------------------------------------------------------------------------
 
 @method("servers.host_key", slow=True)
-def host_key(host: str, port: int) -> dict:
+def host_key(host: str, port: int, user: str = "") -> dict:
     """The server's host key, read without signing in (new_host_key.HostKey): {state: known, new, changed, revoked or
-    unreachable, kind, fingerprint, trusted, text}. The window asks for it before Check and before Open Terminal."""
+    unreachable, kind, fingerprint, trusted, text}. The window asks for it before Check and before Open Terminal. user:
+    for the Match lines of your ssh_config; it isn't sent."""
     from ...core import new_host_key  # only now: it loads asyncssh
-    host, port, _ = _address(host, port, "user")
-    return new_host_key.look(host, port).json()
+    host, port, user = _address(host, port, user or "user")
+    return new_host_key.look(host, port, user).json()
 
 
 @method("servers.trust_key", slow=True)

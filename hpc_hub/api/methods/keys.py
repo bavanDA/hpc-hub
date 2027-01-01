@@ -98,7 +98,7 @@ def test(cluster: str, username: str) -> dict:
         raise ValueError(t("backend.keys.emailNotId", who=cfg.who,
                            label=cfg.username_label or t("backend.connect.usernameWord")))
     from ...core import new_host_key  # only now: it loads asyncssh
-    new_host_key.settle(cfg, lambda found: hub().trust_server(cfg, found))
+    new_host_key.settle(cfg, username, lambda found: hub().trust_server(cfg, found))
     if tunnels.local_port(cfg.host, cfg.port):
         return my_key.test_asyncssh(key, username.strip(), cfg).json()
     result = my_key.test(key, username.strip(), cfg.host, cfg.port, cfg.who, cfg.vpn.enabled)

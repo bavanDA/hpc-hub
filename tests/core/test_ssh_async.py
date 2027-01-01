@@ -47,7 +47,7 @@ def login(sshd, ask, user="u") -> ssh_async.AsyncSshMaster:
     lines: list[str] = []
     master = ssh_async.AsyncSshMaster(cfg, user, {}, lines.append, ask=ask)  # never OpenSSH: not your ~/.ssh
     master.lines = lines
-    new_host_key.settle(cfg, lambda key: True)  # as Connect does: shown, and trusted
+    new_host_key.settle(cfg, "u", lambda key: True)  # as Connect does: shown, and trusted
     master.start(timeout=30)
     return master
 
@@ -100,7 +100,7 @@ def test_refused_answer_is_permission_denied(sshd):
 def test_a_picked_key_that_is_gone_does_not_stop_the_login(sshd, tmp_path):
     cfg = ClusterConfig(id="t", name="Test", host="127.0.0.1", port=sshd.port, ssh_key=str(tmp_path / "id_ed25519"))
     lines: list[str] = []
-    new_host_key.settle(cfg, lambda key: True)
+    new_host_key.settle(cfg, "u", lambda key: True)
     m = ssh_async.AsyncSshMaster(cfg, "u", {}, lines.append, ask=answers([]))
     m.start(timeout=30)
     try:
@@ -284,7 +284,7 @@ def test_a_tunnel_port_keeps_the_cluster_name_for_the_host_key(sshd):
     tunnels.use("Cluster.Example", 22, fwd.port)  # a name that resolves nowhere: only the tunnel reaches it
     cfg = ClusterConfig(id="t", name="Test", host="cluster.example")
     try:
-        new_host_key.settle(cfg, lambda key: True)
+        new_host_key.settle(cfg, "u", lambda key: True)
         m = ssh_async.AsyncSshMaster(cfg, "u", {}, print, answers([]))
         m.start(timeout=30)
         assert m.run("echo hi").stdout.strip() == "hi"
@@ -313,7 +313,7 @@ def test_cancel_while_waiting_for_duo(sshd):
         stop.wait(10)
         return None
 
-    new_host_key.settle(cfg, lambda key: True)
+    new_host_key.settle(cfg, "u", lambda key: True)
     m = ssh_async.AsyncSshMaster(cfg, "u", {}, print, ask)
     with pytest.raises(ssh.SshError, match="Cancelled"):
         m.start(timeout=30, cancelled=asking.is_set)
@@ -1339,7 +1339,7 @@ NO_NETWORK = ["10.0.0.0/33", "10.0.0.1/8", "rack/3", "*/3", "!10.0.0.0/33", "[ra
 
 
 @pytest.mark.parametrize("name", NO_NETWORK)
-@pytest.mark.parametrize("marker", ["", "@revoked ", "@cert-authority "])
+@pytest.mark.parametrize("marker", ["", "@revoked "])
 def test_a_name_that_cant_be_read_never_hides_the_lines_other_names(sshd, marker, name):
     """The host is known, or its key revoked, on a line that names a network that can't be: the other key is refused
     and the revoked one too, as with OpenSSH, and never taken as a new host's."""
@@ -1350,6 +1350,20 @@ def test_a_name_that_cant_be_read_never_hides_the_lines_other_names(sshd, marker
     with pytest.raises(ssh.SshError, match="Host key verification failed"):
         login(sshd, answers([]))
     assert ssh_async.KNOWN_HOSTS.read_text() == text and not sshd.duo  # not added, and nothing was asked
+
+
+@pytest.mark.parametrize("name", NO_NETWORK)
+def test_an_authority_beside_such_a_name_says_nothing_of_a_plain_key(sshd, name):
+    """The server shows no certificate: its key is a new one, which is shown to you, as OpenSSH would ask."""
+    text = f"@cert-authority [127.0.0.1]:{sshd.port},{name} {_pub(asyncssh.generate_private_key('ssh-ed25519'))}\n"
+    ssh_async.KNOWN_HOSTS.parent.mkdir(parents=True)
+    ssh_async.KNOWN_HOSTS.write_text(text)
+    cfg = ClusterConfig(id="t", name="Test", host="127.0.0.1", port=sshd.port)
+    with pytest.raises(ssh.SshError):
+        new_host_key.settle(cfg, "u", None)  # nobody to ask
+    assert sshd.users == [] and ssh_async.KNOWN_HOSTS.read_text() == text
+    login(sshd, answers([])).stop()
+    assert ssh_async.KNOWN_HOSTS.read_text() == text + f"[127.0.0.1]:{sshd.port} {_pub(sshd.key)}\n"
 
 
 @pytest.mark.parametrize("name", NO_NETWORK)

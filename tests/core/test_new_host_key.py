@@ -95,7 +95,7 @@ def test_a_key_that_is_known_is_no_question(sshd, monkeypatch, where):
     else:
         know(line(sshd.key, sshd), {"yours": ssh_async.KNOWN_HOSTS, "the computer's": ssh_async.SYSTEM_KNOWN_HOSTS,
                                     "the old second file": ssh_async.KNOWN_HOSTS.with_name("known_hosts2")}[where])
-    new_host_key.settle(config(sshd), None)  # None: nobody to ask, so any question would be an error
+    new_host_key.settle(config(sshd), "u", None)  # None: nobody to ask, so any question would be an error
     sign_in(config(sshd)).stop()
 
 
@@ -104,7 +104,7 @@ def test_a_key_in_the_file_your_ssh_config_names_is_no_question(sshd, tmp_path, 
     know(line(sshd.key, sshd), own)
     conf.write_text(f"Host *\n  UserKnownHostsFile {own.as_posix()}\n")
     monkeypatch.setattr(ssh_async, "OPTIONS", {**ssh_async.OPTIONS, "config": [str(conf)]})
-    new_host_key.settle(config(sshd), None)
+    new_host_key.settle(config(sshd), "u", None)
     sign_in(config(sshd)).stop()
 
 
@@ -129,16 +129,16 @@ def test_known_hosts_that_cant_be_read_make_no_key_new(sshd):
 def test_trust_saves_that_key_and_signs_in(sshd):
     know("# mine, and no newline at the end")
     shown = []
-    new_host_key.settle(config(sshd), lambda key: shown.append(key) or True)
+    new_host_key.settle(config(sshd), "u", lambda key: shown.append(key) or True)
     assert [k.fingerprint for k in shown] == [sshd.key.get_fingerprint()] and sshd.users == []
     assert saved() == "# mine, and no newline at the end\n" + line(sshd.key, sshd)
     sign_in(config(sshd)).stop()
-    new_host_key.settle(config(sshd), None)  # known from now on
+    new_host_key.settle(config(sshd), "u", None)  # known from now on
 
 
 def test_no_saves_nothing_and_connects_no_more(sshd):
     with pytest.raises(ssh.SshError, match="didn't trust"):
-        new_host_key.settle(config(sshd), lambda key: False)
+        new_host_key.settle(config(sshd), "u", lambda key: False)
     assert saved() == "" and sshd.users == [] and len(sshd.conns) == 1
     with pytest.raises(ssh.SshError, match="doesn't know"):  # and a sign-in by another way is refused
         sign_in(config(sshd))
@@ -147,13 +147,13 @@ def test_no_saves_nothing_and_connects_no_more(sshd):
 
 def test_nobody_there_to_ask_stops_it(sshd):
     with pytest.raises(ssh.SshError, match="Press Connect"):
-        new_host_key.settle(config(sshd), None)
+        new_host_key.settle(config(sshd), "u", None)
     assert saved() == "" and sshd.users == []
 
 
 def test_another_key_after_the_question_stops_the_sign_in(sshd):
     asked, shown = [], sshd.key
-    new_host_key.settle(config(sshd), lambda key: True)
+    new_host_key.settle(config(sshd), "u", lambda key: True)
     another_key(sshd)
     with pytest.raises(ssh.SshError, match="is not the server it was before"):
         sign_in(config(sshd), asked)
@@ -203,7 +203,7 @@ def test_a_changed_key_is_never_a_question(sshd, was):
     found = new_host_key.look(HOST, sshd.port)
     assert found.state == "changed" and found.fingerprint == sshd.key.get_fingerprint()
     assert [k["fingerprint"] for k in found.trusted] == [old.get_fingerprint()] and "another key" in found.text
-    new_host_key.settle(config(sshd), lambda key: pytest.fail("asked"))
+    new_host_key.settle(config(sshd), "u", lambda key: pytest.fail("asked"))
     with pytest.raises(ssh.SshError, match="is not the server it was before"):
         sign_in(config(sshd))
     with pytest.raises(ValueError):
@@ -214,7 +214,7 @@ def test_a_changed_key_is_never_a_question(sshd, was):
 def test_a_revoked_key_is_never_a_question(sshd):
     know(line(sshd.key, sshd, mark="@revoked "))
     assert new_host_key.look(HOST, sshd.port).state == "revoked"
-    new_host_key.settle(config(sshd), lambda key: pytest.fail("asked"))
+    new_host_key.settle(config(sshd), "u", lambda key: pytest.fail("asked"))
     with pytest.raises(ssh.SshError, match="revoked"):
         sign_in(config(sshd))
     assert sshd.users == []
@@ -240,10 +240,10 @@ def test_a_name_your_ssh_config_gives_it_is_the_one_saved(sshd, tmp_path, monkey
     conf = tmp_path / "config"
     conf.write_text("Host 127.0.0.1\n  HostKeyAlias lab-alias\n")
     monkeypatch.setattr(ssh_async, "OPTIONS", {**ssh_async.OPTIONS, "config": [str(conf)]})
-    new_host_key.settle(config(sshd), lambda key: True)
+    new_host_key.settle(config(sshd), "u", lambda key: True)
     assert saved().startswith(f"lab-alias,[lab-alias]:{sshd.port} ")
     sign_in(config(sshd)).stop()
-    new_host_key.settle(config(sshd), None)
+    new_host_key.settle(config(sshd), "u", None)
 
 
 def settings(tmp_path, monkeypatch, text: str):
@@ -258,7 +258,7 @@ def once(cfg) -> int:
     """How many questions two Connects ask; both must sign in."""
     asked = []
     for _ in range(2):
-        new_host_key.settle(cfg, lambda key: asked.append(key) or True)
+        new_host_key.settle(cfg, "u", lambda key: asked.append(key) or True)
         sign_in(cfg).stop()
     return len(asked)
 
@@ -266,13 +266,13 @@ def once(cfg) -> int:
 def test_a_short_name_of_your_ssh_config_is_asked_once_and_signs_in(sshd, tmp_path, monkeypatch):
     settings(tmp_path, monkeypatch, "Host lab\n  HostName 127.0.0.1\n")
     assert once(config(sshd, host="lab")) == 1 and saved() == line(sshd.key, sshd)
-    new_host_key.settle(config(sshd, host="lab"), None)
+    new_host_key.settle(config(sshd, host="lab"), "u", None)
 
 
 def test_a_short_name_of_a_server_known_by_its_real_name(sshd, tmp_path, monkeypatch):
     settings(tmp_path, monkeypatch, "Host lab\n  HostName 127.0.0.1\n")
     know(line(sshd.key, sshd))
-    new_host_key.settle(config(sshd, host="lab"), None)
+    new_host_key.settle(config(sshd, host="lab"), "u", None)
     know(line(a_key(), sshd))
     found = new_host_key.look("lab", sshd.port)
     assert (found.state, found.entry) == ("changed", f"[{HOST}]:{sshd.port}")
@@ -307,7 +307,7 @@ def test_the_key_of_port_22_says_nothing_of_another_port(sshd):
 
 def test_the_same_key_as_on_port_22_is_no_question(sshd):
     know(f"{HOST} {line(sshd.key, sshd).split(' ', 1)[1]}")
-    new_host_key.settle(config(sshd), None)
+    new_host_key.settle(config(sshd), "u", None)
     sign_in(config(sshd)).stop()
 
 
@@ -338,6 +338,22 @@ def test_a_key_known_by_the_alias_of_settings_that_are_left_out_is_asked_about(s
     assert once(config(sshd)) == 1
 
 
+@pytest.mark.parametrize("more", ["HostKeyAlias zed", "HostName 127.0.0.1"])
+def test_settings_for_one_user_name_count_as_in_the_sign_in(sshd, tmp_path, monkeypatch, more):
+    settings(tmp_path, monkeypatch, f"Match user u\n  {more}\n")
+    assert once(config(sshd, host="localhost")) == 1
+    new_host_key.settle(config(sshd, host="localhost"), "u", None)
+    assert new_host_key.look("localhost", sshd.port, "u").state == "known" and set(sshd.users) == {"u"}
+
+
+def test_a_name_known_for_one_user_name_is_no_question(sshd, tmp_path, monkeypatch):
+    settings(tmp_path, monkeypatch, "Match user u\n  HostKeyAlias zed\n")
+    know(f"zed {line(sshd.key, sshd).split(' ', 1)[1]}")
+    new_host_key.settle(config(sshd, host="localhost"), "u", None)
+    assert sshd.users == []
+    sign_in(config(sshd, host="localhost")).stop()
+
+
 @pytest.mark.parametrize("names", ["*", ""])
 def test_an_authority_for_a_server_without_a_certificate_leaves_a_question(sshd, names):
     authority = line(a_key(), sshd, mark="@cert-authority ")
@@ -355,9 +371,12 @@ def test_a_server_with_a_certificate_of_a_known_authority_is_no_question(tmp_pat
         know(line(authority, other, mark="@cert-authority "))
         before = saved()
         assert new_host_key.look(HOST, other.port).state == "known" and other.users == []
-        new_host_key.settle(config(other), None)
+        new_host_key.settle(config(other), "u", None)
         sign_in(config(other)).stop()
         assert saved() == before
+        know(line(a_key(), other, mark="@cert-authority "))  # another authority's certificate is said, not taken
+        found = new_host_key.look(HOST, other.port)
+        assert found.state == "unreachable" and "certificate isn't accepted" in found.text and len(other.users) == 1
     finally:
         other.stop()
 
@@ -367,7 +386,7 @@ def test_a_server_known_another_way_is_no_question_and_looked_at_once(sshd, how)
     know(line(sshd.key, sshd) if how == "its address" else f"{HOST} {line(sshd.key, sshd).split(' ', 1)[1]}")
     cfg = config(sshd, **({"host": "localhost"} if how == "its address" else {}))
     for _ in range(3):
-        new_host_key.settle(cfg, None)
+        new_host_key.settle(cfg, "u", None)
     assert len(sshd.conns) == 1 and sshd.users == []
     sign_in(cfg).stop()
 
@@ -377,13 +396,13 @@ def test_the_same_key_trusted_in_another_window_meanwhile_is_fine(sshd):
         new_host_key.look(HOST, sshd.port)
         new_host_key.trust(HOST, sshd.port, found.fingerprint)
         return True
-    new_host_key.settle(config(sshd), ask)
+    new_host_key.settle(config(sshd), "u", ask)
     assert saved() == line(sshd.key, sshd)
 
 
 def test_another_key_saved_in_another_window_meanwhile_is_said(sshd):
     with pytest.raises(ssh.SshError, match="another key"):
-        new_host_key.settle(config(sshd), lambda found: know(line(a_key(), sshd)) or True)
+        new_host_key.settle(config(sshd), "u", lambda found: know(line(a_key(), sshd)) or True)
 
 
 # -- OpenSSH takes only what you trusted -------------------------------------------------------------------------------
@@ -410,7 +429,7 @@ def test_openssh_signs_in_only_after_you_trusted_the_key(sshd, tmp_path, monkeyp
         assert "No ED25519 host key is known" in p.stderr, p.stderr
         assert my_key.verdict(p.stderr, p.returncode, "Lab").reason == "new_key"
     assert sshd.users == [] and saved() == ""
-    new_host_key.settle(cfg, lambda found: True)
+    new_host_key.settle(cfg, "u", lambda found: True)
     for p in tries():
         assert "verification failed" not in p.stderr and "No ED25519" not in p.stderr, p.stderr
     assert len(sshd.users) == 3
@@ -421,7 +440,7 @@ def test_openssh_knows_the_key_saved_for_a_name_of_your_ssh_config(sshd, tmp_pat
     conf = tmp_path / "config"
     conf.write_text("Host 127.0.0.1\n  HostKeyAlias lab-alias\n")
     monkeypatch.setattr(ssh_async, "OPTIONS", {**ssh_async.OPTIONS, "config": [str(conf)]})
-    new_host_key.settle(config(sshd), lambda key: True)
+    new_host_key.settle(config(sshd), "u", lambda key: True)
     p = subprocess.run(["ssh", "-F", str(conf), "-o", f"UserKnownHostsFile={ssh_async.KNOWN_HOSTS}", "-o",
                         "GlobalKnownHostsFile=none", "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-p",
                         str(sshd.port), f"u@{HOST}", "true"], capture_output=True, text=True, timeout=30,

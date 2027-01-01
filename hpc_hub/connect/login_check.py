@@ -35,7 +35,7 @@ def check(cfg: ClusterConfig, askpass, username: str, password: str) -> dict:
         return {"ok": None, "text": t("backend.connect.checkLater", name=cfg.name)}
     from ..core import new_host_key  # only now: it loads asyncssh
     try:
-        new_host_key.settle(cfg, None)
+        new_host_key.settle(cfg, username, None)
     except SshError:  # quiet: a new key; Connect shows it first, and no password goes there before
         return {"ok": None, "text": t("backend.connect.checkLaterKey", name=cfg.name)}
     seen = {"passwords": 0, "past": False, "change": False}
