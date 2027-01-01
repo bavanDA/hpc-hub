@@ -25,9 +25,9 @@ it('hides the other scrollbars while a menu is open, in the Linux app only', () 
 it('marks every menu and panel over the page, so that the rule above knows it is open', () => {
   const sources = import.meta.glob<string>('./components/**/*.tsx', { query: '?raw', import: 'default', eager: true })
   const menus = Object.entries(sources).filter(([path]) => !path.includes('.test.'))
-    .flatMap(([path, text]) => [...text.matchAll(/<[a-z]+ [^<]*?role="menu"[^<]*?className=[{"`]+([^"`]*)/g)].map((m) => [path, m[1]]))
+    .flatMap(([path, text]) => [...text.matchAll(/<[a-z]+ [^<]*?role="(?:menu|dialog)"[^<]*?className=[{"`]+([^"`]*)/g)].map((m) => [path, m[1]]))
   expect(menus.length).toBeGreaterThan(5)
-  expect(menus.filter(([, classes]) => !/menu-in|on-top/.test(classes))).toEqual([])
+  expect(menus.filter(([, classes]) => !/menu-in|dialog-in|dialog-scrim|on-top|chat-in/.test(classes))).toEqual([])
 })
 
 it('keeps the scrollbars while only a notice or a card beside your work shows', () => {

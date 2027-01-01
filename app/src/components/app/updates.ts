@@ -11,7 +11,7 @@ import { t } from '../../i18n'
 import { call } from '../../rpc'
 import { keepLast } from '../latex/kept'
 import { noted } from '../report/recent'
-import { DEV_UPDATES, TEST_APP } from './name'
+import { appName, DEV_UPDATES, TEST_APP } from './name'
 import { inTauri } from './platform'
 import { quietChecks, SHOWN_EVERY_MS } from './quietChecks'
 import { unfinished } from './unfinishedUpdate'
@@ -115,7 +115,7 @@ async function again(): Promise<Found | null> {
   const m = await invoke<ConstructorParameters<typeof Update>[0] | null>('check_reinstall', { beta: await betaOn() })
   if (!m) return null
   const u = new Update(m) as unknown as Found
-  u.body = t('app.update.againNotes')  // its own notes are for people coming from an older version
+  u.body = t('app.update.againNotes', { app: appName() })  // its own notes are for people coming from an older version
   return u
 }
 
@@ -159,7 +159,7 @@ export async function installUpdate(): Promise<void> {
   if (!found || state.kind !== 'available' && state.kind !== 'error') return
   let { version, body = '' } = found
   let stopped = false  // the backend: once it's down, a failed install has to restart the app
-  const keep = async () => { if (inTauri && !await keepLast()) throw new Error(t('app.update.notKept')) }
+  const keep = async () => { if (inTauri && !await keepLast()) throw new Error(t('app.update.notKept', { app: appName() })) }
   try {
     set({ kind: 'downloading', version, notes: body, done: 0, total: 0 })
     await keep()  // here too: Retry doesn't download it all again before it says no
@@ -195,7 +195,7 @@ export async function installUpdate(): Promise<void> {
     await found.install()  // on Windows the installer takes over and the app closes here
     if (inTauri) await restartApp()
   } catch (e) {
-    const text = t(stopped ? 'app.update.notInstalledRestarts' : 'app.update.notInstalled', { error: message(e) })
+    const text = t(stopped ? 'app.update.notInstalledRestarts' : 'app.update.notInstalled', { app: appName(), error: message(e) })
     set({ kind: 'error', version, notes: body, text })
     if (stopped) setTimeout(() => { void restartApp() }, 5000)
   }

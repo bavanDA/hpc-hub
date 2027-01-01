@@ -16,6 +16,7 @@ from . import research
 
 GH_LOOK = 3  # seconds between two looks at GitHub's sign-in
 PICKED = 4  # seconds a picked way to sign in may take before the choices come back
+ARROW_WAIT = 3  # seconds its arrow may take to move before the pick is given up
 SENT = 20  # seconds a pasted code may take before the box for it comes back
 CODE_MAX = 4000
 
@@ -216,7 +217,7 @@ def opened(cluster: str, tool: str) -> dict:
     return {}
 
 
-@method("tools.work_pick")
+@method("tools.work_pick", slow=True)
 def pick(cluster: str, tool: str, choice: str) -> dict:
     """The way to sign in you picked, in the menu that waits for it. Its screen is read again before each key: they go
     only to a menu that has this choice, and Enter only once the arrow stands on it."""
@@ -229,7 +230,8 @@ def pick(cluster: str, tool: str, choice: str) -> dict:
             return {}
         before, job.picked, job.work.choices = job.work.choices, time.monotonic(), []
         try:
-            for _ in range(work.MENU_MAX + 1):
+            again = True  # a key can get lost, once
+            for _ in range(work.MENU_MAX + 2):
                 names, at = work.menu(tmux.read_on(s.ssh, "", work.read_line(tool)).stdout)
                 if choice not in names:
                     raise RuntimeError(t("backend.research.work.gone"))
@@ -239,6 +241,15 @@ def pick(cluster: str, tool: str, choice: str) -> dict:
                     job.picked = time.monotonic()
                     return {}
                 tmux.run(s.ssh, work.key_line(tool, "Down" if to > at else "Up"))
+                # a slow screen still shows the old place: another key now would go one line too far
+                until = time.monotonic() + ARROW_WAIT
+                while work.menu(tmux.read_on(s.ssh, "", work.read_line(tool)).stdout) in ((names, at), ([], 0)):
+                    if time.monotonic() > until:
+                        if not again:
+                            raise RuntimeError(t("backend.research.work.gone"))
+                        again = False
+                        break
+                    time.sleep(0.2)
             raise RuntimeError(t("backend.research.work.gone"))
         except RuntimeError:
             job.picked, job.work.choices = -1e9, before
