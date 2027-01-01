@@ -131,6 +131,7 @@ jobs:
               if (c.plugins?.updater) Object.assign(c.plugins.updater, { pubkey: process.env.DEV_KEY, endpoints: [process.env.DEV_UPDATES] });
               for (const w of c.app?.windows ?? []) w.title='HPC Hub Dev';
               fs.writeFileSync(f, JSON.stringify(c, null, 2)) }"
+          cp app/src-tauri/icons-dev/* app/src-tauri/icons/  # its own logo, everywhere the app shows one
           echo "VITE_TEST_APP=1" >> "$GITHUB_ENV"
           if [ "$DEV" = true ]; then echo "VITE_DEV_UPDATES=1" >> "$GITHUB_ENV"; fi
           # no certificate here; macOS calls a downloaded app with no signature at all damaged

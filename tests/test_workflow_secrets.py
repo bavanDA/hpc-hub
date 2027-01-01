@@ -113,6 +113,8 @@ def rewritten(tmp_path: Path, dev: str) -> tuple[dict, str]:
     (place / "app" / "src-tauri").mkdir(parents=True)
     for name in ("tauri.conf.json", "tauri.macos.conf.json"):
         shutil.copy(ROOT / "app" / "src-tauri" / name, place / "app" / "src-tauri" / name)
+    for name in ("icons", "icons-dev"):
+        shutil.copytree(ROOT / "app" / "src-tauri" / name, place / "app" / "src-tauri" / name)
     script = textwrap.dedent(step.split("        run: |\n")[1])
     env = os.environ | values | {"DEV": dev, "GITHUB_ENV": "env.txt", "RUNNER_OS": "macOS"}
     subprocess.run(["bash", "-e", "-c", script], cwd=place, env=env, check=True, timeout=60)
@@ -131,6 +133,8 @@ def test_other_builds_than_mains_trust_only_the_dev_key(tmp_path):
         assert updater["endpoints"] == ["https://github.com/bavanDA/hpc-hub/releases/download/dev-build/latest.json"]
         assert conf["identifier"] != theirs["identifier"] and conf["productName"] == "HPC Hub Dev"
         assert "APPLE_SIGNING_IDENTITY=-\n" in env  # a Mac calls a download without any signature damaged
+        logo = Path("app", "src-tauri", "icons", "icon.png")
+        assert (tmp_path / dev / logo).read_bytes() == (ROOT / "app/src-tauri/icons-dev/icon.png").read_bytes()
         assert "VITE_TEST_APP=1\n" in env and ("VITE_DEV_UPDATES=1\n" in env) == (dev == "true")
 
 
@@ -195,3 +199,15 @@ def test_publishing_jobs_need_the_jobs_that_entered_the_environment():
     assert "needs: [installers, tests]" in release and "    if: inputs.publish || inputs.beta\n" in release
     sign = jobs(ROOT / ".github" / "workflows" / "quick-fix.yml")["sign"]
     assert "gh release upload beta" in sign
+
+
+def test_hpc_hub_dev_has_a_logo_of_its_own_in_every_size():
+    """Its build puts these in the place of the app's: a size that is missing would show the app's own logo."""
+    icons = {x: {p.name: p.read_bytes() for p in (ROOT / "app" / "src-tauri" / x).iterdir()}
+             for x in ("icons", "icons-dev")}
+    assert icons["icons"].keys() == icons["icons-dev"].keys()
+    for name, data in icons["icons"].items():
+        dev = icons["icons-dev"][name]
+        assert dev != data and dev[:4] == data[:4]
+        if name.endswith(".png"):
+            assert dev[16:24] == data[16:24], f"{name}: another size"
