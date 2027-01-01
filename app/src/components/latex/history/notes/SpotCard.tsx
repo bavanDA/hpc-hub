@@ -20,7 +20,7 @@ export function SpotCard({ spot, assist, go, onClose }: { spot: CardSpot; assist
   const jobs = assist.jobs.filter((j) => j.ask?.scope === 'card' && j.ask.anchor === spot.id)
   const save = async () => { if (text.trim() && await assist.addNote(text.trim(), spot.place)) onClose() }
   return (
-    <div className="menu-in fixed top-36 right-6 z-40 flex max-h-[calc(100vh-180px)] w-[560px] flex-col rounded-xl border
+    <div className="menu-in stays fixed top-36 right-6 z-40 flex max-h-[calc(100vh-180px)] w-[560px] flex-col rounded-xl border
       border-line bg-raised shadow-[var(--shadow-dialog)]">
       <div className="flex shrink-0 items-center gap-2 px-4 pt-3.5">
         {spot.mode === 'note' ? <MapPin size={14} className="text-dim" /> : <MessageCircleQuestion size={14} className="text-dim" />}

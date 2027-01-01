@@ -122,6 +122,12 @@
 @layer base {
   * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
   *:hover { scrollbar-color: color-mix(in srgb, var(--color-text) 30%, transparent) transparent; }
+  /* In the Linux app, only the scrollbars of an open menu, small panel or window show (scrollbarsLast.ts). Not by
+     colour: a transparent one still has its outline. stays: a notice or card beside your work, which covers nothing. */
+  :root[data-scrollbars-last]:has(.menu-in:not(.stays), .on-top) *:not(.menu-in, .on-top, .menu-in *, .on-top *),
+  :root[data-scrollbars-last]:has(.dialog-in:not(.stays)) *:not(.dialog-in, .menu-in, .on-top, .dialog-in *, .menu-in *, .on-top *) {
+    scrollbar-width: none;
+  }
 }
 
 html, body, #root { height: 100%; }

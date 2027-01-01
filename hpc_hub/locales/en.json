@@ -4178,9 +4178,9 @@
           "other": "{n} sessions are back on {node}. Each agent got its message."
         },
         "backSome": "Restored {n} of {total} sessions on {node}. Check the other tabs for details.",
-        "elsewhere": "Opened the tabs you have on your other computer. They are kept on {cluster}, so every computer opens the same ones."
+        "elsewhere": "Opened the tabs you had in another HPC Hub. They are kept on {cluster}, so each HPC Hub opens the same ones."
       },
-      "sameEverywhere": "Same as your other computer",
+      "sameEverywhere": "Same as in your other HPC Hub",
       "cardNote": {
         "bringing": "Bringing your sessions back: {done} of {total}",
         "open": "Open Terminals",

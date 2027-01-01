@@ -168,7 +168,7 @@ export function HistoryFrame({ tab, shown, phone = false, useBack = noBack, slot
       {list && (phone
         ? <Sheet onClose={close}><h3 className="flex items-center px-3.5 pt-3 pb-1.5 text-md font-semibold">{t('terminals.history.marks')}</h3>
           <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-3">{list}</div></Sheet>
-        : <div ref={pop} className={`absolute ${slot === undefined ? 'top-[44px]' : 'top-1.5'} right-2 z-20 w-[300px] rounded-xl bg-raised p-1.5 shadow-[var(--shadow-menu)]`}>
+        : <div ref={pop} className={`on-top absolute ${slot === undefined ? 'top-[44px]' : 'top-1.5'} right-2 z-20 w-[300px] rounded-xl bg-raised p-1.5 shadow-[var(--shadow-menu)]`}>
           <div className="px-2 pt-1 pb-1.5 text-xs font-semibold text-dim">{t('terminals.history.marks')}</div>{list}</div>)}
       {panel?.kind === 'name' && (
         <MarkName mark={panel.mark} phone={phone} y={panel.y} title={panel.fresh ? t('terminals.history.nameMark') : t('terminals.history.renameMark')}

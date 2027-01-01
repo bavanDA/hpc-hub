@@ -70,7 +70,7 @@ export function ToastProvider({ children, news = true }: { children: ReactNode; 
         gap-2 px-4">
         {toasts.map((t) => (
           <div key={t.id} role={t.kind === 'error' ? 'alert' : 'status'}
-            className="menu-in pointer-events-auto flex min-h-11 max-w-[640px] flex-wrap items-center gap-x-3 rounded-lg
+            className="menu-in stays pointer-events-auto flex min-h-11 max-w-[640px] flex-wrap items-center gap-x-3 rounded-lg
               bg-text py-1.5 pr-1.5 pl-4 text-base text-window">
             {t.kind === 'error' && <CircleAlert size={16} className="shrink-0" />}
             {/* on a phone the buttons go under the text when they don't fit beside it */}
