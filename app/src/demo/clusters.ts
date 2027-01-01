@@ -44,6 +44,10 @@ const clusters: Cluster[] = [
     request_node_on_connect: true, reuse_running_job: true,
     vpn: { ...vpn, enabled: false, gateway: '', same_login_as_ssh: true },
     profile: { ...profile, cpus: 2, partition: 'shared' }, vscode: vscode({ partition: 'shared' }), ...agents },
+  { id: 'delta', name: 'NCSA Delta', short: 'Delta', org: 'NCSA', username_label: 'NCSA username', password_only: true,
+    host: 'login.delta.ncsa.illinois.edu', port: 22, duo_answer: 'push', second_factor: 'duo',
+    request_node_on_connect: true, reuse_running_job: true, vpn: { ...vpn, enabled: false, gateway: '', same_login_as_ssh: true },
+    profile: { ...profile, partition: 'cpu' }, vscode: vscode({ cpus: 4, mem_gb: 16, partition: 'cpu' }), ...agents },
   // a server of your own, added with Add a server: no VPN, no Duo, no Slurm (?noserver: not there)
   ...(typeof location !== 'undefined' && new URLSearchParams(location.search).has('noserver') ? [] : [demoServer({
     id: 'srv-lab-server', name: 'Lab server', host: 'lab.example.edu', port: 22, slurm: false,
@@ -110,6 +114,7 @@ const sessions: Session[] = [
     ? { id: 'sdsc', state: 'Error', connected: false, detail: 'SDSC Expanse is down for maintenance 8:00 to 21:00 today.',
       detail_link: 'https://hpc.example.edu/maintenance' }
     : { id: 'sdsc', state: 'Disconnected', connected: false },
+  { id: 'delta', state: 'Disconnected', connected: false },
   // your account on the Lab server can use sudo: its menu has People (?nosudo: it can't)
   { id: 'srv-lab-server', state: 'Connected', connected: true, slurm: false,
     admin: typeof location === 'undefined' || !new URLSearchParams(location.search).has('nosudo') },
@@ -120,6 +125,7 @@ const logs: Record<string, string[]> = {
     '09:14:12  Requesting 4 cores · 16 GB · 4 h', '09:14:31  Node n0042 (job 123456)'],
   yale: ['09:20:40  VPN access.yale.edu is up', '09:20:44  Signing in as jdoe', '09:20:52  Duo approved'],
   sdsc: [],
+  delta: [],
   'srv-lab-server': ['09:30:01  Signing in as jdoe with the key', '09:30:02  Signed in, no Slurm here'],
 }
 
@@ -142,6 +148,10 @@ const DEMO_GPUS: Record<string, Gpu[]> = {
     { type: 'h100', label: 'H100', memory_gb: 80, slice: false, partitions: ['gpu_h100'], max_per_job: 4 },
     { type: 'h200', label: 'H200', memory_gb: 141, slice: false, partitions: ['gpu_h200'], max_per_job: 8 }],
   sdsc: [{ type: '', label: 'V100', memory_gb: 32, slice: false, partitions: ['gpu-shared', 'gpu'], max_per_job: 4 }],
+  delta: [
+    { type: 'nvidia_a40', label: 'A40', memory_gb: 48, slice: false, partitions: ['gpuA40x4'], max_per_job: 4 },
+    { type: 'nvidia_a100', label: 'A100', memory_gb: 40, slice: false, partitions: ['gpuA100x4', 'gpuA100x8'], max_per_job: 8 },
+    { type: 'h200', label: 'H200', memory_gb: 141, slice: false, partitions: ['gpuH200x8'], max_per_job: 8 }],
 }
 
 /** A cluster's settings as saved here, for the other demo answers (tools.setup reads the VS Code job from it). */

@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 from ..core import applog, browser, ssh_bridge
 from ..core.config import ClusterConfig
-from ..core.paths import ASKPASS_BIN, SSO_BIN, WINDOWS, no_window, runtime_dir
+from ..core.paths import ASKPASS_BIN, SSO_BIN, TEST_APP, WINDOWS, no_window, runtime_dir
 from ..core.text import t
 from . import prompts
 from .messages import duo_said_no
@@ -466,6 +466,10 @@ class Vpn:
     def ensure_profile(self) -> None:
         if not self.cfg.vpn.gateway:
             raise VpnError(t("backend.vpn.addressEmpty"))
+        if TEST_APP:  # two whole-computer VPNs would take each other's cluster away
+            up = self._nmcli("-t", "-g", "NAME", "connection", "show", "--active").stdout.splitlines()
+            if any(name.startswith("HPC Hub - ") for name in up):
+                raise VpnError(t("backend.vpn.upInTheApp"))
         data = nm_vpn_data(self.cfg)
         names = self._nmcli("-t", "-g", "NAME", "connection", "show").stdout.splitlines()
         errors = split_errors(self.cfg)

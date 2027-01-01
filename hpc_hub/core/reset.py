@@ -15,11 +15,11 @@ from pathlib import Path
 
 from . import applog, credentials, ssh_bridge
 from .config import CONFIG_DIR
+from .paths import FOLDER, TEST_APP, WINDOWS, WINDOWS_FOLDER, log_dir, resources_dir, web_dir
 from .paths import WINDOW_ID as IDENTIFIER
-from .paths import WINDOWS, log_dir, resources_dir, web_dir
 from .text import message, t
 
-OURS = {"hpc-hub", "HPC Hub", IDENTIFIER}  # the only folder names this removes
+OURS = {FOLDER, WINDOWS_FOLDER, IDENTIFIER}  # the only folder names this removes
 MAC = sys.platform == "darwin"
 
 
@@ -68,6 +68,8 @@ def forget_logins(cluster_ids: list[str]) -> int:
     """Remove the saved passwords and tokens from the system keyring. Returns how many kinds were cleared."""
     from ..globus.api import KEY as GLOBUS
     from .community import KEY as COMMUNITY
+    if TEST_APP:  # the logins are the installed app's too: a test build forgets only what is its own
+        return 0
     done = 0
     for key in [*((c, k) for c in cluster_ids for k in (credentials.SSH, credentials.VPN)), GLOBUS, COMMUNITY]:
         try:
@@ -86,6 +88,8 @@ def _linux_app() -> list[Path]:
     if not image.endswith(".AppImage") or not Path(image).is_file():
         raise ResetError(t("backend.core.notAppImage"))
     app = Path(image)
+    if TEST_APP:  # the menu entry, icon and note beside it are the installed app's
+        return [app]
     share = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
     return [app, app.parent / ".hpc-hub-version", share / "applications" / "hpc-hub.desktop",
             share / "icons" / "hicolor" / "128x128" / "apps" / "hpc-hub.png"]
@@ -93,7 +97,7 @@ def _linux_app() -> list[Path]:
 
 def _windows_uninstaller() -> Path:
     """The uninstaller the Windows installer left in the app's folder."""
-    for folder in (resources_dir(), Path(os.environ.get("LOCALAPPDATA") or "") / "HPC Hub"):
+    for folder in (resources_dir(), Path(os.environ.get("LOCALAPPDATA") or "") / WINDOWS_FOLDER):
         if folder and (folder / "uninstall.exe").is_file():
             return folder / "uninstall.exe"
     raise ResetError(t("backend.core.noUninstaller"))
@@ -124,7 +128,7 @@ def remove_vpn_helper(log) -> None:
     like setting it up did. A No, or no answer in time, is a ResetError: the uninstall stops there. A helper that
     couldn't be removed for another reason stays, and the rest goes ahead."""
     from ..connect import vpn_helper
-    if not vpn_helper.needs_helper():
+    if not vpn_helper.needs_helper() or TEST_APP:  # a test build's helper is the installed app's too
         return
     if vpn_helper.installed_version() is None:
         code, said = remove_vpn_setups(log)
@@ -142,7 +146,7 @@ def remove_vpn_setups(log) -> tuple[int, str]:
     """The admin-only folders of VPN setups that were stopped part way (vpn_helper.setups_left), which only an
     administrator can remove: asks for permission, only when there is one. The helper, if set up, stays."""
     from ..connect import vpn_helper
-    if not vpn_helper.needs_helper() or not vpn_helper.setups_left():
+    if not vpn_helper.needs_helper() or TEST_APP or not vpn_helper.setups_left():
         return 0, ""
     return _elevated("clean", log, "Files left by a stopped VPN setup removed",
                      "Files left by a stopped VPN setup were left in place")

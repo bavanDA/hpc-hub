@@ -99,7 +99,7 @@ export function FileTable({ entries, sort, onSort, selected, picked, onPick, onO
 
   return (
     <div className="flex min-h-0 flex-1 flex-col outline-none" tabIndex={0} onKeyDown={key}>
-      <div className="flex h-9 shrink-0 items-center gap-4 border-b border-line px-4 text-xs font-semibold text-dim">
+      <div className="flex h-7 shrink-0 items-center gap-3 border-b border-line px-3 text-xs font-semibold text-dim">
         <div className="w-5" />
         {COLUMNS.map(([k, title, cls]) => (
           <button key={k} onClick={() => onSort({ key: k, desc: sort.key === k ? !sort.desc : false })}
@@ -133,7 +133,7 @@ const FileRow = memo(function FileRow({ e, on, current, over, act }: { e: Entry;
       onDragLeave={() => act.leave(e)} onDrop={(ev) => act.drop(ev, e)}
       onDragEnd={act.end}
       onClick={(ev) => act.click(ev, e)} onDoubleClick={() => act.open(e)} onContextMenu={(ev) => act.menu(ev, e)}
-      className={`flex h-11 items-center gap-4 border-b border-line px-4 select-none ${
+      className={`mx-1 flex h-7 items-center gap-3 rounded px-2 text-sm select-none ${
         over ? 'bg-selected ring-2 ring-accent ring-inset'
           : on ? 'bg-selected' : 'hover:bg-hover'}`}>
       <FileIcon entry={e} />

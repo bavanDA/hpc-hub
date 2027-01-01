@@ -93,6 +93,20 @@ jobs:
           sed -i.bak "s/^__version__ = .*/__version__ = \"$B\"/" hpc_hub/__init__.py && rm hpc_hub/__init__.py.bak
           echo "Beta $B"
 
+      # A test build of a branch is an app of its own, "HPC Hub Test", so it runs beside the installed HPC Hub
+      # (app/src-tauri/src/testapp.rs)
+      - name: A test build's own name
+        if: ${{ !inputs.publish && !inputs.beta && github.ref != 'refs/heads/main' }}
+        shell: bash
+        run: |
+          node -e "const fs=require('fs');
+            for (const f of ['tauri.conf.json', 'tauri.macos.conf.json'].map((x) => 'app/src-tauri/' + x)) {
+              const c=JSON.parse(fs.readFileSync(f));
+              if (c.identifier) { c.identifier='local.hpchub.HpcHubTest'; c.productName='HPC Hub Test' }
+              for (const w of c.app?.windows ?? []) w.title='HPC Hub Test';
+              fs.writeFileSync(f, JSON.stringify(c, null, 2)) }"
+          echo "VITE_TEST_APP=1" >> "$GITHUB_ENV"
+
       - name: Tauri's Linux libraries
         if: runner.os == 'Linux'
         run: |
@@ -329,10 +343,13 @@ jobs:
           node -e "const f='packaging/tauri.release.json', c=JSON.parse(require('fs').readFileSync(f));
             c.bundle.createUpdaterArtifacts = true; require('fs').writeFileSync(f, JSON.stringify(c, null, 2))"
       # A beta makes only what the updater installs (the MSI and the rpm don't take a version like 0.2.6-beta.12)
-      - run: npm run tauri:release -- ${{ inputs.beta && (runner.os == 'Linux' && '--bundles appimage'
+      # A Linux test build is the AppImage alone: its deb and rpm would hold the installed app's own files
+      - run: npm run tauri:release -- ${{ env.VITE_TEST_APP == '1' && runner.os == 'Linux' && '--bundles appimage'
+          || inputs.beta && (runner.os == 'Linux' && '--bundles appimage'
           || runner.os == 'Windows' && '--bundles nsis' || '--bundles app') || '' }}
         working-directory: app
         env:
+          HPC_HUB_TEST_APP: ${{ env.VITE_TEST_APP }}
           # signs the update files (packaging/release.py puts the signatures in latest.json); the app only installs
           # updates signed with this key, whose public half is in app/src-tauri/tauri.conf.json
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

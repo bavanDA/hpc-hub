@@ -18,10 +18,10 @@ export const PAGES: { id: PageId; title: TextKey }[] = [
 /** Every setting, by name. A row may draw as none (the menu bar on a Mac, Reset without a way to reset), or as
  *  several (one switch per cluster). */
 export type RowId = 'theme' | 'textSize' | 'clusters' | 'addServer' | 'chromeProfiles' | 'linksDefault'
-  | 'selectToCopy' | 'selectEverywhere' | 'rightClickPaste' | 'monoFont' | 'terminalSize' | 'codeSize' | 'monitorBar' | 'lookUp'
+  | 'selectToCopy' | 'selectEverywhere' | 'rightClickPaste' | 'monoFont' | 'terminalSize' | 'codeSize' | 'monitorBar' | 'newTerminal' | 'lookUp'
   | 'pairPhone'
   | 'checkUpdates' | 'beta' | 'report' | 'about' | 'community'
-  | 'menuBar' | 'papers' | 'skills' | 'schedules' | 'paperAgent' | 'export' | 'import' | 'clearChats' | 'reset'
+  | 'menuBar' | 'papers' | 'skills' | 'schedules' | 'several' | 'paperAgent' | 'export' | 'import' | 'clearChats' | 'reset'
   | 'uninstall'
 
 export type SectionId = 'theme' | 'text' | 'clusters' | 'servers' | 'links' | 'copyPaste' | 'fonts' | 'terminals' | 'chats' | 'phone'
@@ -38,14 +38,14 @@ export const LAYOUT: { page: PageId; section: SectionId; title: TextKey; rows: R
   { page: 'terminals', section: 'copyPaste', title: 'app.settings.copyPaste',
     rows: ['selectToCopy', 'selectEverywhere', 'rightClickPaste'] },
   { page: 'terminals', section: 'fonts', title: 'app.settings.fonts', rows: ['monoFont', 'terminalSize', 'codeSize'] },
-  { page: 'terminals', section: 'terminals', title: 'app.settings.terminals', rows: ['monitorBar'] },
+  { page: 'terminals', section: 'terminals', title: 'app.settings.terminals', rows: ['newTerminal', 'monitorBar'] },
   { page: 'terminals', section: 'chats', title: 'app.settings.chats', rows: ['lookUp'] },
   { page: 'phone', section: 'phone', title: 'app.settings.phone', rows: ['pairPhone'] },
   { page: 'updates', section: 'updates', title: 'app.settings.updates', rows: ['checkUpdates', 'beta'] },
   { page: 'help', section: 'help', title: 'app.settings.help', rows: ['report', 'about'] },
   { page: 'help', section: 'community', title: 'app.community.section', rows: ['community'] },
   { page: 'advanced', section: 'window', title: 'app.settings.window', rows: ['menuBar'] },
-  { page: 'advanced', section: 'tryEarly', title: 'app.settings.tryEarly', rows: ['papers', 'skills', 'schedules'] },
+  { page: 'advanced', section: 'tryEarly', title: 'app.settings.tryEarly', rows: ['papers', 'skills', 'schedules', 'several'] },
   { page: 'advanced', section: 'paperAgent', title: 'app.settings.papers.title', rows: ['paperAgent'] },
   // the Chrome profile picker: few want it, and it looks at Chrome (owner, 2026-12-02: "it should be in advanced")
   { page: 'advanced', section: 'links', title: 'app.settings.links', rows: ['chromeProfiles', 'linksDefault'] },

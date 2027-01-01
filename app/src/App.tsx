@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type Componen
 
 import { Server } from 'lucide-react'
 
+import { appName } from './components/app/name'
 import { AppKeys } from './components/app/AppKeys'
 import { LinkPicker } from './components/app/LinkPicker'
 import { setMenuBar } from './components/app/menu/store'
@@ -27,6 +28,7 @@ import { PartBoundary } from './components/report/PartBoundary'
 import { noted } from './components/report/recent'
 import { ReportHost } from './components/report/ReportHost'
 import { TakenHost } from './components/files/TakenHost'
+import { setSeveral } from './components/multirun/switch'
 import { Sidebar } from './components/Sidebar'
 import { startWorkspace } from './components/terminals/workspace/watch'
 import { ToastProvider } from './components/toast'
@@ -48,6 +50,7 @@ const Jobs = lazy(() => import('./pages/Jobs').then((m) => ({ default: m.Jobs })
 const Latex = lazy(() => import('./pages/Latex').then((m) => ({ default: m.Latex })))
 const Projects = lazy(() => import('./pages/Projects').then((m) => ({ default: m.Projects })))
 const Terminals = lazy(() => import('./pages/Terminals').then((m) => ({ default: m.Terminals })))
+const Several = lazy(() => import('./pages/Several').then((m) => ({ default: m.Several })))
 const Usage = lazy(() => import('./pages/Usage').then((m) => ({ default: m.Usage })))
 
 const ITEMS = [HOME, ...GROUPS.flatMap(([, items]) => items)]
@@ -65,7 +68,7 @@ const MOVED: Partial<Record<Page, [Page, string]>> = {
 
 const PAGES: Partial<Record<Page, ComponentType>> = {
   clusters: Clusters, projects: Projects, terminals: Terminals, code: Code, jobs: Jobs, usage: Usage,
-  files: FilesPage, latex: Latex,
+  files: FilesPage, latex: Latex, several: Several,
 }
 
 /** Pages that show one cluster at a time get the cluster picker in the header (per tab where they have tabs). */
@@ -144,6 +147,7 @@ export default function App() {
     setExperiments(e)
     if (off(page, e)) go('clusters')
   }
+  useEffect(() => setSeveral(experiments.several), [experiments.several])
   useEffect(() => setReportPage(params.tab ? `${page}/${params.tab}` : page), [page, params.tab])
   useSessionNotifications()
   useWatch()
@@ -156,7 +160,7 @@ export default function App() {
   if (setup?.first_run && !blocked) {
     return (
       <div className="flex h-full flex-col">
-        <HeaderBar title={t('app.name')} />
+        <HeaderBar title={appName()} />
         {onboard
           ? <Onboarding ids={onboard} onDone={() => location.reload()} />
           : looked ? <Welcome status={setup} onDone={setOnboard} />
@@ -168,7 +172,7 @@ export default function App() {
   if (joining) {  // a cluster just turned on in Settings: sign in to it first (setup.ts)
     return (
       <div className="flex h-full flex-col">
-        <HeaderBar title={t('app.name')} />
+        <HeaderBar title={appName()} />
         <Onboarding ids={[joining]} onDone={() => location.replace(withoutSetup(location.href))} />
       </div>
     )
@@ -176,7 +180,7 @@ export default function App() {
   if (blocked) {
     return (
       <div className="flex h-full flex-col">
-        <HeaderBar title={t('app.name')} />
+        <HeaderBar title={appName()} />
         <EmptyState icon={Server} title={t(blocked.here ? 'app.cantStart' : 'app.alreadyOpen')} text={blocked.message} />
       </div>
     )

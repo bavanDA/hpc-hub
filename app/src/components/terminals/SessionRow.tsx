@@ -5,6 +5,7 @@ import { t } from '../../i18n'
 import { sessionKind, type TmuxSession } from '../../types/terminals'
 import { openLink } from '../app/openLink'
 import { useToast } from '../useToast'
+import { PickBox } from './PickBox'
 import { SessionMenu } from './SessionMenu'
 import { folderText, sessionLines } from './sessionText'
 import { openSession } from './tabs'
@@ -17,9 +18,10 @@ import { copyText } from './xterm'
 
 /** mark: live, or how it stands when it isn't running (workspace/marks.ts); kept, job: what the cluster keeps about
  *  its tab, and the job it ran in. */
-export function SessionRow({ cluster, s, nodes, homes, open, selected, onRefresh, mark = '', kept, job }: {
+export function SessionRow({ cluster, s, nodes, homes, open, selected, onRefresh, mark = '', kept, job, pick }: {
   cluster: string; s: TmuxSession; nodes: Record<string, string> | null; homes?: string[]; open: boolean
   selected: boolean; onRefresh: () => void; mark?: Mark; kept?: KeptTab; job?: DeadJob
+  pick?: { on: boolean; flip: () => void }  // while tabs are selected to close: a click selects it
 }) {
   const toast = useToast()
   const { title, sub } = sessionLines(s, open, nodes)
@@ -34,9 +36,10 @@ export function SessionRow({ cluster, s, nodes, homes, open, selected, onRefresh
       toast(t('terminals.row.pairingCopied', { code: s.remote.slice(5) })))
   }
   return (
-    <div onClick={show} title={s.path ? t('terminals.row.tipIn', { name: s.name, kind: s.kind, path: s.path }) : t('terminals.row.tip', { name: s.name, kind: s.kind })}
+    <div onClick={pick ? pick.flip : show} title={s.path ? t('terminals.row.tipIn', { name: s.name, kind: s.kind, path: s.path }) : t('terminals.row.tip', { name: s.name, kind: s.kind })}
       className={`flex min-h-12 items-center gap-3 border-b border-line py-1.5 pr-1.5 pl-4 ${
         selected ? 'bg-selected' : 'hover:bg-hover active:bg-pressed'}`}>
+      {pick && <PickBox label={t('terminals.many.pick', { title })} on={pick.on} />}
       <LiveIcon mark={mark} agent={s.agent} session={s.name} />
       <div className="min-w-0 flex-1">
         <div className={`break-words ${dead ? 'text-faint' : ''}`}>{title}</div>
@@ -47,13 +50,8 @@ export function SessionRow({ cluster, s, nodes, homes, open, selected, onRefresh
             {folder.split('/').map((part, i) => <Fragment key={i}>{i ? <>/<wbr /></> : ''}{part}</Fragment>)}</span>
         </div>}
       </div>
-      {(code || s.remote.startsWith('http')) && (
-        <button onClick={(e) => { e.stopPropagation(); remoteAction() }}
-          title={code ? t('terminals.row.copyCodeTip', { code: s.remote.slice(5) }) : t('terminals.row.openRemote', { url: s.remote })}
-          className="h-8 shrink-0 rounded-md border border-line-strong px-2.5 text-sm font-semibold hover:bg-hover">
-          {code ? t('terminals.links.copyCode') : t('common.open')}</button>
-      )}
-      <SessionMenu target={{ cluster, name: s.name, kind: s.kind, node: s.node, title: s.title }} onChanged={onRefresh} />
+      {!pick && <SessionMenu target={{ cluster, name: s.name, kind: s.kind, node: s.node, title: s.title }} onChanged={onRefresh}
+        remote={code || s.remote.startsWith('http') ? { label: code ? t('terminals.links.copyCode') : t('terminals.row.openInBrowser'), act: remoteAction } : undefined} />}
     </div>
   )
 }

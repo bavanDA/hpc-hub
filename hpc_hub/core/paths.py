@@ -5,6 +5,11 @@ from pathlib import Path
 
 from .text import t
 
+# A test build of a branch is an app of its own, "HPC Hub Test", beside the installed one: other folders for its
+# settings, logs and connections (app/src-tauri/src/testapp.rs sets this; docs/releasing.md)
+TEST_APP = os.environ.get("HPC_HUB_TEST_APP") == "1"
+FOLDER = "hpc-hub-test" if TEST_APP else "hpc-hub"
+WINDOWS_FOLDER = "HPC Hub Test" if TEST_APP else "HPC Hub"
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -36,7 +41,7 @@ def resources_dir() -> Path | None:
 
 def _windows_dir(var: str, fallback: str, *parts: str) -> Path:
     """%LOCALAPPDATA% or %APPDATA%: already private to you, so no owner or mode checks."""
-    path = Path(os.environ.get(var) or Path.home() / "AppData" / fallback).joinpath("HPC Hub", *parts)
+    path = Path(os.environ.get(var) or Path.home() / "AppData" / fallback).joinpath(WINDOWS_FOLDER, *parts)
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -73,12 +78,12 @@ def runtime_dir() -> Path:
     fallback is in /tmp, where another user could make it first. Windows: %LOCALAPPDATA%\\HPC Hub."""
     if WINDOWS:
         if os.environ.get("XDG_RUNTIME_DIR"):  # set by hand (tests)
-            path = Path(os.environ["XDG_RUNTIME_DIR"]) / "hpc-hub"
+            path = Path(os.environ["XDG_RUNTIME_DIR"]) / FOLDER
             path.mkdir(parents=True, exist_ok=True)
             return path
         return _windows_dir("LOCALAPPDATA", "Local")
     base = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/hpc-hub-{os.getuid()}")
-    path = base / "hpc-hub"
+    path = base / FOLDER
     for d in (base, path):
         d.mkdir(mode=0o700, exist_ok=True)
         st = os.lstat(d)
@@ -92,12 +97,13 @@ def log_dir() -> Path:
     if WINDOWS and not os.environ.get("XDG_CACHE_HOME"):
         return _windows_dir("APPDATA", "Roaming", "logs")
     base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-    path = Path(base) / "hpc-hub"
+    path = Path(base) / FOLDER
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     return path
 
 
-WINDOW_ID = "local.hpchub.HpcHub"  # app/src-tauri/tauri.conf.json: the app window's browser data is kept under it
+# app/src-tauri/tauri.conf.json: the app window's browser data is kept under it
+WINDOW_ID = "local.hpchub.HpcHubTest" if TEST_APP else "local.hpchub.HpcHub"
 
 
 def private_window_data() -> None:
@@ -121,7 +127,7 @@ def web_dir() -> Path:
     if WINDOWS and not os.environ.get("XDG_DATA_HOME"):
         return _windows_dir("APPDATA", "Roaming", "web")
     base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-    path = Path(base) / "hpc-hub" / "web"
+    path = Path(base) / FOLDER / "web"
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(path, 0o700)
     return path

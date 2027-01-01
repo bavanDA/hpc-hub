@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { PathBar } from './PathBar'
 
 const none = () => {}
-const bar = (path: string) => renderToStaticMarkup(<PathBar path={path} connected loading={!path} places={[]} count={null}
+const bar = (path: string) => renderToStaticMarkup(<PathBar path={path} connected loading={!path} places={[]}
   preview={false} onGo={none} onUp={none} onRefresh={none} onNewFolder={none} onUpload={none} onPreview={none} />)
 const newFolder = (html: string) => html.match(/<button[^>]*aria-label="New folder"[^>]*>/)?.[0] ?? ''
 

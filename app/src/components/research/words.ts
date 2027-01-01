@@ -2,6 +2,7 @@
 import { t, tn } from '../../i18n'
 import type { GlobusStatus } from '../../types/globus'
 import type { AgentTool, Research } from '../../types/research'
+import type { Work } from './work'
 
 export type Dot = 'ok' | 'warn' | 'off'
 /** text, then strong in bold, then after */
@@ -63,6 +64,14 @@ export function agentLine(a: AgentTool): Line {
   }
   return { dot: 'ok', text: parts(t('terminals.research.line.signedIn'), a.version, chats) }
 }
+
+const NOW = { install: 'terminals.research.work.installing', update: 'terminals.research.work.updating',
+  signin: 'terminals.research.work.signingIn', signout: 'terminals.research.work.signingOut' } as const
+
+/** A row's line while its work runs. */
+export const workLine = (w: Work): Line => ({ dot: 'warn', text: w.step === 'ask' ? t('terminals.research.work.signOutQuestion')
+  : w.step === 'fail' ? t('terminals.research.work.notDone') : w.step === 'signin' ? t('terminals.research.work.signingIn')
+    : t(NOW[w.kind]) })
 
 /** The Update button's words for a newer version ("Update to 2.1.348"), or "" when there is none: no button. */
 export const updateTo = (version: string) => (version ? t('terminals.research.sheet.updateTo', { version }) : '')

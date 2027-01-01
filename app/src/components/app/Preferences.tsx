@@ -21,6 +21,7 @@ import { Select } from '../jobs/Select'
 import { clearDrafts, DRAFTS_CLEARED } from '../chat/draft'
 import { setDictionary } from '../chat/dictionarySetting'
 import { noted } from '../report/recent'
+import { setNewTerminalWhere, type Where } from '../terminals/newTerminal'
 import { setMonitorBar } from '../terminals/monitorBarSetting'
 import { setRightClickPaste, setSelectToCopy } from '../terminals/xterm'
 import { setSelectEverywhere } from './selectCopy'
@@ -82,6 +83,7 @@ export function PreferencesDialog({ onClose, onExperimental, onDisconnectAndQuit
       setRightClickPaste(p.right_click_paste)
       setSelectEverywhere(p.select_everywhere)
       setMonitorBar(p.monitor_bar)
+      setNewTerminalWhere(p.new_terminal)
       setDictionary(p.dictionary)
       setMenuBar(!!p.menu_bar)
       setFonts(fontsOf(p))
@@ -173,6 +175,11 @@ export function PreferencesDialog({ onClose, onExperimental, onDisconnectAndQuit
         t('app.settings.selectEverywhereNote'), prefs.select_everywhere, (on) => save({ select_everywhere: on })),
       rightClickPaste: () => toggle('rightClickPaste', t('app.settings.rightClickPaste'), t('app.settings.rightClickPasteNote'),
         prefs.right_click_paste, (on) => save({ right_click_paste: on })),
+      newTerminal: () => [{ key: 'newTerminal', words: words(t('app.settings.newTerminal'), t('app.settings.newTerminalNote')),
+        node: <Row key="newTerminal" label={t('app.settings.newTerminal')} sub={t('app.settings.newTerminalNote')}>
+          <Select label={t('app.settings.newTerminal')} value={prefs.new_terminal}
+            options={[['node', t('app.settings.newTerminalNode')], ['login', t('app.settings.newTerminalLogin')]] as [Where, string][]}
+            onChange={(w) => save({ new_terminal: w })} /></Row> }],
       monitorBar: () => toggle('monitorBar', t('app.settings.monitorBar'), t('app.settings.monitorBarNote'),
         prefs.monitor_bar, (on) => save({ monitor_bar: on })),
       lookUp: () => toggle('lookUp', t('app.settings.lookUp'), t('app.settings.lookUpNote'),
@@ -197,6 +204,8 @@ export function PreferencesDialog({ onClose, onExperimental, onDisconnectAndQuit
         prefs.experimental_skills, (on) => save({ experimental_skills: on })),
       schedules: () => toggle('schedules', t('app.settings.schedules'), t('app.settings.schedulesNote'),
         prefs.experimental_schedules, (on) => save({ experimental_schedules: on })),
+      several: () => toggle('several', t('app.settings.several'), t('app.settings.severalNote'),
+        !!prefs.experimental_several, (on) => save({ experimental_several: on })),
       paperAgent: () => !prefs.experimental_papers ? [] : [{ key: 'paperAgent',
         words: words(t('app.settings.papers.agent'), t('app.settings.papers.note')), node: <PaperAgentRow key="paperAgent" /> }],
       export: () => opens('export', t('app.backupFile.exportTitle'), () => setInner('export')),

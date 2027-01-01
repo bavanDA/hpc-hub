@@ -23,12 +23,12 @@ pub fn dir() -> Option<PathBuf> {
 
 fn dir_from(var: impl Fn(&str) -> Option<std::ffi::OsString>, windows: bool) -> Option<PathBuf> {
     if windows {
-        return var("APPDATA").map(|a| PathBuf::from(a).join("HPC Hub").join("logs"));
+        return var("APPDATA").map(|a| PathBuf::from(a).join(crate::testapp::folder(true)).join("logs"));
     }
     let base = var("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| var("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
-    Some(base.join("hpc-hub"))
+    Some(base.join(crate::testapp::folder(false)))
 }
 
 /// window.log to add to (moved to .1 first once past MAX), private to you; None if it can't be written.

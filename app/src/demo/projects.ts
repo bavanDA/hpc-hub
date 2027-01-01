@@ -17,7 +17,7 @@ function project(n: string, cluster: string, path: string, extra: Partial<Projec
 
 const now = Math.floor(Date.now() / 1000)
 let projects: Project[] = [
-  project('thesis', 'wulver', '/mmfs1/project/mygroup/jdoe/thesis', { opened: now - 600 }),
+  project('heatwave', 'wulver', '/mmfs1/project/mygroup/jdoe/heatwave', { opened: now - 600 }),
   project('climate-model', 'yale', '/home/jdoe/project/climate-model', { opened: now - 30 * 3600 }),
   project('simulations', 'sdsc', '/expanse/lustre/projects/abc123/jdoe/simulations', { opened: now - 21 * 86400 }),
   project('paper', 'wulver', '/home/jdoe/paper', { main_tex: 'main.tex', kind: 'latex', latex: true,
@@ -26,7 +26,7 @@ let projects: Project[] = [
 
 // projects.status: git of the connected clusters' folders
 const git: Record<string, GitStatus> = {
-  wulver: { '/mmfs1/project/mygroup/jdoe/thesis': { branch: 'main', changed: 3 },
+  wulver: { '/mmfs1/project/mygroup/jdoe/heatwave': { branch: 'main', changed: 3 },
     '/home/jdoe/paper': { branch: 'main', changed: 0 } },
   yale: { '/home/jdoe/project/climate-model': { branch: 'dev', changed: 12 } },
 }
@@ -46,7 +46,7 @@ function copying(id: string, title: string, total: number) {
 const tree: Record<string, string[]> = {
   '/home/jdoe': ['.cache', '.config', 'paper', 'project', 'scratch', 'notebooks', 'tools'],
   '/home/jdoe/project': ['climate-model', 'shared'],
-  '/mmfs1/project/mygroup/jdoe': ['thesis', 'datasets', 'runs'],
+  '/mmfs1/project/mygroup/jdoe': ['heatwave', 'datasets', 'runs'],
   '/mmfs1/scratch/mygroup/jdoe': ['tmp', 'checkpoints'],
 }
 

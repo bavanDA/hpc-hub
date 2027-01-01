@@ -1,6 +1,7 @@
 // Demo data for the terminal rail: a made-up Claude session's history and its marks, kept in the browser. Run
 // hpchub-term-1022-200000 ("Finished run") to see an ended session: its marks only have their saved text.
 import { t } from '../i18n'
+import { chatRows } from './chat'
 import type { HistoryOutline, HistoryWindow, Mark, MarksAnswer } from '../types/terminals'
 
 const ENDED = 'hpchub-term-1022-200000'
@@ -12,8 +13,8 @@ const c = (code: string, text: string) => `\x1b[${code}m${text}\x1b[0m`
 
 function sampleRows(): string[] {
   const rows: string[] = []
-  rows.push(c('2', 'Session started in /home/jdoe/thesis (Demo terminal: no cluster in the browser)'), '')
-  rows.push(`${c('1;32', 'jdoe@login1')}:${c('1;34', '~/thesis')}$ claude`)
+  rows.push(c('2', 'Session started in /home/jdoe/heatwave (Demo terminal: no cluster in the browser)'), '')
+  rows.push(`${c('1;32', 'jdoe@login1')}:${c('1;34', '~/heatwave')}$ claude`)
   const turns = [
     ['> which learning rate schedule gave the best validation accuracy?', 'lr'],
     ['> train the resnet50 baseline for 200 epochs on 4 nodes', 'epochs'],
@@ -53,21 +54,24 @@ function sampleRows(): string[] {
     rows.push(c('2', `  ${'-'.repeat(60)}`))
   }
   for (let i = 0; i < 1400; i++) rows.push(c('2', `  batch ${i + 1}/1400 done in ${(0.4 + (i % 7) / 10).toFixed(2)}s`))
-  rows.push('', `${c('1;32', 'jdoe@login1')}:${c('1;34', '~/thesis')}$ `)
+  rows.push('', `${c('1;32', 'jdoe@login1')}:${c('1;34', '~/heatwave')}$ `)
   return rows
 }
 
-const SAMPLE = sampleRows()
+const OLD = sampleRows()
 // eslint-disable-next-line no-control-regex
 const plain = (row: string) => row.replace(/\x1b\[[0-9;]*m/g, '')
-const PLAIN = SAMPLE.map(plain)
+/** An agent's tab: its own chat. Any other: the made-up session above. */
+const sampleOf = (session: string) => chatRows(session, WIDTH) ?? OLD
+const plainOf = (session: string) => sampleOf(session).map(plain)
 
 const meta = (session: string) => {
-  const history = Math.max(SAMPLE.length - HEIGHT, 0)
-  return session === ENDED ? null : { total: SAMPLE.length, history, limit: LIMIT, height: HEIGHT, width: WIDTH, alternate: false, in_mode: false }
+  const length = sampleOf(session).length
+  const history = Math.max(length - HEIGHT, 0)
+  return session === ENDED ? null : { total: length, history, limit: LIMIT, height: HEIGHT, width: WIDTH, alternate: false, in_mode: false }
 }
 
-const KINDS: [RegExp, number][] = [[/[│┌├└]/, 2], [/^(\s*>|jdoe@)/, 3]]
+const KINDS: [RegExp, number][] = [[/[│┌├└]/, 2], [/^(\s*>|[❯›] |jdoe@)/, 3]]
 const kindOf = (row: string) => row.trim() ? KINDS.find(([re]) => re.test(row))?.[1] ?? 1 : 0
 
 function outline({ session, buckets = 300 }: { session: string; buckets?: number }): HistoryOutline {
@@ -75,7 +79,7 @@ function outline({ session, buckets = 300 }: { session: string; buckets?: number
   if (!m) return { gone: true } as HistoryOutline
   const map: [number, number][] = Array.from({ length: buckets }, () => [0, 0])
   const prompts: number[] = []
-  PLAIN.forEach((row, i) => {
+  plainOf(session).forEach((row, i) => {
     const b = Math.min(buckets - 1, Math.floor((i * buckets) / m.total))
     const k = kindOf(row)
     map[b] = [Math.max(map[b][0], k), Math.max(map[b][1], row.length)]
@@ -88,12 +92,19 @@ function history({ session, start, count = 200 }: { session: string; start: numb
   const m = meta(session)
   if (!m) return { gone: true } as HistoryWindow
   const first = start === null ? Math.max(m.total - count, 0) : Math.min(Math.max(start, 0), m.total - 1)
-  return { ...m, start: first, rows: SAMPLE.slice(first, first + count) }
+  return { ...m, start: first, rows: sampleOf(session).slice(first, first + count) }
 }
 
 type Stored = { name: string; line: number; rows: number; text: string; created: number; id: string }
 
 function seed(session: string): Stored[] {
+  const PLAIN = plainOf(session)
+  if (chatRows(session, WIDTH)) {  // one mark, on the table or the first answer
+    const at = PLAIN.findIndex((x) => x.includes('┌──'))
+    if (at < 0) return []
+    const end = PLAIN.findIndex((x, i) => i > at && x.includes('└'))
+    return [{ id: 'agree', name: 'Where we agree', line: at, rows: end - at + 1, text: PLAIN.slice(at, end + 1).join('\n'), created: 1001 }]
+  }
   const lineOf = (needle: string) => PLAIN.findIndex((r) => r.includes(needle))
   const table = lineOf('┌──')
   const oom = lineOf('out of memory')
@@ -123,6 +134,7 @@ function save(session: string, marks: Stored[]) {
 }
 
 function resolved(session: string): MarksAnswer {
+  const PLAIN = plainOf(session)
   const m = meta(session)
   const marks: Mark[] = load(session).map((s) => {
     const firstRow = s.text.split('\n').find((l) => l.trim())

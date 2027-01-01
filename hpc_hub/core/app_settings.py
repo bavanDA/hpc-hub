@@ -14,10 +14,12 @@ class AppSettings:
     experimental_papers: bool = False  # the Papers page
     experimental_skills: bool = False  # the Skills tab of Agents
     experimental_schedules: bool = False  # the Scheduled tab of Agents
+    experimental_several: bool = False  # the page for one run on several clusters
     clusters: str = ""  # ids of the clusters you use, comma separated; empty = all of them; "none" = none
     select_to_copy: bool = True  # highlighting text in a terminal copies it
     select_everywhere: bool = False  # highlighting text anywhere in the window copies it (not in text boxes)
     right_click_paste: bool = False  # right-clicking a terminal pastes, instead of opening its menu
+    new_terminal: str = "node"  # a new terminal opens on your compute node when there is one, or always on "login"
     monitor_bar: bool = True  # CPU, memory and network of the host under each terminal
     auto_reconnect: bool = True  # a dropped cluster connects again by itself once the network is back
     dictionary: bool = False  # click a word in a chat to see what it means (looked up online, the word only)
@@ -45,7 +47,8 @@ class AppSettings:
     hidden_groups: str = ""  # groups to bill left out of Get one: "wulver/2026-spring-...,sdsc/abc123"
 
 
-EXPERIMENTS = ("experimental_papers", "experimental_skills", "experimental_schedules")
+EXPERIMENTS = ("experimental_papers", "experimental_skills", "experimental_schedules", "experimental_several")
 APPEARANCES = ("system", "light", "dark", "charcoal", "daylight", "frost", "dusk", "sand")
 TEXT_SIZES = ("small", "normal", "large", "larger")
+NEW_TERMINAL = ("node", "login")
 FONT_SIZE_RANGE = (8, 40)  # points of a terminal's or an editor's text, both ends included

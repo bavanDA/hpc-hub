@@ -15,3 +15,8 @@ export async function toBase64(blob: Blob): Promise<string> {
   for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
   return btoa(text)
 }
+
+/** A picked picture's address for the page. Its type is said by the file, so only a known one is taken over (a browser
+ *  goes by the bytes anyway), and nothing in the data can end the address. */
+export const pictureUrl = (type: string, data: string) =>
+  `data:${TYPES.find((x) => x === type) ?? TYPES[0]};base64,${encodeURIComponent(data)}`

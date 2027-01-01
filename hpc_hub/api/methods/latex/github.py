@@ -3,11 +3,11 @@ cluster, its official release goes into ~/.local/bin first (no root)."""
 
 import shlex
 
+from ....agents.work import PATH_LINE
 from ....latex.github import FIND_GH
 from ....terminals import tmux
 from ...hub import hub
 from ...server import method
-from ..tools import PATH_LINE
 
 GH_VERSION = "2.105.0"  # when GitHub's API doesn't answer with the latest release
 RELEASES = "https://github.com/cli/cli/releases"  # gh's official builds, with their checksums

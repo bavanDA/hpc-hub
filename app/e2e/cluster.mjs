@@ -68,7 +68,6 @@ async function work(s) {
   await step('a terminal runs what is typed', async () => {
     await page('terminals')
     await press(text('terminals.newTerminal.title'))
-    await press(text('terminals.newTerminal.open'))
     const keys = await one('the terminal', "//textarea[contains(@class, 'xterm-helper-textarea')]", 60_000)
     await sleep(3_000)  // the shell's prompt: what is typed before it is up to tmux
     await s.type(keys, 'echo $((6*7)) > ~/made-by-e2e/answer\n')

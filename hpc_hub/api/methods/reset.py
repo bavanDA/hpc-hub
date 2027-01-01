@@ -29,7 +29,7 @@ def info() -> dict:
     """What a reset removes and keeps, as the confirmation shows it. `note`: the permission it asks for, if any."""
     from ..hub import hub
     note = ""
-    if vpn_helper.needs_helper() and vpn_helper.setups_left():
+    if vpn_helper.needs_helper() and not reset.TEST_APP and vpn_helper.setups_left():
         note = t("backend.reset.setupsWindows" if vpn_helper.WINDOWS else "backend.reset.setupsMac")
     return {"folders": [reset.shown(p) for p in reset.places() if p.exists()],
             "clusters": [c.name for c in hub().clusters],

@@ -28,16 +28,20 @@ export function StatusLine({ line }: { line: Line }) {
   )
 }
 
-export function ToolRow({ icon: Icon, name, line, children }:
-  { icon: LucideIcon; name: string; line: Line; children?: ReactNode }) {
+/** below: under the row, in the same box (a sign-in, an install's progress). */
+export function ToolRow({ icon: Icon, name, line, children, below }:
+  { icon: LucideIcon; name: string; line: Line; children?: ReactNode; below?: ReactNode }) {
   return (
-    <li className="flex min-h-[60px] items-center gap-3 border-b border-line py-2.5 pr-3 pl-4 sm:pl-5">
+    <li className="border-b border-line">
+     <div className="flex min-h-[60px] items-center gap-3 py-2.5 pr-3 pl-4 sm:pl-5">
       <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-inset"><Icon size={20} /></span>
       <span className="min-w-0 flex-1">
         <span className="block font-semibold">{name}</span>
         <StatusLine line={line} />
       </span>
       {children && <span className="flex shrink-0 items-center gap-1">{children}</span>}
+     </div>
+     {below && <div className="pr-4 pb-4 pl-16 sm:pl-[68px]">{below}</div>}
     </li>
   )
 }

@@ -16,6 +16,7 @@ import { EmptyState } from '../../ui/EmptyState'
 import { ptyClose } from '../pty'
 import { openSession } from '../tabs'
 import { getState, subscribe } from '../tabStore'
+import { setSeveral } from '../../multirun/switch'
 import { TerminalView } from '../TerminalView'
 import { useTabs } from '../useTabs'
 import { readSpace } from '../workspace/store'
@@ -82,6 +83,10 @@ export function TabWindow() {
     const stops = [followAppearance(), followFonts(), followProfiles()]
     return () => stops.forEach((stop) => stop())
   }, [spec])
+  useEffect(() => {
+    call<Preferences>('preferences.get').then((p) => setSeveral(p.experimental_several))
+      .catch(noted('Could not read whether runs on several clusters are on in a tab window'))
+  }, [])
   // another page (a file in Code, a cluster to sign in to) is the main window's
   const nav = useMemo(() => ({ go: (page: string, params: Record<string, string> = {}) =>
     void askMain({ what: 'go', page, params }), params: {} }), [])

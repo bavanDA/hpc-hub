@@ -2,6 +2,7 @@
 // while you are in the history, and the marks. The live terminal underneath is untouched; wrap its element in this.
 import { ArrowDownToLine, ArrowDown, ArrowUp, Bookmark, ChevronDown, ChevronUp } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 import { t } from '../../../i18n'
 import type { Mark } from '../../../types/terminals'
@@ -20,7 +21,8 @@ type Panel = { kind: 'list' } | { kind: 'name'; mark: Mark; fresh: boolean; y?: 
 export type UseBack = (onBack: () => void, active: boolean) => void
 const noBack: UseBack = () => {}
 
-function Bar({ view, phone, onList, count }: { view: HistoryView; phone: boolean; onList: () => void; count: number }) {
+/** slot: an agent tab's own top bar, where the jumps stand as they do in its Chat, so that nothing moves between the two. */
+function Bar({ view, phone, onList, count, slot }: { view: HistoryView; phone: boolean; onList: () => void; count: number; slot?: HTMLElement | null }) {
   const toast = useToast()
   const ib = (icon: typeof ArrowUp, label: string, fn: () => void) => (
     <IconButton icon={icon} label={label} small={!phone} onClick={fn} />
@@ -34,6 +36,20 @@ function Bar({ view, phone, onList, count }: { view: HistoryView; phone: boolean
   }
   const hint = view.ended ? t('terminals.history.hintEnded')
     : view.reading ? t('terminals.history.hintReading') : t('terminals.history.hintLive')
+  if (slot !== undefined) {
+    const small = (Icon: typeof ArrowUp, label: string, fn: () => void) => (
+      <button type="button" aria-label={label} title={label} onClick={fn}
+        className="grid size-7 shrink-0 place-items-center rounded-md text-dim hover:bg-hover hover:text-text active:bg-pressed"><Icon size={15} aria-hidden /></button>)
+    return slot && createPortal(<>
+      <button type="button" data-panel-toggle onClick={onList} title={`${t('terminals.history.marks')}. ${hint}`}
+        className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-sm text-dim hover:bg-hover hover:text-text">
+        <Bookmark size={14} aria-hidden /><span className="sr-only">{t('terminals.history.marks')}</span><span className="tabular-nums">{count}</span></button>
+      <div role="group" aria-label={t('terminals.history.prompts')} className="flex h-8 shrink-0 items-center gap-0.5 rounded-lg border border-line-strong px-0.5">
+        {small(ArrowUp, t('terminals.history.previousPrompt'), () => prompt(-1))}
+        {small(ArrowDown, t('terminals.history.nextPrompt'), () => prompt(1))}
+        <span className="pr-2 pl-0.5 text-sm text-dim select-none group-data-narrow/bar:sr-only">{t('terminals.history.prompts')}</span>
+      </div></>, slot)
+  }
   return (
     <div role="toolbar" aria-label={t('terminals.history.history')} className={`flex shrink-0 items-center gap-0.5 border-b border-line bg-window
       ${phone ? 'h-10 px-1.5' : 'h-[38px] px-2'}`}>
@@ -56,7 +72,8 @@ function Bar({ view, phone, onList, count }: { view: HistoryView; phone: boolean
   )
 }
 
-export function HistoryFrame({ tab, shown, phone = false, useBack = noBack, children }: {
+export function HistoryFrame({ tab, shown, phone = false, useBack = noBack, slot, children }: {
+  slot?: HTMLElement | null
   tab: Tab; shown: boolean; phone?: boolean; useBack?: UseBack; children: ReactNode
 }) {
   const view = useHistory(tab, shown)
@@ -128,7 +145,7 @@ export function HistoryFrame({ tab, shown, phone = false, useBack = noBack, chil
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <Bar view={view} phone={phone} count={view.marks.length} onList={() => setPanel(panel?.kind === 'list' ? null : { kind: 'list' })} />
+      <Bar slot={slot} view={view} phone={phone} count={view.marks.length} onList={() => setPanel(panel?.kind === 'list' ? null : { kind: 'list' })} />
       <div className="flex min-h-0 flex-1">
         <div ref={wrap} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {children}
@@ -151,7 +168,7 @@ export function HistoryFrame({ tab, shown, phone = false, useBack = noBack, chil
       {list && (phone
         ? <Sheet onClose={close}><h3 className="flex items-center px-3.5 pt-3 pb-1.5 text-md font-semibold">{t('terminals.history.marks')}</h3>
           <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-3">{list}</div></Sheet>
-        : <div ref={pop} className="absolute top-[44px] right-2 z-20 w-[300px] rounded-xl bg-raised p-1.5 shadow-[var(--shadow-menu)]">
+        : <div ref={pop} className={`absolute ${slot === undefined ? 'top-[44px]' : 'top-1.5'} right-2 z-20 w-[300px] rounded-xl bg-raised p-1.5 shadow-[var(--shadow-menu)]`}>
           <div className="px-2 pt-1 pb-1.5 text-xs font-semibold text-dim">{t('terminals.history.marks')}</div>{list}</div>)}
       {panel?.kind === 'name' && (
         <MarkName mark={panel.mark} phone={phone} y={panel.y} title={panel.fresh ? t('terminals.history.nameMark') : t('terminals.history.renameMark')}

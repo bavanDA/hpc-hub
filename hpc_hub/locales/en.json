@@ -35,18 +35,19 @@
       "pages": {
         "clusters": "Clusters",
         "projects": "Projects",
-        "terminals": "Terminals",
-        "code": "Code",
-        "agents": "Agents",
+        "terminals": "Chats and terminals",
+        "code": "Code editor",
+        "agents": "AI agents",
         "papers": "Papers",
         "jobs": "Jobs",
-        "usage": "Usage",
+        "usage": "Usage and storage",
+        "several": "Several clusters",
         "files": "Files"
       },
       "groups": {
         "work": "Work",
         "cluster": "Cluster",
-        "data": "Data"
+        "data": "Files and code"
       },
       "noCluster": "No cluster connected",
       "updateTo": "Update to {version}",
@@ -124,6 +125,10 @@
       "rightClickPasteNote": "Right-click to paste. Ctrl+right-click opens the menu.",
       "terminals": "Terminals",
       "chats": "Chats",
+      "newTerminal": "New terminals open on",
+      "newTerminalNote": "With no compute node yet, they open on the login node.",
+      "newTerminalNode": "Compute node",
+      "newTerminalLogin": "Login node",
       "monitorBar": "Monitoring bar",
       "monitorBarNote": "See CPU, memory and network use below each terminal.",
       "lookUp": "Look up words in chats",
@@ -131,6 +136,8 @@
       "experimentalNote": "These features may change or stop working.",
       "papersNote": "Write LaTeX papers with version history, notes and help from an agent.",
       "skills": "Skills",
+      "several": "Run on several clusters",
+      "severalNote": "Adds a page where an agent sends your jobs to more than one cluster and keeps the first that starts.",
       "skillsNote": "Adds a Skills tab to Agents, showing what each agent knows on a cluster.",
       "schedules": "Scheduled agents",
       "schedulesNote": "Schedule tasks in the Scheduled tab under Agents.",
@@ -925,6 +932,8 @@
       "loadFailed": "Couldn't load the clusters: {error}"
     },
     "card": {
+      "hideCard": "Hide {name}'s details",
+      "showCard": "Show {name}'s details",
       "status": {
         "vpnOnly": "VPN only",
         "connected": "Connected",
@@ -1546,21 +1555,22 @@
         "askSub": "Shows the node window when you connect."
       },
       "server": {
-        "builtInWindow": "Built-in window",
+        "builtInWindow": "HPC Hub window",
+        "signInWindow": "Sign-in window",
+        "more": "More VPN settings",
+        "moreSub": "Filled in for you. Change them only if your cluster's support asks you to.",
         "host": "Login host",
-        "sshPort": "SSH port",
         "vpn": "VPN",
         "useVpn": "Use VPN",
         "gateway": "Gateway",
-        "signInWith": "Sign in with",
         "protocol": "Protocol",
         "splitTunnel": "Split tunnel",
         "splitTunnelSub": "Only the domains and networks below go through this VPN.",
         "domains": "VPN domains",
+        "sshPort": "SSH port",
         "networks": "VPN networks, space separated",
         "userAgent": "User agent (optional)",
         "group": "Group (optional)",
-        "vpnLogin": "VPN login",
         "sameLogin": "Same login as the cluster",
         "vpnUsername": "VPN username",
         "vpnPassword": "VPN password",
@@ -3161,7 +3171,9 @@
   "terminals": {
     "chat": {
       "picture": {
-        "alt": "Pasted picture",
+        "alt": "Picture",
+        "add": "Add pictures or files (or paste with Ctrl+V)",
+        "drop": "Drop to add to your message",
         "open": "Show the picture",
         "remove": "Remove the picture",
         "gone": "This picture is no longer on the cluster",
@@ -3236,6 +3248,9 @@
         "permissionMode": "Permission mode",
         "limits": "Queue limits",
         "endsAt": "{node} ends at {time} (job {job})",
+        "mode": "Mode",
+        "modeNote": "What {who} may do without asking you. It changes in this chat only.",
+        "more": "More",
         "limitsTip": "The most one job can ask for on each queue of this cluster, and its priorities (opens Usage)",
         "stillStarting": "{who} is still starting",
         "unknownPhone": "Open this older chat in HPC Hub on your computer. New or resumed chats appear here.",
@@ -3411,8 +3426,8 @@
       },
       "newConversation": "A new conversation started",
       "runClusters": {
+        "menu": "Turbo: several clusters…",
         "button": "Turbo",
-        "tip": "Give each job more places to start: pick and rank your clusters.",
         "title": "Turbo: run on several clusters",
         "intro": "Tick the clusters to use. The first one starts at the top of the job list, the others start further down. The first cluster to start a job keeps it.",
         "agent": "Agent",
@@ -3456,6 +3471,7 @@
         "allOff": "Turn on Jobs here for at least one cluster."
       },
       "restart": {
+        "menu": "Restart {who}",
         "button": "Restart",
         "tip": "Restart {who} here and continue this chat",
         "confirmTitle": "Restart {who}?",
@@ -3497,6 +3513,71 @@
         "other": "{n} days"
       }
     },
+    "updated": {
+      "bar": "{who} was updated to {version}. This chat still uses the old version until it restarts.",
+      "restart": "Restart",
+      "anyway": "Restart anyway",
+      "busy": "{who} is replying. If you restart now, that reply stops.",
+      "failed": "{who} did not restart: {error}",
+      "toast": {
+        "one": "{who} is up to date. {n} open chat still uses the old version.",
+        "other": "{who} is up to date. {n} open chats still use the old version."
+      },
+      "restartAll": {
+        "one": "Restart it",
+        "other": "Restart all {n}"
+      },
+      "done": {
+        "one": "{n} chat restarted with the new version",
+        "other": "{n} chats restarted with the new version"
+      },
+      "left": {
+        "one": "{n} chat is replying. Its tab asks before it restarts.",
+        "other": "{n} chats are replying. Their tabs ask before they restart."
+      }
+    },
+    "many": {
+      "more": "Close several",
+      "moreOf": "More for {name}",
+      "select": "Select tabs to close…",
+      "closeEnded": "Close the ended ones ({n})",
+      "closeAll": "Close all…",
+      "hideOpen": "Hide open tabs (they keep running)",
+      "fold": "Hide the sessions of {name}",
+      "unfold": "Show the sessions of {name}",
+      "pick": "Select {title}",
+      "pickAll": "Select all of {name}",
+      "selected": "{n} selected",
+      "cancel": "Cancel",
+      "close": "Close",
+      "keep": "Cancel",
+      "alsoStop": "Stop the running ones too",
+      "title": {
+        "one": "Close {n} session?",
+        "other": "Close {n} sessions?"
+      },
+      "act": {
+        "one": "Close {n}",
+        "other": "Close {n}"
+      },
+      "actStop": {
+        "one": "Stop and close {n}",
+        "other": "Stop and close {n}"
+      },
+      "over": {
+        "one": "{n} has ended. It only leaves this list.",
+        "other": "{n} have ended. They only leave this list."
+      },
+      "running": {
+        "one": "{n} is still running. If you stop it, the work in it ends:",
+        "other": "{n} are still running. If you stop them, the work in them ends:"
+      },
+      "closed": {
+        "one": "{n} session closed",
+        "other": "{n} sessions closed"
+      },
+      "failed": "Not all of them closed. {error}"
+    },
     "tabs": {
       "stillRunning": "{title} is still running. Reopen it from Sessions.",
       "closeKeeps": "Close (keeps running)",
@@ -3518,8 +3599,7 @@
       "pairingCopied": "Pairing code {code} copied. In the ChatGPT app: Codex, connect a machine.",
       "tip": "{name} ({kind})",
       "tipIn": "{name} ({kind}) in {path}",
-      "copyCodeTip": "Copy pairing code {code}",
-      "openRemote": "Open remote: {url}"
+      "openInBrowser": "Open in the browser"
     },
     "rename": {
       "title": "Rename session",
@@ -3527,21 +3607,11 @@
       "chatTooNote": "Types {command} into {agent}, so its resume list shows this name."
     },
     "newTerminal": {
+      "onLogin": "login node",
+      "openedOnLogin": "Opened on {cluster}'s login node, because you have no compute node there.",
       "title": "New terminal",
       "defaultName": "Terminal {time}",
-      "name": "Terminal",
-      "couldNotOpen": "Could not open the terminal: {error}",
-      "loginNode": "Login node",
-      "node": "Node {node}",
-      "open": "Open terminal",
-      "nameLabel": "Name",
-      "cluster": "Cluster",
-      "runOn": "Run on",
-      "hintNode": "Your own compute node. Best for builds, scripts and heavy work.",
-      "hintLogin": "Shared with everyone on the cluster. Best for editing files and submitting jobs.",
-      "hintNoNode": "This terminal opens on the shared login node. Use it to edit files or submit jobs.",
-      "startIn": "Start in",
-      "startInPlaceholder": "~ (your home folder)"
+      "couldNotOpen": "Could not open the terminal: {error}"
     },
     "menu": {
       "failed": "Failed: {error}",
@@ -3673,21 +3743,9 @@
         "titleIn": "{agent} in {folder}",
         "titleOn": "{agent} on {cluster}",
         "couldNotRead": "Could not read chats: {error}",
-        "loading": "Loading your chats",
-        "checking": "Checking for newer ones",
         "noneHere": "No chats here yet.",
-        "none": "No chats yet.",
-        "start": "Start",
-        "task": "Task (optional)",
-        "taskExample": "Fix the failing test in train.py",
-        "newNode": "Use a new compute node",
-        "newNodeOwn": "A node just for this agent",
-        "newNodeShares": "Shares {node} with your terminals",
-        "newNodeLater": "Gets a node when it starts",
-        "askedWhenStarts": "Asked for when the agent starts.",
-        "continueHere": "Or continue a chat here",
-        "continue": "Or continue a chat",
-        "search": "Search chats"
+        "checking": "Checking for newer ones",
+        "none": "No chats yet."
       },
       "askAll": {
         "promptFirst": "Write a prompt first",
@@ -3708,7 +3766,6 @@
       },
       "node": {
         "compute": "Compute node",
-        "newCompute": "New compute node",
         "noNode": "You have no node yet, so it asks for one."
       },
       "folder": {
@@ -3795,10 +3852,41 @@
       "gitName": "Git name and email",
       "program": "The program",
       "settings": "Settings and history",
-      "yourSignIn": "Your sign-in",
       "agentSignIn": "Your {name} sign-in",
       "yourChats": "Your chats",
       "yourChatsAll": "Your chats: all {n}",
+      "work": {
+        "showDetails": "Show details",
+        "hideDetails": "Hide details",
+        "cancel": "Cancel",
+        "tryAgain": "Try again",
+        "installing": "Installing…",
+        "updating": "Updating…",
+        "signingIn": "Signing in…",
+        "signingOut": "Signing out…",
+        "notDone": "Not finished",
+        "signOutQuestion": "Sign out?",
+        "signOutAsk": "Sign out of {name} on {cluster}? Your chats stay. You sign in again the next time you use it.",
+        "signOut": "Sign out",
+        "stay": "Stay signed in",
+        "openPage": "Open the sign-in page",
+        "pasteFirst": "1. Sign in to {name} in your browser.",
+        "pasteThen": "2. Paste the code your browser shows",
+        "finish": "Finish",
+        "codeFirst": "1. Copy this code.",
+        "codeThen": "2. Enter it in your browser to sign in to {name}.",
+        "copy": "Copy",
+        "copied": "Copied",
+        "waiting": "Waiting for your browser…",
+        "notices": "This window notices when you are done.",
+        "doneInstall": "{name} is installed",
+        "doneUpdate": "{name} is up to date",
+        "doneSignin": "Signed in to {name}",
+        "doneSignout": "Signed out of {name}",
+        "installedNext": "{name} is installed. To sign in, open Tools on the cluster's card.",
+        "pageOnly": "Sign in to {name} in your browser.",
+        "withToken": "Sign in with a token"
+      },
       "sheet": {
         "title": "Tools on {name}",
         "checking": "Checking {name}. This takes a few seconds.",
@@ -3862,28 +3950,6 @@
         "checkedMinutes": "Checked on the login node {minutes} min ago.",
         "checkedHours": "Checked on the login node {hours} h ago."
       },
-      "ghInstall": {
-        "thisComputer": "this computer",
-        "done": "gh {version} is installed on {cluster}",
-        "donePath": "gh {version} is installed on {cluster}. {path} is now on your PATH",
-        "installing": "Installing GitHub CLI",
-        "title": "Install GitHub CLI on {cluster}?",
-        "lead": "gh lets you and your agents work with GitHub: clone, push, open pull requests.",
-        "step1": "HPC Hub downloads the newest gh for Linux ({arch}) from GitHub's own releases page.",
-        "step2": "It checks the download against the checksum file GitHub publishes, and stops if they differ.",
-        "step3": "gh goes in {path}. Then you sign in to GitHub."
-      },
-      "ghSignIn": {
-        "title": "Sign in to GitHub on {cluster}",
-        "lead": "What may gh use on {cluster}?",
-        "what": "What gh may use",
-        "tokenTitle": "Only what you choose",
-        "tokenText": "Create a GitHub token. Choose which repositories gh can access, its permissions and an expiration date.",
-        "codeTitle": "Everything gh asks for",
-        "codeText": "Sign in with a code. gh gets all your repositories, read access to your organizations, and gists.",
-        "easier": "Easier",
-        "later": "You can change this later: sign out of GitHub and sign in again."
-      },
       "token": {
         "title": "Sign in with your own token",
         "signingIn": "Signing in…",
@@ -3901,17 +3967,6 @@
         "paste": "Paste the token",
         "kept": "It goes straight to gh on {cluster} and is kept there, in {path}. HPC Hub doesn't save it."
       },
-      "code": {
-        "title": "Sign in to GitHub",
-        "notFinished": "The sign-in did not finish",
-        "asking": "Asking GitHub for a code…",
-        "lead": "Open GitHub's sign-in page and enter this code.",
-        "spoken": "Code {code}",
-        "copied": "Code copied",
-        "open": "Open {url}",
-        "waiting": "Waiting for you to finish in the browser.",
-        "kept": "gh keeps your sign-in on {cluster}, in {path}. HPC Hub never sees your password or token. The code works for 15 minutes."
-      },
       "git": {
         "saved": "Git name and email saved on {cluster}",
         "signedIn": "Signed in to GitHub",
@@ -3922,29 +3977,6 @@
         "name": "Name",
         "email": "Email",
         "private": "GitHub's private address for you. Commits link to your account without showing your real email. Type another if you like."
-      },
-      "toolInstall": {
-        "title": "Install {name} on {cluster}?",
-        "leanRuns": "HPC Hub runs elan, Lean's official installer, in a terminal tab so you can watch it.",
-        "leanGoes": "elan and Lean go in {path}. elan adds {bin} to your PATH.",
-        "uvRuns": "HPC Hub runs Astral's official uv installer in a terminal tab so you can watch it.",
-        "uvGoes": "uv goes in {path}."
-      },
-      "signOut": {
-        "runs": "HPC Hub runs {command}, {name}'s own sign-out.",
-        "deletes": "HPC Hub deletes {name}'s sign-in file.",
-        "ghSignInAt": "your github.com sign-in in {path}",
-        "ghProgram": "The gh program",
-        "repos": "Your repositories",
-        "reposStay": "nothing in them changes",
-        "doneAgent": "Signed out of {name} on {cluster}. The program and your chats are still there.",
-        "doneGh": "Signed out of {name} on {cluster}. gh stays installed.",
-        "title": "Sign out of {name} on {cluster}?",
-        "stay": "Stay signed in",
-        "signingOut": "Signing out…",
-        "signOut": "Sign out",
-        "lead": "{how} Only the sign-in goes. Next time, {who} asks you to sign in again.",
-        "tabs": "{name} tabs already open keep working until you close them."
       },
       "uninstall": {
         "done": "{name} is uninstalled from {cluster}. Your chats are still there.",
@@ -4169,6 +4201,34 @@
       "newChat": "No saved chat was found for this tab, so this is a new one in {folder}.",
       "newChatMessage": "No saved chat was found for this tab, so this is a new one in {folder}. Your message was not sent: it waits in the box in Chat.",
       "newChatUnkept": "No saved chat was found for this tab, so this is a new one in {folder}. Your message was not sent: {message}"
+    },
+    "start": {
+      "newNode": "New node",
+      "node": "Node {node}",
+      "effort": "{value} effort",
+      "default": "{label}: default",
+      "withMessage": "With your message",
+      "remote": "Remote control",
+      "search": "Search chats",
+      "first": "First message (optional)",
+      "example": "Fix the failing test in train.py",
+      "rightAway": "{agent} starts on it right away.",
+      "whileWaiting": "While you wait for the node",
+      "waits": "The node can take hours to come. Leave a message, and {agent} starts on it when the node is there, if HPC Hub is still open.",
+      "whenReady": "When the node is ready, tell {agent} to (optional)",
+      "useNewNode": "Use a new compute node",
+      "justFor": "A node just for this agent",
+      "sharesLater": "Shares the node it gets with your terminals",
+      "shares": "Shares {node} with your terminals",
+      "computeNode": "Compute node",
+      "needsNode": "{agent} needs a node to run on. HPC Hub asks for it when you start.",
+      "change": "Change",
+      "settings": "Settings for this chat",
+      "done": "Done",
+      "newChat": "New chat",
+      "start": "Start",
+      "where": "Where should it work?",
+      "another": "Another folder…"
     }
   },
   "latex": {
@@ -6796,6 +6856,23 @@
     }
   },
   "multirun": {
+    "page": {
+      "note": "An agent sends the same jobs to more than one cluster, and the first to start wins.",
+      "start": "New run",
+      "none": "No runs yet",
+      "noneNote": "Start one to send jobs to several clusters.",
+      "stop": "Stop",
+      "twin": "A newer run waits with the same jobs. Stop this one, or each would run them.",
+      "more": "Notes and history",
+      "held": "Held by cap",
+      "state": {
+        "done": "Done",
+        "running": "Running",
+        "waiting": "Waiting",
+        "failed": "Failed",
+        "stopped": "Stopped"
+      }
+    },
     "start": {
       "menu": "Run on several clusters",
       "starting": "Starting a chat to run {project} on several clusters…",
@@ -6807,39 +6884,13 @@
       "couldNotList": "Could not list the projects: {error}"
     },
     "section": {
-      "title": "Runs on several clusters",
-      "refresh": "Look for runs again",
       "couldNotList": "Could not list the runs: {error}"
-    },
-    "tabs": {
-      "label": "Runs",
-      "tab": "{project} · {run}",
-      "done": "Done ({n})",
-      "doneMenu": "Finished runs",
-      "doneItem": "{project} · {run} · {state}",
-      "twins": "{project} has {n} runs waiting with the same jobs. Each would run them.",
-      "stopOlder": "Stop the older one"
     },
     "board": {
       "label": "Run {run}",
-      "title": "{project} · run {run}",
-      "started": "Started {when}",
-      "read": "Read {when}",
-      "stopAll": "Stop all",
       "stopped": "Run {run} is stopping: its waiting jobs and its agent are cancelled.",
-      "couldNotRead": "Could not read the run: {error}",
-      "missing": "Not connected: {clusters}. Their part of the board is not read.",
-      "job": "Job",
-      "ranked": "{name} ({rank})",
-      "watchers": "Watchers",
-      "watcher": "{cluster}: {agent}, {look}",
-      "agentAt": "{agent} on {cluster}, {look}",
       "lookedAgo": "looked {ago} ago",
       "notYet": "not looked yet",
-      "notes": "Shared notes",
-      "noteBy": "{who}, {time}:",
-      "noNotes": "No notes yet.",
-      "events": "Events",
       "event": "{when} · {cluster} · {kind} {job} {text}",
       "suSpent": "{spent} of {cap} SU used",
       "suNoCap": "{spent} SU used, no cap",
@@ -6847,7 +6898,9 @@
       "capped": "SU cap reached. No new jobs start here.",
       "changeCap": "Change cap",
       "capTitle": "SU cap for {cluster}",
-      "capEmpty": "Leave blank for no cap."
+      "capEmpty": "Leave blank for no cap.",
+      "couldNotRead": "Could not read the run: {error}",
+      "missing": "Not connected: {clusters}. Their part of the board is not read."
     },
     "cell": {
       "waiting": "Waiting",
@@ -6963,6 +7016,8 @@
       "helperNotOurs": "The VPN helper in HPC Hub's folder is not the one this HPC Hub was built with, so it was not installed. Install HPC Hub again.",
       "helperNotStaged": "You gave permission, but the VPN helper couldn't be copied into a folder only administrators can change, so it was not installed. Connect again to try once more.",
       "helperTimedOut": "The VPN helper's setup didn't finish within 5 minutes, so HPC Hub stopped waiting for it. If a password prompt is still open, choose Cancel in it, then connect again.",
+      "helperOfTheApp": "This VPN needs the VPN helper set up in another way, and it belongs to your installed HPC Hub, so this test build leaves it as it is. Connect this cluster in HPC Hub itself.",
+      "upInTheApp": "Your installed HPC Hub has its VPN up, and two at once would get in each other's way. Disconnect it there first.",
       "helperStillRuns": "An earlier setup of the VPN helper is still running. Wait a few minutes, then try again. If this stays, restart the computer.",
       "helperTooLong": "HPC Hub can't set up the VPN helper: this many VPN gateways and certificate pins don't fit in one Windows command. Remove clusters you don't use, then connect again.",
       "helperPathOdd": "HPC Hub can't set up the VPN helper from {path}: it is on a network share, or a % or a quote in it would change the command Windows runs. Install HPC Hub in another folder on this computer.",
@@ -7252,7 +7307,8 @@
       "lockCodeWrong": "That code doesn't match. Check the phone's clock and try again",
       "appearanceIs": "Appearance is one of {choices}",
       "textSizeIs": "Text size is one of {choices}",
-      "fontSizeIs": "A font size is a whole number from {low} to {high}"
+      "fontSizeIs": "A font size is a whole number from {low} to {high}",
+      "newTerminalIs": "A new terminal opens on one of {choices}"
     },
     "logins": {
       "passwordFor": "Password for {username} on {name}",
@@ -8152,12 +8208,6 @@
         "noAnswer": "Couldn't read usage on the cluster",
         "plan": "{plan} plan"
       },
-      "install": {
-        "signingIn": "{name} is installed. Starting sign-in to {name}...",
-        "ready": "{name} is ready. You can start it from HPC Hub now.",
-        "signInUnfinished": "Sign-in did not finish. You can sign in again by starting {name} from HPC Hub.",
-        "startAgain": "{name} is installed. Start it again from HPC Hub: the first start asks you to sign in to {name}."
-      },
       "taskNotSent": "Your task couldn't be sent to the cluster: {error}"
     },
     "research": {
@@ -8183,15 +8233,15 @@
       "signInFailed": "The sign-in on {cluster} failed",
       "identityNotSaved": "git could not save your name and email",
       "notInstallable": "HPC Hub doesn't install {tool}",
-      "installTitle": "Install {name}",
-      "notUpdatable": "HPC Hub doesn't know how to update {tool}",
-      "update": {
-        "title": "Update {name}",
-        "running": "Updating {name} on this cluster:",
-        "done": "Done. Press Check again in HPC Hub's Tools to see the new version.",
-        "failed": "{name} did not update. The lines above say why."
-      },
-      "grokBuild": "Grok Build {version}"
+      "grokBuild": "Grok Build {version}",
+      "work": {
+        "gone": "This is no longer running on the cluster. Try again",
+        "elsewhere": "This went on on another login node, {host}, which can't be read from here. It ends there by itself within 30 minutes. Try again",
+        "noTmux": "This needs tmux, which wasn't found on the cluster. To do it yourself, run this in a terminal there: {command}",
+        "failed": "It did not finish. The details say why",
+        "signInFailed": "The sign-in did not finish. Try again",
+        "notACode": "That doesn't look like the code from your browser"
+      }
     },
     "schedules": {
       "everyDay": "Every day at {time}",

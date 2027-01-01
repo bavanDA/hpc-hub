@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 from ..clusters import vpn_domains, vpn_gateways
 from ..core import applog
 from ..core.config import ClusterConfig
-from ..core.paths import WINDOWS, resources_dir
+from ..core.paths import TEST_APP, WINDOWS, resources_dir
 from ..core.text import message, t
 from .vpn import CERT_PIN, CERT_SERVER, Vpn, VpnError, is_server_pin, joined, nm_secrets, shipped_ca, split_errors
 
@@ -439,6 +439,8 @@ def osascript_result(code: int, said: str) -> tuple[int, str]:
 
 def install(gateways: list[str], domains: Iterable[str] = (), pins: Iterable[tuple[str, str]] = ()) -> None:
     """Install (or upgrade) the helper as admin (run_elevated). Blocking."""
+    if TEST_APP and installed_version() is not None:  # the installed app uses that one, set up for its servers
+        raise VpnError(t("backend.vpn.helperOfTheApp"))
     code, said = run_elevated(install_args(gateways, _user_id(), bundle(), domains, pins))
     if code != 0:
         applog.note(f"vpn: installing the VPN helper failed (exit code {code})" + (f": {said}" if said else ""))
@@ -549,9 +551,10 @@ def _run_as_admin_windows(program: str, parameters: str, seconds: int = ELEVATED
 
 # -- the tunnel -----------------------------------------------------------------------------------------
 
-def tunnel_name(cluster_id: str) -> str:
-    """The helper's name for a cluster's tunnel: 1 to 32 of a-z, 0-9 and -."""
-    name = re.sub(r"[^a-z0-9-]+", "-", cluster_id.lower()).strip("-")[:32].strip("-")
+def tunnel_name(cluster_id: str, own: str = "test-" if TEST_APP else "") -> str:
+    """The helper's name for a cluster's tunnel: 1 to 32 of a-z, 0-9 and -. own: a test build's tunnels
+    have names of their own, so it never ends the installed app's."""
+    name = re.sub(r"[^a-z0-9-]+", "-", own + cluster_id.lower()).strip("-")[:32].strip("-")
     return name or "vpn"
 
 
@@ -624,7 +627,14 @@ class HelperVpn(Vpn):
         errors = split_errors(self.cfg) or domain_errors(self.cfg)
         if errors:
             raise VpnError(joined(errors))
-        if installed_version(self.address) == VERSION:
+        there = installed_version(self.address)
+        if TEST_APP and there is not None:
+            if there != VERSION:
+                raise VpnError(t("backend.vpn.helperOfTheApp"))
+            app = {"op": "status", "name": tunnel_name(self.cfg.id, own="")}
+            if _checked(request(app, address=self.address)).get("state") == "up":
+                raise VpnError(t("backend.vpn.upInTheApp"))
+        if there == VERSION:
             return
         host = urlsplit(self.cfg.vpn.gateway if "//" in self.cfg.vpn.gateway else "//" + self.cfg.vpn.gateway)
         system = "Windows" if WINDOWS else "macOS"

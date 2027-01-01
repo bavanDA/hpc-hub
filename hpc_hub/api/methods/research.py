@@ -8,14 +8,14 @@ import subprocess
 import time
 
 from ...agents import newest, research
+from ...agents.work import PATH_LINE
 from ...core import applog, noted, ssh_bridge
 from ...core.paths import no_window
 from ...core.text import t
-from ...terminals import tmux
 from ..hub import hub
 from ..server import method
 from .latex.github import install_gh
-from .tools import PATH_LINE, _agent, install_tab, installer_script
+from .tools import _agent
 
 NEWEST_WAIT = 5  # seconds from the start of the check that the newest versions may take at the most
 
@@ -189,57 +189,6 @@ def git_identity(cluster: str, name: str, email: str) -> dict:
     if "saved=yes" not in out:
         raise RuntimeError(t("backend.research.identityNotSaved"))
     return {"name": name.strip(), "email": email.strip()}
-
-
-# -- Lean and uv -----------------------------------------------------------------------------------------------------
-@method("tools.tool_install")
-def tool_install(cluster: str, tool: str) -> dict:
-    """Lean (with elan) or uv by its official installer, in a terminal on the login node, so you watch it."""
-    s = hub().connected(cluster)
-    if tool not in research.INSTALLERS:
-        raise ValueError(t("backend.research.notInstallable", tool=tool))
-    name, how, cmd = research.INSTALLERS[tool]
-    done = f"{name} is installed. Open a new terminal to use it, and press Check again in HPC Hub's Tools."
-    script = installer_script(name, how, cmd, done, path=tool != "lean")  # elan sets up its own PATH
-    return install_tab(s, tool, t("backend.research.installTitle", name=name), script)
-
-
-# -- Updates: in a terminal on the login node, like the installs, so you watch them -----------------------------------
-def update_script(name: str, how: str, shown: str = "") -> str:
-    """how (shown as shown), then a word on how it went. Ends in a shell, so the terminal stays open to read."""
-    return "; ".join([
-        "set -o pipefail", 'export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"',
-        f"echo {shlex.quote(str(t('backend.research.update.running', name=name)))}",
-        *([f"echo {shlex.quote('  ' + shown)}"] if shown else []), "echo",
-        f"if {how}; then echo; echo {shlex.quote(str(t('backend.research.update.done', name=name)))}; "
-        f"else echo; echo {shlex.quote(str(t('backend.research.update.failed', name=name)))}; fi",
-        "exec bash -l",
-    ])
-
-
-@method("tools.tool_update")
-def tool_update(cluster: str, tool: str) -> dict:
-    """gh (its install again: the newest release, checked against GitHub's checksums) or uv (uv self update)."""
-    s = hub().connected(cluster)
-    if tool == "gh":
-        script, name = update_script("GitHub CLI", f'{install_gh()} && echo "gh $v"'), "GitHub CLI"
-    elif tool == "uv":
-        script, name = update_script("uv", "uv self update", "uv self update"), "uv"
-    else:
-        raise ValueError(t("backend.research.notUpdatable", tool=tool))
-    return install_tab(s, f"update-{tool}", t("backend.research.update.title", name=name), script)
-
-
-@method("tools.agent_update")
-def agent_update(cluster: str, agent: str) -> dict:
-    """The agent's own update (`claude update`), from its own installer's copy in ~/.local/bin. Its chats and
-    settings stay; tabs already open keep their version until they start again."""
-    s = hub().connected(cluster)
-    a = _agent(agent)
-    line = research.update_line(a.id)
-    script = update_script(a.name, line, f"{research.agent_bin(a.id)} {research.LAYOUTS[a.id].update}")
-    return install_tab(s, f"update-{a.id}", t("backend.research.update.title", name=a.name), script,
-                       tmux.AGENT_COLORS.get(a.id, ""))
 
 
 # -- AI agents -------------------------------------------------------------------------------------------------------

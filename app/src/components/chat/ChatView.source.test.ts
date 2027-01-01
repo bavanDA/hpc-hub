@@ -51,7 +51,7 @@ describe('the chat view can be read, copied and followed', () => {
   })
   // 2026-11-29 reports: a path in a reply opens in Code, on the chat's cluster and from its folder
   it('a path in a reply is a link that opens it in Code', () => {
-    expect(view).toContain('<MarkdownView text={text} look="chat" find={mayHold(text, q) ? q : \'\'} phone={phone} onSpot={open} />')
+    expect(view).toContain('<MarkdownView text={text} look="chat" source={source} find={mayHold(text, q) ? q : \'\'} phone={phone} onSpot={open} />')
     expect(page).toContain('onClick={go(() => onSpot(s))}')
     expect(view).toContain('opening.current = { cluster: tab.cluster, cwd: state.cwd, go, toast }')
     expect(view).toContain('openSpot(o.cluster, o.cwd, s, o.go')
@@ -66,7 +66,7 @@ describe('a picture pasted into the message box', () => {
   it('goes up to the cluster and its path into the message', () => {
     expect(view).toContain('onChange={(e) => setDraft(e.target.value)} onPaste={onPaste}')
     expect(view).toContain("call<string>('terminals.paste_image', { cluster: tab.cluster, data, kind: blob.type })")
-    expect(view).toContain('rememberPicture(path, url)')
+    expect(view).toContain('rememberPicture(tab.cluster, path, url)')
     expect(view).toContain('const said = withPics ? withPictures(text, pics.map((x) => x.path ?? \'\')) : text.trim()')
   })
   it("asks the system's clipboard when the paste itself brings nothing", () => {
@@ -85,7 +85,7 @@ describe('your pictures, small, with a click to see them whole', () => {
     const img = conf.app.security.csp.split(';').map((x) => x.trim()).find((x) => x.startsWith('img-src')) ?? ''
     expect(img.split(/\s+/)).toContain('data:')
     expect(img).not.toContain('blob:')
-    expect(view).toContain('const url = `data:${blob.type};base64,${data}`')
+    expect(view).toContain('const url = pictureUrl(blob.type, data)')
     expect(view).not.toContain('createObjectURL')
   })
   it('whole, with nothing but the picture: never its file name (2026-12-06 owner: "why do you show the name")', async () => {

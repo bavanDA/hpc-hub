@@ -10,6 +10,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from . import applog
+from .paths import FOLDER
 from .text import t
 
 KEY_ENV = "HPC_HUB_VAULT_KEY"
@@ -19,7 +20,7 @@ _lock = threading.Lock()
 
 
 def default_path() -> Path:
-    base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "hpc-hub"
+    base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / FOLDER
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
     return base / "vault.bin"
 

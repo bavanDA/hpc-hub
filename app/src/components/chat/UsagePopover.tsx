@@ -197,7 +197,7 @@ export function UsagePopover({ cluster, agentId, agentName, phone, asked = 0, sh
         className={`flex shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-sm text-dim
           transition-colors hover:bg-hover hover:text-text ${open ? 'bg-selected text-text' : ''}
           ${phone ? 'h-9 whitespace-nowrap active:bg-pressed' : 'h-8'}`}>
-        <BarChart3 size={14} aria-hidden />
+        <BarChart3 size={14} aria-hidden className="group-data-tiny/bar:hidden" />
         <span className="group-data-narrow/bar:sr-only">{label}</span>
         {primary && !primary.reset_since && <span aria-hidden className="hidden group-data-narrow/bar:inline">{primary.left}%</span>}
       </button>
