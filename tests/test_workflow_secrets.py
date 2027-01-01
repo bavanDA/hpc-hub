@@ -53,7 +53,7 @@ def test_only_fsevents_needs_an_install_script():
 SIGNING = re.compile(r"secrets\.(TAURI_SIGNING_PRIVATE_KEY|MACOS_SIGN_P12)")  # and their _PASSWORD secrets
 ALWAYS = "    environment: release\n"
 RELEASES_AND_MAIN = ("    environment: ${{ (inputs.publish || inputs.beta || github.ref == 'refs/heads/main') "
-                     "&& 'release' || '' }}\n")
+                     "&& 'release' || inputs.dev && 'dev' || '' }}\n")
 
 
 def jobs(workflow: Path) -> dict[str, str]:
@@ -78,6 +78,21 @@ def test_signing_secrets_are_only_in_jobs_of_the_release_environment():
     assert set(found) == {"build.yml:installers", "quick-fix.yml:sign"}, sorted(found)
     assert RELEASES_AND_MAIN in found["build.yml:installers"]
     assert ALWAYS in found["quick-fix.yml:sign"]
+
+
+def test_hpc_hub_dev_has_its_own_key_and_address():
+    """A build of dev can't update the HPC Hub that users have: another key signs it, and it goes to another release."""
+    import json
+    conf = json.loads((ROOT / "app" / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
+    key = re.search(r"\n          DEV_KEY: (\S+)\n", BUILD)[1]
+    assert len(key) > 80 and key != conf["plugins"]["updater"]["pubkey"]
+    assert "DEV_UPDATES: https://github.com/bavanDA/hpc-hub/releases/download/dev-build/latest.json\n" in BUILD
+    first = next(s for s in steps(installers_job()) if s.startswith("name: HPC Hub Dev is built from dev"))
+    assert "inputs.publish || inputs.beta || github.ref != 'refs/heads/dev'" in first and "exit 1" in first
+    dev = jobs(ROOT / ".github" / "workflows" / "build.yml")["dev-release"]
+    assert "    if: inputs.dev\n    needs: installers\n" in dev and "secrets." not in dev
+    assert set(re.findall(r"gh release \w+ (\S+)", dev)) == {"dev-build"}
+    assert dev.index("upload dev-build out/*") < dev.index("upload dev-build latest.json")
 
 
 def test_publishing_jobs_need_the_jobs_that_entered_the_environment():

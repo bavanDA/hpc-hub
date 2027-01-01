@@ -110,16 +110,35 @@ A test build (no publish) ticks only the systems it needs: Linux alone is the de
 builds work on any branch (only builds of `main` are signed), never wait for each other, and reuse the frozen backend
 when no Python changed.
 
-A test build of a branch is an app of its own, **HPC Hub Test**. It runs beside the installed HPC Hub, with its own
-settings, logs and connections (`hpc-hub-test` in place of `hpc-hub` in their folders), and it takes no updates or quick
+A test build of a branch is an app of its own, **HPC Hub Dev**. It runs beside the installed HPC Hub, with its own
+settings, logs and connections (`hpc-hub-dev` in place of `hpc-hub` in their folders), and it takes no betas or quick
 fixes. On Linux it is the AppImage only. The two apps still share:
 
 - the saved logins in the system keyring, the `Downloads/HPC Hub` folder and, on Windows and macOS, the VPN helper;
 - everything on the cluster: its `~/.hpc-hub` folder, the sessions and the compute node, so **Release node** in one app
   releases it for both.
 
-Sign in to one app at a time: two sign-ins at once get in each other's way at the VPN and at Duo. To try a pull request: Actions, **Build**, Run
-workflow, choose its branch, then download the file under **Artifacts** of that run.
+Sign in to one app at a time: two sign-ins at once get in each other's way at the VPN and at Duo. To try a pull
+request: Actions, **Build**, Run workflow, choose its branch, then download the file under **Artifacts** of that run.
+That build doesn't update itself.
+
+## HPC Hub Dev
+
+Each merge into `dev` that changes the app starts the **Dev app** workflow. It runs **Build** on `dev` with **dev**
+ticked, for Linux, Windows and macOS, and puts the files in the rolling
+[`dev-build`](https://github.com/bavanDA/hpc-hub/releases/tag/dev-build) pre-release. The version is the next one with
+the build's number, such as `0.2.11-dev.240`. An installed HPC Hub Dev looks there every minute while its window shows
+(every 15 minutes when it is hidden) and offers the update. To build one by hand:
+
+    gh workflow run build.yml -R bavanDA/hpc-hub --ref dev -f dev=true -f linux=true -f windows=true -f macos=true
+
+Its update files are signed with a key of their own, so a build of `dev` can never update the HPC Hub that users have.
+The private half is in `~/.tauri/hpc-hub-dev-updater.key` and in the `dev` environment's `TAURI_SIGNING_PRIVATE_KEY`,
+which only the branch `dev` can use. The public half is in `build.yml`. The Mac app is not signed with HPC Hub's
+certificate, so macOS asks about the Keychain again after an update.
+
+The workflow never makes the `dev-build` release: an immutable release could not be updated (see
+[Immutable releases](#immutable-releases)).
 
 ### Immutable releases
 

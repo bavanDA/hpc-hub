@@ -156,9 +156,9 @@ nothing new. It reaches `main`, and then a release, with the next pull request f
 ## Review a pull request to main
 
 A pull request from `dev` to `main` collects the changes since the last one. Its description has three parts: what
-changed, a link to the test build, and a list of points to test by hand.
+changed, the version of HPC Hub Dev to test, and a list of points to test by hand.
 
-1. Install the test build. It is an app of its own and runs beside your installed HPC Hub.
+1. Install [HPC Hub Dev](README.md#development), or update it. It runs beside your installed HPC Hub.
 2. Test each point on the list. Write a comment for anything that is wrong or confusing, with a screenshot if you can.
 3. Approve the pull request when every point works.
 

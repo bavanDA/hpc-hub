@@ -11,7 +11,7 @@ import { t } from '../../i18n'
 import { call } from '../../rpc'
 import { keepLast } from '../latex/kept'
 import { noted } from '../report/recent'
-import { TEST_APP } from './name'
+import { DEV_UPDATES, TEST_APP } from './name'
 import { inTauri } from './platform'
 import { quietChecks, SHOWN_EVERY_MS } from './quietChecks'
 import { unfinished } from './unfinishedUpdate'
@@ -75,7 +75,7 @@ export async function checkUpdates(): Promise<UpdateState> {
   try {
     const demo = demoVersion()
     if (demo) found = demoUpdate(demo)
-    else if (!inTauri || TEST_APP) found = null  // a test build of a branch stays as it is
+    else if (!inTauri || TEST_APP && !DEV_UPDATES) found = null  // the build of a pull request stays as it is
     else found = await newest() ?? (unfinished() ? await again() : null)  // never "newest" over an old backend
     set(found ? { kind: 'available', version: found.version, notes: found.body ?? '' } : { kind: 'none' })
   } catch (e) {
@@ -89,6 +89,7 @@ export async function checkUpdates(): Promise<UpdateState> {
  * fix for this very version (a beta or a release). */
 async function newest(): Promise<Found | null> {
   const { check, Update } = await import('@tauri-apps/plugin-updater')
+  if (TEST_APP) return DEV_UPDATES ? await check() as unknown as Found | null : null  // its own file: no beta, no quick fix
   const beta = await betaOn()
   const [normal, ahead, fix] = await Promise.all([
     check(),
@@ -242,7 +243,7 @@ export function startUpdateChecks(found: (version: string) => void) {
   const checks = quietChecks(() => {
     if (!quiet()) return
     void betaOn().then(async (on) => {
-      const f = on ? await newest() : await quickFix()  // Beta updates off: only a quick fix, one small file
+      const f = on || TEST_APP ? await newest() : await quickFix()  // Beta updates off: only a quick fix, one small file
       if (!f || !takesOver(f.version, state)) {
         void f?.close?.().catch(() => {})  // quiet: lets go of an offer not taken
         return
@@ -255,7 +256,7 @@ export function startUpdateChecks(found: (version: string) => void) {
   document.addEventListener('visibilitychange', checks.shown)
 }
 
-const betaOn = () => call<{ beta_updates: boolean }>('preferences.get').then((p) => p.beta_updates)
+const betaOn = () => TEST_APP ? Promise.resolve(false) : call<{ beta_updates: boolean }>('preferences.get').then((p) => p.beta_updates)
   .catch(() => false)  // quiet: rpc.ts keeps the failed call
 
 function setFound(f: Found) {
