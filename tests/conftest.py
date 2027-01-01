@@ -586,6 +586,22 @@ def _no_cluster_home_kept(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_host_key_looked_for(monkeypatch, request):
+    """A sign-in to a made-up server looks for no key: its made-up port can be the one where another test's SSH server
+    listens at that moment. Not for a test with an SSH server of its own."""
+    if "sshd" in request.fixturenames or getattr(request.module, "NOTHING_KNOWN", False):
+        return
+    try:
+        from hpc_hub.core import new_host_key
+    except ImportError:  # quiet: no asyncssh here, and no look without it
+        return
+
+    def nobody(m, config, kinds):
+        raise OSError("no server in this test")
+    monkeypatch.setattr(new_host_key, "_shown", nobody)
+
+
+@pytest.fixture(autouse=True)
 def _no_ssh_g(monkeypatch):
     """OpenSSH's own known_hosts files, which ssh -G says for a cluster, are its defaults in a
     test: no test runs the computer's ssh for them (tests that count the commands a login runs saw it)."""
