@@ -23,6 +23,7 @@ from .cluster_settings import (
     VsCodeSettings,
     short_time,
 )
+from .paths import FOLDER
 from .settings_file import read, write
 from .toml_file import CONTROL, merge, table, toml_value
 
@@ -34,7 +35,7 @@ __all__ = [
     "new_server", "remove", "save", "save_app", "save_chosen", "server_id", "short_time", "use_ids",
 ]
 
-CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "hpc-hub"
+CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / FOLDER
 CONFIG_FILE = CONFIG_DIR / "clusters.toml"
 APP_FILE = CONFIG_DIR / "app.toml"
 

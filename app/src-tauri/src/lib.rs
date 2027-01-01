@@ -14,6 +14,7 @@ mod pty;
 mod quickfix;
 mod screen_fit;
 mod sso;
+pub mod testapp;
 mod window_crash;
 
 use tauri::{Manager, RunEvent};

@@ -110,6 +110,11 @@ A test build (no publish) ticks only the systems it needs: Linux alone is the de
 builds work on any branch (only builds of `main` are signed), never wait for each other, and reuse the frozen backend
 when no Python changed.
 
+A test build of a branch is an app of its own, **HPC Hub Test**. It installs and runs beside the installed HPC Hub, with
+its own settings, logs and connections (`hpc-hub-test` in place of `hpc-hub` in their folders), and it takes no updates or
+quick fixes. Only the saved logins in the system keyring are shared. To try a pull request: Actions, **Build**, Run
+workflow, choose its branch, then download the file under **Artifacts** of that run.
+
 ### Immutable releases
 
 The repository is meant to have GitHub's **immutable releases** setting on (Settings, General, Releases). It applies

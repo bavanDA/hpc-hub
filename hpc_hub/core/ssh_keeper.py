@@ -43,7 +43,7 @@ from pathlib import Path
 
 from . import applog, credentials, loopback, quickfix, ssh_async, ssh_bridge, ssh_turns, tunnels
 from .config import ClusterConfig
-from .paths import WINDOW_ID, WINDOWS, runtime_dir, safe_above
+from .paths import FOLDER, WINDOW_ID, WINDOWS, runtime_dir, safe_above
 from .ssh import NODE_SSH, SshError
 from .text import disk_full, t
 
@@ -110,7 +110,7 @@ def _copies() -> Path:
     Linux (an AppImage's folder goes away when the app quits)."""
     if WINDOWS:
         return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / WINDOW_ID / "ssh"
-    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "hpc-hub" / "ssh"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / FOLDER / "ssh"
 
 
 def _sha_tag(path: Path) -> str:

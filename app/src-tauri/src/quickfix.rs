@@ -160,7 +160,7 @@ pub struct QuickFix {
 impl QuickFix {
     /// Which fix to use for this start, if any. Release builds only; a debug build serves the dev server.
     pub fn choose(identifier: &str, version: &str) -> Option<QuickFix> {
-        if cfg!(debug_assertions) {
+        if cfg!(debug_assertions) || crate::testapp::TEST_APP {
             return None;
         }
         Some(Self::at(

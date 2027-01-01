@@ -74,7 +74,7 @@ export async function checkUpdates(): Promise<UpdateState> {
   try {
     const demo = demoVersion()
     if (demo) found = demoUpdate(demo)
-    else if (!inTauri) found = null
+    else if (!inTauri || import.meta.env.VITE_TEST_APP === '1') found = null  // a test build of a branch stays as it is
     else found = await newest() ?? (unfinished() ? await again() : null)  // never "newest" over an old backend
     set(found ? { kind: 'available', version: found.version, notes: found.body ?? '' } : { kind: 'none' })
   } catch (e) {

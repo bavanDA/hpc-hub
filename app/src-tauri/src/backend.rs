@@ -138,6 +138,8 @@ fn spawn(app: &AppHandle) -> std::io::Result<Arc<Process>> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no console flashing up next to the app
     }
+    // a test build's backend keeps to the test build's folders, and an installed app's never does
+    cmd.env("HPC_HUB_TEST_APP", if crate::testapp::TEST_APP { "1" } else { "" });
     // where openconnect and the VPN helper ship (hpc_hub/core/paths.py resources_dir)
     if let Ok(dir) = app.path().resource_dir() {
         cmd.env("HPC_HUB_RESOURCES", dir);

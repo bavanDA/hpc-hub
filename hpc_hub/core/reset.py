@@ -15,11 +15,11 @@ from pathlib import Path
 
 from . import applog, credentials, ssh_bridge
 from .config import CONFIG_DIR
+from .paths import FOLDER, TEST_APP, WINDOWS, WINDOWS_FOLDER, log_dir, resources_dir, web_dir
 from .paths import WINDOW_ID as IDENTIFIER
-from .paths import WINDOWS, log_dir, resources_dir, web_dir
 from .text import message, t
 
-OURS = {"hpc-hub", "HPC Hub", IDENTIFIER}  # the only folder names this removes
+OURS = {FOLDER, WINDOWS_FOLDER, IDENTIFIER}  # the only folder names this removes
 MAC = sys.platform == "darwin"
 
 
@@ -68,6 +68,8 @@ def forget_logins(cluster_ids: list[str]) -> int:
     """Remove the saved passwords and tokens from the system keyring. Returns how many kinds were cleared."""
     from ..globus.api import KEY as GLOBUS
     from .community import KEY as COMMUNITY
+    if TEST_APP:  # the logins are the installed app's too: a test build forgets only what is its own
+        return 0
     done = 0
     for key in [*((c, k) for c in cluster_ids for k in (credentials.SSH, credentials.VPN)), GLOBUS, COMMUNITY]:
         try:
@@ -93,7 +95,7 @@ def _linux_app() -> list[Path]:
 
 def _windows_uninstaller() -> Path:
     """The uninstaller the Windows installer left in the app's folder."""
-    for folder in (resources_dir(), Path(os.environ.get("LOCALAPPDATA") or "") / "HPC Hub"):
+    for folder in (resources_dir(), Path(os.environ.get("LOCALAPPDATA") or "") / WINDOWS_FOLDER):
         if folder and (folder / "uninstall.exe").is_file():
             return folder / "uninstall.exe"
     raise ResetError(t("backend.core.noUninstaller"))
