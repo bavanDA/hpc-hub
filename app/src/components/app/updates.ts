@@ -11,6 +11,7 @@ import { t } from '../../i18n'
 import { call } from '../../rpc'
 import { keepLast } from '../latex/kept'
 import { noted } from '../report/recent'
+import { TEST_APP } from './name'
 import { inTauri } from './platform'
 import { quietChecks, SHOWN_EVERY_MS } from './quietChecks'
 import { unfinished } from './unfinishedUpdate'
@@ -74,7 +75,7 @@ export async function checkUpdates(): Promise<UpdateState> {
   try {
     const demo = demoVersion()
     if (demo) found = demoUpdate(demo)
-    else if (!inTauri || import.meta.env.VITE_TEST_APP === '1') found = null  // a test build of a branch stays as it is
+    else if (!inTauri || TEST_APP) found = null  // a test build of a branch stays as it is
     else found = await newest() ?? (unfinished() ? await again() : null)  // never "newest" over an old backend
     set(found ? { kind: 'available', version: found.version, notes: found.body ?? '' } : { kind: 'none' })
   } catch (e) {

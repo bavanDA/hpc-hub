@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type Componen
 
 import { Server } from 'lucide-react'
 
+import { appName } from './components/app/name'
 import { AppKeys } from './components/app/AppKeys'
 import { LinkPicker } from './components/app/LinkPicker'
 import { setMenuBar } from './components/app/menu/store'
@@ -159,7 +160,7 @@ export default function App() {
   if (setup?.first_run && !blocked) {
     return (
       <div className="flex h-full flex-col">
-        <HeaderBar title={t('app.name')} />
+        <HeaderBar title={appName()} />
         {onboard
           ? <Onboarding ids={onboard} onDone={() => location.reload()} />
           : looked ? <Welcome status={setup} onDone={setOnboard} />
@@ -171,7 +172,7 @@ export default function App() {
   if (joining) {  // a cluster just turned on in Settings: sign in to it first (setup.ts)
     return (
       <div className="flex h-full flex-col">
-        <HeaderBar title={t('app.name')} />
+        <HeaderBar title={appName()} />
         <Onboarding ids={[joining]} onDone={() => location.replace(withoutSetup(location.href))} />
       </div>
     )
@@ -179,7 +180,7 @@ export default function App() {
   if (blocked) {
     return (
       <div className="flex h-full flex-col">
-        <HeaderBar title={t('app.name')} />
+        <HeaderBar title={appName()} />
         <EmptyState icon={Server} title={t(blocked.here ? 'app.cantStart' : 'app.alreadyOpen')} text={blocked.message} />
       </div>
     )

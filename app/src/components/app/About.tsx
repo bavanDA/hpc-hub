@@ -1,6 +1,7 @@
 import { BookOpen, Bug, Code, Server } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
+import { appName } from './name'
 import { t } from '../../i18n'
 import { call } from '../../rpc'
 import { EButton } from '../e/EButton'
@@ -30,7 +31,7 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
         <div className="grid size-20 place-items-center rounded-2xl border border-line">
           <Server size={40} strokeWidth={1.5} />
         </div>
-        <h2 className="mt-2 text-xl font-semibold">HPC Hub</h2>
+        <h2 className="mt-2 text-xl font-semibold">{appName()}</h2>
         {version && <span className="text-sm text-dim tabular-nums">{t('app.about.version', { version })}</span>}
         <BuildInfo commit={BUILD_COMMIT} />
         <p className="font-semibold">{t('app.about.motto')}</p>
