@@ -14,10 +14,11 @@ export type PeopleWindow = {
   left: boolean  // a change went to the Terminal tab: Finish there, then Refresh
   added: { user: string; name: string } | null  // the person just added, for the line on what to tell them
   said: string  // the server's own line for the last change ("kpark added.")
+  note: boolean  // that line has something to act on ("... they are still signed in")
 }
 
 const FORM: Form = { name: '', user: '', userTyped: false, key: '', sudo: false }
-const CLOSED: PeopleWindow = { open: '', adding: false, form: FORM, left: false, added: null, said: '' }
+const CLOSED: PeopleWindow = { open: '', adding: false, form: FORM, left: false, added: null, said: '', note: false }
 
 let state = CLOSED
 const subs = new Set<() => void>()
@@ -40,18 +41,22 @@ export function usePeople(): PeopleWindow {
   return useSyncExternalStore((fn) => { subs.add(fn); return () => { subs.delete(fn) } }, () => state)
 }
 
+/** Not removed, as deleting their home folder is not safe (files of others, say): the window offers to remove them and keep the folder. */
+export class KeepHome extends Error {}
+
 const tabs = () => import('../../terminals/tabs')
 
 /** One change on the server (people.add, people.lock, ...). Done over HPC Hub's ssh: answers the server's line to
- *  show. Sudo wants your password: the same change runs in a Terminal tab where you type it (HPC Hub never sees it),
+ *  show, and whether it is a note. Sudo wants your password: the same change runs in a Terminal tab where you type it (HPC Hub never sees it),
  *  and the window waits to be refreshed; answers null. */
 export async function change(method: string, params: Record<string, unknown>, go: (page: 'terminals') => void) {
   const r = await call<PeopleResult>(method, params)
   if ('needs_password' in r && r.needs_password) {
     (await tabs()).openCommand(r.title, r.argv)
-    setPeople({ left: true, said: '' })
+    setPeople({ left: true, said: '', note: false })
     go('terminals')
     return null
   }
-  return 'text' in r ? r.text : ''
+  if ('keep_home' in r) throw new KeepHome(r.text)
+  return 'text' in r ? { said: r.text, note: !!r.note } : { said: '', note: false }
 }

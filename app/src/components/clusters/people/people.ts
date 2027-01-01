@@ -1,7 +1,8 @@
 // People on a server you added: the accounts on it, who can use sudo, and a person added with their own key only.
 // The server checks every value again (api/methods/people.py); these are the same checks as you type.
-import { t } from '../../../i18n'
+import { monthDay, t } from '../../../i18n'
 import type { Cluster, Person, Session } from '../../../types/clusters'
+import { agoText } from '../../chat/usageTimes'
 import { isServer } from '../server'
 import type { Form } from './store'
 
@@ -78,6 +79,22 @@ export function suggestUser(name: string) {
 
 /** "Kim" for Kim Park; the user name when there is no name. */
 export const firstName = (p: Pick<Person, 'name' | 'user'>) => p.name.trim().split(/\s+/)[0] || p.user
+
+/** "Dec 1", with its year when that is not this one. */
+function day(at: number) {
+  const d = new Date(at * 1000)
+  return d.getFullYear() === new Date().getFullYear() ? monthDay(d) : `${monthDay(d)}, ${d.getFullYear()}`
+}
+
+/** The Last sign-in column: You, when they were locked, "Signed in 2 h ago", Never, or what the server wrote. */
+export function lastText(p: Person) {
+  if (p.you) return t('clusters.people.you')
+  if (p.locked && p.locked_at) return t('clusters.people.lockedOn', { date: day(p.locked_at) })
+  if (p.last_at === 0) return t('clusters.people.never')
+  if (!p.last_at) return p.last || t('clusters.people.lastUnknown')
+  return Date.now() / 1000 - p.last_at < 30 * 86400 ? t('clusters.people.signedIn', { ago: agoText(p.last_at) })
+    : t('clusters.people.signedInOn', { date: day(p.last_at) })
+}
 
 export type Tone = 'ok' | 'warn' | 'off'
 

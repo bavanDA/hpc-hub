@@ -14,7 +14,7 @@ E2E = (WORKFLOWS / "e2e-desktop.yml").read_text(encoding="utf-8")
 def test_it_runs_on_pull_requests_that_touch_the_app_and_by_hand():
     on = E2E[E2E.index("\non:\n"):E2E.index("\npermissions:")]
     assert "\n  pull_request:\n    paths:\n" in on and "\n  workflow_dispatch:\n" in on
-    for path in ("app/**", "hpc_hub/**", "tests/cluster/**", ".github/workflows/e2e-desktop.yml"):
+    for path in ("app/**", "hpc_hub/**", "tests/cluster/**", "tests/people/**", ".github/workflows/e2e-desktop.yml"):
         assert f'      - "{path}"\n' in on
     assert "pull_request_target" not in E2E and "workflow_run" not in E2E and "schedule:" not in E2E
 
@@ -41,9 +41,10 @@ def test_actions_are_the_versions_the_other_workflows_use():
 def test_the_texts_the_checks_look_for_exist():
     """A renamed text key must fail here, not as a screen the real-app check waits a minute for."""
     checks = "".join((ROOT / "app" / "e2e" / f).read_text(encoding="utf-8")
-                     for f in ("smoke.mjs", "pages.mjs", "cluster.mjs"))
+                     for f in ("smoke.mjs", "pages.mjs", "cluster.mjs", "people.mjs"))
     keys = re.findall(r"text\('([\w.]+)'\)", checks)
     keys += re.findall(r"\w+: '([a-z]\w*(?:\.\w+)+)'", checks)  # pages.mjs's lists
+    keys += [f"clusters.people.{key}" for key in re.findall(r"\bP\('(\w+)'\)", checks)]  # people.mjs's own short form
     en = json.loads((ROOT / "hpc_hub" / "locales" / "en.json").read_text(encoding="utf-8"))
     assert len(keys) >= 15
     for key in keys:
@@ -69,6 +70,7 @@ def test_the_words_the_cluster_check_types_out_are_still_the_apps():
 
 
 def test_a_check_that_changes_settings_runs_only_in_a_home_of_its_own():
-    for name, change in (("cluster.mjs", "'cluster_settings.save'"), ("pages.mjs", "s.click(")):
+    for name, change in (("cluster.mjs", "'cluster_settings.save'"), ("pages.mjs", "s.click("),
+                         ("people.mjs", "app.welcome.without")):
         check = (ROOT / "app" / "e2e" / name).read_text(encoding="utf-8")
         assert 0 < check.index("await ownHome(s)") < check.index(change)

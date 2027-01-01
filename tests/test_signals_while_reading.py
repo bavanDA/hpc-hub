@@ -42,6 +42,8 @@ READS_NONE = {
 MAY_READ = {
     "files/remote_fs.py": "the save is finished, whole and checked; once it replaces the file, signals are off anyway",
     "core/ssh_keys.py": "the keys file is finished, whole and read back; it takes a moment",
+    "core/people_scripts.py": "Ctrl+C ends the search through their files too, and a search that was cut off removes "
+                              "nobody; a run that ends there shows as Locked, and Unlock opens the account",
     "latex/box.py": "remote.stop_script asks, looks what is left, and ends that after 10 seconds",
     "latex/built.py": "remote.stop_script, as for box.py",
 }

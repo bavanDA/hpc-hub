@@ -1,7 +1,7 @@
-import { Check, RefreshCw } from 'lucide-react'
+import { Check, RefreshCw, TriangleAlert } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 
-import { t } from '../../../i18n'
+import { t, tx } from '../../../i18n'
 import { useGo } from '../../../nav'
 import { call } from '../../../rpc'
 import type { Cluster, People, Person } from '../../../types/clusters'
@@ -13,7 +13,7 @@ import { AddPerson } from './AddPerson'
 import { firstName, formCheck } from './people'
 import { PeopleTable } from './PeopleTable'
 import { RemoveDialog } from './RemoveDialog'
-import { change, closePeople, getPeople, setForm, setPeople, usePeople } from './store'
+import { change, closePeople, getPeople, KeepHome, setForm, setPeople, usePeople } from './store'
 
 /** Giving sudo asks first: they can change anything on the server and read every file. */
 export function SudoDialog({ person, onGive, onClose }: { person: Person; onGive: () => void; onClose: () => void }) {
@@ -37,7 +37,9 @@ export function PeopleDialog({ cluster: c }: { cluster: Cluster }) {
   const w = usePeople()
   const [list, setList] = useState<People | null>(null)
   const [busy, setBusy] = useState('')  // the user name a change runs for; '+' while adding
-  const [error, setError] = useState('')
+  // keep: the user name to remove without their home folder. Part of the error, so the offer never outlives its words
+  const [{ error, keep }, setProblem] = useState({ error: '', keep: '' })
+  const setError = useCallback((error: string, keep = '') => setProblem({ error, keep }), [])
   const [ask, setAsk] = useState<null | { sudo: Person } | { remove: Person }>(null)
 
   const load = useCallback(() => call<People>('people.list', { cluster: c.id })
@@ -47,18 +49,19 @@ export function PeopleDialog({ cluster: c }: { cluster: Cluster }) {
       const added = getPeople().added
       if (added && l.people.some((p) => p.user === added.user)) setPeople({ left: false })
     })
-    .catch((e: Error) => setError(e.message)), [c.id])
+    .catch((e: Error) => setError(e.message)), [c.id, setError])
   useEffect(() => { load() }, [load])
 
-  const refresh = () => { setPeople({ left: false, said: '' }); setList(null); setError(''); load() }
+  const refresh = () => { setPeople({ left: false, said: '', note: false }); setList(null); setError(''); load() }
 
   const run = (user: string, method: string, params: Record<string, unknown>) => {
     setBusy(user)
     setError('')
-    setPeople({ said: '', added: null })
+    setPeople({ said: '', note: false, added: null })
     return change(method, { cluster: c.id, ...params }, go)
-      .then(async (said) => { if (said !== null) { await load(); setPeople({ left: false, said }) } })
-      .catch((e: Error) => setError(e.message))
+      .then(async (done) => { if (done) { await load(); setPeople({ left: false, ...done }) } })
+      // the list again: a change that failed half way shows what the server has now
+      .catch(async (e: Error) => { await load(); setError(e.message, e instanceof KeepHome ? user : '') })
       .finally(() => setBusy(''))
   }
 
@@ -71,11 +74,12 @@ export function PeopleDialog({ cluster: c }: { cluster: Cluster }) {
     setBusy('+')
     setError('')
     change('people.add', { cluster: c.id, ...person, key: f.key.trim(), sudo: f.sudo }, go)
-      .then(async (said) => {
+      .then(async (done) => {
         setPeople({ adding: false, added: person, form: { name: '', user: '', userTyped: false, key: '', sudo: false } })
-        if (said !== null) { await load(); setPeople({ left: false, said }) }
+        if (done) { await load(); setPeople({ left: false, ...done }) }
       })
-      .catch((e: Error) => setError(e.message))
+      // the list again here too: no answer in time can still have made the account
+      .catch(async (e: Error) => { await load(); setError(e.message) })
       .finally(() => setBusy(''))
   }
 
@@ -97,7 +101,7 @@ export function PeopleDialog({ cluster: c }: { cluster: Cluster }) {
 
   return (
     <EDialog title={title} width={820} onClose={closePeople} actions={actions}
-      onBack={w.adding ? () => setPeople({ adding: false }) : undefined}>
+      onBack={w.adding ? () => { setPeople({ adding: false }); setError('') } : undefined}>
       {w.adding
         ? <AddPerson form={w.form} taken={taken} server={c.name} onChange={setForm} onSubmit={add} />
         : <div className="flex flex-col gap-4 px-5 pb-2">
@@ -106,20 +110,22 @@ export function PeopleDialog({ cluster: c }: { cluster: Cluster }) {
             {list && <PeopleTable people={list.people} admin={admin} busy={busy}
               onSudo={(p, on) => (on ? setAsk({ sudo: p }) : run(p.user, 'people.set_sudo', { user: p.user, on }))}
               onLock={(p) => run(p.user, p.locked ? 'people.unlock' : 'people.lock', { user: p.user })}
-              onRemove={(p) => setAsk({ remove: p })} />}
-            {waiting.length > 0 && <div className="rounded-lg border border-line bg-card [&>*+*]:border-t
-              [&>*+*]:border-line">
+              onRemove={(p) => setAsk({ remove: p })}>
               {waiting.map((p) => <AddKey key={p.user} person={p} disabled={!!busy}
                 onAdd={(key) => run(p.user, 'people.add_key', { user: p.user, key })} />)}
-            </div>}
+            </PeopleTable>}
           </div>}
       <div className="flex flex-col gap-1 px-5 pb-2 text-sm" role="status">
         {w.left && <p className="font-semibold text-warn">{t('clusters.people.terminal')}</p>}
         {!w.adding && !w.left && (w.said || added) && <p className="flex items-center gap-1.5">
-          <Check size={16} className="shrink-0 text-ok" />
-          <span>{w.said}{w.said && added && ' '}{added && t('clusters.people.tellThem',
-            { first: firstName(added), user: added.user })}</span></p>}
+          {w.note ? <TriangleAlert size={16} className="shrink-0 text-warn" />
+            : <Check size={16} className="shrink-0 text-ok" />}
+          <span>{w.said}{w.said && added && ' '}{added && tx('clusters.people.tellThem',
+            { first: firstName(added), user: <span className="font-mono select-text">{added.user}</span> })}</span></p>}
         {error && <p className="text-bad">{error}</p>}
+        {keep && <EButton className="self-start" disabled={!!busy}
+          onClick={() => run(keep, 'people.remove', { user: keep, home: false })}>
+          {t('clusters.people.removeKeep', { user: keep })}</EButton>}
       </div>
       {ask && 'sudo' in ask && <SudoDialog person={ask.sudo} onClose={() => setAsk(null)}
         onGive={() => run(ask.sudo.user, 'people.set_sudo', { user: ask.sudo.user, on: true })} />}

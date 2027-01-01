@@ -3,7 +3,8 @@ name: Desktop E2E
 # The real app end to end, where unit tests can't reach (app/e2e/): its window in the system's own webview with the
 # real backend behind it, on Linux (WebKitGTK) and Windows (WebView2), and the Windows update from the last release
 # over a running copy (the installer lock came back three times). On Linux it also signs in to the fake cluster
-# (tests/cluster) and works there: a folder, a terminal, a job, a compute node. No real cluster, VPN, login or secret
+# (tests/cluster) and works there: a folder, a terminal, a job, a compute node; and it adds, locks and removes a person
+# on a server in a container (tests/people). No real cluster, VPN, login or secret
 # is used.
 on:
   pull_request:
@@ -11,6 +12,7 @@ on:
       - "app/**"
       - "hpc_hub/**"
       - "tests/cluster/**"
+      - "tests/people/**"
       - "packaging/**"
       - ".github/workflows/e2e-desktop.yml"
   workflow_dispatch:
@@ -115,6 +117,10 @@ jobs:
       - name: The real app on the fake cluster
         timeout-minutes: 10
         run: bash app/e2e/linux.sh cluster
+      - name: The real app on a server with people
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: bash app/e2e/linux.sh people
       - if: failure()
         name: What the cluster's daemons said
         run: docker compose -f tests/cluster/compose.yml -p hpchub-fake-cluster logs --no-color --tail 200 || true
