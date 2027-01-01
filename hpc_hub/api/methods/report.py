@@ -15,6 +15,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from ...core import applog, community, config, credentials, quickfix, scrub
+from ...core.paths import TEST_APP
 from ...core.text import Text, t
 from ...projects import store
 from .. import recent
@@ -179,7 +180,8 @@ def _install() -> str:
     """Which version the backend program itself is, beside the window's, and on Windows what the last update's
     installer found running. 2026-12-03: four updates in a row left a tester's old backend under the new window,
     and her reports showed only the window's version."""
-    out = [f"Window {quickfix.app_version()}, backend program {quickfix.built_as() or 'from source'}"]
+    out = [("HPC Hub Dev. " if TEST_APP else "")
+           + f"Window {quickfix.app_version()}, backend program {quickfix.built_as() or 'from source'}"]
     try:
         tail = (Path(tempfile.gettempdir()) / UPDATE_LOG).read_text(encoding="utf-8-sig").splitlines()
     except (OSError, ValueError):  # quiet: no update has run (or its log went), so nothing to add

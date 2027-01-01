@@ -12,6 +12,7 @@ version: 2
 
 updates:
   - package-ecosystem: github-actions
+    target-branch: dev
     directory: /
     schedule:
       interval: weekly
@@ -26,6 +27,7 @@ updates:
     open-pull-requests-limit: 5
 
   - package-ecosystem: npm
+    target-branch: dev
     directories: [/app, /mobile, /.github/ci/mutation]  # the last: Stryker, for the mutation job only
     schedule:
       interval: weekly
@@ -40,6 +42,7 @@ updates:
     open-pull-requests-limit: 5
 
   - package-ecosystem: cargo
+    target-branch: dev
     directories: [/app/src-tauri, /app/vpn-helper, /mobile/src-tauri]
     schedule:
       interval: weekly
@@ -60,6 +63,7 @@ updates:
     open-pull-requests-limit: 5
 
   - package-ecosystem: pip
+    target-branch: dev
     directories: [/packaging, /mobile/python, /wiki]
     schedule:
       interval: weekly
@@ -72,3 +76,21 @@ updates:
       pip-minor-and-patch:
         update-types: [minor, patch]
     open-pull-requests-limit: 3
+
+  # The images of the fake cluster and the VPN lab. The week's wait works for Docker Hub only: Debian's comes from ECR,
+  # which gives no dates, so look at that image's age before merging its update.
+  - package-ecosystem: docker
+    target-branch: dev
+    directories: [/tests/cluster/image, /tests/vpnlab/image]
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: Fix
+    ignore:
+      # the fake cluster has the Slurm release of the real one it stands for: another release is moved by hand
+      - dependency-name: giovtorres/slurm-docker-cluster
+        update-types: [version-update:semver-major, version-update:semver-minor]
+    open-pull-requests-limit: 2

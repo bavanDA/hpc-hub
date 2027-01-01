@@ -46,7 +46,7 @@ class Tmux:
         return self.sh(f"tmux display-message -p -t {NAME}: '#{{pane_in_mode}}'").stdout.strip() == "1"
 
     def screen(self, want: str = "") -> str:
-        end = time.monotonic() + 5
+        end = time.monotonic() + 30
         while True:
             text = self.sh(f"tmux capture-pane -p -t {NAME}:").stdout
             if not want or want in text or time.monotonic() > end:

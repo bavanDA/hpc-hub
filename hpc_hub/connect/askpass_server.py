@@ -6,6 +6,7 @@ Windows the server listens on a port of 127.0.0.1 instead, and the one-time toke
 address is "tcp:127.0.0.1:<port>". The app's web page can't use it (a browser only speaks HTTP to a port, and a
 request that isn't one JSON line gets no answer), and another program would need the token."""
 
+import contextlib
 import hmac
 import json
 import os
@@ -14,6 +15,7 @@ import socket
 import struct
 import sys
 import threading
+import time
 import traceback
 from collections.abc import Callable
 
@@ -22,6 +24,7 @@ from ..core.paths import ASKPASS_BIN, WINDOWS, runtime_dir
 
 # Handler gets the prompt text, returns the answer or None to refuse.
 Handler = Callable[[str], str | None]
+ACCEPT_AGAIN = 0.2  # seconds after a caller couldn't be taken
 
 
 def peer_uid(conn: socket.socket) -> int | None:
@@ -55,7 +58,7 @@ class AskpassServer:
             sock.listen(8)
             self._sock, self._tcp = sock, True
             self.address = f"tcp:127.0.0.1:{sock.getsockname()[1]}"
-            threading.Thread(target=self._accept_loop, daemon=True).start()
+            threading.Thread(target=self._accept_loop, args=(sock,), daemon=True).start()
             return
         self.path.unlink(missing_ok=True)
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -63,12 +66,14 @@ class AskpassServer:
         os.chmod(self.path, 0o600)
         sock.listen(8)
         self._sock = sock
-        threading.Thread(target=self._accept_loop, daemon=True).start()
+        threading.Thread(target=self._accept_loop, args=(sock,), daemon=True).start()
 
     def stop(self) -> None:
-        if self._sock:
-            self._sock.close()
-            self._sock = None
+        sock, self._sock = self._sock, None
+        if sock:
+            with contextlib.suppress(OSError):  # macOS: "not connected", and there close() alone wakes accept()
+                sock.shutdown(socket.SHUT_RDWR)  # Linux: close() alone leaves the thread in accept() for good
+            sock.close()
         if not WINDOWS and not self._tcp:
             self.path.unlink(missing_ok=True)
 
@@ -103,14 +108,20 @@ class AskpassServer:
                     return handler
         return None
 
-    def _accept_loop(self) -> None:
-        while self._sock:
+    def _accept_loop(self, sock: socket.socket) -> None:
+        said = False
+        while self._sock is sock:
             try:
-                conn, _ = self._sock.accept()
+                conn, _ = sock.accept()
             except OSError as e:
-                if self._sock:  # not stop(): from now on no sign-in question reaches HPC Hub
-                    applog.note(f"askpass: the socket for sign-in questions stopped taking them: {e}")
-                return
+                if self._sock is not sock:  # stop(), or started again since
+                    return
+                if not said:  # too many open files, say: it goes on once some are closed
+                    said = True
+                    applog.note(f"askpass: the socket for sign-in questions couldn't take one: {e}")
+                time.sleep(ACCEPT_AGAIN)
+                continue
+            said = False
             threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
 
     def _serve(self, conn: socket.socket) -> None:

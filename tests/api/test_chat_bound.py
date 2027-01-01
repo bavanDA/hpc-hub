@@ -119,7 +119,7 @@ class Claude:
         return self.until(lambda s: s.get("ask") or s.get("box"))
 
     def until(self, ok):
-        end = time.monotonic() + 10
+        end = time.monotonic() + 30
         while time.monotonic() < end:
             seen = chat.screen("wulver", NAME)
             if ok(seen):
@@ -134,7 +134,7 @@ class Claude:
         self.until(lambda s: (s["ask"] or {}).get("id") != (was or {}).get("id"))
 
     def said(self, lines=1):
-        end = time.monotonic() + 5
+        end = time.monotonic() + 30
         while len(self.log.read_text().splitlines()) < lines and time.monotonic() < end:
             time.sleep(0.05)
         return self.log.read_text().splitlines()

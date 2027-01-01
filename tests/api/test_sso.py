@@ -58,7 +58,7 @@ def wulver():
     return Session(config.default_clusters()[0])
 
 
-def next_question(h, after=0, timeout=5.0):
+def next_question(h, after=0, timeout=30.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         for name, data in h.events[after:]:
@@ -68,7 +68,7 @@ def next_question(h, after=0, timeout=5.0):
     raise AssertionError("no question")
 
 
-def wait_done(h, qid, timeout=5.0):
+def wait_done(h, qid, timeout=30.0):
     """Index of the question-done event for qid, once it is out."""
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -123,7 +123,7 @@ def test_chrome_window_picks_up_the_token(hub, window):
     q = next_question(hub)
     assert q["kind"] == "chrome-window" and q["cluster"] == "wulver"
     result["token"] = "tok-from-window"
-    t.join(5)
+    t.join(30)
     assert out["result"] == ("tok-from-window", "") and seen["start"] is START
     wait_done(hub, q["id"])
     no_secret_in(hub.events)
@@ -141,15 +141,15 @@ def test_chrome_window_can_switch_to_the_app_window_or_cancel(hub, window):
     q2 = next_question(hub, wait_done(hub, q["id"]))
     assert q2["kind"] == "web-login"
     hub.answer(q2["id"], json.dumps({"token": "tok-in-app"}))
-    t.join(5)
+    t.join(30)
     assert out["result"] == ("tok-in-app", "")
 
     hub.events.clear()
     t, out = run(hub.web_login, wulver(), START, Login("jdoe", SECRET), chrome_window.CHOICE)
     hub.answer(next_question(hub)["id"], None)
-    t.join(5)
+    t.join(30)
     assert out["result"] == ("", "Sign-in cancelled")
-    end = time.monotonic() + 5
+    end = time.monotonic() + 30
     while "stopped" not in seen and time.monotonic() < end:
         time.sleep(0.01)
     assert seen["stopped"]  # the window is closed, not left open
@@ -166,7 +166,7 @@ def test_app_window_gets_the_login_from_askpass_not_the_ui(hub):
     assert handler(SSO_USER) == "jdoe" and handler(SSO_PASS) == SECRET and handler("Password:") is None
     no_secret_in(hub.events)
     hub.answer(q["id"], json.dumps({"token": "tok123"}))
-    t.join(5)
+    t.join(30)
     assert out["result"] == ("tok123", "")
     assert hub.askpass.handlers == {}  # the password is only there while the window is open
     assert hub.events[-1] == ("question-done", {"id": q["id"]})
@@ -179,7 +179,7 @@ def test_with_no_password_known_the_app_window_fills_in_the_username_only(hub):
     handler = hub.askpass.handlers[q["fill"]["token"]]
     assert handler(SSO_USER) == "jdoe" and handler(SSO_PASS) == ""
     hub.answer(q["id"], json.dumps({"token": "tok123"}))
-    t.join(5)
+    t.join(30)
     assert out["result"] == ("tok123", "")
 
 
@@ -201,7 +201,7 @@ def test_the_app_windows_cookies_are_yours_alone_before_it_opens(hub, tmp_path, 
     q = next_question(hub)
     assert (tmp_path / "share" / paths.WINDOW_ID / "sign-in").stat().st_mode & 0o777 == 0o700
     hub.answer(q["id"], None)
-    t.join(5)
+    t.join(30)
 
 
 @pytest.mark.parametrize("answer, want", [
@@ -215,7 +215,7 @@ def test_app_window_errors(hub, answer, want):
     q = next_question(hub)
     assert q["fill"] is None  # nothing saved to fill in: you type it
     hub.answer(q["id"], answer)
-    t.join(5)
+    t.join(30)
     assert out["result"] == want
 
 
@@ -224,7 +224,7 @@ def test_a_portal_sign_in_says_what_it_is(hub):
     q = next_question(hub)
     assert q["kind"] == "web-login" and q["title"] == "Wulver (NJIT) portal sign-in" and q["note"] == "No password"
     hub.answer(q["id"], json.dumps({"token": "session-1"}))
-    t.join(5)
+    t.join(30)
     assert out["result"] == ("session-1", "")
 
 

@@ -18,12 +18,12 @@ describe('the pages', () => {
       theme: 'general', textSize: 'general', clusters: 'clusters',
       addServer: 'clusters',  // 2026-12-15: Add a server, as on the Clusters page
       chromeProfiles: 'advanced', linksDefault: 'advanced',
-      selectToCopy: 'terminals', selectEverywhere: 'terminals', rightClickPaste: 'terminals', monitorBar: 'terminals',
+      selectToCopy: 'terminals', selectEverywhere: 'terminals', rightClickPaste: 'terminals', monitorBar: 'terminals', newTerminal: 'terminals',
       monoFont: 'terminals', terminalSize: 'terminals', codeSize: 'terminals',  // 2026-12-12: fonts
       lookUp: 'terminals',
       pairPhone: 'phone',
       checkUpdates: 'updates', beta: 'updates', about: 'help', report: 'help', community: 'help',
-      menuBar: 'advanced', papers: 'advanced', skills: 'advanced', schedules: 'advanced', paperAgent: 'advanced',
+      menuBar: 'advanced', papers: 'advanced', skills: 'advanced', schedules: 'advanced', several: 'advanced', paperAgent: 'advanced',
       export: 'advanced', import: 'advanced', clearChats: 'advanced', reset: 'advanced', uninstall: 'advanced',
     }
     for (const [row, page] of Object.entries(table)) expect([row, pageOf(row as RowId)]).toEqual([row, page])
@@ -35,7 +35,7 @@ describe('the pages', () => {
   it('Experimental is now Try early, under Advanced', () => {
     const tryEarly = LAYOUT.find((s) => s.section === 'tryEarly')!
     expect(en.app.settings.tryEarly).toBe('Try early')
-    expect([tryEarly.page, tryEarly.rows]).toEqual(['advanced', ['papers', 'skills', 'schedules']])
+    expect([tryEarly.page, tryEarly.rows]).toEqual(['advanced', ['papers', 'skills', 'schedules', 'several']])
     expect(JSON.stringify(en.app.settings)).not.toContain('"Experimental"')
   })
 

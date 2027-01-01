@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from hpc_hub.terminals import tmux
+from tests.helpers import until
 
 SCREEN = """There are screens on:
 \t12345.build\t(10/19/2026 01:02:03 PM)\t(Detached)
@@ -88,17 +89,13 @@ def test_real_tmux(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(not shutil.which("tmux"), reason="tmux not installed")
 def test_send_text_pastes_several_lines_as_typed(tmp_path, monkeypatch):
-    import time
 
     monkeypatch.setenv("TMUX_TMPDIR", str(tmp_path))
     got = tmp_path / "got.txt"
     subprocess.run(["bash", "-c", tmux.create("hpchub-agent-1", f"cat > {got}")], check=True)
     text = "In ~/proj/train.py lines 40 to 58:\nwhy is 'lr' \"so\" high? $HOME `x`"
     subprocess.run(["bash", "-c", tmux.send_text("hpchub-agent-1", text)], check=True)
-    for _ in range(50):
-        if got.exists() and got.read_text().endswith("\n") and "high?" in got.read_text():
-            break
-        time.sleep(0.05)
+    until(lambda: got.exists() and got.read_text().endswith("\n") and "high?" in got.read_text())
     subprocess.run(["tmux", "kill-server"], capture_output=True)
     assert got.read_text() == text + "\n"
     with pytest.raises(ValueError, match="too much"):
@@ -128,13 +125,14 @@ def test_sessions_on_compute_nodes():
     t = next(t for t in got.sessions if t.node)
     for line in (tmux.attach(t), tmux.kill(t), tmux.set_label(t, "x")):
         assert "n0076" in line and subprocess.run(["bash", "-n", "-c", line]).returncode == 0
-    assert tmux.kill(next(t for t in got.sessions if not t.node)) == "tmux kill-session -t =hpchub-claude-1431766-0900"
+    stop = tmux.kill(next(t for t in got.sessions if not t.node))
+    assert not stop.startswith("ssh") and "set -- hpchub-claude-1431766-0900;" in stop
     assert "NODE_LIST" in tmux.LIST and subprocess.run(["bash", "-n", "-c", tmux.LIST]).returncode == 0
 
 
 def test_attach_says_when_the_terminal_is_gone():
     line = tmux.attach(tmux.Session("hpchub-term-1", "tmux"))
-    assert line.startswith("tmux has-session -t =hpchub-term-1") and "has ended" in line
+    assert "tmux has-session -t =hpchub-term-1" in line and "has ended" in line
 
 
 def test_only_our_jobs_nodes_are_looked_at(tmp_path):
@@ -255,25 +253,24 @@ def test_nodes_are_read_at_the_same_time_and_listed_in_order():
         def __init__(self, nodes):
             super().__init__(nodes)
             self.now = self.most = 0
-            self.lock = threading.Lock()
+            self.lock = threading.Condition()
 
         def run_on_host(self, node, command, timeout=15):
             with self.lock:
                 self.now += 1
                 self.most = max(self.most, self.now)
-            time.sleep(0.2)
+                self.lock.notify_all()
+                self.lock.wait_for(lambda: self.most >= tmux.NODE_READS, 20)  # one after another it never is
+            time.sleep(0.05)  # one more than that would be seen
             with self.lock:
                 self.now -= 1
             return super().run_on_host(node, command, timeout)
 
     ssh = Slow("n0044\nn0042\nn0043\nn0045\nn0046\nn0047\n")
-    start = time.monotonic()
     got = tmux.list_sessions(ssh)
-    took = time.monotonic() - start
     assert [s.node for s in got.sessions] == ["n0042", "n0043", "n0044", "n0045", "n0046", "n0047"]
     assert got.read == ["", "n0042", "n0043", "n0044", "n0045", "n0046", "n0047"]
     assert ssh.most == tmux.NODE_READS
-    assert took < 6 * 0.2 * 0.75  # one after another would take 1.2 s
 
 
 def test_the_wheel_scrolls_in_the_apps_sessions():
@@ -309,19 +306,19 @@ def test_a_read_on_a_node_uses_the_shell_kept_there():
     """An ssh hop from the login node for each read took about 0.5 s on Wulver; the kept shell about 15 ms."""
     ssh = ScreenSsh()
     assert tmux.read_on(ssh, "n0042", "tmux ls").stdout == "❯ \n"
-    assert ssh.kept_reads == [("n0042", "tmux ls")] and ssh.hops == []
+    assert ssh.kept_reads == [("n0042", tmux.FIND + "tmux ls")] and ssh.hops == []
 
 
 def test_a_read_hops_from_the_login_node_when_no_shell_is_kept_there():
     ssh = ScreenSsh(kept=False)
     tmux.read_on(ssh, "n0042", "tmux ls")
-    assert ssh.hops == [tmux.on("n0042", "tmux ls")]
+    assert ssh.hops == [tmux.on("n0042", tmux.FIND + "tmux ls")]
 
 
 def test_a_read_on_the_login_node_stays_there():
     ssh = ScreenSsh()
     tmux.read_on(ssh, "", "tmux ls")
-    assert ssh.hops == ["tmux ls"] and ssh.kept_reads == []
+    assert ssh.hops == [tmux.FIND + "tmux ls"] and ssh.kept_reads == []
 
 
 @pytest.mark.parametrize("agent", ["chat_view", "chat_codex", "chat_cursor", "chat_agy"])
@@ -364,13 +361,26 @@ def test_keys_for_a_node_go_through_its_kept_shell():
     line = "tmux send-keys -t 'hpchub-claude-1700001-ab12cd34:' 1"
     ssh = KeysSsh(subprocess.CompletedProcess("", 0, "", ""))
     tmux.run(ssh, tmux.on("n0042", line))
-    assert ssh.kept == [("n0042", line)] and ssh.hops == []
+    assert ssh.kept == [("n0042", tmux.FIND + line)] and ssh.hops == []
 
 
 def test_keys_that_never_reached_the_node_take_the_hop():
     ssh = KeysSsh(None)
     tmux.run(ssh, tmux.on("n0042", "tmux send-keys -t 's:' Enter"))
-    assert ssh.hops == [(f"{tmux.NODE_SSH} n0042 bash -s", "tmux send-keys -t 's:' Enter\n")]
+    assert ssh.hops == [(f"{tmux.NODE_SSH} n0042 bash -s", f"{tmux.FIND}tmux send-keys -t 's:' Enter\n")]
+
+
+@pytest.mark.parametrize("said, told", [
+    ("vim (4711), my agent (4712)", ": vim (4711), my agent (4712). End it"),
+    ("a\x1b[31mb\u202ec (7)", ": a[31mbc (7). End it"),
+    ("x" * 119 + "yz", ": " + "x" * 119 + "y. End it"),
+    ("", " on n0042. End it"), ("\x07", " on n0042. End it")])
+def test_what_still_runs_after_stop_is_named_in_plain_letters(said, told):
+    ssh = KeysSsh(subprocess.CompletedProcess("", 0, f"{tmux.SAID}{tmux.LEFT} node42 {said}\n", ""))
+    with pytest.raises(RuntimeError) as e:
+        tmux.stop(ssh, tmux.Session("hpchub-claude-1700001-ab12cd34", node="n0042"))
+    assert told in str(e.value) and str(e.value).startswith("The tab is closed, but a program from it is still running")
+    assert len(ssh.kept) == 1 and ssh.hops == []
 
 
 @pytest.mark.parametrize("node", ["n0042", ""])

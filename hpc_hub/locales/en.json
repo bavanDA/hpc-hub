@@ -35,18 +35,19 @@
       "pages": {
         "clusters": "Clusters",
         "projects": "Projects",
-        "terminals": "Terminals",
-        "code": "Code",
-        "agents": "Agents",
+        "terminals": "Chats and terminals",
+        "code": "Code editor",
+        "agents": "AI agents",
         "papers": "Papers",
         "jobs": "Jobs",
-        "usage": "Usage",
+        "usage": "Usage and storage",
+        "several": "Several clusters",
         "files": "Files"
       },
       "groups": {
         "work": "Work",
         "cluster": "Cluster",
-        "data": "Data"
+        "data": "Files and code"
       },
       "noCluster": "No cluster connected",
       "updateTo": "Update to {version}",
@@ -124,6 +125,10 @@
       "rightClickPasteNote": "Right-click to paste. Ctrl+right-click opens the menu.",
       "terminals": "Terminals",
       "chats": "Chats",
+      "newTerminal": "New terminals open on",
+      "newTerminalNote": "With no compute node yet, they open on the login node.",
+      "newTerminalNode": "Compute node",
+      "newTerminalLogin": "Login node",
       "monitorBar": "Monitoring bar",
       "monitorBarNote": "See CPU, memory and network use below each terminal.",
       "lookUp": "Look up words in chats",
@@ -131,6 +136,8 @@
       "experimentalNote": "These features may change or stop working.",
       "papersNote": "Write LaTeX papers with version history, notes and help from an agent.",
       "skills": "Skills",
+      "several": "Run on several clusters",
+      "severalNote": "Adds a page where an agent sends your jobs to more than one cluster and keeps the first that starts.",
       "skillsNote": "Adds a Skills tab to Agents, showing what each agent knows on a cluster.",
       "schedules": "Scheduled agents",
       "schedulesNote": "Schedule tasks in the Scheduled tab under Agents.",
@@ -925,6 +932,8 @@
       "loadFailed": "Couldn't load the clusters: {error}"
     },
     "card": {
+      "hideCard": "Hide {name}'s details",
+      "showCard": "Show {name}'s details",
       "status": {
         "vpnOnly": "VPN only",
         "connected": "Connected",
@@ -1546,21 +1555,22 @@
         "askSub": "Shows the node window when you connect."
       },
       "server": {
-        "builtInWindow": "Built-in window",
+        "builtInWindow": "HPC Hub window",
+        "signInWindow": "Sign-in window",
+        "more": "More VPN settings",
+        "moreSub": "Filled in for you. Change them only if your cluster's support asks you to.",
         "host": "Login host",
-        "sshPort": "SSH port",
         "vpn": "VPN",
         "useVpn": "Use VPN",
         "gateway": "Gateway",
-        "signInWith": "Sign in with",
         "protocol": "Protocol",
         "splitTunnel": "Split tunnel",
         "splitTunnelSub": "Only the domains and networks below go through this VPN.",
         "domains": "VPN domains",
+        "sshPort": "SSH port",
         "networks": "VPN networks, space separated",
         "userAgent": "User agent (optional)",
         "group": "Group (optional)",
-        "vpnLogin": "VPN login",
         "sameLogin": "Same login as the cluster",
         "vpnUsername": "VPN username",
         "vpnPassword": "VPN password",
@@ -3166,7 +3176,9 @@
   "terminals": {
     "chat": {
       "picture": {
-        "alt": "Pasted picture",
+        "alt": "Picture",
+        "add": "Add pictures or files (or paste with Ctrl+V)",
+        "drop": "Drop to add to your message",
         "open": "Show the picture",
         "remove": "Remove the picture",
         "gone": "This picture is no longer on the cluster",
@@ -3241,6 +3253,9 @@
         "permissionMode": "Permission mode",
         "limits": "Queue limits",
         "endsAt": "{node} ends at {time} (job {job})",
+        "mode": "Mode",
+        "modeNote": "What {who} may do without asking you. It changes in this chat only.",
+        "more": "More",
         "limitsTip": "The most one job can ask for on each queue of this cluster, and its priorities (opens Usage)",
         "stillStarting": "{who} is still starting",
         "unknownPhone": "Open this older chat in HPC Hub on your computer. New or resumed chats appear here.",
@@ -3416,8 +3431,8 @@
       },
       "newConversation": "A new conversation started",
       "runClusters": {
+        "menu": "Turbo: several clusters…",
         "button": "Turbo",
-        "tip": "Give each job more places to start: pick and rank your clusters.",
         "title": "Turbo: run on several clusters",
         "intro": "Tick the clusters to use. The first one starts at the top of the job list, the others start further down. The first cluster to start a job keeps it.",
         "agent": "Agent",
@@ -3461,6 +3476,7 @@
         "allOff": "Turn on Jobs here for at least one cluster."
       },
       "restart": {
+        "menu": "Restart {who}",
         "button": "Restart",
         "tip": "Restart {who} here and continue this chat",
         "confirmTitle": "Restart {who}?",
@@ -3502,6 +3518,71 @@
         "other": "{n} days"
       }
     },
+    "updated": {
+      "bar": "{who} was updated to {version}. This chat still uses the old version until it restarts.",
+      "restart": "Restart",
+      "anyway": "Restart anyway",
+      "busy": "{who} is replying. If you restart now, that reply stops.",
+      "failed": "{who} did not restart: {error}",
+      "toast": {
+        "one": "{who} is up to date. {n} open chat still uses the old version.",
+        "other": "{who} is up to date. {n} open chats still use the old version."
+      },
+      "restartAll": {
+        "one": "Restart it",
+        "other": "Restart all {n}"
+      },
+      "done": {
+        "one": "{n} chat restarted with the new version",
+        "other": "{n} chats restarted with the new version"
+      },
+      "left": {
+        "one": "{n} chat is replying. Its tab asks before it restarts.",
+        "other": "{n} chats are replying. Their tabs ask before they restart."
+      }
+    },
+    "many": {
+      "more": "Close several",
+      "moreOf": "More for {name}",
+      "select": "Select tabs to close…",
+      "closeEnded": "Close the ended ones ({n})",
+      "closeAll": "Close all…",
+      "hideOpen": "Hide open tabs (they keep running)",
+      "fold": "Hide the sessions of {name}",
+      "unfold": "Show the sessions of {name}",
+      "pick": "Select {title}",
+      "pickAll": "Select all of {name}",
+      "selected": "{n} selected",
+      "cancel": "Cancel",
+      "close": "Close",
+      "keep": "Cancel",
+      "alsoStop": "Stop the running ones too",
+      "title": {
+        "one": "Close {n} session?",
+        "other": "Close {n} sessions?"
+      },
+      "act": {
+        "one": "Close {n}",
+        "other": "Close {n}"
+      },
+      "actStop": {
+        "one": "Stop and close {n}",
+        "other": "Stop and close {n}"
+      },
+      "over": {
+        "one": "{n} has ended. It only leaves this list.",
+        "other": "{n} have ended. They only leave this list."
+      },
+      "running": {
+        "one": "{n} is still running. If you stop it, the work in it ends:",
+        "other": "{n} are still running. If you stop them, the work in them ends:"
+      },
+      "closed": {
+        "one": "{n} session closed",
+        "other": "{n} sessions closed"
+      },
+      "failed": "Not all of them closed. {error}"
+    },
     "tabs": {
       "stillRunning": "{title} is still running. Reopen it from Sessions.",
       "closeKeeps": "Close (keeps running)",
@@ -3523,8 +3604,7 @@
       "pairingCopied": "Pairing code {code} copied. In the ChatGPT app: Codex, connect a machine.",
       "tip": "{name} ({kind})",
       "tipIn": "{name} ({kind}) in {path}",
-      "copyCodeTip": "Copy pairing code {code}",
-      "openRemote": "Open remote: {url}"
+      "openInBrowser": "Open in the browser"
     },
     "rename": {
       "title": "Rename session",
@@ -3532,21 +3612,11 @@
       "chatTooNote": "Types {command} into {agent}, so its resume list shows this name."
     },
     "newTerminal": {
+      "onLogin": "login node",
+      "openedOnLogin": "Opened on {cluster}'s login node, because you have no compute node there.",
       "title": "New terminal",
       "defaultName": "Terminal {time}",
-      "name": "Terminal",
-      "couldNotOpen": "Could not open the terminal: {error}",
-      "loginNode": "Login node",
-      "node": "Node {node}",
-      "open": "Open terminal",
-      "nameLabel": "Name",
-      "cluster": "Cluster",
-      "runOn": "Run on",
-      "hintNode": "Your own compute node. Best for builds, scripts and heavy work.",
-      "hintLogin": "Shared with everyone on the cluster. Best for editing files and submitting jobs.",
-      "hintNoNode": "This terminal opens on the shared login node. Use it to edit files or submit jobs.",
-      "startIn": "Start in",
-      "startInPlaceholder": "~ (your home folder)"
+      "couldNotOpen": "Could not open the terminal: {error}"
     },
     "menu": {
       "failed": "Failed: {error}",
@@ -3678,21 +3748,9 @@
         "titleIn": "{agent} in {folder}",
         "titleOn": "{agent} on {cluster}",
         "couldNotRead": "Could not read chats: {error}",
-        "loading": "Loading your chats",
-        "checking": "Checking for newer ones",
         "noneHere": "No chats here yet.",
-        "none": "No chats yet.",
-        "start": "Start",
-        "task": "Task (optional)",
-        "taskExample": "Fix the failing test in train.py",
-        "newNode": "Use a new compute node",
-        "newNodeOwn": "A node just for this agent",
-        "newNodeShares": "Shares {node} with your terminals",
-        "newNodeLater": "Gets a node when it starts",
-        "askedWhenStarts": "Asked for when the agent starts.",
-        "continueHere": "Or continue a chat here",
-        "continue": "Or continue a chat",
-        "search": "Search chats"
+        "checking": "Checking for newer ones",
+        "none": "No chats yet."
       },
       "askAll": {
         "promptFirst": "Write a prompt first",
@@ -3713,7 +3771,6 @@
       },
       "node": {
         "compute": "Compute node",
-        "newCompute": "New compute node",
         "noNode": "You have no node yet, so it asks for one."
       },
       "folder": {
@@ -3800,10 +3857,41 @@
       "gitName": "Git name and email",
       "program": "The program",
       "settings": "Settings and history",
-      "yourSignIn": "Your sign-in",
       "agentSignIn": "Your {name} sign-in",
       "yourChats": "Your chats",
       "yourChatsAll": "Your chats: all {n}",
+      "work": {
+        "showDetails": "Show details",
+        "hideDetails": "Hide details",
+        "cancel": "Cancel",
+        "tryAgain": "Try again",
+        "installing": "Installing…",
+        "updating": "Updating…",
+        "signingIn": "Signing in…",
+        "signingOut": "Signing out…",
+        "notDone": "Not finished",
+        "signOutQuestion": "Sign out?",
+        "signOutAsk": "Sign out of {name} on {cluster}? Your chats stay. You sign in again the next time you use it.",
+        "signOut": "Sign out",
+        "stay": "Stay signed in",
+        "openPage": "Open the sign-in page",
+        "pasteFirst": "1. Sign in to {name} in your browser.",
+        "pasteThen": "2. Paste the code your browser shows",
+        "finish": "Finish",
+        "codeFirst": "1. Copy this code.",
+        "codeThen": "2. Enter it in your browser to sign in to {name}.",
+        "copy": "Copy",
+        "copied": "Copied",
+        "waiting": "Waiting for your browser…",
+        "notices": "This window notices when you are done.",
+        "doneInstall": "{name} is installed",
+        "doneUpdate": "{name} is up to date",
+        "doneSignin": "Signed in to {name}",
+        "doneSignout": "Signed out of {name}",
+        "installedNext": "{name} is installed. To sign in, open Tools on the cluster's card.",
+        "pageOnly": "Sign in to {name} in your browser.",
+        "withToken": "Sign in with a token"
+      },
       "sheet": {
         "title": "Tools on {name}",
         "checking": "Checking {name}. This takes a few seconds.",
@@ -3867,28 +3955,6 @@
         "checkedMinutes": "Checked on the login node {minutes} min ago.",
         "checkedHours": "Checked on the login node {hours} h ago."
       },
-      "ghInstall": {
-        "thisComputer": "this computer",
-        "done": "gh {version} is installed on {cluster}",
-        "donePath": "gh {version} is installed on {cluster}. {path} is now on your PATH",
-        "installing": "Installing GitHub CLI",
-        "title": "Install GitHub CLI on {cluster}?",
-        "lead": "gh lets you and your agents work with GitHub: clone, push, open pull requests.",
-        "step1": "HPC Hub downloads the newest gh for Linux ({arch}) from GitHub's own releases page.",
-        "step2": "It checks the download against the checksum file GitHub publishes, and stops if they differ.",
-        "step3": "gh goes in {path}. Then you sign in to GitHub."
-      },
-      "ghSignIn": {
-        "title": "Sign in to GitHub on {cluster}",
-        "lead": "What may gh use on {cluster}?",
-        "what": "What gh may use",
-        "tokenTitle": "Only what you choose",
-        "tokenText": "Create a GitHub token. Choose which repositories gh can access, its permissions and an expiration date.",
-        "codeTitle": "Everything gh asks for",
-        "codeText": "Sign in with a code. gh gets all your repositories, read access to your organizations, and gists.",
-        "easier": "Easier",
-        "later": "You can change this later: sign out of GitHub and sign in again."
-      },
       "token": {
         "title": "Sign in with your own token",
         "signingIn": "Signing in…",
@@ -3906,17 +3972,6 @@
         "paste": "Paste the token",
         "kept": "It goes straight to gh on {cluster} and is kept there, in {path}. HPC Hub doesn't save it."
       },
-      "code": {
-        "title": "Sign in to GitHub",
-        "notFinished": "The sign-in did not finish",
-        "asking": "Asking GitHub for a code…",
-        "lead": "Open GitHub's sign-in page and enter this code.",
-        "spoken": "Code {code}",
-        "copied": "Code copied",
-        "open": "Open {url}",
-        "waiting": "Waiting for you to finish in the browser.",
-        "kept": "gh keeps your sign-in on {cluster}, in {path}. HPC Hub never sees your password or token. The code works for 15 minutes."
-      },
       "git": {
         "saved": "Git name and email saved on {cluster}",
         "signedIn": "Signed in to GitHub",
@@ -3927,29 +3982,6 @@
         "name": "Name",
         "email": "Email",
         "private": "GitHub's private address for you. Commits link to your account without showing your real email. Type another if you like."
-      },
-      "toolInstall": {
-        "title": "Install {name} on {cluster}?",
-        "leanRuns": "HPC Hub runs elan, Lean's official installer, in a terminal tab so you can watch it.",
-        "leanGoes": "elan and Lean go in {path}. elan adds {bin} to your PATH.",
-        "uvRuns": "HPC Hub runs Astral's official uv installer in a terminal tab so you can watch it.",
-        "uvGoes": "uv goes in {path}."
-      },
-      "signOut": {
-        "runs": "HPC Hub runs {command}, {name}'s own sign-out.",
-        "deletes": "HPC Hub deletes {name}'s sign-in file.",
-        "ghSignInAt": "your github.com sign-in in {path}",
-        "ghProgram": "The gh program",
-        "repos": "Your repositories",
-        "reposStay": "nothing in them changes",
-        "doneAgent": "Signed out of {name} on {cluster}. The program and your chats are still there.",
-        "doneGh": "Signed out of {name} on {cluster}. gh stays installed.",
-        "title": "Sign out of {name} on {cluster}?",
-        "stay": "Stay signed in",
-        "signingOut": "Signing out…",
-        "signOut": "Sign out",
-        "lead": "{how} Only the sign-in goes. Next time, {who} asks you to sign in again.",
-        "tabs": "{name} tabs already open keep working until you close them."
       },
       "uninstall": {
         "done": "{name} is uninstalled from {cluster}. Your chats are still there.",
@@ -4100,11 +4132,13 @@
         "noJob": "its job ended",
         "ended": "session ended at {time}",
         "waiting": "waiting for a node",
-        "starting": "starting on {node}"
+        "starting": "starting on {node}",
+        "startingHere": "starting again"
       },
       "card": {
         "waiting": "Waiting for a node",
         "starting": "Starting on {node}",
+        "startingHere": "Starting again",
         "chatComes": "This chat comes back by itself.",
         "terminalComes": "This terminal comes back by itself.",
         "closeTab": "Close tab",
@@ -4128,7 +4162,8 @@
         "ended": "Ended at {time}",
         "gone": "{node} is gone",
         "goneAt": "{node} is gone: job {job} ended at {time}",
-        "continued": "Continued on {node} at {time}"
+        "continued": "Continued on {node} at {time}",
+        "continuedHere": "Continued at {time}"
       },
       "row": {
         "finishedAt": "finished at {time}"
@@ -4137,6 +4172,8 @@
         "waiting": "Waiting for a node ({secs} s). Your sessions come back by themselves.",
         "waitingJob": "Job {job} is queued ({secs} s). Your sessions will reopen when a node is ready.",
         "bringing": "Got {node}. Bringing your sessions back: {done} of {total}.",
+        "bringingHere": "Starting your session again.",
+        "waitingHere": "Your session starts again once {cluster} is connected.",
         "back": {
           "one": "{n} session is back on {node}.",
           "other": "{n} sessions are back on {node}."
@@ -4146,9 +4183,9 @@
           "other": "{n} sessions are back on {node}. Each agent got its message."
         },
         "backSome": "Restored {n} of {total} sessions on {node}. Check the other tabs for details.",
-        "elsewhere": "Opened the tabs you have on your other computer. They are kept on {cluster}, so every computer opens the same ones."
+        "elsewhere": "Opened the tabs you had in another HPC Hub. They are kept on {cluster}, so each HPC Hub opens the same ones."
       },
-      "sameEverywhere": "Same as your other computer",
+      "sameEverywhere": "Same as in your other HPC Hub",
       "cardNote": {
         "bringing": "Bringing your sessions back: {done} of {total}",
         "open": "Open Terminals",
@@ -4165,7 +4202,38 @@
         "getNode": "Get a node to bring them back.",
         "getNodeOne": "Get a node to bring it back."
       },
-      "failed": "Could not bring this session back: {error}"
+      "failed": "Could not bring this session back: {error}",
+      "newChat": "No saved chat was found for this tab, so this is a new one in {folder}.",
+      "newChatMessage": "No saved chat was found for this tab, so this is a new one in {folder}. Your message was not sent: it waits in the box in Chat.",
+      "newChatUnkept": "No saved chat was found for this tab, so this is a new one in {folder}. Your message was not sent: {message}"
+    },
+    "start": {
+      "newNode": "New node",
+      "node": "Node {node}",
+      "effort": "{value} effort",
+      "default": "{label}: default",
+      "withMessage": "With your message",
+      "remote": "Remote control",
+      "search": "Search chats",
+      "first": "First message (optional)",
+      "example": "Fix the failing test in train.py",
+      "rightAway": "{agent} starts on it right away.",
+      "whileWaiting": "While you wait for the node",
+      "waits": "The node can take hours to come. Leave a message, and {agent} starts on it when the node is there, if HPC Hub is still open.",
+      "whenReady": "When the node is ready, tell {agent} to (optional)",
+      "useNewNode": "Use a new compute node",
+      "justFor": "A node just for this agent",
+      "sharesLater": "Shares the node it gets with your terminals",
+      "shares": "Shares {node} with your terminals",
+      "computeNode": "Compute node",
+      "needsNode": "{agent} needs a node to run on. HPC Hub asks for it when you start.",
+      "change": "Change",
+      "settings": "Settings for this chat",
+      "done": "Done",
+      "newChat": "New chat",
+      "start": "Start",
+      "where": "Where should it work?",
+      "another": "Another folder…"
     }
   },
   "latex": {
@@ -4501,6 +4569,11 @@
           "one": "{done}, your {n} change is back",
           "other": "{done}, your {n} changes are back"
         },
+        "alsoWritten": "{done}. Text of yours that is in no file now is in Saved versions, as \"{version}\".",
+        "changesKept": {
+          "one": "{done}. {n} of your changes could not go back in the files. It is in Saved versions, as \"{version}\".",
+          "other": "{done}. {n} of your changes could not go back in the files. They are in Saved versions, as \"{version}\"."
+        },
         "switchingTo": "Switching to {branch}",
         "pushing": "Pushing",
         "gettingLatest": "Getting the latest",
@@ -4508,6 +4581,8 @@
           "one": "Push paused: {n} spot to settle",
           "other": "Push paused: {n} spots to settle"
         },
+        "pushCut": "Push not finished",
+        "updateCut": "Update not finished",
         "updatePaused": {
           "one": "Update paused: {n} spot to settle",
           "other": "Update paused: {n} spots to settle"
@@ -4537,7 +4612,8 @@
       "sync": {
         "didNotWork": "It did not work",
         "stoppedKept": "Stopped. Your changes are in Saved versions.",
-        "stopped": "Stopped. Everything is back as it was."
+        "stopped": "Stopped. Everything is back as it was.",
+        "stoppedWritten": "Stopped. Text of yours that is in no file now is in Saved versions, as \"{version}\"."
       },
       "historyTab": {
         "selectedText": "the selected text in {file}",
@@ -4776,6 +4852,7 @@
       "savedHead": {
         "copied": "Copied {file} as it was at {when}",
         "restored": "Restored. What you had is a saved version now.",
+        "restoredBut": "Restored, but not {files}: another file of yours is there. What you had is a saved version now.",
         "title": "Saved version, {when}",
         "copyText": "Copy text",
         "restoreThis": "Restore this version",
@@ -5024,13 +5101,18 @@
         "stop": "Stop and put everything back",
         "continuePush": "Continue push",
         "pushIntro": "Before every push, HPC Hub pulls first so you never overwrite a co-author.",
-        "pullIntro": "Your commits go on top of what came in, and your changes come back after.",
+        "pullIntro": "Your commits are joined with what came in, and your changes come back after.",
         "spotsNeed": {
           "one": "One spot needs you.",
           "other": "{n} spots need you."
         },
         "notPushed": "Nothing has been pushed yet.",
         "pushedBack": "Your commit is pushed; this is about your changes not committed yet.",
+        "aboutChanges": "This is about your changes not committed yet.",
+        "cut": "This did not finish. Your changes are safe. Continue finishes it, Stop undoes it.",
+        "toOwn": "Push to {branch}",
+        "toUpstream": "Push to {target}",
+        "spotOf": "file {at} of {total}",
         "startingPush": "Starting the push…",
         "startingUpdate": "Starting the update…",
         "spotAt": "line {line} · spot {at} of {total}",
@@ -5055,6 +5137,11 @@
         "theirs": "{theirs}'s",
         "tip": "Tip: Edit lets you take {theirs}'s wording and keep your own changes.",
         "linesLabel": "The lines as they should read",
+        "youDeleted": "You deleted this file.",
+        "theyDeleted": "{theirs} deleted this file.",
+        "notText": "Not a text file ({kb} KB).",
+        "link": "A link to another place.",
+        "wholeTip": "Pick one: the file can't be mixed.",
         "lineWillRead": "Line {line} will read",
         "linesWillRead": "Lines {from} to {to} will read",
         "cameWith": "{theirs}'s change came in with \"{subject}\"."
@@ -5895,6 +5982,7 @@
         "askChanges": "Ask about these changes",
         "copiedAt": "Copied {file} as it was at {when}",
         "restored": "Restored. What you had is a saved version now.",
+        "restoredBut": "Restored, but not {files}: another file of yours is there. What you had is a saved version now.",
         "savedVersion": "Saved version, {at}",
         "savedAuto": "Saved automatically. Not a commit, never pushed with your work. Kept 30 days.",
         "savedKind": "{kind}. Not a commit, never pushed with your work. Kept 30 days.",
@@ -6773,6 +6861,23 @@
     }
   },
   "multirun": {
+    "page": {
+      "note": "An agent sends the same jobs to more than one cluster, and the first to start wins.",
+      "start": "New run",
+      "none": "No runs yet",
+      "noneNote": "Start one to send jobs to several clusters.",
+      "stop": "Stop",
+      "twin": "A newer run waits with the same jobs. Stop this one, or each would run them.",
+      "more": "Notes and history",
+      "held": "Held by cap",
+      "state": {
+        "done": "Done",
+        "running": "Running",
+        "waiting": "Waiting",
+        "failed": "Failed",
+        "stopped": "Stopped"
+      }
+    },
     "start": {
       "menu": "Run on several clusters",
       "starting": "Starting a chat to run {project} on several clusters…",
@@ -6784,39 +6889,13 @@
       "couldNotList": "Could not list the projects: {error}"
     },
     "section": {
-      "title": "Runs on several clusters",
-      "refresh": "Look for runs again",
       "couldNotList": "Could not list the runs: {error}"
-    },
-    "tabs": {
-      "label": "Runs",
-      "tab": "{project} · {run}",
-      "done": "Done ({n})",
-      "doneMenu": "Finished runs",
-      "doneItem": "{project} · {run} · {state}",
-      "twins": "{project} has {n} runs waiting with the same jobs. Each would run them.",
-      "stopOlder": "Stop the older one"
     },
     "board": {
       "label": "Run {run}",
-      "title": "{project} · run {run}",
-      "started": "Started {when}",
-      "read": "Read {when}",
-      "stopAll": "Stop all",
       "stopped": "Run {run} is stopping: its waiting jobs and its agent are cancelled.",
-      "couldNotRead": "Could not read the run: {error}",
-      "missing": "Not connected: {clusters}. Their part of the board is not read.",
-      "job": "Job",
-      "ranked": "{name} ({rank})",
-      "watchers": "Watchers",
-      "watcher": "{cluster}: {agent}, {look}",
-      "agentAt": "{agent} on {cluster}, {look}",
       "lookedAgo": "looked {ago} ago",
       "notYet": "not looked yet",
-      "notes": "Shared notes",
-      "noteBy": "{who}, {time}:",
-      "noNotes": "No notes yet.",
-      "events": "Events",
       "event": "{when} · {cluster} · {kind} {job} {text}",
       "suSpent": "{spent} of {cap} SU used",
       "suNoCap": "{spent} SU used, no cap",
@@ -6824,7 +6903,9 @@
       "capped": "SU cap reached. No new jobs start here.",
       "changeCap": "Change cap",
       "capTitle": "SU cap for {cluster}",
-      "capEmpty": "Leave blank for no cap."
+      "capEmpty": "Leave blank for no cap.",
+      "couldNotRead": "Could not read the run: {error}",
+      "missing": "Not connected: {clusters}. Their part of the board is not read."
     },
     "cell": {
       "waiting": "Waiting",
@@ -6892,6 +6973,8 @@
       "noProfile": "Could not set up NetworkManager VPN profile",
       "needsUsername": "{name}'s VPN asks for a username first: add your VPN login in the cluster's settings",
       "otherSignIn": "Another VPN sign-in still waits on this computer (program {number}), and only one can wait at a time. Finish or cancel it in the HPC Hub that started it, or end that program, then connect again.",
+      "portTaken": "The VPN signs in on a web page and needs port 29786 on this computer, and another program uses it. Maybe another person signs in to a VPN here. Wait until that is done, then connect again.",
+      "portNoIpv6": "The VPN signs in on a web page and needs this computer's own IPv6 address (::1), but IPv6 is off here. Turn it on, then connect again.",
       "tunnelDown": "VPN tunnel did not come up",
       "tunnelDownWhy": "VPN tunnel did not come up: {why}",
       "tunnelLate": "VPN tunnel did not come up in time",
@@ -6938,6 +7021,8 @@
       "helperNotOurs": "The VPN helper in HPC Hub's folder is not the one this HPC Hub was built with, so it was not installed. Install HPC Hub again.",
       "helperNotStaged": "You gave permission, but the VPN helper couldn't be copied into a folder only administrators can change, so it was not installed. Connect again to try once more.",
       "helperTimedOut": "The VPN helper's setup didn't finish within 5 minutes, so HPC Hub stopped waiting for it. If a password prompt is still open, choose Cancel in it, then connect again.",
+      "helperOfTheApp": "This VPN needs the VPN helper set up in another way, and it belongs to your installed HPC Hub, so HPC Hub Dev leaves it as it is. Connect this cluster in HPC Hub itself.",
+      "upInTheApp": "Your installed HPC Hub has its VPN up, and two at once would get in each other's way. Disconnect it there first.",
       "helperStillRuns": "An earlier setup of the VPN helper is still running. Wait a few minutes, then try again. If this stays, restart the computer.",
       "helperTooLong": "HPC Hub can't set up the VPN helper: this many VPN gateways and certificate pins don't fit in one Windows command. Remove clusters you don't use, then connect again.",
       "helperPathOdd": "HPC Hub can't set up the VPN helper from {path}: it is on a network share, or a % or a quote in it would change the command Windows runs. Install HPC Hub in another folder on this computer.",
@@ -7100,7 +7185,14 @@
       "forwardFailedWhy": "Port forward failed: {error}",
       "permissionDenied": "{who}: Permission denied ({how}).",
       "hostKeyChanged": "Host key verification failed: {host} is not the server it was before (its key differs from {where}). If {host}'s staff say its key changed, add the new key to {known}, or update HPC Hub; until then, don't sign in there",
+      "hostKeyRevoked": "Host key verification failed: {host} showed a key that is marked as revoked in {file}, so it must not be trusted any more. Don't sign in there, and ask {host}'s staff",
+      "hostCertificate": "Host key verification failed: {host}'s host certificate isn't accepted ({reason}). Its staff can say whether the certificate is right; until then, don't sign in there",
+      "oldHostKey": "{host} can prove who it is only with an outdated SHA-1 signature ({offered}), which isn't safe and isn't accepted. Ask its staff to update its SSH server",
       "jumpHostKey": "Host key verification failed: the jump host {jump}, which your SSH settings (.ssh/config) use to reach {host}, isn't known on this computer or has another key than before. Sign in to {jump} once with ssh in a terminal, check the key it shows, then connect again",
+      "keyTurnBusy": "Another HPC Hub on this computer is just adding a server's key, so {host}'s key wasn't checked and you aren't signed in. Try again in a moment. If this keeps coming, quit the other HPC Hub.",
+      "knownHostsUnusable": "{host}'s key couldn't be checked, because {file} couldn't be opened ({error}). Make sure you can read and change it, then connect again.",
+      "fileNoAccess": "you have no access to it",
+      "fileNoAnswer": "its disk doesn't answer",
       "keyInFile": "the one in {file}",
       "keyShipped": "the one HPC Hub came with",
       "olderApp": "A program of an older HPC Hub than the one signed in now asked to use the connection, and was refused. Quit HPC Hub and open it again, so that both are the same version.",
@@ -7220,7 +7312,8 @@
       "lockCodeWrong": "That code doesn't match. Check the phone's clock and try again",
       "appearanceIs": "Appearance is one of {choices}",
       "textSizeIs": "Text size is one of {choices}",
-      "fontSizeIs": "A font size is a whole number from {low} to {high}"
+      "fontSizeIs": "A font size is a whole number from {low} to {high}",
+      "newTerminalIs": "A new terminal opens on one of {choices}"
     },
     "logins": {
       "passwordFor": "Password for {username} on {name}",
@@ -7569,6 +7662,7 @@
       "saved": {
         "noSetting": "No setting {mode}",
         "changedSince": "The file changed there since. Open it in the Editor to change it by hand.",
+        "filesChanged": "Your files changed just now, so nothing was done. Try again.",
         "keepsChanging": "The file keeps changing, so nothing was saved. Try again."
       },
       "github": {
@@ -7617,7 +7711,25 @@
         "getLatest": "Get the latest from origin",
         "couldNotReach": "Could not reach {remote}: {error}",
         "noAnswer": "no answer",
-        "notOnTop": "Could not put your commits on top of the latest",
+        "notOnTopWhy": "Could not put your commits on top of the latest: {error}",
+        "notIn": "Could not get the latest: {error}",
+        "notBack": "{error}. Not everything is back yet. Your changes are safe in Saved versions, as \"{version}\". Try again, or press Stop.",
+        "notBackClean": "{error}. Not everything is back yet. Try again, or press Stop.",
+        "lost": "The connection broke. Your changes are safe. Press Try again to finish, or Stop to undo it.",
+        "stillChanging": "Something keeps changing your files. Try again when it is done.",
+        "inTheWay": "{file} is in the way of a file with that name that comes in, and too big to put aside. Move or rename it first.",
+        "notAFile": "{file} is in the way of a file with that name, and it is no ordinary file, so HPC Hub can't put it aside. Nothing was changed. Move or rename it first.",
+        "ignoredComes": "{file}, which git ignores, is in the way of a file with that name from a commit, so nothing was changed. Rename yours first, then try again.",
+        "fileForFolder": "{file} is a file now, so your file can't go in a folder with that name. Keep theirs, or press Stop: your text stays in Saved versions.",
+        "linkedFolder": "{folder} is a link now, so your file can't go back in it. Keep theirs, or press Stop: your text stays in Saved versions.",
+        "nestedRepo": "A file would go in or replace {folder}, which is a git repository of its own, so nothing was changed. Move or rename that folder first.",
+        "movedOn": "HPC Hub can't be sure that only it moved the branch since this began, so it left everything as it is now. Your changes from before are in Saved versions of {branch}, as \"{version}\".",
+        "movedOnClean": "HPC Hub can't be sure that only it moved the branch since this began, so it left everything as it is now.",
+        "alsoKept": "Text of yours that is in no file now is in Saved versions, as \"{version}\". {error}",
+        "gitBusy": "git is at work in this paper, or was cut off here: {file} is there. Try again when it is done. If no git runs here any more, delete that file in a terminal first.",
+        "wroteSince": "{file} changed while this was open. Press Stop: what you wrote is kept in Saved versions.",
+        "noCommitYet": "This paper has no commit yet. Commit first.",
+        "pushWhere": "Your branch {branch} follows {target} on {remote}. Push to {target}, or to a branch {branch} there? It is made if there is none.",
         "pushYour": {
           "one": "Push your {n} commit",
           "other": "Push your {n} commits"
@@ -7625,13 +7737,13 @@
         "pushFailed": "the push failed",
         "nothingPushed": "Nothing was pushed: {error}.",
         "nothingPushedBack": "Nothing was pushed: {error}. Your changes are back.",
+        "nothingPushedKept": "Nothing was pushed: {error}. Some of your changes are only in Saved versions, as \"{version}\".",
         "nothingPushedSaid": "Nothing was pushed: {error}",
         "nothingPushedSaidBack": "Nothing was pushed: {error} Your changes are back.",
         "bringBack": "Bring your changes back",
         "nothingToSettle": "Nothing to settle",
         "nothingToContinue": "Nothing to continue",
         "settleFirst": "Settle every spot first",
-        "couldNotGoOn": "Could not go on",
         "pickEverySpot": "Pick something for every spot first"
       },
       "history": {
@@ -7885,6 +7997,17 @@
       "pageUnread": "Could not read {path}",
       "tooMuchText": "That's too much text to send at once",
       "tmuxFailed": "tmux command failed",
+      "noTmux": "tmux wasn't found there, so nothing was done",
+      "sessionEnded": "This session has ended, so nothing was done",
+      "theLoginNode": "the login node",
+      "stopNoAnswer": "No answer from {place}, so this session may still be running. Try again in a moment",
+      "stopStillRuns": "This session is still running on {place}. Try again, or end the program in it yourself",
+      "stopLeft": "The tab is closed, but a program from it is still running on {place}: {programs}. End it there yourself if you don't need it",
+      "stopLeftUnnamed": "The tab is closed, but a program from it is still running on {place}. End it there yourself if you don't need it",
+      "stopJobOver": "The job on {place} has ended, and this session with it",
+      "stopNotAllowed": "You aren't allowed to stop this session on {place} right now, so it may still be running",
+      "stopUnsure": "HPC Hub couldn't check this session on {place}, so it may still be running there",
+      "stopElsewhere": "This session ran on {host}, but you are signed in to {here} now. It may still be running on {host}",
       "loginNode": "login node",
       "unknownKind": "Unknown session kind {kind}",
       "noNode": "No compute node right now. Get one on the cluster card",
@@ -7929,11 +8052,12 @@
       "hookWhy": "{head}\n{why}",
       "notOurClaudeChat": "Not a Claude chat started by HPC Hub",
       "notOurCodexChat": "Not a ChatGPT chat started by HPC Hub",
-      "neverSaved": "Claude never saved this chat, so there is nothing to continue. Start a new one",
+      "neverSaved": "{agent} never saved this chat, so there is nothing to continue. Start a new one",
+      "codexNotSure": "HPC Hub could not tell which chat this tab had. Pick it under Continue a chat, or start a new one",
       "codexSavedNone": "Codex saved no chat for this tab: it may have ended before you sent a message. Start a new one",
       "ended": "This {agent} session has ended",
       "menuOpenSend": "{agent} has a menu open ({menu}). Finish it in the terminal or close it, then send your message",
-      "programEnded": "{agent} has ended here, so nothing was sent. Press Continue to go on with this chat",
+      "programEnded": "{agent} has ended here, so nothing was sent. Press Continue or Open again to go on with this chat",
       "notStopped": "{agent}'s screen keeps changing, so it was not stopped. Try again, or press Esc in the terminal",
       "answerNotTaken": "{agent} did not take the answer. Try it again, or answer in the terminal.",
       "keyNotYet": "{agent} did not take the answer yet, so nothing more was pressed: a key may still be on its way. Look in the terminal, and answer there if it still runs. Here you can try again after 2 minutes",
@@ -8089,12 +8213,6 @@
         "noAnswer": "Couldn't read usage on the cluster",
         "plan": "{plan} plan"
       },
-      "install": {
-        "signingIn": "{name} is installed. Starting sign-in to {name}...",
-        "ready": "{name} is ready. You can start it from HPC Hub now.",
-        "signInUnfinished": "Sign-in did not finish. You can sign in again by starting {name} from HPC Hub.",
-        "startAgain": "{name} is installed. Start it again from HPC Hub: the first start asks you to sign in to {name}."
-      },
       "taskNotSent": "Your task couldn't be sent to the cluster: {error}"
     },
     "research": {
@@ -8120,15 +8238,15 @@
       "signInFailed": "The sign-in on {cluster} failed",
       "identityNotSaved": "git could not save your name and email",
       "notInstallable": "HPC Hub doesn't install {tool}",
-      "installTitle": "Install {name}",
-      "notUpdatable": "HPC Hub doesn't know how to update {tool}",
-      "update": {
-        "title": "Update {name}",
-        "running": "Updating {name} on this cluster:",
-        "done": "Done. Press Check again in HPC Hub's Tools to see the new version.",
-        "failed": "{name} did not update. The lines above say why."
-      },
-      "grokBuild": "Grok Build {version}"
+      "grokBuild": "Grok Build {version}",
+      "work": {
+        "gone": "This is no longer running on the cluster. Try again",
+        "elsewhere": "This went on on another login node, {host}, which can't be read from here. It ends there by itself within 30 minutes. Try again",
+        "noTmux": "This needs tmux, which wasn't found on the cluster. To do it yourself, run this in a terminal there: {command}",
+        "failed": "It did not finish. The details say why",
+        "signInFailed": "The sign-in did not finish. Try again",
+        "notACode": "That doesn't look like the code from your browser"
+      }
     },
     "schedules": {
       "everyDay": "Every day at {time}",
@@ -8532,6 +8650,76 @@
         "removed": "{user} removed. Their home folder stays.",
         "removedHome": "{user} and their home folder removed."
       }
+    },
+    "engine": {
+      "usage": "HPC Hub's connection to your clusters, for a server without a screen.",
+      "helpConnect": "Sign in: the VPN, your password and Duo. The connection stays open when the terminal closes. --remember saves the password in this computer's keyring, if it has one. For a VPN that signs in on a web page: with --forward the page comes back by itself through an ssh command on your own computer. With --paste you copy its token by hand, which is safer when other people use this server, and usual when they have accounts on it.",
+      "helpRun": "Run a line in the cluster's shell, once. You get its output and its exit code. With no exit code from the cluster, you get one of these and a line that starts with hpc-hub-engine: 253: it was not sent, so it is safe to run it again. 254: it may have run, so check before you run it again. 124: it didn't end in time and may still run, so check too.",
+      "helpRunWords": "The same for one command, each word as you typed it.",
+      "helpStatus": "What is connected. With a CLUSTER, the exit code is 0 when it is connected and 3 when it isn't.",
+      "helpLog": "The end of the cluster's log, or of the engine's own.",
+      "helpDisconnect": "End the connection to a cluster.",
+      "helpForget": "Forget the saved user name and password.",
+      "helpStop": "Close all connections and end the engine.",
+      "seeHelp": "See hpc-hub-engine --help",
+      "noSuch": "hpc-hub-engine doesn't know {word}",
+      "needsValue": "{word} needs a value",
+      "wrongWords": "{word} needs other words",
+      "notNumber": "{word} needs a whole number",
+      "linuxOnly": "hpc-hub-engine is for Linux servers. On this computer, use the HPC Hub app.",
+      "notRunning": "The engine isn't running, so nothing is connected. To connect: hpc-hub-engine connect CLUSTER",
+      "notYours": "Something of another user answers in the engine's place, so nothing was sent to it.",
+      "wentAway": "The engine ended, or could not answer. To see why: hpc-hub-engine log",
+      "appOpen": "The HPC Hub app or another engine runs on this computer, and only one can hold the connections. Close it first.",
+      "holds": "HPC Hub's server engine runs on this computer and holds the connections. Type hpc-hub-engine stop in a terminal, and this one carries on by itself.",
+      "serviceFailed": "The engine's service couldn't start: {why}",
+      "notStarted": "The engine didn't start. To see why: hpc-hub-engine log",
+      "notStopped": "The engine is still closing its connections.",
+      "stopped": "The engine has ended. Nothing is connected.",
+      "unknownCall": "The engine that runs is another version. Stop it with hpc-hub-engine stop, then connect again.",
+      "noCluster": "There is no such cluster. HPC Hub knows: {names}",
+      "busy": "A sign-in to {name} is going on already.",
+      "otherVpn": "{name}'s VPN can't run beside {other}'s. Disconnect {other} first.",
+      "noKeyring": "This computer has no keyring to save a password in, and HPC Hub never saves one in a file. Connect without --remember: the password is asked each time.",
+      "noVpn": "{name} needs its VPN from here, and HPC Hub's own can't run ({why}). On Ubuntu and Debian: sudo apt install openconnect",
+      "badDuo": "--duo takes one of: {ways}",
+      "badUser": "That can't be a user name.",
+      "notConnected": "{name} isn't connected.",
+      "connectFirst": "{name} isn't connected. A person signs in with: hpc-hub-engine connect {cluster}",
+      "stillDisconnecting": "{name} is still disconnecting.",
+      "noCommand": "There is no command to run.",
+      "badTimeout": "--timeout takes 1 to {most} seconds.",
+      "late": "The command didn't end in {seconds} seconds. It may still run on the cluster: check before you run it again. --timeout gives it longer.",
+      "already": "{name} is connected already.",
+      "connected": "Connected to {name}.",
+      "closeIt": "You can close this terminal. The connection stays open on this server.",
+      "lingerOff": "This server ends your programs when you log out, and the connection with them. To keep it open, type once: loginctl enable-linger",
+      "disconnected": "{name} is disconnected.",
+      "forgotten": "The saved user name and password for {name} are gone.",
+      "noLog": "There is no log yet: {path}",
+      "noTerminal": "Signing in needs a person at a terminal, where a password can be typed without being shown.",
+      "askUser": "{label} on {name}:",
+      "askYes": "Go on? (y/N)",
+      "askCode": "Code (not shown)",
+      "askToken": "Value of {cookie} (not shown)",
+      "webNotSafe": "The VPN's sign-in page has no secure address, so it wasn't opened.",
+      "webNotToken": "That isn't the value of {cookie}. Connect again to get a new link.",
+      "webSteps": "{name}'s VPN signs in on a web page, and this server has no browser. Use the one on your own computer:\n\n1. Open this link. It starts at {site} and leads to your university's sign-in page. Sign in there:\n\n{url}\n\n2. On the last page, at {last}, open the browser's developer tools (F12). Under Application or Storage, open Cookies, then https://{last}.\n3. Copy the value of {cookie} and paste it here. It works once, for this sign-in. Show it to nobody.",
+      "noAnswer": "The engine runs but doesn't answer. To end it: hpc-hub-engine stop",
+      "ending": "The engine is stopping. Connect again in a moment.",
+      "tooMany": "The engine has too many commands at once. Try again in a moment.",
+      "noRoom": "This server has too little memory, or too many open files, for the engine to take a command now.",
+      "keyOnly": "{name} takes SSH keys only, and the engine signs in with a password. Use ssh with your key, or the HPC Hub app.",
+      "neverRan": "The command was not sent, so it is safe to run it again.",
+      "mayHaveRun": "The command may have run. Check on the cluster before you run it again.",
+      "broke": "The connection broke before the command's exit code came.",
+      "cut": "Only the first 8 MB of the output are here. The command ran to its end. For more, write to a file on the cluster.",
+      "webForward": "{name}'s VPN signs in on a web page, and this server has no browser. Use the one on your own computer, within 5 minutes:\n\n1. On your own computer, open another terminal and type this, with the name and address you use for this server:\n\nssh -N -o ExitOnForwardFailure=yes -L \"{port}:[::1]:{port}\" YOU@THIS-SERVER\n\n2. Open this link there. It starts at {site} and leads to your university's sign-in page:\n\n{url}\n\n3. Sign in. The last page goes back to this server through that terminal, and the sign-in goes on here.\n\nIf you can't do that, or other people use this server, press Ctrl+C and connect again with --paste. If the sign-in fails, close the page and stop that ssh command.",
+      "webClose": "The web sign-in has ended. Close its page, and stop the ssh command on your own computer.",
+      "pasteShared": "Other people may have accounts on this server, so you copy the token of the web sign-in by hand, which is safer. If you trust them all, connect with --forward, and the page comes back by itself.",
+      "portTaken": "Port {port} on this server is in use, maybe by another person's sign-in, and the web page needs it to come back. So the sign-in goes on as with --paste.",
+      "portNoIpv6": "IPv6 is off on this server, and the web page needs it to come back. So the sign-in goes on as with --paste.",
+      "portFailed": "The web page can't come back to port {port} on this server ({why}). So the sign-in goes on as with --paste."
     }
   }
 }

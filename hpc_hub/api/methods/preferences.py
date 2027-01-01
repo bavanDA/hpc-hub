@@ -14,7 +14,7 @@ def _json(app: config.AppSettings) -> dict:
             **{k: getattr(app, k) for k in config.EXPERIMENTS},
             "select_to_copy": app.select_to_copy, "right_click_paste": app.right_click_paste,
             "select_everywhere": app.select_everywhere,
-            "monitor_bar": app.monitor_bar, "dictionary": app.dictionary,
+            "new_terminal": app.new_terminal, "monitor_bar": app.monitor_bar, "dictionary": app.dictionary,
             "appearance": app.appearance, "menu_bar": app.menu_bar,
             "beta_updates": app.beta_updates,
             "text_size": app.text_size, "mono_font": app.mono_font,
@@ -34,6 +34,7 @@ def get() -> dict:
 @method("preferences.set")
 def set_(browser_profile: str | None = None, experimental_papers: bool | None = None,
          experimental_skills: bool | None = None, experimental_schedules: bool | None = None,
+         experimental_several: bool | None = None, new_terminal: str | None = None,
          select_to_copy: bool | None = None, right_click_paste: bool | None = None,
          select_everywhere: bool | None = None, monitor_bar: bool | None = None,
          appearance: str | None = None, beta_updates: bool | None = None,
@@ -51,7 +52,8 @@ def set_(browser_profile: str | None = None, experimental_papers: bool | None = 
         if browser_profile is not None and profiles_on(app):
             app.browser_profile = browser_profile.strip()
         for key, on in (("experimental_papers", experimental_papers), ("experimental_skills", experimental_skills),
-                        ("experimental_schedules", experimental_schedules)):
+                        ("experimental_schedules", experimental_schedules),
+                        ("experimental_several", experimental_several)):
             if on is not None:
                 setattr(app, key, bool(on))
         if select_to_copy is not None:
@@ -60,6 +62,10 @@ def set_(browser_profile: str | None = None, experimental_papers: bool | None = 
             app.select_everywhere = bool(select_everywhere)
         if right_click_paste is not None:
             app.right_click_paste = bool(right_click_paste)
+        if new_terminal is not None:
+            if new_terminal not in config.NEW_TERMINAL:
+                raise ValueError(t("backend.settings.newTerminalIs", choices=", ".join(config.NEW_TERMINAL)))
+            app.new_terminal = new_terminal
         if monitor_bar is not None:
             app.monitor_bar = bool(monitor_bar)
         if dictionary is not None:

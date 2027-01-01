@@ -6,11 +6,11 @@ import os
 import shutil
 import subprocess
 import sys
-import time
 
 import pytest
 
 from hpc_hub.code import asks
+from tests.helpers import until
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32" or not shutil.which("git"),
                                 reason="posix: run.sh is bash with git, as on the cluster")
@@ -122,10 +122,7 @@ def test_cancel_stops_the_agent_and_puts_files_back(repo):
     proc.stdin.write(asks.script(a, agent))
     proc.stdin.close()
     out = repo / asks.ROOT / a.id
-    for _ in range(200):
-        if (out / "pid").exists() and (repo / "proj/src/train.py").read_text() == "lr = 9\n":
-            break
-        time.sleep(0.05)
+    until(lambda: (out / "pid").exists() and (repo / "proj/src/train.py").read_text() == "lr = 9\n")
     subprocess.run(["bash", "-c", asks.cancel_command(a.id)], env=env, check=True)
     assert proc.wait(timeout=10) == 0
     assert (out / "state").read_text() == "cancelled"

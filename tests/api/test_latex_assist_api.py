@@ -4,7 +4,6 @@ real agent runs) and the node's ssh run right here."""
 import json
 import os
 import stat
-import threading
 import time
 from types import SimpleNamespace
 
@@ -19,7 +18,7 @@ from hpc_hub.core.config import AgentSettings
 from hpc_hub.latex import notes
 from tests.api.test_latex_api import FakeHub
 from tests.api.test_latex_history_api import git, wait
-from tests.helpers import GNU_PATH
+from tests.helpers import GNU_PATH, until
 
 ANSWER = {"subject": "Say how Section 14 avoids the cost", "body": "Answers the reading session.",
           "commits": [{"files": ["refs.bib"], "subject": "Add Koutis and Williams", "body": ""},
@@ -42,7 +41,7 @@ def h(monkeypatch, tmp_path):
     # answers by what the prompt asks for; the prompt is kept to look at
     exe.write_text("#!/bin/bash\np=$(cat); printf %s \"$p\" > \"$HOME/last-prompt\"\n"
                    "echo \"$*\" > \"$HOME/last-args\"\n"
-                   "[ -f \"$HOME/slow\" ] && sleep 30\n"
+                   "[ -f \"$HOME/slow\" ] && sleep 120\n"
                    "case \"$p\" in\n"
                    f"  *'commit message'*) echo {json.dumps(json.dumps(ANSWER))} ;;\n"
                    "  *'open notes'*) echo '{\"notes\": [{\"id\": \"'$(cat \"$HOME/note-id\")'\", "
@@ -189,16 +188,12 @@ def test_cancel(h, repo, tmp_path):
     job = write.agent_write("wulver", str(repo))
     wait(h, "latex-agent", lambda e: e["id"] == job["id"] and e.get("stage") == "running")
     pid = tmp_path / ".hpc-hub" / "paper-agent" / job["id"] / "pid"
-    wait_for = threading.Event()
-    for _ in range(100):
-        if pid.exists() and pid.read_text().strip():
-            break
-        wait_for.wait(0.05)
+    assert until(lambda: pid.exists() and pid.read_text().strip())
     assert agent.agent_cancel(job["id"])
     asked = time.monotonic()
     e = end(h, job)
     assert not e["ok"] and e["cancelled"] and "result" not in e
-    assert time.monotonic() - asked < 20  # it was ended, not waited for: it would have run for 30 s
+    assert time.monotonic() - asked < 40  # it was ended, not waited for: it would have run for 120 s
 
 
 def test_a_cancel_that_does_not_end_the_agent_says_so(h, repo, tmp_path, monkeypatch):

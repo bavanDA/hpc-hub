@@ -13,6 +13,7 @@ import { ClusterAction } from './ClusterAction'
 import { dropped, lostWhy, reconnectStep } from './clusters/dropped'
 import { showPeople } from './clusters/people/people'
 import { openPeople } from './clusters/people/store'
+import { useFolded } from './terminals/folded'
 import { NodeWindow } from './terminals/workspace/NodeWindow'
 import { ClusterBringNote } from './terminals/workspace/Notes'
 import { shortName } from './clusters/loginCopy'
@@ -70,6 +71,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
   const go = useGo()
   const tools = useTools()
   const [open, setOpen] = useState<Open>(null)
+  const [folded, fold] = useFolded(c.id, 'hpchub-folded-clusters')
   const [hint, setHint] = useState('')
   const [stopping, setStopping] = useState(false)
   const busy = BUSY.includes(s.state)
@@ -133,23 +135,32 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
     : stopping ? t('clusters.card.stopping')
     : s.state === WAITING ? t('clusters.card.stopWaiting') : t('clusters.signIn.stop')
 
+  // what needs you (a sign-in, Duo, a wait, an error) shows even on a folded card
+  const canFold = !busy && s.state !== 'Error' && !s.pick_node
+  const shut = folded && canFold
+  const foldLabel = t(shut ? 'clusters.card.showCard' : 'clusters.card.hideCard', { name: short })
   return (
     <section aria-label={c.name} className="flex flex-col rounded-xl bg-card shadow-[var(--shadow-card)]">
-      <div className="flex items-center gap-3 px-5 pt-4">
+      <div className={`flex items-center gap-3 px-5 ${shut ? 'py-2.5' : 'pt-4'}`}>
         <IconTile icon={Server} />
         <h2 className="flex min-w-0 flex-1 items-center gap-2 text-lg leading-tight font-semibold">
           <span className="min-w-0 truncate">{c.name}</span>
           {server && <span className="shrink-0 rounded-full bg-pill px-2 py-px text-xs font-semibold text-dim">
-            {t('clusters.server.label')}</span>}</h2>
+            {t('clusters.server.label')}</span>}
+          {shut && a && <span className="shrink-0 text-sm font-normal text-dim">
+            {[a.node, left === null ? '' : leftText(left)].filter(Boolean).join(' · ')}</span>}</h2>
         <span className={`flex items-center gap-2 text-sm font-semibold whitespace-nowrap
           ${tone === 'error' ? 'text-bad' : tone === 'off' ? 'text-dim' : 'text-text'}`}>
           <StatusDot tone={tone} />{word}</span>
         <IconButton icon={Settings} label={t('clusters.card.settingsLabel', { name: short })} onClick={() => { setHint(''); setOpen('settings') }} />
         <Menu groups={more} label={t('clusters.card.moreLabel', { name: short })} trigger={<MoreVertical size={20} />}
           className="grid size-9 shrink-0 place-items-center rounded-full text-dim hover:bg-hover" />
+        {canFold && <button type="button" onClick={fold} aria-expanded={!shut} aria-label={foldLabel} title={foldLabel}
+          className="-ml-2 grid size-9 shrink-0 place-items-center rounded-full text-dim hover:bg-hover">
+          <ChevronDown size={20} className={`transition-transform ${shut ? '' : 'rotate-180'}`} aria-hidden /></button>}
       </div>
 
-      {server && <p className="pt-1 pr-5 pl-[68px] text-sm text-dim">{machineLine(c.machine, !bare)}</p>}
+      {!shut && <>{server && <p className="pt-1 pr-5 pl-[68px] text-sm text-dim">{machineLine(c.machine, !bare)}</p>}
       <div className="flex flex-col gap-3 px-5 pt-3 pb-4">
         {(busy || (s.detail && !vpnOnly)) && (
           <div className={`flex items-center gap-2 text-base ${s.state === 'Error' && !s.reconnecting ? 'text-bad' : ''}`}>
@@ -209,7 +220,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
         )}
       </div>
 
-      <div className="border-t border-line px-5 py-1"><LogView lines={log} /></div>
+      <div className="border-t border-line px-5 py-1"><LogView lines={log} /></div></>}
 
       {tools.dialog}
       {(open === 'settings' || open === 'login' || open === 'compute') && <SettingsDialog cluster={c} hint={hint}
@@ -223,8 +234,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
           .catch((e: Error) => toast(e.message))} />}
       {open === 'reset' && <ResetDialog cluster={c} onClose={close} onReset={() => void resetCluster(c, toast)} />}
       {open === 'phone' && <PairPhoneDialog only={[c.id]} onClose={close} />}
-      {open === 'tools' && <ResearchSheet cluster={c.id} name={c.name} onClose={close}
-        onAgent={(agent) => tools.open(c.id, c.name, `agent:${agent}`)} />}
+      {open === 'tools' && <ResearchSheet cluster={c.id} name={c.name} onClose={close} />}
       {open === 'release' && a && <ConfirmDialog title={t('clusters.card.releaseTitle', { node: a.node ?? '' })} danger
         keep={t('clusters.card.keepIt')} confirm={t('clusters.card.releaseNode')}
         onConfirm={() => run('clusters.release_node')} onClose={close}

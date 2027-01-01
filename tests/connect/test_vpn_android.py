@@ -382,7 +382,7 @@ def test_after_a_network_change_each_tunnel_reconnects_at_once_with_its_sign_in(
     log = fake_vpn / "vpn.log"
     assert "--reconnect-timeout 3600" in log.read_text()
     assert vpn_android.network_changed() == 1
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30
     while "SIGUSR2" not in log.read_text() and time.monotonic() < deadline:
         time.sleep(0.05)
     assert "SIGUSR2" in log.read_text() and "SIGTERM" not in log.read_text()  # no sign-out

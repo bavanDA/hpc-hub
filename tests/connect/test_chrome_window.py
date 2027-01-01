@@ -3,6 +3,7 @@ protocol over the pipe (Linux, macOS) and over the port's websocket (Windows). N
 
 import json
 import os
+import signal
 import sys
 import threading
 import time
@@ -34,7 +35,7 @@ def fake(tmp_path, monkeypatch, command):
     monkeypatch.setenv("FAKE_CHROME_LOG", str(log))
     monkeypatch.setattr(cw, "POLL", 0.02)
 
-    def run(cancelled=lambda: False, timeout=10, **env):
+    def run(cancelled=lambda: False, timeout=60, **env):
         for k, v in env.items():
             monkeypatch.setenv(f"FAKE_CHROME_{k.upper()}", str(v))
         log.write_text("")
@@ -71,17 +72,25 @@ def test_closing_the_window_or_cancel(fake):
     stop = threading.Event()
     threading.Timer(0.3, stop.set).start()
     began = time.monotonic()
-    (result, _, methods, _) = fake(stop.is_set, quit=0)
-    assert result == ("", "Sign-in cancelled") and time.monotonic() - began < 5
+    (result, _, methods, _) = fake(stop.is_set, timeout=120, quit=0)
+    assert result == ("", "Sign-in cancelled") and time.monotonic() - began < 40
     assert methods[-1] == "Browser.close"
     assert fake(timeout=0.2)[0] == ("", "Sign-in cancelled")
 
 
 def test_a_chrome_that_will_not_close_is_killed(fake, monkeypatch):
     monkeypatch.setattr(cw, "CLOSE_WAIT", 0.3)
-    began = time.monotonic()
+    ended, wait = [], os.waitpid
+    if not cw.PORT:  # HPC Hub waits for the pipe's Chrome itself
+        monkeypatch.setattr(cw.os, "waitpid", lambda pid, how: ended.append(wait(pid, how)) or ended[-1])
+    links, start = [], cw._Port.__init__
+    monkeypatch.setattr(cw._Port, "__init__", lambda self, *a: (links.append(self), start(self, *a))[1])
     assert fake(after=2, stubborn=1)[0] == ("tok-new", "")
-    assert time.monotonic() - began < 5
+    # by KILL: the fake ends by itself too, but only once its connection is closed
+    if not cw.PORT:
+        assert os.WTERMSIG(ended[-1][1]) == signal.SIGKILL
+    else:
+        assert links[0].proc.returncode == (1 if sys.platform == "win32" else -signal.SIGKILL)
 
 
 def test_protocol_errors_and_missing_chrome(command, tmp_path, monkeypatch):

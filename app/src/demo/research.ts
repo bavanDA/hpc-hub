@@ -1,4 +1,5 @@
 // Demo data for the cluster card's Tools: Wulver is set up, Yale is half way, others start fresh. Made-up people.
+import type { Work, WorkKind } from '../components/research/work'
 import type { AgentTool, Research } from '../types/research'
 
 const LAYOUT: Record<string, AgentTool['layout']> = {
@@ -55,15 +56,71 @@ function fresh(cluster: string): Research {
   return { ...base, gh: { installed: false, path: '', version: '', signed_in: false, user: '', host: 'github.com', update: '' },
     git: { name: '', email: '', installed: true }, lean: { installed: false, version: '', elan: '', toolchain: '' },
     uv: { installed: false, version: '', update: '' }, conda: { found: [], home: '', modules: ['anaconda3'] },
-    agents: ['claude', 'codex', 'agy', 'cursor'].map((id) => agent(id, 'no')) }
+    agents: [agent('claude', 'in', NEWEST.claude, 5), agent('codex', 'no'), agent('agy', 'no'), agent('cursor', 'no')] }
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const get = (cluster: string) => (state[cluster] ??= fresh(cluster))
 const find = (cluster: string, id: string) => get(cluster).agents.find((a) => a.id === id)!
+/** The start window asks the same list the Tools window shows. */
+export const agentInstalled = (cluster: string, id: string) => find(cluster, id).installed
 let polls = 0
 
+// An install, update or sign-in as the cluster would report it. Install goes on to the sign-in, for what has one.
+type Job = Work & { at: number }
+const jobs: Record<string, Job> = {}
+const jobOf = (p: { cluster: string; tool: string }) => jobs[`${p.cluster}/${p.tool}`]
+const PASTE = ['claude', 'agy']  // these show a code in the browser; the others show it here
+const LATEST: Record<string, string> = { ...NEWEST, gh: '2.96.0', uv: '0.11.6', lean: '4.36.0' }
+const STEPS = ['Looking for the newest version', 'Downloading', 'Checking the download: ok', 'Copying to ~/.local/bin', 'Done']
+
+function finish(cluster: string, tool: string, kind: WorkKind) {
+  const d = get(cluster)
+  const row = tool === 'gh' ? d.gh : tool === 'uv' ? d.uv : tool === 'lean' ? d.lean : find(cluster, tool)
+  if (kind === 'install' || kind === 'update') Object.assign(row, { installed: true, version: LATEST[tool], update: '' })
+  if (tool === 'lean' || tool === 'uv') return
+  const on = kind === 'signin' ? true : kind === 'signout' ? false : (row as unknown as { signed_in: boolean }).signed_in
+  Object.assign(row, { signed_in: on }, tool === 'gh' ? { user: on ? 'jdoe' : '' } : { can_sign_out: on, can_uninstall: true, native: true })
+}
+
+function progress({ cluster, tool }: { cluster: string; tool: string }): Work {
+  const j = jobOf({ cluster, tool })
+  if (j.step === 'signin') {
+    if (j.waiting && Date.now() - j.at > 2500) { finish(cluster, tool, 'signin'); j.step = 'done' }
+    return { ...j }
+  }
+  if (j.step === 'done') return { ...j }
+  const long = j.kind === 'signout' ? 900 : j.kind === 'signin' ? 700 : 4500
+  j.percent = Math.min(100, Math.round((Date.now() - j.at) / long * 100))
+  if (j.kind === 'install' || j.kind === 'update') j.lines = STEPS.slice(0, 1 + Math.floor(j.percent / 25))
+  if (j.percent < 100) return { ...j }
+  if (j.kind !== 'signin') finish(cluster, tool, j.kind)
+  const d = get(cluster)
+  const asks = j.kind === 'signin' || (j.kind === 'install' && tool !== 'lean' && tool !== 'uv'
+    && !(tool === 'gh' ? d.gh : find(cluster, tool)).signed_in)
+  if (asks) Object.assign(j, { kind: 'signin', step: 'signin', paste: PASTE.includes(tool), code: PASTE.includes(tool) ? '' : 'KX7P-2MQD', url: 'https://example.com/sign-in', waiting: false })
+  else j.step = 'done'
+  return { ...j }
+}
+
 export const answers = {
+  'tools.work_start': ({ cluster, tool, kind }: { cluster: string; tool: string; kind: WorkKind }) => {
+    jobs[`${cluster}/${tool}`] = { kind, step: 'run', percent: 0, lines: [], url: '', code: '', paste: false, waiting: false, error: '', at: Date.now() }
+    return {}
+  },
+  'tools.work': progress,
+  'tools.work_cancel': {},
+  // no real page is opened: the demo acts as if you signed in there
+  'tools.work_opened': (p: { cluster: string; tool: string }) => {
+    const j = jobOf(p)
+    if (!j.paste) Object.assign(j, { waiting: true, at: Date.now() })
+    return {}
+  },
+  'tools.work_code': (p: { cluster: string; tool: string; code: string }) => {
+    finish(p.cluster, p.tool, 'signin')
+    jobOf(p).step = 'done'
+    return {}
+  },
   'tools.research': async ({ cluster }: { cluster: string }) => {
     await wait(700)
     return { ...get(cluster), checked: Math.floor(Date.now() / 1000) }
@@ -93,20 +150,6 @@ export const answers = {
     Object.assign(get(cluster).git, { name, email })
     return { name, email }
   },
-  'tools.agent_update': ({ cluster, agent: id }: { cluster: string; agent: string }) => {
-    const a = find(cluster, id)
-    Object.assign(a, { version: a.update || a.version, update: '' })
-    return { argv: ['bash', '-c', `echo Updating ${a.name}`], name: `hpchub-install-update-${id}`, node: '',
-      title: `Update ${a.name}`, color: '' }
-  },
-  'tools.tool_update': ({ cluster, tool }: { cluster: string; tool: 'gh' | 'uv' }) => {
-    const row = get(cluster)[tool]
-    Object.assign(row, { version: row.update || row.version, update: '' })
-    return { argv: ['bash', '-c', `echo Updating ${tool}`], name: `hpchub-install-update-${tool}`, node: '',
-      title: `Update ${tool === 'gh' ? 'GitHub CLI' : 'uv'}`, color: '' }
-  },
-  'tools.tool_install': ({ tool }: { tool: string }) => ({ argv: ['bash', '-c', `echo Installing ${tool}`],
-    name: `hpchub-install-${tool}`, node: '', title: `Install ${tool === 'lean' ? 'Lean' : 'uv'}`, color: '' }),
   'tools.agent_signout': ({ cluster, agent: id }: { cluster: string; agent: string }) => {
     Object.assign(find(cluster, id), { signed_in: false, can_sign_out: false })
     return { removed: LAYOUT[id].signin, kept: [] }

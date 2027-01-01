@@ -3,6 +3,7 @@ reason, Read aloud's line, each reaches the app as {"$t": key, ...}, so the app 
 
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -107,7 +108,7 @@ def test_an_agent_that_skipped_a_note_says_so_by_key():
     keyed(got[0]["reason"], "backend.latex.assist.didNotSay")
 
 
-def _done(h, seconds=5) -> dict:
+def _done(h, seconds=30) -> dict:
     end = time.time() + seconds
     while time.time() < end:
         for name, data in list(h.events):
@@ -135,6 +136,16 @@ def test_a_second_git_job_waits_with_a_key(monkeypatch):
         jobs.run("push", "wulver", "/home/jdoe/paper", lambda step: {})
     keyed(text.message(e.value), "backend.latex.jobs.waitUpdate")
     assert str(e.value) == "Wait for the update to finish"
+
+
+def test_a_folder_inside_a_paper_waits_for_the_papers_job(monkeypatch):
+    monkeypatch.setattr(jobs, "_tops", {})
+    monkeypatch.setattr(jobs, "hub", lambda: SimpleNamespace(connected=lambda cluster: SimpleNamespace(ssh=None)))
+    monkeypatch.setattr(jobs, "where", lambda ssh, folder: ("/home/jdoe/paper", "/home/jdoe/paper/.git"))
+    with jobs.alone("pull", "wulver", "/home/jdoe/paper/figures/"):
+        with pytest.raises(RuntimeError, match="Wait for the update to finish"):
+            jobs.run("push", "wulver", "/home/jdoe/paper", lambda step: {})
+    assert not jobs._busy
 
 
 def test_read_aloud_says_its_trouble_by_key(h, monkeypatch):

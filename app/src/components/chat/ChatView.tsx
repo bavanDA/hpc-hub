@@ -5,8 +5,8 @@
 // shows only on hover, the Model and Effort lists as panels from the bottom, Stop beside Send. The phone has no
 // terminal (2026-12-01 owner: "the terminal is very hard to use"), so nothing there leads into one: a menu of the
 // agent's own is closed with Esc, and a / command that opens one is left for the computer.
-import { ArrowDown, ArrowUp, Brain, Check, ChevronDown, Copy, FileText, Gauge, ListTodo, Loader2, Network, Pencil, Search, Square, SquareTerminal, TriangleAlert, Wrench, X } from 'lucide-react'
-import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as PasteEvent, type KeyboardEvent as KeyPress, type ReactNode } from 'react'
+import { ArrowDown, ArrowUp, Brain, Check, ChevronDown, Copy, Ellipsis, FileText, Gauge, ImagePlus, ListTodo, Loader2, Pencil, Search, Square, SquareTerminal, TriangleAlert, Wrench, X } from 'lucide-react'
+import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as PasteEvent, type KeyboardEvent as KeyPress, type ReactNode, type DragEvent } from 'react'
 
 import { t, tn, tx } from '../../i18n'
 import { useGo } from '../../nav'
@@ -18,7 +18,9 @@ import { openLimits } from './limits'
 import { useClusters } from '../clusters/store'
 import { hasSeveralClusters } from '../multirun/picks'
 import { RunClustersDialog } from '../multirun/RunClustersDialog'
+import { useSeveral } from '../multirun/switch'
 import { inTauri } from '../app/platform'
+import { noted } from '../report/recent'
 import { chromeProfilesListed, getProfiles, openLink, pickProfile } from '../app/openLink'
 import { ltrRuns, RIGHT, turns } from '../markdown/ltr'
 import { MarkdownView } from '../markdown/MarkdownView'
@@ -26,10 +28,10 @@ import { splitHits } from '../reader/hits'
 import { TextFind } from '../reader/TextFind'
 import { useEvent } from '../../hooks'
 import { useToast } from '../useToast'
-import { call } from '../../rpc'
+import { call, type CallError } from '../../rpc'
 import { codexSlug, effortChoices, effortLine, effortValue, modelChoices, modelLine, type CodexModel } from './codexModels'
 import { AGY_FALLBACK, agentEffortChoices, agentModelChoices, agentModelCommand, CURSOR_FALLBACK, type AgentModel } from './agentModels'
-import { toBase64 } from '../terminals/imageData'
+import { pictureUrl, imageIn, toBase64 } from '../terminals/imageData'
 import type { Tab } from '../terminals/tabs'
 import { chatAgentOf, CHAT_AGENTS } from './agents'
 import { change, during, held, landed as pasted, newId, useHeld, type Held } from './held'
@@ -55,7 +57,7 @@ import { Pictures, rememberPicture, Thumb } from './pictures'
 import { resolve, type Spot } from './paths'
 import { Printed } from './Printed'
 import { offersRestart } from './restart'
-import { RestartButton } from './RestartButton'
+import { RestartButton, useRestart } from './RestartButton'
 import { Rows, type RowsHandle } from './Rows'
 import { UsagePopover } from './UsagePopover'
 import { lookBegan, useChat } from './useChat'
@@ -78,14 +80,16 @@ const Who = createContext('Claude')
 const Phone = createContext(false)
 // a file you pasted, clicked: shown over the chat
 const View = createContext<(path: string) => void>(() => {})
+const Folder = createContext('')  // the folder the agent works in: a picture it names in a reply is there
 const Where = createContext('')  // the tab's cluster: your pictures come from there
 const Opened = createContext(new Map<string, boolean>())  // cards you opened or closed: kept while they are out of the page (Rows.tsx)
 const Over = createContext(false)  // the session is over: a command with no result was cut off, not running
 /** Android's Back closes what is open (the phone's useBackLayer). */
 export type UseBack = (onBack: () => void, active: boolean) => void
 const noBack: UseBack = () => {}
-const BAR_WORDS = 1480  // the top bar's width that has room for all its words in one row
-const BAR_TITLE = 620  // and for the chat's name and folder beside its buttons (the tab above has the name too)
+const BAR_WORDS = 1160  // the top bar's width that has room for all its words in one row
+const BAR_TITLE = 720  // and for the Prompts arrows beside them (they are in the menu at its end then)
+const BAR_TINY = 560  // under this, Chat and Terminal are icons too
 const Back = createContext<UseBack>(noBack)
 
 /** Text with what you look for marked. */
@@ -137,11 +141,13 @@ const Prose = memo(function Prose({ text, rise }: { text: string; rise: string }
   const phone = useContext(Phone)
   const q = useContext(Find)
   const open = useContext(Open)
+  const cluster = useContext(Where), dir = useContext(Folder)
+  const source = useMemo(() => cluster && dir ? { cluster, dir } : undefined, [cluster, dir])
   const copy = <CopyButton text={text} label={t('terminals.chat.view.copyReply', { who })} />
   return (
     <div className={`group relative flex flex-col ${phone ? '' : 'pr-16 '}${rise}`}>
       {!phone && copy}
-      <MarkdownView text={text} look="chat" find={mayHold(text, q) ? q : ''} phone={phone} onSpot={open} />
+      <MarkdownView text={text} look="chat" source={source} find={mayHold(text, q) ? q : ''} phone={phone} onSpot={open} />
       {phone && copy}
     </div>
   )
@@ -281,8 +287,9 @@ const Row = memo(function Row({ it, rise }: { it: Item; rise: string }) {
   return <Prose text={it.text} rise={rise} />
 }, (a, b) => a.rise === b.rise && sameItem(a.it, b.it))
 
-function Menu<T extends string>({ label, value, choices, onPick, note }: { label: string; value: string
-  choices: { value: T; label: string; note: string }[]; onPick: (v: T) => void; note: string }) {
+function Menu<T extends string>({ label, value, choices, onPick, note, brief = label, busy = false, right = false }: { label: string; value: string
+  choices: { value: T; label: string; note: string }[]; onPick: (v: T) => void; note: string
+  brief?: string; busy?: boolean; right?: boolean }) {
   const [open, setOpen] = useState(false)
   const phone = useContext(Phone)
   const useBack = useContext(Back)
@@ -300,19 +307,19 @@ function Menu<T extends string>({ label, value, choices, onPick, note }: { label
   const known = choices.some((c) => c.value === value)
   return (
     <div ref={box} className="relative shrink-0">
-      <button onClick={() => setOpen(!open)} aria-expanded={open} title={open ? undefined : label}
-        className={`flex items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-sm hover:bg-hover ${
+      <button onClick={() => setOpen(!open)} aria-expanded={open} title={open ? undefined : label} disabled={busy}
+        className={`flex items-center gap-1.5 rounded-lg disabled:opacity-60 border border-line-strong px-2.5 text-sm hover:bg-hover ${
           phone ? 'h-9 whitespace-nowrap active:bg-pressed' : 'h-8'}`}>
         {phone && !known ? <span>{label}</span>
           : <>{!phone && <span className="text-dim group-data-narrow/bar:sr-only">{label}</span>}{known ? <b className="font-semibold">{shown}</b>
-            : <><b className="font-semibold group-data-narrow/bar:hidden">{shown}</b><span aria-hidden className="hidden group-data-narrow/bar:inline">{label}</span></>}</>}
-        <ChevronDown size={12} />
+            : <><b className="font-semibold group-data-narrow/bar:hidden">{shown}</b><span aria-hidden className="hidden group-data-narrow/bar:inline">{brief}</span></>}</>}
+        <ChevronDown size={12} className="group-data-tiny/bar:hidden" />
       </button>
       {open && phone && (  // a panel from the bottom: a list under the button would be cut by the row that scrolls
         <div className="fixed inset-0 z-50 flex flex-col justify-end bg-scrim" style={{ bottom: 'var(--kb, 0px)' }}
           onClick={() => setOpen(false)}>
           <div role="menu" aria-label={label} onClick={(e) => e.stopPropagation()}
-            className="chat-in max-h-[85%] overflow-y-auto rounded-t-2xl bg-raised px-2 pt-2 pb-[calc(var(--bottom,0px)+12px)]
+            className="on-top chat-in max-h-[85%] overflow-y-auto rounded-t-2xl bg-raised px-2 pt-2 pb-[calc(var(--bottom,0px)+12px)]
               shadow-[var(--shadow-dialog)]">
             <div className="mx-auto mb-1 h-1 w-9 rounded-full bg-line-strong" />
             <div className="px-3 pt-2 pb-1 font-semibold">{label}</div>
@@ -330,7 +337,7 @@ function Menu<T extends string>({ label, value, choices, onPick, note }: { label
       )}
       {open && !phone && (
         <div role="menu" aria-label={label}
-          className="menu-in absolute top-9 left-0 z-30 w-64 rounded-xl bg-raised p-1.5 shadow-[var(--shadow-menu)]">
+          className={`menu-in absolute top-9 ${right ? 'right-0' : 'left-0'} z-30 w-64 rounded-xl bg-raised p-1.5 shadow-[var(--shadow-menu)]`}>
           {choices.map((c) => (
             <button key={c.value} role="menuitem" onClick={() => { setOpen(false); onPick(c.value) }}
               className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-hover
@@ -352,21 +359,23 @@ const composing = (e: KeyPress) => e.nativeEvent.isComposing || e.keyCode === 22
 /** phone: the Android app's layout; useBack: Android's Back closes the Model and Effort panels there; over: the
  * session is not running any more (it ended, or went with its node), so nothing here is still on its way. */
 type ChatProps = { tab: Tab; shown: boolean; title: ReactNode; toggle: ReactNode; onTerminal: () => void
-  phone?: boolean; useBack?: UseBack; over?: boolean }
+  phone?: boolean; useBack?: UseBack; over?: boolean
+  terminal?: boolean; barShown?: boolean; slot?: (el: HTMLElement | null) => void }  // over the terminal: only the top bar, with room for the terminal's jumps
 
 /** A tab's chat, drawn from the first time it shows. Every open chat was drawn whole, behind the one you see, so
  * nine long ones took 16 s to come back to (2026-12-22). */
 export function ChatView(props: ChatProps) {
   const [drawn, setDrawn] = useState(props.shown)
-  if (props.shown && !drawn) setDrawn(true)
-  return drawn || props.shown ? <Chat {...props} /> : null
+  const now = props.shown || (!!props.terminal && !!props.barShown)
+  if (now && !drawn) setDrawn(true)
+  return drawn || now ? <Chat {...props} /> : null
 }
 
-function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = noBack, over = false }: ChatProps) {
+function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = noBack, over = false, terminal = false, barShown = shown, slot }: ChatProps) {
   const toast = useToast()
   const input = useRef<HTMLTextAreaElement>(null)
   const go = useGo()
-  const { state, landed, send, key, answer, clear, closeMenu, stop, background, mode, earlier, readingBack } = useChat(tab, shown)
+  const { state, landed, own, send, key, answer, clear, closeMenu, stop, background, mode, earlier, readingBack } = useChat(tab, barShown, terminal)
   const agent = chatAgentOf(tab.session) ?? CHAT_AGENTS[0]
   const who = agent.name
   const [switching, setSwitching] = useState<Mode | null>(null)  // a mode switch on its way (a few presses)
@@ -420,8 +429,11 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   const editing = useRef('')  // the text of the agent's box that came into yours to edit
   // read since the view opened: what it held from before may be old by now (the tab was in a window of its own)
   const read = landed > 0 || (!!tab.ended && !!state.file)
+  // while the terminal shows, its box is yours to type in there: nothing of it comes here. Back in Chat, only what a
+  // look since then finds in it (an older one may hold half of what you typed and sent there)
+  const fresh = !terminal && (own || !!tab.ended)
   useEffect(() => {
-    if (!read) return
+    if (!read || !fresh) return
     if (echo) { sent.current!.seen = true; return }
     if (!given) {
       took.current = editing.current = ''
@@ -432,7 +444,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     took.current = given
     if (!draft.trim()) editing.current = given
     setDraft((d) => d.trim() ? d : given)
-  }, [given, echo, read])  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [given, echo, read, fresh])  // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {  // Settings > Clear chat previews and drafts: the open box empties too
     const cleared = () => setDraft('')
     window.addEventListener(DRAFTS_CLEARED, cleared)
@@ -635,7 +647,8 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     if (state.start === 0) toast(spots.length ? t('terminals.history.firstPrompt') : t('terminals.history.noPrompts'))
   }, [state.start])  // eslint-disable-line react-hooks/exhaustive-deps
 
-  const fail = (e: Error) => toast(e.message, { kind: 'error' })
+  const fail = (e: CallError) =>  // an agent that has ended is no bug: Continue goes on, and there is no Report
+    toast(e.message, { kind: 'error', ...(e.kind === 'agent-ended' ? { report: false } : {}) })
   // a picture pasted into the message box goes up to the cluster and waits above the box, shown small; its path goes
   // with your message when you send it (pasteImage.ts, pictures.tsx)
   const pastePicture = (blob: Blob) => {
@@ -643,10 +656,10 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     // a data: address, not a blob: one: the app's CSP shows pictures only from itself and data: (tauri.conf.json;
     // 2026-12-06, a blob: one showed only "Pasted picture" in the app, though it showed in the browser)
     return during(toBase64(blob).then((data) => {
-      const url = `data:${blob.type};base64,${data}`
+      const url = pictureUrl(blob.type, data)
       setPics((ps) => [...ps, { id, url, path: null }])
       void during(call<string>('terminals.paste_image', { cluster: tab.cluster, data, kind: blob.type }).then((path) => {
-        rememberPicture(path, url)
+        rememberPicture(tab.cluster, path, url)
         pasted(id, { path })
       }).catch((e: Error) => {
         pasted(id, null)
@@ -674,6 +687,34 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
         toast(t('terminals.chat.file.couldNotPaste', { error: e.message }), { kind: 'error' })
       }))
   }
+  // the same from the picture button and for files dropped on the chat
+  const picker = useRef<HTMLInputElement>(null)
+  const [dropping, setDropping] = useState(false)
+  // the desktop app's window takes dropped files itself and gives their paths
+  const dropTo = useRef({ ok: false, add: pasteFile })
+  dropTo.current = { ok: shown && !terminal && !over, add: pasteFile }
+  useEffect(() => {
+    if (!inTauri) return
+    let off: (() => void) | undefined
+    let gone = false
+    import('@tauri-apps/api/webview').then(({ getCurrentWebview }) => getCurrentWebview().onDragDropEvent((ev) => {
+      const p = ev.payload, ok = dropTo.current.ok
+      if (p.type === 'enter') setDropping(ok && p.paths.length > 0)
+      else if (p.type === 'leave') setDropping(false)
+      else if (p.type === 'drop') {
+        setDropping(false)
+        if (ok) p.paths.forEach((x) => dropTo.current.add(x))
+      }
+    })).then((f) => { if (gone) f(); else off = f }).catch(noted('Could not listen for files dropped on the chat'))
+    return () => { gone = true; off?.() }
+  }, [])
+  const addFiles = (list: FileList | null) => {
+    const all = Array.from(list ?? [])
+    void pastePictures(all.filter((f) => imageIn([f]) === 0))
+    all.filter((f) => imageIn([f]) !== 0).forEach(pasteFile)
+    input.current?.focus()
+  }
+  const canDrop = (e: DragEvent) => !phone && !over && e.dataTransfer.types.includes('Files')
   const onPaste = (e: PasteEvent<HTMLTextAreaElement>) => {
     const inside = filesIn(e.clipboardData)  // read now: a paste's data is gone once this returns
     const pictures = picturesIn(e.clipboardData)
@@ -858,6 +899,20 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   const otherList = agent.id === 'agy' ? agyList : cursorList
   const otherActive = otherList.find((x) => x.slug === otherModel) ?? otherList[0]
   const otherEfforts = agentEffortChoices(otherActive)
+  // the bar is always one row: with less room its words go first, then what the tab above says too
+  const bar = useRef<HTMLDivElement>(null)
+  const [wide, setWide] = useState<'all' | 'icons' | 'tight' | 'tiny'>('all')
+  const tight = wide === 'tight' || wide === 'tiny'
+  useLayoutEffect(() => {
+    if (!bar.current || typeof ResizeObserver === 'undefined') return
+    const el = bar.current
+    const sized = new ResizeObserver(() => {
+      const w = el.offsetWidth
+      if (w) setWide(w < BAR_TINY ? 'tiny' : w < BAR_TITLE ? 'tight' : w < BAR_WORDS ? 'icons' : 'all')
+    })
+    sized.observe(el)
+    return () => sized.disconnect()
+  }, [phone])
   const otherMode = OTHER_MODES[screen?.mode ?? '']
   const modeGroup = (
     <div role="group" aria-label={t('terminals.chat.view.permissionMode')} className="flex shrink-0 rounded-lg border border-line-strong p-0.5">
@@ -877,8 +932,19 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
       ))}
     </div>
   )
+  // where the bar has no room for the four side by side: the one that is on, with the others in its list
+  const modes = phone || wide === 'all' ? modeGroup : <>
+    {otherMode && <span role="status" title={otherMode.note(who)} className={`flex h-8 shrink-0 items-center rounded-lg px-2.5 text-sm font-semibold ${
+      otherMode.warn ? 'bg-warn-bg text-warn' : 'bg-selected'}`}>{otherMode.label()}</span>}
+    <Menu label={t('terminals.chat.view.permissionMode')} value={switching ?? screen?.mode ?? ''} choices={MODES} busy={wait || !!switching}
+      brief={t('terminals.chat.view.mode')} note={t('terminals.chat.view.modeNote', { who })} right
+      onPick={(v) => {
+        setSwitching(v as Mode)
+        mode(v as Mode).catch(fail).finally(() => setSwitching(null))
+      }} />
+  </>
   const extraControls = (agent.id === 'agy' || agent.id === 'cursor') && <>
-    <Menu label={t('terminals.chat.view.model')} value={otherModel} choices={agentModelChoices(otherList)}
+    <Menu label={t('terminals.chat.view.model')} value={otherModel || (otherList.find((x) => x.name === screen?.using?.model)?.slug ?? '')} choices={agentModelChoices(otherList)}
       note={t('terminals.chat.view.sends', { command: '/model', who })}
       onPick={(v) => {
         const picked = otherList.find((x) => x.slug === v)
@@ -899,7 +965,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
           else if (otherActive) send(agentModelCommand(otherActive, v)).catch(unswitched)
         }} />
     )}
-    {agent.id === 'agy' && modeGroup}
+    {agent.id === 'agy' && modes}
   </>
   const controls = agent.id === 'codex' ? (codexMenus || codexModel) : agent.controls && <>
         <Menu label={t('terminals.chat.view.model')} value={model || picked.model || modelFamily(used.model)} choices={modelsNow(used.model)}
@@ -908,7 +974,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
         <Menu label={t('terminals.chat.view.effort')} value={effort || picked.effort || used.effort} choices={EFFORTS}
           note={t(phone ? 'terminals.chat.view.effortDefaultPhone' : 'terminals.chat.view.effortDefault', { who })}
           onPick={(v) => { setEffort(v); send(`/effort ${v}`).catch((e: Error) => { setEffort(''); fail(e) }) }} />
-        {modeGroup}
+        {modes}
         </>
   // what one job can ask for on this cluster: Usage › Limits, a page change like the sidebar's (not a window)
   const limits = tab.cluster && (
@@ -921,15 +987,28 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   // start the agent again in this session, same chat; not once the session is over (its card offers Continue)
   const restart = offersRestart(tab, over) && <RestartButton tab={tab} who={who} phone={phone} />
   const usage = tab.cluster && <UsagePopover cluster={tab.cluster} agentId={agent.id} agentName={who} phone={phone}
-    asked={usageAsked} shown={shown} useBack={useBack} />
+    asked={usageAsked} shown={barShown} useBack={useBack} />
   // Turbo (owner, 2026-12-08): the clusters this project's runs use, picked in a window; the picks go into the chat
   const { clusters } = useClusters()
   const [turbo, setTurbo] = useState(false)
-  const runClusters = !phone && hasSeveralClusters(clusters) && tab.cluster && state.cwd && (agent.id === 'claude' || agent.id === 'codex') && (
-    <button type="button" onClick={() => setTurbo(true)} title={t('terminals.chat.runClusters.tip')}
-      className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-sm text-dim
-        hover:bg-hover hover:text-text">
-      <Network size={14} aria-hidden /><span className="group-data-narrow/bar:sr-only">{t('terminals.chat.runClusters.button')}</span>
+  const severalOn = useSeveral()
+  const runClusters = severalOn && !phone && hasSeveralClusters(clusters) && tab.cluster && state.cwd && (agent.id === 'claude' || agent.id === 'codex')
+  // what is needed now and then is behind one button, so that the bar keeps to one row
+  const { restart: restartNow, going: restarting, asks: restartAsks } = useRestart(tab, who)
+  const [moreAt, setMoreAt] = useState<{ x: number; y: number } | null>(null)
+  const moreItems: MenuItem[][] = [
+    tight && !terminal ? [{ label: t('terminals.history.previousPrompt'), onClick: () => jumpPrompt(-1) },
+      { label: t('terminals.history.nextPrompt'), onClick: () => jumpPrompt(1) }] : [],
+    [...(runClusters ? [{ label: t('terminals.chat.runClusters.menu'), onClick: () => setTurbo(true) }] : []),
+      ...(tab.cluster ? [{ label: t('terminals.chat.view.limits'), onClick: () => openLimits(go, tab.cluster) }] : [])],
+    restart ? [{ label: t('terminals.chat.restart.menu', { who }), onClick: restartNow }] : [],
+  ]
+  const more = moreItems.some((part) => part.length) && (
+    <button type="button" aria-label={t('terminals.chat.view.more')} title={t('terminals.chat.view.more')} aria-haspopup="menu"
+      aria-expanded={!!moreAt} disabled={restarting}
+      onClick={(e) => { const at = e.currentTarget.getBoundingClientRect(); setMoreAt({ x: at.right - 200, y: at.bottom + 4 }) }}
+      className="grid size-8 shrink-0 place-items-center rounded-lg border border-line-strong text-dim hover:bg-hover hover:text-text">
+      {restarting ? <Loader2 size={15} className="animate-spin" aria-hidden /> : <Ellipsis size={15} aria-hidden />}
     </button>
   )
   // Prompts up/down, as the Terminal tab's history bar has them; one bordered group as tall as the buttons beside it
@@ -948,20 +1027,6 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
       {!phone && <span className="pr-2 pl-0.5 text-sm text-dim select-none group-data-narrow/bar:sr-only">{t('terminals.history.prompts')}</span>}
     </div>
   )
-  // the bar's words take three rows and more beside the lists of sessions: then its icons do, with the words as tips
-  const bar = useRef<HTMLDivElement>(null)
-  const [wide, setWide] = useState<'all' | 'icons' | 'tight'>('all')
-  const tight = wide === 'tight'
-  useLayoutEffect(() => {
-    if (!bar.current || typeof ResizeObserver === 'undefined') return
-    const el = bar.current
-    const sized = new ResizeObserver(() => { 
-      const w = el.offsetWidth
-      if (w) setWide(w < BAR_TITLE ? 'tight' : w < BAR_WORDS ? 'icons' : 'all')
-    })
-    sized.observe(el)
-    return () => sized.disconnect()
-  }, [phone])
   const small = phone ? 'h-10 px-3.5 text-sm active:bg-pressed' : 'h-8 px-3 text-sm'  // a button in a card
 
   return (
@@ -971,10 +1036,12 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     <Phone.Provider value={phone}>
     <Over.Provider value={over}>
     <Where.Provider value={tab.cluster}>
+    <Folder.Provider value={state.cwd ?? ''}>
     <View.Provider value={setViewing}>
     <Back.Provider value={useBack}>
     <Opened.Provider value={opened}>
-    <div className={`absolute inset-0 z-[6] flex-col bg-view ${shown ? 'flex' : 'hidden'}`}>
+    <div className={terminal ? 'relative z-[6] flex shrink-0 flex-col bg-window [&>*:not(:first-child)]:hidden'
+      : `absolute inset-0 z-[6] flex-col bg-view ${shown ? 'flex' : 'hidden'}`}>
       {phone ? (
         // one row: Chat | Terminal, then Claude's switches (they scroll sideways), or where the chat runs. The tab bar
         // above already names the chat.
@@ -987,17 +1054,16 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
               {(limits || restart) && <div className="flex shrink-0 gap-2 pr-3">{limits}{usage}{restart}</div>}</>}
         </div>
       ) : (
-      <div ref={bar} data-narrow={wide === 'all' ? undefined : ''}
-        className="group/bar flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2 data-narrow:gap-1.5 data-narrow:px-3 data-narrow:py-1.5">
+      <div ref={bar} data-narrow={wide === 'all' ? undefined : ''} data-tiny={wide === 'tiny' ? '' : undefined}
+        className="group/bar flex shrink-0 items-center gap-2 border-b border-line px-4 py-2 data-narrow:gap-1.5 data-narrow:px-3 data-narrow:py-1.5 data-tiny:gap-1 data-tiny:px-2">
         {toggle}
-        {!tight && <div className="min-w-28 flex-1 basis-0">{title}</div>}
-        {promptNav}
-        {runClusters}
-        {limits}
-        {!tight && <>{controls}{extraControls}</>}
+        <div className="min-w-0 flex-1 basis-0">{title}</div>
+        {terminal ? <div ref={slot} className="flex shrink-0 items-center gap-1.5" /> : !tight && promptNav}
+        {controls}{extraControls}
         {usage}
-        {restart}
-        {tight && <>{controls}{extraControls}</>}
+        {more}
+        {moreAt && <ContextMenu x={moreAt.x} y={moreAt.y} sections={moreItems} onClose={() => setMoreAt(null)} />}
+        {restartAsks}
       </div>
       )}
       {viewing && <FileView cluster={tab.cluster} path={viewing} phone={phone} onClose={() => setViewing(null)}
@@ -1006,7 +1072,12 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
       {turbo && <RunClustersDialog cluster={tab.cluster} folder={state.cwd} onClose={() => setTurbo(false)}
         onSend={(message) => submit(message)} />}
 
-      <div ref={area} className="relative min-h-0 flex-1">
+      <div ref={area} className="relative min-h-0 flex-1"
+        onDragOver={(e) => { if (canDrop(e)) { e.preventDefault(); setDropping(true) } }}
+        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false) }}
+        onDrop={(e) => { if (!canDrop(e)) return; e.preventDefault(); setDropping(false); addFiles(e.dataTransfer.files) }}>
+      {dropping && <div className="pointer-events-none absolute inset-2 z-20 grid place-items-center rounded-xl border-2 border-dashed border-accent bg-window/85">
+        <span className="flex items-center gap-2 text-lg font-semibold"><ImagePlus size={22} aria-hidden />{t('terminals.chat.picture.drop')}</span></div>}
       {menuAt && <ContextMenu x={menuAt.x} y={menuAt.y} sections={menuAt.items} onClose={() => setMenuAt(null)} />}
       {finding && <TextFind input={findBox} query={query} hit={{ n: Math.max(hitAt, 0), total: hits.total }} onQuery={setQuery} onStep={step}
         onClose={closeFind} counting={!hits.done} note={state.start > 0 && (  // only what was read is searched: said, with a way on
@@ -1262,6 +1333,9 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
             <div className="flex items-center gap-1.5">
               <button data-slash onClick={() => setSlash(!slash)} aria-label={t('terminals.chat.view.commands')} aria-expanded={slash}
                 className="h-7 min-w-7 rounded-md border border-line-strong px-2 font-mono text-dim transition-colors hover:bg-hover">/</button>
+              <button type="button" onClick={() => picker.current?.click()} aria-label={t('terminals.chat.picture.add')} title={t('terminals.chat.picture.add')}
+                className="grid h-7 min-w-7 place-items-center rounded-md border border-line-strong text-dim transition-colors hover:bg-hover hover:text-text"><ImagePlus size={15} aria-hidden /></button>
+              <input ref={picker} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
               <span className="flex-1" />
               <span className={`text-xs text-dim${tight ? ' sr-only' : ''}`}>{t(working ? 'terminals.chat.view.enterSendsEscStops' : 'terminals.chat.view.enterSends', { who })}</span>
               <button onClick={() => submit()} disabled={!draft.trim()}
@@ -1275,6 +1349,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     </Opened.Provider>
     </Back.Provider>
     </View.Provider>
+    </Folder.Provider>
     </Where.Provider>
     </Over.Provider>
     </Phone.Provider>

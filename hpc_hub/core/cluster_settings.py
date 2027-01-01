@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 
+from .paths import WINDOWS_FOLDER
 from .text import t, tn
 
 LATEX_ENGINES = ["pdf", "xelatex", "lualatex"]
@@ -184,4 +185,4 @@ class ClusterConfig:
 
     @property
     def vpn_connection_name(self) -> str:
-        return f"HPC Hub - {self.name}"
+        return f"{WINDOWS_FOLDER} - {self.name}"  # a test build has connections of its own

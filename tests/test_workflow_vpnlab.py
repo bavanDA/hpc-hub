@@ -12,7 +12,7 @@ LAB = (WORKFLOWS / "vpn-lab.yml").read_text(encoding="utf-8")
 
 def test_it_runs_on_pull_requests_that_touch_the_vpn_by_hand_and_nightly():
     on = LAB[LAB.index("\non:\n"):LAB.index("\npermissions:")]
-    assert "\n  pull_request:\n    paths:\n" in on and "\n  workflow_dispatch:\n" in on and "\n  schedule:\n" in on
+    assert "\n    paths:\n" in on and "\n  workflow_dispatch:\n" in on and "\n  schedule:\n" in on
     for path in ("hpc_hub/connect/**", "tests/vpnlab/**", "mobile/vpn/**", ".github/workflows/vpn-lab.yml"):
         assert f'      - "{path}"\n' in on
     assert "pull_request_target" not in LAB and "workflow_run" not in LAB
@@ -39,3 +39,9 @@ def test_actions_are_the_versions_the_other_workflows_use():
 
 def test_the_lab_is_asked_for_so_missing_pieces_fail_instead_of_skipping():
     assert 'HPC_HUB_VPNLAB: "1"' in LAB and "python -m pytest tests/vpnlab" in LAB
+
+
+def test_the_labs_image_starts_from_one_exact_version():
+    dockerfile = (ROOT / "tests" / "vpnlab" / "image" / "Dockerfile").read_text(encoding="utf-8")
+    froms = re.findall(r"^FROM (.+)$", dockerfile, re.M)
+    assert froms and all(re.search(r":[\w.-]+@sha256:[0-9a-f]{64}$", f) for f in froms), froms

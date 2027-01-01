@@ -9,6 +9,7 @@ import { useToast } from '../useToast'
 import { MenuItem } from './MenuItem'
 import { Popover } from './Popover'
 import { RenameDialog } from './RenameDialog'
+import { sayStopped } from './stopped'
 import { tabKey } from './tabKey'
 import { close, update } from './tabs'
 import { getTab } from './tabStore'
@@ -22,7 +23,9 @@ export type Renamed = { note: string }  // why the agent's own chat kept its nam
 export const inputClass = 'h-10 w-full rounded-lg border border-line-strong bg-window px-3 outline-none '
   + 'focus:border-accent focus:ring-1 focus:ring-accent'
 
-export function SessionMenu({ target, onChanged }: { target: Target; onChanged: () => void }) {
+/** remote: the agent's own page for this chat (claude.ai), or the code that pairs the ChatGPT app. */
+export function SessionMenu({ target, onChanged, remote }: { target: Target; onChanged: () => void
+  remote?: { label: string; act: () => void } }) {
   const toast = useToast()
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
   const button = useRef<HTMLSpanElement>(null)
@@ -48,10 +51,11 @@ export function SessionMenu({ target, onChanged }: { target: Target; onChanged: 
         }} />
       </span>
       {at && (
-        <Popover x={at.x} y={at.y} onClose={() => setAt(null)}>
+        <Popover x={at.x} y={at.y} onClose={() => setAt(null)} opener={button}>
           {open && canMoveOut(open) && (
             <MenuItem onClick={() => { setAt(null); void moveOut(open) }}>{t('terminals.window.open')}</MenuItem>
           )}
+          {remote && <MenuItem onClick={() => { setAt(null); remote.act() }}>{remote.label}</MenuItem>}
           <MenuItem onClick={() => { setAt(null); setDialog('rename') }}>{t('terminals.menu.rename')}</MenuItem>
           <MenuItem danger onClick={() => { setAt(null); setDialog('stop') }}>{t('terminals.menu.stop')}</MenuItem>
         </Popover>
@@ -70,7 +74,7 @@ export function SessionMenu({ target, onChanged }: { target: Target; onChanged: 
           onClose={() => setDialog(null)} onAct={() => {
             setDialog(null)
             if (getTab(key)) close(key)
-            run('terminals.stop', { kind: target.kind })
+            run('terminals.stop', { kind: target.kind }, (got) => sayStopped(toast, got))
           }}>
           <p>{t('terminals.menu.stopsAll')}</p>
         </AlertDialog>

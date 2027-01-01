@@ -10,7 +10,7 @@ import pytest
 
 from hpc_hub.core.config import LatexSettings
 from hpc_hub.latex import build
-from tests.helpers import LocalShell
+from tests.helpers import LocalShell, cpu_seconds
 
 HAS_TEX = bool(shutil.which("latexmk") and shutil.which("pdflatex")) and sys.platform != "win32"
 needs_tex = pytest.mark.skipif(not HAS_TEX, reason="needs latexmk and pdflatex")
@@ -437,16 +437,14 @@ def test_a_merge_with_only_made_files_left_is_still_committed(tmp_path):
 
 
 def test_a_very_long_list_from_the_build_takes_no_time(tmp_path):
-    import time
-
     from hpc_hub.latex import git
     folder = repo_with_edits(tmp_path)
     (folder / "made.tex").write_text("x\n")
     (folder / "main.fls").write_text("OUTPUT made.tex\n" + "".join(f"OUTPUT f{i}.tex\n" for i in range(200_000)))
-    start = time.monotonic()
+    start = cpu_seconds()
     out = git.commit_all(LocalShell(), str(folder), "edits", str(folder / "main.tex"))
     assert EDITS <= committed(folder) and git.left_out(out) == ["made.tex"]
-    assert time.monotonic() - start < 30
+    assert cpu_seconds() - start < 30
 
 
 @pytest.fixture

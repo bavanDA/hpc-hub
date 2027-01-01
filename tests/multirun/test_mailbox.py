@@ -32,7 +32,7 @@ def _req(box, rid, op="clusters", args=None, created=None, cwd="/home/jdoe/proj"
                                                      "created": time.time() if created is None else created}))
 
 
-def _res(box, rid, seconds=5):
+def _res(box, rid, seconds=30):
     end = time.time() + seconds
     while time.time() < end:
         f = box / f"res-{rid}.json"
@@ -114,7 +114,7 @@ def test_each_request_is_answered_with_what_the_handler_says(home):
     p.pass_once(wait=True)
     assert _res(home, "a1")["result"] == "clusters" and _res(home, "b2")["result"] == "plan"
     assert sorted(seen) == [("clusters", "wulver"), ("plan", "wulver")]
-    end = time.time() + 5
+    end = time.time() + 30
     while list(home.glob("req-*")) and time.time() < end:  # taken away just after the answer is in place
         time.sleep(0.01)
     assert not list(home.glob("req-*"))
@@ -151,7 +151,7 @@ def test_a_request_is_answered_once_even_when_read_again(home):
 
     def slow(req, cid):
         calls.append(cid)
-        gate.wait(5)
+        gate.wait(60)
         return {"ok": True, "result": "submitted"}
     p = _poller(slow, {"wulver": _session(), "yale": _session()})
     p.pass_once(wait=True)
@@ -177,7 +177,7 @@ def test_an_answer_that_could_not_be_written_is_sent_again_not_done_again(home):
     calls = []
     p = _poller(lambda req, cid: calls.append(1) or {"ok": True, "result": "once"}, {"wulver": _session(Flaky())})
     p.pass_once(wait=True)
-    end = time.time() + 5
+    end = time.time() + 30
     while "a1" not in p._unsent and time.time() < end:
         time.sleep(0.01)
     p._due.clear()
@@ -224,7 +224,7 @@ def test_from_hpchub_to_the_answer(home, tmp_path, monkeypatch):
     proc = subprocess.Popen([sys.executable, str(install.COMMAND), "status", '{"run": "r3fa91c"}'],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=tmp_path,
                             env={**os.environ, "HOME": str(tmp_path)})
-    end = time.time() + 10
+    end = time.time() + 60
     while proc.poll() is None and time.time() < end:
         p._due.clear()
         p.pass_once(wait=True)

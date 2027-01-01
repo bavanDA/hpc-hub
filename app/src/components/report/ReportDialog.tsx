@@ -151,7 +151,7 @@ export function ReportDialog({ start, onClose }: { start: ReportStart; onClose: 
         {/* over every window: one opened after it (Get a node) covered it, so that window couldn't be pictured, and a
             click on the bar closed it (2026-12-08 report) */}
         <div className="style-e fixed bottom-4 left-1/2 z-[60] -translate-x-1/2">
-          <div ref={bar} role="dialog" aria-label={t('app.report.minimized')} className="dialog-in flex items-center
+          <div ref={bar} role="dialog" aria-label={t('app.report.minimized')} className="dialog-in stays flex items-center
             gap-2 rounded-xl bg-window py-2 pr-2 pl-4 shadow-[var(--shadow-dialog)]">
             <span className="text-sm">{t('app.report.goTo')}</span>
             <EButton kind="primary" icon={Camera} onClick={shootNow}>{t('app.report.take')}</EButton>

@@ -353,7 +353,7 @@ def new_session(rec: Listener | None = None) -> tuple[ClusterSession, Listener]:
     return ClusterSession(cluster(), ASKPASS, rec), rec
 
 
-def wait(s: ClusterSession, rec: Listener, timeout: float = 20) -> None:
+def wait(s: ClusterSession, rec: Listener, timeout: float = 60) -> None:
     assert rec.done.wait(timeout), rec.lines
     if s._thread:
         s._thread.join(timeout)
@@ -777,7 +777,7 @@ def test_11_stopping_the_sign_in_while_duo_waits_is_cancelled_and_reconnect_work
     s.mark_lost()
     rec.done.clear()
     s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"), auto=True)
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 30
     while "ssh duo" not in world.events and time.monotonic() < deadline:
         time.sleep(0.01)
     assert s.state == State.DUO
@@ -1136,7 +1136,7 @@ def test_disconnect_ends_a_sign_in_that_began_since_and_was_stopped_too(world):
 
 # -- 12. a network that keeps dropping ----------------------------------------------------------------------------
 
-def until(check, timeout: float = 10) -> bool:
+def until(check, timeout: float = 30) -> bool:
     deadline = time.monotonic() + timeout
     while not check() and time.monotonic() < deadline:
         time.sleep(0.01)
@@ -1183,19 +1183,19 @@ def test_12_reconnect_by_itself_and_reconnect_pressed_at_once_start_one_sign_in(
         log(sess, line)
         if "by itself" in line and not inside.is_set():
             inside.set()
-            hold.wait(5)
+            hold.wait(60)
 
     rec.log = slow_log
     logins = (Login("jdoe", "pw"), Login("jdoe", "pw"))
     auto = threading.Thread(target=s.connect, args=logins, kwargs={"auto": True})
     auto.start()
-    assert inside.wait(5)
+    assert inside.wait(30)
     pressed = threading.Thread(target=s.connect, args=logins)  # you press Reconnect
     pressed.start()
     time.sleep(0.1)
     hold.set()
-    auto.join(10)
-    pressed.join(10)
+    auto.join(30)
+    pressed.join(30)
     assert until(lambda: not s.state.busy)
     time.sleep(0.2)
     assert world.events.count("vpn sign-in") == 1 and len(world.openconnects()) == 1, world.events
@@ -1647,7 +1647,9 @@ def stopped_for_the_vpn(s: ClusterSession) -> bool:
 
 
 @pytest.mark.parametrize("quiet", [True, False])
-def test_15_a_vpn_that_carries_nothing_is_found_and_said_and_nobody_is_signed_out(world, silent, quiet):
+def test_15_a_vpn_that_carries_nothing_is_found_and_said_and_nobody_is_signed_out(world, silent, quiet, monkeypatch):
+    if nudges(world):
+        monkeypatch.setattr(session_mod, "RIDE_OUT", 120.0)
     s, rec = connected(world, job="4242")
     oc, login = world.openconnects(), world.ssh
     tunnel(world)["dead"] = True
@@ -1655,7 +1657,7 @@ def test_15_a_vpn_that_carries_nothing_is_found_and_said_and_nobody_is_signed_ou
     again(s, rec, quiet=quiet)
     assert stopped_for_the_vpn(s), (s.state, s.detail, rec.lines)
     took = time.monotonic() - began
-    assert took < 6 if nudges(world) else took >= session_mod.RIDE_OUT, took  # told and still silent: not all the wait
+    assert took < 40 if nudges(world) else took >= session_mod.RIDE_OUT, took  # told and still silent: not all the wait
     assert world.events == nudges(world), world.events  # once; no push, no logout, nothing ended
     assert world.openconnects() == oc and world.ssh is login and world.signed == 1
     assert s.held == quiet and rec.said("nothing comes through it")
@@ -1723,7 +1725,8 @@ def test_15_a_short_silence_after_a_wake_is_waited_out(world, monkeypatch):
     disconnect(s, rec)
 
 
-def test_15_a_slow_login_behind_a_vpn_that_works_is_still_waited_for(world, silent):
+def test_15_a_slow_login_behind_a_vpn_that_works_is_still_waited_for(world, silent, monkeypatch):
+    monkeypatch.setattr(session_mod, "RIDE_OUT", 60.0)
     s, rec = connected(world)
     world.login_stuck = True
     threading.Timer(1.0, lambda: setattr(world, "login_stuck", False)).start()

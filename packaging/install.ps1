@@ -27,6 +27,13 @@ function Compare-HpcHubVersion($a, $b) {
     return 0
 }
 
+# Not Remove-Item: a user name with a space or more than 8 letters can give TEMP a short name, C:\Users\MYPC~1\...,
+# and Windows PowerShell's Remove-Item then stops the whole script, whatever -ErrorAction says. A download that stays
+# in TEMP does no harm.
+function Remove-Download($path) {
+    try { [IO.File]::Delete($path) } catch { Write-Verbose "$path stays: $($_.Exception.Message)" }
+}
+
 function Install-HpcHub {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'  # Windows PowerShell's progress bar makes downloads very slow
@@ -98,7 +105,7 @@ function Install-HpcHub {
     }
     $got = (Get-FileHash -Algorithm SHA256 -Path $path).Hash.ToLower()
     if (-not $want -or $want -ne $got) {
-        Remove-Item $path -Force -ErrorAction SilentlyContinue
+        Remove-Download $path
         Write-Error "The download doesn't match the release's checksum, so it was not installed. $byHand"
         return
     }
@@ -129,11 +136,11 @@ function Install-HpcHub {
             $p = Start-Process $path -ArgumentList '/S' -Wait -PassThru
         }
     } catch {  # the admin prompt was declined (Win32 error 1223)
-        Remove-Item $path -Force -ErrorAction SilentlyContinue
+        Remove-Download $path
         Write-Error $noAdmin
         return
     }
-    Remove-Item $path -Force -ErrorAction SilentlyContinue
+    Remove-Download $path
     if ($p.ExitCode -in 1602, 1223) { Write-Error $noAdmin; return }  # cancelled
     if ($p.ExitCode -notin 0, 3010) {  # 3010: installed, Windows wants a restart later
         Write-Error "The installer stopped with code $($p.ExitCode). $byHand"

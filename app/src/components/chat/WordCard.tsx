@@ -34,7 +34,7 @@ export function WordCard({ pick, box, onClose }: { pick: WordPick; box: HTMLElem
   return (
     <div ref={card} role="dialog" aria-label={t('terminals.chat.word.label', { word: pick.word })} data-no-dictionary
       style={{ position: 'absolute', ...at }}
-      className="chat-fade z-30 flex flex-col overflow-hidden rounded-xl border border-line-strong bg-window
+      className="on-top chat-fade z-30 flex flex-col overflow-hidden rounded-xl border border-line-strong bg-window
         shadow-[var(--shadow-menu)]">
       <header className="flex shrink-0 items-start gap-2 px-4 pt-3 pb-3">
         <div className="min-w-0 flex-1">

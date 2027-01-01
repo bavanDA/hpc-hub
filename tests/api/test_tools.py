@@ -10,7 +10,6 @@ from hpc_hub.api.methods import tools
 from hpc_hub.compute.slurm import Allocation
 from hpc_hub.core.config import ClusterConfig
 from hpc_hub.core.ssh import SshError
-from tests.helpers import on_linux_cluster
 
 
 class FakeSsh:
@@ -245,59 +244,6 @@ def test_ask_all_refuses_a_run_folder_it_did_not_make(env, monkeypatch):
         tools.ask_start("wulver", "~", "~/a", "hi", ["claude"])
 
 
-def test_install_opens_the_official_installer_on_the_login_node(env):
-    got = tools.agent_install("wulver", "codex")
-    line = got["argv"][-1]
-    assert got["title"] == "Install ChatGPT" and got["node"] == "" and got["name"].startswith("hpchub-install-codex-")
-    assert "chatgpt.com/codex/install.sh" in line and "srun" not in line  # the login node: no job needed
-    with pytest.raises(ValueError):
-        tools.agent_install("wulver", "nope")
-
-
-@on_linux_cluster  # the script runs on the cluster: a real bash, not Windows' WSL stub
-@pytest.mark.parametrize("found_after", [True, False])
-def test_the_install_script_installs_then_puts_local_bin_on_path(tmp_path, found_after):
-    """The real script, with curl standing in for the installer: it writes ~/.local/bin/claude. When a new shell
-    can't find it, ~/.local/bin goes on PATH in ~/.bashrc, once."""
-    home, fake = tmp_path / "home", tmp_path / "bin"
-    home.mkdir()
-    fake.mkdir()
-    (fake / "curl").write_text("#!/bin/sh\necho 'mkdir -p ~/.local/bin; printf \"#!/bin/sh\\necho RAN:\\$@\\n\" > "
-                               "~/.local/bin/claude; chmod +x ~/.local/bin/claude; echo installed'\n")
-    (fake / "curl").chmod(0o755)
-    path = f"{fake}:/usr/bin:/bin" + (f":{home}/.local/bin" if found_after else "")
-    (home / ".bashrc").write_text(f"export PATH={path}\n")
-    script = tools.install_script(catalog.BY_ID["claude"]).replace("exec bash -l", "true")
-    run = subprocess.run(["bash", "-c", script], env={"HOME": str(home), "PATH": path}, capture_output=True,
-                         text=True, timeout=30)
-    assert "Claude is installed" in run.stdout, run.stdout + run.stderr
-    assert "RAN:auth login" in run.stdout, run.stdout + run.stderr
-    assert (home / ".local/bin/claude").exists()
-    rc = (home / ".bashrc").read_text()
-    assert (tools.PATH_LINE in rc) is (not found_after)
-
-
-def test_every_agent_install_script_runs_sign_in_after_install():
-    for a in catalog.AGENTS:
-        script = tools.install_script(a)
-        assert catalog.LOGIN[a.id] in script
-        assert 'export PATH="$HOME/.local/bin:$PATH"' in script
-
-
-@on_linux_cluster  # the script runs on the cluster: a real bash, not Windows' WSL stub
-def test_an_install_that_fails_says_so(tmp_path):
-    home, fake = tmp_path / "home", tmp_path / "bin"
-    home.mkdir()
-    fake.mkdir()
-    (fake / "curl").write_text("#!/bin/sh\necho 'curl: (6) Could not resolve host' >&2; exit 6\n")
-    (fake / "curl").chmod(0o755)
-    script = tools.install_script(catalog.BY_ID["agy"]).replace("exec bash -l", "true")
-    run = subprocess.run(["bash", "-c", script], env={"HOME": str(home), "PATH": f"{fake}:/usr/bin:/bin"},
-                         capture_output=True, text=True, timeout=30)
-    assert "Antigravity did not install" in run.stdout and "installed." not in run.stdout
-    assert not (home / ".bashrc").exists()
-
-
 @pytest.mark.parametrize("label", ["survey", "Claude · survey", "Claude · Claude · survey"])
 def test_a_chat_saved_under_its_tabs_title_isnt_named_claude_twice(env, label):
     """2026-12-09 report: a tab said "Claude · Claude · …" after its chat was resumed from the list of chats."""
@@ -319,10 +265,8 @@ def test_two_codex_tabs_started_in_one_second_are_two_sessions(env, one_second):
     assert all(tools.AGENT_TAB.match(x["name"]) for x in (a, b))  # Restart and the Chat view still know them
 
 
-def test_two_installs_or_asks_started_in_one_second_are_two_sessions(env, one_second):
-    """Install and Ask all tabs started in the same second get different names."""
-    a, b = tools.agent_install("wulver", "codex"), tools.agent_install("wulver", "codex")
-    assert a["name"] != b["name"]
+def test_two_asks_started_in_one_second_are_two_sessions(env, one_second):
+    """Ask all tabs started in the same second get different names."""
     x = tools.ask_start("wulver", "~", "~/a", "hi", ["claude"])
     y = tools.ask_start("wulver", "~", "~/b", "hi", ["claude"])
     assert x["name"] != y["name"]
@@ -332,8 +276,6 @@ def test_tabs_started_in_the_same_second_are_two_sessions(env, monkeypatch):
     a = tools.agent_start("wulver", "codex", "~/survey")
     b = tools.agent_start("wulver", "codex", "~/survey")
     assert a["name"] != b["name"] and a["name"].startswith("hpchub-codex-123-")
-    i, j = (tools.install_tab(env.s, "claude", "Install Claude", "true") for _ in range(2))
-    assert i["name"] != j["name"]
     x, y = (tools.ask_start("wulver", "~/survey", "~/survey/.hpc-hub/ask/1", "Why is the loss flat?", ["claude"])
             for _ in range(2))
     assert x["name"] != y["name"] and x["name"].startswith("hpchub-ask-")

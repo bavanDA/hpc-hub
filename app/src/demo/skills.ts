@@ -1,4 +1,5 @@
 // Demo data for the Skills page: Wulver has a few skills, Yale has none of its own, Expanse is not connected.
+import { demoCluster } from './clusters'
 import type { CatalogSkill, Skill, SkillList, Target } from '../types/skills'
 
 const targets: Target[] = [
@@ -52,7 +53,7 @@ const repo: Skill[] = [
 
 function list({ cluster }: { cluster: string }): SkillList {
   const got = installed[cluster]
-  if (!got) throw new Error('Connect to SDSC Expanse first')
+  if (!got) throw new Error(`Connect to ${demoCluster(String(cluster))?.name ?? 'the cluster'} first`)
   const on = (folder: string) => targets.filter((t) => got.some((k) => k.folder === folder && k.target === t.id))
     .map((t) => t.id)
   const cat: CatalogSkill[] = catalog.map(([folder, description]) => ({ path: '', folder, name: folder, description,

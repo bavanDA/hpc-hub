@@ -16,9 +16,10 @@ export const isDead = (m: Mark) => m === 'gone' || m === 'ended'
 
 /** Where a session is in a bring-back: waiting for its node, starting on it, or not in one (''). */
 export function runMark(run: Run | undefined, session: string): 'waiting' | 'starting' | '' {
-  if (!run || run.phase === 'done' || !run.picks.some((p) => p.session === session)) return ''
+  const pick = run?.picks.find((p) => p.session === session)
+  if (!run || run.phase === 'done' || !pick) return ''
   if (run.done.includes(session) || run.failed.includes(session)) return ''
-  return run.phase === 'wait' ? 'waiting' : 'starting'
+  return run.phase === 'wait' && !pick.here ? 'waiting' : 'starting'
 }
 
 type TabLike = Pick<Tab, 'pty' | 'ended'>

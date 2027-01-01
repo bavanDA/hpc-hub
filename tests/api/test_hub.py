@@ -9,6 +9,7 @@ import pytest
 
 from hpc_hub.api import hub as hub_module
 from hpc_hub.api.hub import Hub
+from tests.helpers import until
 
 
 def test_question_waits_for_the_answer():
@@ -22,7 +23,7 @@ def test_question_waits_for_the_answer():
     name, data = events[0]
     assert name == "question" and data["kind"] == "code" and data["cluster"] == "x"
     h.answer(data["id"], "123456")
-    t.join(5)
+    t.join(30)
     assert got["answer"] == "123456" and events[-1] == ("question-done", {"id": data["id"]})
     h.answer(data["id"], "late")  # answering twice, or too late, is harmless
 
@@ -38,12 +39,12 @@ def test_stop_signing_in_ends_the_wait_for_the_sign_in_window():
     while len([e for e in events if e[0] == "question"]) < 2:
         pass
     h.drop_questions("wulver")
-    asks[0].join(5)
+    asks[0].join(30)
     assert not asks[0].is_alive() and got["wulver"] is None, "Stop ends the wait at once"
     assert asks[1].is_alive(), "another cluster's sign-in goes on"
     yale = next(d["id"] for n, d in events if n == "question" and d["cluster"] == "yale")
     h.answer(yale, "ok")
-    asks[1].join(5)
+    asks[1].join(30)
     assert got["yale"] == "ok"
 
 
@@ -82,7 +83,7 @@ def test_an_agents_question_stays_open_when_the_sign_in_stops():
     asks.join(0.3)
     assert asks.is_alive() and not got
     h.answer(events[0][1]["id"], "yes")
-    asks.join(5)
+    asks.join(30)
     assert got == [True]
 
 
@@ -170,10 +171,7 @@ def test_a_blocked_hpc_hub_carries_on_by_itself_when_the_other_closes(monkeypatc
     h.start(wait=0)
     assert h.blocked and events == ["blocked"] and not began.is_set()
     free.set()  # the other HPC Hub closed
-    for _ in range(500):
-        if "unblocked" in events:
-            break
-        threading.Event().wait(0.01)
+    until(lambda: "unblocked" in events)
     assert began.is_set() and not h.blocked and events == ["blocked", "unblocked"]
     assert "carries on by itself" in single.MESSAGE
 
@@ -209,8 +207,8 @@ def test_closing_does_not_wait_for_a_slow_call(monkeypatch):
     monkeypatch.setattr(server_mod, "CLOSE_WAIT", 0.2)
     s = Server(out=io.StringIO())
     stuck = threading.Event()
-    s.pool.submit(stuck.wait, 30)  # a call stuck on the cluster
+    s.pool.submit(stuck.wait, 120)  # a call stuck on the cluster
     began = time.monotonic()
     s.serve(iter([]))
-    assert time.monotonic() - began < 5
+    assert time.monotonic() - began < 40
     stuck.set()

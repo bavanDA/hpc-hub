@@ -23,7 +23,7 @@ def web_dir() -> Path:
     """Cookies of the sign-in pages, like core/paths.web_dir (Linux only here): this file runs alone, as source,
     from the packaged app too, so it can't import hpc_hub."""
     base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-    path = Path(base) / "hpc-hub" / "web"
+    path = Path(base) / ("hpc-hub-dev" if os.environ.get("HPC_HUB_TEST_APP") == "1" else "hpc-hub") / "web"
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(path, 0o700)
     return path

@@ -16,7 +16,7 @@ from ..core import applog, people, ssh_keys, tunnels
 from ..core.config import ClusterConfig
 from ..core.credentials import Login
 from ..core.paths import log_dir
-from ..core.ssh import CHECK, SshError, SshMaster, new_master
+from ..core.ssh import CHECK, EXCUSED, SshError, SshMaster, new_master
 from ..core.text import message, t
 from . import chrome_window, duo_pushes, key_added, prompts, vpn_helper, vpn_local, vpn_sso
 from .askpass_server import AskpassServer
@@ -225,6 +225,10 @@ class ClusterSession(NodesMixin):
 
     # -- state -------------------------------------------------------------
     def _set(self, state: State, detail: str = "", duo_for: str = "", link: str = "") -> None:
+        self._put(state, detail, duo_for, link)
+        self._tell(state)
+
+    def _put(self, state: State, detail: str = "", duo_for: str = "", link: str = "") -> None:
         with self._card():
             self.state, self.detail, self.detail_link = state, detail, link
             self.duo_for = duo_for if state == State.DUO else ""
@@ -232,6 +236,8 @@ class ClusterSession(NodesMixin):
                 self.lost_why = ""
             if state != State.ALLOCATING:
                 self.waiting_job = self.waiting_start = self.waiting_reason = ""
+
+    def _tell(self, state: State) -> None:
         if state != State.DUO:
             self._duo_over()
         self.listener.state_changed(self)
@@ -462,10 +468,10 @@ class ClusterSession(NodesMixin):
 
         threading.Thread(target=run, daemon=True).start()
 
-    def healthy(self) -> bool:
+    def healthy(self) -> bool | str:
         """Blocking check; run off the UI thread. Each way it fails says so in the log (2026-12-06: a connection
         marked lost never said why), and keeps it for the card in words of its own: the log's may hold an address, a
-        user name or a path."""
+        user name or a path. EXCUSED: it passed, but no command was answered."""
         self._check_why = ""
         if self.vpn_used and not self.vpn.is_active():
             self._log("Connection check: the VPN is down")
@@ -486,7 +492,7 @@ class ClusterSession(NodesMixin):
             try:
                 res = ssh.on_login(CHECK, timeout=15)
                 if answered(res):
-                    return True
+                    return EXCUSED if res.stderr == EXCUSED else True
                 why = f"a test command failed (exit code {res.returncode}): {(res.stderr or '').strip()[:200]}"
                 said = t("backend.connect.lostWhy.checkFailed")
             except subprocess.TimeoutExpired:
@@ -506,19 +512,24 @@ class ClusterSession(NodesMixin):
                     if vpn_android.reconnect(self.cfg.id):
                         self._log("Connection check: nudged the VPN tunnel to reconnect")
                 time.sleep(5)
-                if self.ssh is None:  # disconnected while sleeping
-                    return False
-                if self.ssh is not ssh:  # connected again meanwhile: a new login, not a lost one
-                    self._log("Connection check: a new SSH login was made meanwhile, so the connection holds")
-                    return True
+            now = self.ssh  # looked at after each attempt: the second one takes up to 15 s as well
+            if now is None:  # disconnected meanwhile
+                return False
+            if now is not ssh:  # connected again meanwhile: a new login, not a lost one
+                self._log("Connection check: a new SSH login was made meanwhile, so the connection holds")
+                return True
         self._check_why = said
         return False
 
-    def mark_lost(self) -> None:
-        if self.state != State.CONNECTED:
-            return
-        self.lost_why = self._check_why
-        self._set(State.ERROR, LOST)
+    def mark_lost(self, *checked) -> None:
+        """checked: the login (self.ssh) from before the check that failed. One made since then isn't lost; the next
+        check looks at that one."""
+        with self._card():
+            if self.state != State.CONNECTED or (checked and self.ssh is not checked[0]):
+                return
+            self.lost_why = self._check_why
+            self._put(State.ERROR, LOST)  # in here: a Disconnect that begins now comes after it
+        self._tell(State.ERROR)
         lost = getattr(self.listener, "lost", None)  # the app connects again by itself (api/reconnect.py)
         if lost:
             lost(self)
@@ -956,8 +967,9 @@ class ClusterSession(NodesMixin):
 
     def _after_login(self) -> None:
         """Logged in: use a node that is already running before asking Slurm for a new one."""
-        if self.ssh:
-            self.ssh.find_slurm()  # Slurm only on a login shell's PATH: use that one
+        ssh = self.ssh  # read once: the login may end meanwhile
+        if ssh:
+            ssh.find_slurm()  # Slurm only on a login shell's PATH: use that one
             if getattr(self.cfg, "key_login", False):
                 self._limit_phone_key()
         if self.is_server:
@@ -994,8 +1006,11 @@ class ClusterSession(NodesMixin):
 
     def _limit_phone_key(self) -> None:
         """A phone key an older HPC Hub added with no limits gets them (ssh_keys.OPTIONS) at the next sign-in."""
+        ssh = self.ssh
+        if ssh is None:  # the login ended meanwhile
+            return
         try:
-            res = self.ssh.run(ssh_keys.restrict_command(), timeout=20)
+            res = ssh.run(ssh_keys.restrict_command(), timeout=20)
         except (subprocess.SubprocessError, OSError) as e:
             self._log(f"Couldn't check the phone's key on the cluster: {type(e).__name__}: {e}")
             return

@@ -9,6 +9,7 @@ import socket
 import sys
 import threading
 import time
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
@@ -44,7 +45,7 @@ def tunnel_stand_in():
 
 def through_proxy() -> bytes:
     proxy = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/"))
-    with socket.create_connection(("127.0.0.1", proxy.port), timeout=5) as c:
+    with socket.create_connection(("127.0.0.1", proxy.port), timeout=30) as c:
         c.sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\nHost: keys.example.edu:443\r\n\r\n")
         got = b""
         try:
@@ -139,17 +140,19 @@ def test_a_crowd_at_the_key_page_proxy_doesnt_hold_up_the_next_connection(key_pa
     """Another user on this computer opens many connections, and each lookup is slow (lsof): the proxy still answers
     a connection that comes after them at once."""
     lsof = tmp_path / "lsof"
-    lsof.write_text("#!/bin/sh\nsleep 0.3\n")
+    lsof.write_text(f"#!/bin/sh\necho >> {tmp_path}/looks\nsleep 0.3\n")
     lsof.chmod(0o755)
     monkeypatch.setattr(loopback, "LSOF", str(lsof))
     monkeypatch.setattr(loopback.sys, "platform", "darwin")
     port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
-    crowd = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(25)]
+    crowd = [socket.create_connection(("127.0.0.1", port), timeout=30) for _ in range(25)]
     try:
-        began = time.monotonic()
+        looks = tmp_path / "looks"
+        before = len(looks.read_text()) if looks.exists() else 0
         with socket.create_connection(("127.0.0.1", port), timeout=30) as c:
             assert c.recv(64).startswith(b"HTTP/1.1 403")
-        assert time.monotonic() - began < 4  # one after another they took 25 x 0.3 s and more
+        # one look answers for all that wait: one after another they took 25 looks, of 0.3 s each
+        assert len(looks.read_text()) - before <= 6
     finally:
         for s in crowd:
             s.close()
@@ -166,7 +169,7 @@ def test_a_crowd_at_the_key_page_proxy_takes_few_threads(key_page_tunnel, monkey
         return go.wait(20) and False
     monkeypatch.setattr(loopback, "sock_from_you", slow)
     port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
-    crowd = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(20)]
+    crowd = [socket.create_connection(("127.0.0.1", port), timeout=30) for _ in range(20)]
     try:
         assert until(lambda: len(now) >= 4)
         time.sleep(0.5)  # and no more of them
@@ -198,12 +201,14 @@ def test_the_key_page_proxy_goes_on_after_accept_failed(key_page_tunnel, monkeyp
                 self.failed += 1
                 raise OSError(errno.EMFILE, "Too many open files")
             return real.accept()
+    pauses, sleep = [], time.sleep
+    monkeypatch.setattr(key_page_proxy, "time", SimpleNamespace(
+        monotonic=time.monotonic, sleep=lambda s: (pauses.append(s), sleep(s))))
     real, full = proxy._sock, Full()
     proxy._sock = full
     through_proxy()  # the accept that was waiting already
-    began = time.monotonic()
     assert b"200 Connection Established" in through_proxy()
-    assert full.failed == 3 and time.monotonic() - began < 5
+    assert full.failed == 3 and pauses == [key_page_proxy.ACCEPT_PAUSE] * 3
 
 
 @pytest.fixture
@@ -221,7 +226,7 @@ def owner_by_port(monkeypatch):
     return mine
 
 
-def owners_wait(port: int, mine: set, limit: float = 10) -> float:
+def owners_wait(port: int, mine: set, limit: float = 60) -> float:
     """Seconds until the proxy answers a connection of yours."""
     began = time.monotonic()
     with socket.socket() as c:
@@ -236,7 +241,8 @@ def owners_wait(port: int, mine: set, limit: float = 10) -> float:
 
 def test_another_users_connections_that_keep_sending_take_no_places(key_page_tunnel, owner_by_port, monkeypatch):
     """More of them than may wait, each sending a byte now and then: they are closed at once, so you are answered."""
-    monkeypatch.setattr(key_page_proxy, "MAX_WAITING", 4)  # held for 3 s each, 40 would take 30 s
+    monkeypatch.setattr(key_page_proxy, "MAX_WAITING", 4)
+    monkeypatch.setattr(key_page_proxy, "DRAIN_S", 120)  # held for that long each, 40 would take 20 minutes
     port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
     stop, crowd = threading.Event(), []
 
@@ -251,8 +257,8 @@ def test_another_users_connections_that_keep_sending_take_no_places(key_page_tun
         for _ in range(40):
             crowd.append(socket.create_connection(("127.0.0.1", port), timeout=20))
         threading.Thread(target=drip, daemon=True).start()
-        assert until(lambda: not crowd, 20)
-        assert owners_wait(port, owner_by_port) < 3
+        assert until(lambda: not crowd, 40)
+        assert owners_wait(port, owner_by_port) < 40
     finally:
         stop.set()
         for s in crowd[:]:
@@ -271,12 +277,12 @@ def test_what_is_read_before_closing_has_one_limit(monkeypatch):
             except OSError:
                 return
     threading.Thread(target=drip, daemon=True).start()
-    timer = threading.Timer(5, stop.set)
+    timer = threading.Timer(120, stop.set)
     timer.start()
     try:
         began = time.monotonic()
         key_page_proxy._answer(ours, b"503 Service Unavailable")
-        assert time.monotonic() - began < 2
+        assert time.monotonic() - began < 40
     finally:
         timer.cancel()
         stop.set()

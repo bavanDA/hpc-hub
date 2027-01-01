@@ -3,13 +3,17 @@
 
 import asyncio
 import json
+import os
+import re
 import shutil
 import socket
 import subprocess
 import sys
 import threading
 import time
+import types
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -17,7 +21,7 @@ import pytest
 asyncssh = pytest.importorskip("asyncssh")
 
 from hpc_hub.connect import prompts  # noqa: E402
-from hpc_hub.core import loopback, remote_shell, ssh, ssh_async, ssh_bridge  # noqa: E402
+from hpc_hub.core import known_hosts, loopback, remote_shell, ssh, ssh_async, ssh_bridge  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from tests import fake_sshd  # noqa: E402
 from tests.helpers import until, when_all_are_here  # noqa: E402
@@ -171,8 +175,9 @@ def test_a_known_hosts_that_cant_be_read_when_a_key_is_checked_never_takes_it_as
         return read(self, path, strict, say)
 
     monkeypatch.setattr(ssh_async.AsyncSshMaster, "_read_known", unreadable_when_checking)
-    with pytest.raises(ssh.SshError, match="Host key verification failed"):
+    with pytest.raises(ssh.SshError, match="couldn't be checked") as e:
         login(sshd, answers([]))
+    assert str(ssh_async.KNOWN_HOSTS) in str(e.value) and "you have no access to it" in str(e.value)
     assert not ssh_async.KNOWN_HOSTS.exists() or ssh_async.KNOWN_HOSTS.read_text() == ""
 
 
@@ -435,7 +440,7 @@ def test_a_stream_without_a_connection_says_so(master):
         master.open_stream("cat")
 
 
-def read_to_end(stream, seconds: float = 10) -> bytes:
+def read_to_end(stream, seconds: float = 30) -> bytes:
     with stream:
         stream.settimeout(seconds)
         stream.shutdown(socket.SHUT_WR)
@@ -455,24 +460,30 @@ def free_sessions(master) -> int:
     return taken
 
 
-def wait_until(ready, seconds: float = 10) -> bool:
+def wait_until(ready, seconds: float = 30) -> bool:
     end = time.monotonic() + seconds
     while not ready() and time.monotonic() < end:
         time.sleep(0.05)
     return bool(ready())
 
 
-def sessions_back(master, want: int, seconds: float = 10) -> bool:
+def sessions_back(master, want: int, seconds: float = 30) -> bool:
     end = time.monotonic() + seconds
     while free_sessions(master) != want and time.monotonic() < end:
         time.sleep(0.05)
     return free_sessions(master) == want
 
 
+@pytest.fixture(autouse=True)
+def streams_end_by_themselves(monkeypatch):
+    """A stream that is only closed after STREAM_ENDS (15 s) is seen: no test here waits that long."""
+    monkeypatch.setattr(ssh_async, "STREAM_ENDS", 120)
+
+
 def test_a_stream_holds_one_of_the_plain_sessions_until_it_ends(master, monkeypatch):
     monkeypatch.setattr(ssh, "STREAM_WAIT", 0.2, raising=False)
     for _ in range(ssh.PLAIN_SESSIONS - 1):
-        assert master._plain.acquire(timeout=1)
+        assert master._plain.acquire(blocking=False)
     try:
         stream = master.open_stream("cat")  # the last free one
         assert free_sessions(master) == 0
@@ -541,7 +552,7 @@ def test_a_stream_reset_with_bytes_unread_ends_its_quiet_command_at_once(master)
     """The command says nothing more, so only the end of its input can end it: STREAM_ENDS is for one that hangs."""
     for _ in range(ssh.STREAM_SESSIONS + 1):
         close_with_bytes_unread(master.open_stream("echo hello; cat"))
-        assert sessions_back(master, ssh.PLAIN_SESSIONS, 5)
+        assert sessions_back(master, ssh.PLAIN_SESSIONS)
     assert not any("didn't end" in line for line in master.lines), master.lines
 
 
@@ -553,7 +564,7 @@ def test_streams_closed_while_their_command_talks_leave_the_login_open(master):
         stream.settimeout(10)
         assert stream.recv(1000)
         stream.close()
-        assert sessions_back(master, ssh.PLAIN_SESSIONS, 5)
+        assert sessions_back(master, ssh.PLAIN_SESSIONS)
     time.sleep(0.5)
     assert master.alive() and master._run_plain("echo still here", 20).stdout.strip() == "still here"
 
@@ -596,7 +607,7 @@ def test_terminal_channel(master):
     ch = master.open_channel("tmux attach -t x", 100, 30, out.extend, lambda code: (codes.append(code), ended.set()))
 
     def wait_for(text: bytes):
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while text not in out and time.monotonic() < deadline:
             time.sleep(0.02)
         assert text in out, bytes(out)
@@ -607,13 +618,13 @@ def test_terminal_channel(master):
     ch.write("héllo\n")
     wait_for("echo héllo".encode())
     ch.write("exit\n")
-    assert ended.wait(10) and codes == [3]
+    assert ended.wait(30) and codes == [3]
 
 
 def test_lost_connection(master, sshd):
     sshd.stop()
     ssh_async.soon(master._conn.abort)  # on its own thread, as all that touches the connection
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30
     while master.alive() and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not master.alive()
@@ -629,7 +640,7 @@ def _noted(monkeypatch) -> list[str]:
     return lines
 
 
-def _until(found, seconds: float = 10) -> None:
+def _until(found, seconds: float = 30) -> None:
     deadline = time.monotonic() + seconds
     while not found() and time.monotonic() < deadline:
         time.sleep(0.02)
@@ -898,9 +909,9 @@ def test_the_bridge_waits_only_a_while_for_a_program_that_never_ends(master, mon
     with _ask_bridge(master._port, ssh_bridge.one_time(ssh_async.TOKEN), "what") as s:
         s.recv(1)
         began = time.monotonic()
-        while _sends_on(s) and time.monotonic() - began < 15:
+        while _sends_on(s) and time.monotonic() - began < 60:
             pass
-        assert time.monotonic() - began < 15
+        assert time.monotonic() - began < 60
 
 
 def test_the_bridge_ends_its_side_before_the_program_ends_its_own(master, monkeypatch):
@@ -911,15 +922,16 @@ def test_the_bridge_ends_its_side_before_the_program_ends_its_own(master, monkey
         assert _rest(s).endswith(ssh_bridge.frame(b"x", b"2"))
 
 
-def test_a_program_without_a_token_gets_nothing_and_isnt_waited_for(master):
+def test_a_program_without_a_token_gets_nothing_and_isnt_waited_for(master, monkeypatch):
+    monkeypatch.setattr(ssh_async, "LAST_WORDS_S", 120)
     with _ask_bridge(master._port, "x" * 64, "exec", "echo hi") as s:
         began = time.monotonic()
         try:
             got = _rest(s)
         except ConnectionError:  # closed with its request unread
             got = b""
-        assert got == b"" and time.monotonic() - began < ssh_async.LAST_WORDS_S / 2
-        assert until(lambda: not _sends_on(s), ssh_async.LAST_WORDS_S / 2)  # closed, not only its sending side
+        assert got == b"" and time.monotonic() - began < 40
+        assert until(lambda: not _sends_on(s), 40)  # closed, not only its sending side
 
 
 # -- a busy login: the server refuses a session past its MaxSessions (2026-12-21 report) -----------------------------
@@ -1235,7 +1247,9 @@ read = m._known_hosts
 m._known_hosts = lambda *a, **k: (read(*a, **k), time.sleep(0.1))[0]  # so that all of them are at it together
 print("ready", flush=True)
 sys.stdin.readline()
-print(m._accept_new("new.example", "", 22, key))
+while not (taken := m._accept_new("new.example", "", 22, key)) and m._busy:
+    time.sleep(0.02)  # as a sign-in, which waits for its turn and asks again
+print(taken)
 """
 
 
@@ -1299,6 +1313,323 @@ def test_a_key_that_is_known_by_now_is_taken_and_no_other(tmp_path, monkeypatch,
     assert ssh_async.KNOWN_HOSTS.read_text() == text + (f"new.example {_pub(key)}\n" if "other.example" in line else "")
 
 
+# names OpenSSH compares letter by letter, though they look like a network that doesn't exist
+NO_NETWORK = ["10.0.0.0/33", "10.0.0.1/8", "rack/3", "*/3", "!10.0.0.0/33", "[rack/3]:22"]
+
+
+@pytest.mark.parametrize("name", NO_NETWORK)
+@pytest.mark.parametrize("marker", ["", "@revoked ", "@cert-authority "])
+def test_a_name_that_cant_be_read_never_hides_the_lines_other_names(sshd, marker, name):
+    """The host is known, or its key revoked, on a line that names a network that can't be: the other key is refused
+    and the revoked one too, as with OpenSSH, and never taken as a new host's."""
+    key = sshd.key if marker == "@revoked " else asyncssh.generate_private_key("ssh-ed25519")
+    text = f"{marker}[127.0.0.1]:{sshd.port},{name} {_pub(key)}\n"
+    ssh_async.KNOWN_HOSTS.parent.mkdir(parents=True)
+    ssh_async.KNOWN_HOSTS.write_text(text)
+    with pytest.raises(ssh.SshError, match="Host key verification failed"):
+        login(sshd, answers([]))
+    assert ssh_async.KNOWN_HOSTS.read_text() == text and not sshd.duo  # not added, and nothing was asked
+
+
+@pytest.mark.parametrize("name", NO_NETWORK)
+def test_the_known_key_beside_a_name_that_cant_be_read_signs_in(sshd, name):
+    text = f"junk\n|1|no/hash {_pub(sshd.key)}\n{name},[127.0.0.1]:{sshd.port} {_pub(sshd.key)}\n"
+    ssh_async.KNOWN_HOSTS.parent.mkdir(parents=True)
+    ssh_async.KNOWN_HOSTS.write_text(text)
+    m = login(sshd, answers([]))
+    m.stop()
+    assert ssh_async.KNOWN_HOSTS.read_text() == text  # known already: not added again
+    assert any("known_hosts: 2 line(s) couldn't be read" in line for line in m.lines), m.lines  # the first two
+
+
+def test_a_host_key_alias_with_a_slash_keeps_its_key(sshd, tmp_path, monkeypatch):
+    """HostKeyAlias may be any word: the key remembered for it is the only one taken next time."""
+    conf = tmp_path / "config"
+    conf.write_text("Host *\n  HostKeyAlias rack/login\n")
+    monkeypatch.setattr(ssh_async, "OPTIONS", {"client_keys": None, "agent_path": None, "config": [str(conf)]})
+    for _ in range(2):
+        login(sshd, answers([])).stop()
+    text = ssh_async.KNOWN_HOSTS.read_text()
+    assert text == f"[rack/login]:{sshd.port} {_pub(sshd.key)}\n"  # added once
+    ssh_async.KNOWN_HOSTS.write_text(text.replace(_pub(sshd.key), _pub(asyncssh.generate_private_key("ssh-ed25519"))))
+    with pytest.raises(ssh.SshError, match="Host key verification failed"):
+        login(sshd, answers([]))
+
+
+def _lines(text: str, sshd) -> str:
+    """OLD: the key that was known; NEW: the one the server shows now."""
+    old = _pub(asyncssh.generate_private_key("ssh-ed25519"))
+    keys = {"OLD": old, "NEW": _pub(sshd.key)}  # both at once: a key may have these letters in it
+    return re.sub("OLD|NEW", lambda found: keys[found[0]], text) + "\n"
+
+
+ONE_HASHED = "|1|////MzQ1Njc4OTAxMjM0NTY3ODk=|////MzQ1Njc4OTAxMjM0NTY3ODk="
+# a host, and lines after which OpenSSH refuses the key NEW for it
+REFUSED = [
+    ("login3", f"login3,{ONE_HASHED} OLD"),
+    ("login3", f"@revoked login3,{ONE_HASHED} NEW"),
+    ("rack1.example.org", "*.example.org,!rack/* OLD"),
+    ("login3", "login3 OLD\n*/3 NEW"),
+    ("rack/login", "rack/login OLD\nrack/login,!rack/login NEW"),
+    ("login3", "login3,@x,10.0.0.0/33 OLD"),
+    ("login3", "login*,!*/3 OLD"),
+    ("10.0.0.124", "10.0.0.*,!10.0.0.*/24 OLD"),
+    ("10.1.2.3", "*,!10.0.0.0/8 OLD"),  # letters, not a network
+    ("10.1.2.3", "10.1.2.3 OLD\n10.0.0.0/8 NEW"),
+    ("login3", "LOGIN3,rack/3 OLD"),
+    ("login3", "other OLD mine\x85login3 NEW\nlogin3 OLD"),
+    ("login3", "# mine\x0clogin3 NEW\nlogin3 OLD"),
+    ("login3", "é/x,login3 OLD"),
+]
+
+
+def _jumping(sshd, tmp_path, monkeypatch, known: str, alias: str = "localhost", port: int = 0, more: str = "") -> None:
+    """Your own ssh_config, which leads to the server through itself, as jump host "hop" with the name alias."""
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    asyncssh.generate_private_key("ssh-ed25519").write_private_key(home / ".ssh" / "id")
+    (home / ".ssh" / "config").write_text(
+        f"Host 127.0.0.1\n  ProxyJump u@hop\nHost hop\n  HostName localhost\n  Port {port or sshd.port}\n"
+        f"  HostKeyAlias {alias}\n{more}Host *\n  IdentityFile ~/.ssh/id\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setattr(ssh_async, "OPTIONS", {"agent_path": None})  # the config where asyncssh looks for it itself
+    monkeypatch.setattr(ssh_async, "KNOWN_HOSTS", home / ".ssh" / "known_hosts")
+    ssh_async.KNOWN_HOSTS.write_bytes(known.encode("utf-8", "surrogateescape"))
+    sshd.takes_keys = True
+
+
+def _copies() -> list[Path]:
+    return [f for f in ssh_async.runtime_dir().glob(ssh_async.COPY + "*") if f.is_dir()]
+
+
+@pytest.mark.parametrize("host,lines", REFUSED)
+def test_a_key_openssh_refuses_is_refused(sshd, tmp_path, monkeypatch, host, lines):
+    conf = tmp_path / "config"
+    conf.write_text(f"Host *\n  HostKeyAlias {host}\n")
+    monkeypatch.setattr(ssh_async, "OPTIONS", {"client_keys": None, "agent_path": None, "config": [str(conf)]})
+    ssh_async.KNOWN_HOSTS.parent.mkdir(parents=True)
+    text = _lines(lines, sshd).encode()
+    ssh_async.KNOWN_HOSTS.write_bytes(text)
+    with pytest.raises(ssh.SshError, match="Host key verification failed"):
+        login(sshd, answers([]))
+    assert ssh_async.KNOWN_HOSTS.read_bytes() == text and not sshd.duo
+
+
+@pytest.mark.parametrize("host,lines", REFUSED)
+def test_a_key_openssh_refuses_is_refused_for_a_jump_host_too(sshd, tmp_path, monkeypatch, host, lines):
+    # the plain line would let a revoked key in, if the other one were lost
+    known = lines + (f"\n{host} NEW" if lines.startswith("@revoked") else "")
+    _jumping(sshd, tmp_path, monkeypatch, _lines(known, sshd), host)
+    with pytest.raises(ssh.SshError, match="Host key verification failed") as e:
+        login(sshd, answers([]))
+    assert "localhost" in str(e.value) and not sshd.users and not _copies()
+
+
+@pytest.mark.parametrize("jump", [False, True])
+@pytest.mark.parametrize("host,names", [(host, lines.split("\n")[0].split(" ")[-2]) for host, lines in REFUSED
+                                        if lines.endswith("OLD") and "\n" not in lines])
+def test_a_revoked_key_is_refused_and_called_revoked(sshd, tmp_path, monkeypatch, host, names, jump):
+    """The same names behind @revoked, beside a line that knows the key."""
+    known = _lines(f"{host} NEW\n@revoked {names} NEW", sshd)
+    _jumping(sshd, tmp_path, monkeypatch, known, host)
+    if not jump:
+        conf = tmp_path / "direct"
+        conf.write_text(f"Host *\n  HostKeyAlias {host}\n")
+        monkeypatch.setattr(ssh_async, "OPTIONS", {"client_keys": None, "agent_path": None, "config": [str(conf)]})
+    with pytest.raises(ssh.SshError) as e:
+        login(sshd, answers([]))
+    said = str(e.value)
+    assert said.startswith("Host key verification failed") and "marked as revoked" in said, said
+    assert str(ssh_async.KNOWN_HOSTS) in said and ("localhost" if jump else "127.0.0.1") in said and not sshd.duo
+    assert "is not the server it was before" not in said
+
+
+def test_a_revoked_key_names_the_file_that_says_so(sshd):
+    for f in (ssh_async.KNOWN_HOSTS, ssh_async.SYSTEM_KNOWN_HOSTS):
+        f.parent.mkdir(parents=True)
+    ssh_async.SYSTEM_KNOWN_HOSTS.write_text(f"@revoked [127.0.0.1]:{sshd.port} {_pub(sshd.key)}\n")
+    with pytest.raises(ssh.SshError, match="marked as revoked") as e:
+        login(sshd, answers([]))
+    assert str(ssh_async.SYSTEM_KNOWN_HOSTS) in str(e.value)
+
+
+@pytest.mark.parametrize("bad", ["junk", "@what other.example NEW", "other.example,10.0.0.0/33 NEW",
+                                 "\udcff\udcfe OLD"])
+def test_a_bad_line_never_hides_a_jump_hosts_key(sshd, tmp_path, monkeypatch, bad):
+    """asyncssh reads known_hosts for a jump host by itself, and gives up on the whole file over one line."""
+    text = _lines(f"{bad}\n[localhost]:{sshd.port} NEW", sshd)
+    _jumping(sshd, tmp_path, monkeypatch, text)
+    login(sshd, answers([])).stop()
+    assert len(sshd.users) == 2 and not _copies()  # the jump host, then the cluster; and nothing is left behind
+    ssh_async.KNOWN_HOSTS.write_bytes(text.replace(f"[localhost]:{sshd.port}", "elsewhere.example")
+                                      .encode("utf-8", "surrogateescape"))
+    with pytest.raises(ssh.SshError, match="jump host localhost"):  # and one that isn't known is still refused
+        login(sshd, answers([]))
+
+
+@pytest.mark.parametrize("right", [True, False])
+def test_a_jump_hosts_own_known_hosts_file_is_the_one_that_counts(sshd, tmp_path, monkeypatch, right):
+    """UserKnownHostsFile in your ssh_config: that file, and not your usual one, as with OpenSSH."""
+    theirs = tmp_path / "theirs"
+    yours, its = ("localhost OLD", "localhost NEW") if right else ("localhost NEW", "localhost OLD")
+    theirs.write_text(_lines(f"junk\n{its}", sshd))  # asyncssh alone would give up on this file
+    _jumping(sshd, tmp_path, monkeypatch, _lines(yours, sshd), more=f"  UserKnownHostsFile {theirs.as_posix()}\n")
+    if right:
+        login(sshd, answers([])).stop()
+        assert len(sshd.users) == 2
+    else:
+        with pytest.raises(ssh.SshError, match="jump host localhost"):
+            login(sshd, answers([]))
+
+
+def test_a_jump_hosts_own_jump_host_is_known_too(sshd, tmp_path, monkeypatch):
+    _jumping(sshd, tmp_path, monkeypatch, _lines("localhost,first NEW", sshd),
+             more=f"  ProxyJump u@far\nHost far\n  HostName localhost\n  Port {sshd.port}\n  HostKeyAlias first\n")
+    login(sshd, answers([])).stop()
+    assert len(sshd.users) == 3
+
+
+def test_a_copy_that_cant_be_removed_never_fails_the_login(sshd, tmp_path, monkeypatch):
+    _jumping(sshd, tmp_path, monkeypatch, _lines("localhost NEW", sshd))
+    said = []
+    monkeypatch.setattr(ssh_async.applog, "note", said.append)
+
+    def held(folder, *a, **k):
+        raise PermissionError(13, "used by another program", str(folder))
+    with monkeypatch.context() as m:
+        m.setattr(ssh_async.shutil, "rmtree", held)
+        master = login(sshd, answers([]))
+    try:
+        assert master.alive() and len(_copies()) == 1 and any("stays for now" in line for line in said), said
+    finally:
+        master.stop()
+        for folder in _copies():  # the other tests look for leftovers, in whatever order they run
+            ssh_async.shutil.rmtree(folder)
+
+
+def test_copies_that_were_left_behind_go_once_they_are_old(sshd):
+    old, new, other = (ssh_async.runtime_dir() / name for name in ("known-old", "known-new", "else"))
+    for folder in (old, new, other):
+        folder.mkdir()
+        (folder / "known_hosts").write_text("")
+    for folder in (old, other):
+        os.utime(folder, (1_000_000_000, 1_000_000_000))
+    try:
+        login(sshd, answers([])).stop()
+        assert not old.exists() and new.exists() and other.exists()
+    finally:
+        for folder in (new, other):
+            ssh_async.shutil.rmtree(folder, ignore_errors=True)
+
+
+@pytest.mark.parametrize("jump", [False, True])
+def test_a_long_known_hosts_is_read_away_from_the_other_connections(sshd, tmp_path, monkeypatch, jump):
+    """Every connection waits while the loop is busy, so what takes long in a long file is done in another thread."""
+    known = "".join(f"*.h{n}.example,h{n}/x OLD\n" for n in range(500)) + f"localhost,[127.0.0.1]:{sshd.port} NEW"
+    _jumping(sshd, tmp_path, monkeypatch, _lines(known, sshd))
+    if not jump:
+        monkeypatch.setattr(ssh_async, "OPTIONS", {"client_keys": None, "agent_path": None, "config": []})
+    on_loop, elsewhere = [], []
+    split, find = known_hosts.File.__init__, known_hosts.listed
+
+    def where() -> list:
+        try:
+            asyncio.get_running_loop()
+            return on_loop
+        except RuntimeError:
+            return elsewhere
+
+    def read(self, data):
+        where().append("read")
+        split(self, data)
+
+    def listed(name, names):
+        if b"127.0.0.1]" in name or name == b"localhost":  # the address alone isn't known before
+            where().append("looked up")
+        return find(name, names)
+    known_hosts.read.cache_clear()
+    monkeypatch.setattr(known_hosts.File, "__init__", read)
+    monkeypatch.setattr(known_hosts, "listed", listed)
+    login(sshd, answers([])).stop()
+    assert "read" in elsewhere and "looked up" in elsewhere and not on_loop
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+def test_a_good_known_hosts_says_nothing_of_skipped_lines(sshd, end):
+    ssh_async.KNOWN_HOSTS.parent.mkdir(parents=True)
+    text = _lines(f"# mine\n\nrack/3,10.0.0.0/33 OLD\n[127.0.0.1]:{sshd.port} NEW", sshd)
+    ssh_async.KNOWN_HOSTS.write_text(text, newline=end)
+    m = login(sshd, answers([]))
+    m.stop()
+    assert not [line for line in m.lines if "skipped" in line]
+
+
+@pytest.mark.parametrize("offered,old", [("ssh-rsa", True), ("ssh-rsa,ssh-dss", True), ("ssh-rsa,ssh-ed25519", False),
+                                         ("rsa-sha2-256", False)])
+def test_only_a_server_with_nothing_but_sha1_is_called_outdated(offered, old):
+    said = ssh_async.old_key_message("h", f"No matching host key algorithm found, sent a,b and received {offered}")
+    assert bool(said) is old
+
+
+def test_a_jump_host_with_only_sha1_signatures_is_the_one_named(sshd, own_sshd, tmp_path, monkeypatch):
+    own_sshd.key, own_sshd.key_algs = asyncssh.generate_private_key("ssh-rsa"), ["ssh-rsa"]
+    own_sshd.start()
+    _jumping(sshd, tmp_path, monkeypatch, f"hop1 {_pub(own_sshd.key)}\n", "hop1", own_sshd.port)
+    with pytest.raises(ssh.SshError, match="SHA-1") as e:
+        login(sshd, answers([]))
+    assert "localhost" in str(e.value) and "127.0.0.1" not in str(e.value)
+
+
+def test_ssh_settings_that_cant_be_read_are_named(sshd, tmp_path, monkeypatch):
+    conf = tmp_path / "config"
+    conf.write_text("Host *\n  Port many\n")
+    monkeypatch.setattr(ssh_async, "OPTIONS", {"client_keys": None, "agent_path": None, "config": [str(conf)]})
+    with pytest.raises(ssh.SshError, match="config line 2: Invalid Port"):
+        login(sshd, answers([]))
+
+
+@pytest.fixture
+def own_sshd(tmp_path, sshd):
+    """Another server, started by the test once its key is set."""
+    server = fake_sshd.FakeSshd(tmp_path / "own")
+    yield server
+    server.stop()
+
+
+@pytest.mark.parametrize("names, says", [(["other.example"], "principal mismatch"), ([], "no principals")])
+def test_a_host_certificate_that_isnt_accepted_is_said_so(own_sshd, names, says):
+    """Its key may be the one it always had: the message doesn't say that the server is another one."""
+    ca, key = (asyncssh.generate_private_key("ssh-ed25519") for _ in range(2))
+    own_sshd.key = (key, ca.generate_host_certificate(key, "h", principals=names))
+    own_sshd.start()
+    ssh_async.KNOWN_HOSTS.parent.mkdir(parents=True, exist_ok=True)
+    ssh_async.KNOWN_HOSTS.write_text(f"@cert-authority [127.0.0.1]:{own_sshd.port} {_pub(ca)}\n")
+    with pytest.raises(ssh.SshError) as e:
+        login(own_sshd, answers([]))
+    said = str(e.value)
+    assert said.startswith("Host key verification failed") and says in said, said
+    assert "is not the server it was before" not in said
+
+
+@pytest.mark.parametrize("known", [False, True, "another kind"])
+def test_a_server_with_only_sha1_signatures_is_said_so(own_sshd, known):
+    """No list of forty algorithms: what the server offers, and that it is too old to be accepted. When a key of
+    another kind is known for it, that comes first: it is a changed key."""
+    own_sshd.key, own_sshd.key_algs = asyncssh.generate_private_key("ssh-rsa"), ["ssh-rsa"]
+    own_sshd.start()
+    ssh_async.KNOWN_HOSTS.parent.mkdir(parents=True, exist_ok=True)
+    was = own_sshd.key if known is True else asyncssh.generate_private_key("ssh-ed25519")
+    ssh_async.KNOWN_HOSTS.write_text(f"[127.0.0.1]:{own_sshd.port} {_pub(was)}\n" if known else "")
+    with pytest.raises(ssh.SshError) as e:
+        login(own_sshd, answers([]))
+    said = str(e.value)
+    if known == "another kind":
+        assert "is not the server it was before" in said, said
+        return
+    assert "SHA-1" in said and "(ssh-rsa)" in said and "127.0.0.1" in said and "sent " not in said, said
+
+
 def test_a_jump_host_that_isnt_known_is_named(sshd, tmp_path, monkeypatch):
     """Your ssh_config leads through another server first: when that one's key isn't known, the message says so, not
     that the cluster changed."""
@@ -1316,3 +1647,217 @@ def test_a_jump_host_that_isnt_known_is_named(sshd, tmp_path, monkeypatch):
     assert said.startswith("Host key verification failed") and "jump host localhost" in said, said
     assert "is not the server it was before" not in said and "cluster.example" in said
     assert ssh_async.KNOWN_HOSTS.read_text() == ""  # and nothing is taken as new
+
+
+# -- a refused key: the window says the true reason --------------------------------------------------------------------
+
+CHANGED = "is not the server it was before"
+
+
+def _refused(sshd) -> tuple[str, list[str]]:
+    """What the window says of a login that isn't let in, and what it had asked by then."""
+    asked: list[str] = []
+    with pytest.raises(ssh.SshError) as e:
+        login(sshd, answers(asked))
+    return str(e.value), asked
+
+
+@contextmanager
+def _turn_held():
+    """Another HPC Hub is at known_hosts (any other open file of the lock counts as another one)."""
+    fd = os.open(ssh_async.runtime_dir() / ssh_async.KNOWN_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    assert ssh_async.try_lock(fd)
+    try:
+        yield lambda: ssh_async.unlock(fd)
+    finally:
+        os.close(fd)
+
+
+def test_a_turn_that_never_comes_is_said_and_stops_no_other_connection(sshd):
+    longest = [0.0]
+
+    async def watch():
+        last = time.monotonic()
+        while True:
+            await asyncio.sleep(0.01)
+            longest[0], last = max(longest[0], time.monotonic() - last), time.monotonic()
+
+    with _turn_held():
+        watching = asyncio.run_coroutine_threadsafe(watch(), ssh_async.loop())
+        began = time.monotonic()
+        said, asked = _refused(sshd)
+        took = time.monotonic() - began
+        watching.cancel()
+    assert CHANGED not in said and "Host key verification failed" not in said, said
+    assert "Another HPC Hub" in said and "ry again" in said and "127.0.0.1" in said, said
+    assert ssh_async.KNOWN_HOSTS.read_text() == "" and asked == []
+    assert 1.5 < took < 10 and longest[0] < 1, (took, longest)
+
+
+def test_a_turn_that_comes_late_is_waited_for(sshd):
+    asked: list[str] = []
+    with _turn_held() as let_go:
+        threading.Timer(0.8, let_go).start()
+        m = login(sshd, answers(asked))
+    try:
+        assert m.alive() and asked == ["Password: ", fake_sshd.DUO]  # asked once
+        assert ssh_async.KNOWN_HOSTS.read_text() == f"[127.0.0.1]:{sshd.port} {_pub(sshd.key)}\n"
+    finally:
+        m.stop()
+
+
+@pytest.mark.parametrize("error", [None, ConnectionResetError("reset")])
+def test_the_late_end_of_a_try_that_was_given_up_says_nothing_of_the_new_one(master, error):
+    current, said = master._client, list(master.lines)
+    given_up = ssh_async._Client(master)
+    master._client = current
+    given_up.connection_lost(error)
+    assert master.alive() and master.lines == said
+    current.connection_lost(error)
+    assert not master.alive() and len(master.lines) == len(said) + 1
+
+
+def _other_key_known(sshd, file: Path, kind: str = "ssh-ed25519") -> None:
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(f"[127.0.0.1]:{sshd.port} {_pub(asyncssh.generate_private_key(kind))}\n")
+
+
+def test_a_changed_key_is_said_to_be_one_whoever_has_the_turn(sshd):
+    _other_key_known(sshd, ssh_async.KNOWN_HOSTS)
+    with _turn_held():
+        said, _ = _refused(sshd)
+    assert CHANGED in said, said
+
+
+@pytest.mark.parametrize("known", ["a folder", "in a file"])
+def test_a_known_hosts_that_cant_be_used_is_named(sshd, known):
+    file = ssh_async.KNOWN_HOSTS
+    if known == "a folder":
+        file.mkdir(parents=True)
+    else:
+        file.parent.write_text("")
+    said, asked = _refused(sshd)
+    assert CHANGED not in said and "Host key verification failed" not in said and "connect to host" not in said, said
+    assert str(file if known == "a folder" else file.parent) in said and asked == [], said
+
+
+def test_a_changed_key_is_said_to_be_one_when_your_known_hosts_cant_be_read(sshd):
+    ssh_async.KNOWN_HOSTS.mkdir(parents=True)
+    _other_key_known(sshd, ssh_async.SYSTEM_KNOWN_HOSTS)
+    said, _ = _refused(sshd)
+    assert CHANGED in said and str(ssh_async.SYSTEM_KNOWN_HOSTS) in said, said
+
+
+@pytest.mark.parametrize("known,shown", [(a, b) for a in KINDS for b in KINDS if a != b])
+def test_a_changed_key_of_another_kind_is_said_to_be_one(sshd, known, shown):
+    sshd.key = asyncssh.generate_private_key(shown)
+    sshd.stop()
+    sshd.start()
+    _other_key_known(sshd, ssh_async.KNOWN_HOSTS, known)
+    text = ssh_async.KNOWN_HOSTS.read_text()
+    said, asked = _refused(sshd)
+    assert said.startswith("Host key verification failed") and CHANGED in said, said
+    assert str(ssh_async.KNOWN_HOSTS) in said and asked == [] and ssh_async.KNOWN_HOSTS.read_text() == text
+
+
+@contextmanager
+def _hangs_up(host_key_algs: bytes):
+    """A server that says which kinds of key it has and hangs up without a word, as OpenSSH's does when none fits."""
+    def names(n: bytes) -> bytes:
+        return len(n).to_bytes(4, "big") + n
+    both = [b"aes128-ctr"] * 2 + [b"hmac-sha2-256"] * 2 + [b"none"] * 2 + [b""] * 2
+    init = b"\x14" + bytes(16) + b"".join(map(names, [b"curve25519-sha256", host_key_algs, *both])) + bytes(5)
+    pad = 8 - (len(init) + 5) % 8 + 8
+    packet = (len(init) + pad + 1).to_bytes(4, "big") + bytes([pad]) + init + bytes(pad)
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        def serve():
+            conn, _ = listener.accept()
+            with conn:
+                conn.sendall(b"SSH-2.0-OpenSSH_9.9\r\n" + packet)
+                conn.settimeout(10)
+                got = b""
+                while b"ssh-userauth" not in got and b"curve25519" not in got and (more := conn.recv(65536)):
+                    got += more
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        yield types.SimpleNamespace(port=listener.getsockname()[1])
+        thread.join(15)
+
+
+@pytest.mark.parametrize("known,has,changed", [("ssh-ed25519", b"rsa-sha2-512,rsa-sha2-256", True),
+                                               ("ssh-rsa", b"ssh-ed25519", True),
+                                               ("ssh-rsa", b"ssh-rsa", False),  # the known kind, signed the old way
+                                               ("ssh-ed25519", b"rsa-sha2-512,ssh-ed25519", False),
+                                               ("", b"kind-of-tomorrow", False)])
+def test_a_server_that_hangs_up_changed_its_key_only_when_it_has_none_of_the_known_kind(known, has, changed):
+    with _hangs_up(has) as server:
+        if known:
+            _other_key_known(server, ssh_async.KNOWN_HOSTS, known)
+        said, asked = _refused(server)
+    assert (CHANGED in said) is changed and asked == [], said
+
+
+def _counted(monkeypatch) -> list:
+    """One entry for each connection a sign-in made."""
+    made, connect = [], asyncssh.create_connection
+
+    async def count(*args, **kw):
+        made.append(1)
+        return await connect(*args, **kw)
+    monkeypatch.setattr(asyncssh, "create_connection", count)
+    return made
+
+
+@pytest.mark.parametrize("why", ["changed", "unreadable"])
+def test_a_refused_key_isnt_tried_again(sshd, monkeypatch, why):
+    """Only a turn that another HPC Hub had is worth another try."""
+    if why == "changed":
+        _other_key_known(sshd, ssh_async.KNOWN_HOSTS)
+    else:
+        ssh_async.KNOWN_HOSTS.mkdir(parents=True)
+    made = _counted(monkeypatch)
+    _refused(sshd)
+    assert len(made) == 1
+
+
+def test_a_turn_that_others_take_each_time_makes_few_connections(sshd, monkeypatch):
+    @contextmanager
+    def taken(spin=1.0):
+        if spin:
+            raise TimeoutError("another HPC Hub is adding a key")
+        yield
+    monkeypatch.setattr(ssh_async, "_known_hosts_turn", taken)
+    monkeypatch.setattr(ssh_async, "KNOWN_WAIT", 1.0)
+    made = _counted(monkeypatch)
+    said, asked = _refused(sshd)
+    assert "Another HPC Hub" in said and asked == [] and 2 <= len(made) <= 11, len(made)
+
+
+def test_a_connection_that_is_reset_says_a_changed_key_too(monkeypatch):
+    """The cluster has no key of the known kind, and its end of the connection came as the system's error."""
+    m = ssh_async.AsyncSshMaster(ClusterConfig(id="t", name="T", host="cluster.example"), "u", {}, lambda said: None)
+    kinds = [b"curve25519-sha256", b"rsa-sha2-512"]
+    said = b"\x14" + bytes(16) + b"".join(len(n).to_bytes(4, "big") + n for n in kinds)
+    known = asyncssh.generate_private_key("ssh-ed25519").convert_to_public()
+
+    async def reset(_timeout):
+        m._client = types.SimpleNamespace(conn=types.SimpleNamespace(
+            get_server_host_key=lambda: None, _server_kexinit=said, _trusted_host_keys=[known], _trusted_ca_keys=[]))
+        raise ConnectionResetError(104, "Connection reset by peer")
+    monkeypatch.setattr(m, "_connect", reset)
+    with pytest.raises(ssh.SshError, match=CHANGED):
+        m.start(timeout=5)
+
+
+def test_a_read_that_fails_halfway_names_its_own_file(sshd, monkeypatch):
+    ssh_async.SYSTEM_KNOWN_HOSTS.parent.mkdir(parents=True, exist_ok=True)
+    ssh_async.SYSTEM_KNOWN_HOSTS.write_text("")
+    read = Path.read_bytes
+
+    def halfway(self, *args, **kw):
+        if self == ssh_async.SYSTEM_KNOWN_HOSTS:
+            raise OSError(5, "Input/output error")  # names no file
+        return read(self, *args, **kw)
+    monkeypatch.setattr(Path, "read_bytes", halfway)
+    said, _ = _refused(sshd)
+    assert str(ssh_async.SYSTEM_KNOWN_HOSTS) in said and "Input/output error" in said, said

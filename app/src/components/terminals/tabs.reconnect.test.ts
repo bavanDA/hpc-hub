@@ -4,11 +4,17 @@ type Handlers = { data: (b: Uint8Array) => void; exit: (code: number) => void }
 const h = vi.hoisted(() => ({
   listeners: {} as Record<string, (d: unknown) => void>, opened: [] as Handlers[], typed: [] as string[][],
   connected: false, listing: null as unknown, argv: ['ssh', 'attach'],
+  where: null as (Error & { kind?: string }) | null, asked: [] as string[], swapped: [] as string[][],
 }))
 
 vi.mock('../../rpc', () => ({
   on: (name: string, fn: (d: unknown) => void) => { h.listeners[name] = fn; return () => {} },
   call: vi.fn(async (method: string) => {
+    if (method === 'chat.where' && h.where) throw h.where
+    if (method === 'workspace.bring_back' || method === 'tools.agent_start') {
+      h.asked.push(method)
+      return { argv: h.argv, name: 'hpchub-cursor-2-new', node: 'n2', new_chat: '~/survey' }
+    }
     if (method === 'terminals.command') return { argv: h.argv, name: 'tmux-1', node: 'n1' }
     if (h.listing === null) throw new Error('Connect first')
     return h.listing
@@ -25,6 +31,7 @@ vi.mock('./pty', () => ({
   ptyOpen: vi.fn(async (_a: string[], _c: number, _r: number, x: Handlers) => { h.opened.push(x); return h.opened.length }),
   ptyClose: vi.fn(async () => {}), ptyWrite: vi.fn(async () => {}), ptyResize: vi.fn(async () => {}),
 }))
+vi.mock('./workspace/sync', () => ({ noteReplaced: (...a: string[]) => { h.swapped.push(a) } }))
 vi.mock('./makeTab', () => ({
   makeTab: (key: string, f: object) => {
     const hooks: ((d: string) => void)[] = []
@@ -42,7 +49,7 @@ vi.mock('./makeTab', () => ({
 import { call } from '../../rpc'
 import { ptyWrite } from './pty'
 import { getState } from './tabStore'
-import { openSession } from './tabs'
+import { continueChat, openSession } from './tabs'
 import type { TmuxSession } from '../../types/terminals'
 
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
@@ -161,5 +168,32 @@ describe('a tab that loses its cluster', () => {
     await flush()
     expect(h.opened).toHaveLength(1)
     expect(tab.banners[tab.banners.length - 1].button).toBe('Attach again')
+  })
+})
+
+describe('Continue on an agent tab that ended', () => {
+  beforeEach(() => {
+    getState().tabs.length = 0
+    h.asked.length = 0
+    h.where = null
+  })
+
+  it('starts a new chat when none was saved, and says so', async () => {
+    const tab = await opened()
+    h.where = Object.assign(new Error('Cursor never saved this chat'), { kind: 'chat-not-saved' })
+    await continueChat(tab)
+    expect(h.asked).toEqual(['workspace.bring_back'])
+    expect(getState().tabs.map((x) => x.session)).toEqual(['hpchub-cursor-2-new'])
+    expect(h.swapped).toEqual([['wulver', 'hpchub-cursor-2-new', 'tmux-1']])  // so its folder and place are kept
+    expect(getState().tabs[0].banners.map((b) => b.text)).toEqual([expect.stringContaining('this is a new one in ~/survey')])
+  })
+
+  it('stays and offers another try when the chat could not be looked for', async () => {
+    const tab = await opened()
+    h.where = new Error('no route to host')
+    await continueChat(tab)
+    expect(h.asked).toEqual([])
+    expect(getState().tabs).toEqual([tab])
+    expect(tab.banners.at(-1)).toMatchObject({ text: expect.stringContaining('no route to host'), button: 'Try again' })
   })
 })

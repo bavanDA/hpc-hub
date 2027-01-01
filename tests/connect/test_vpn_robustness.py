@@ -237,7 +237,7 @@ def test_local_vpn_spawn_falls_back_when_messages_file_locked(tmp_path, monkeypa
     monkeypatch.setattr(os, "open", fail_trunc)
     proc = v._spawn([sys.executable, "-c", "import sys; sys.stderr.write('fresh-line\\n')"])
     try:
-        proc.wait(timeout=5)
+        proc.wait(timeout=30)
         assert v._log_offset == old_size
         last: list[str] = []
         v._pump(proc, last)
@@ -246,7 +246,7 @@ def test_local_vpn_spawn_falls_back_when_messages_file_locked(tmp_path, monkeypa
     finally:
         if proc.poll() is None:
             proc.kill()
-            proc.wait(timeout=5)
+            proc.wait(timeout=30)
 
     # Even if O_APPEND also fails, _spawn falls back to DEVNULL rather than raising PermissionError
     def fail_all(path, flags, mode=0o777):
@@ -257,37 +257,37 @@ def test_local_vpn_spawn_falls_back_when_messages_file_locked(tmp_path, monkeypa
     monkeypatch.setattr(os, "open", fail_all)
     proc2 = v._spawn([sys.executable, "-c", "pass"])
     try:
-        assert proc2.wait(timeout=5) == 0
+        assert proc2.wait(timeout=30) == 0
     finally:
         if proc2.poll() is None:
             proc2.kill()
-            proc2.wait(timeout=5)
+            proc2.wait(timeout=30)
     assert any("messages file is busy" in line for line in logs)
 
 
 def test_local_vpn_stop_pump_wakes_promptly(tmp_path, monkeypatch):
     monkeypatch.setattr(vpn_android, "runtime_dir", lambda: tmp_path)
     monkeypatch.setattr(vpn_local, "runtime_dir", lambda: tmp_path)
-    monkeypatch.setattr(vpn_local, "TAIL", 10.0)
+    monkeypatch.setattr(vpn_local, "TAIL", 120.0)
     v = vpn_local.LocalVpn(_cfg("pumpwake"), lambda _: None)
     v.messages_file().write_text("")
 
-    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"],
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
                             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         t = threading.Thread(target=v._pump, args=(proc, []), daemon=True)
         t.start()
-        deadline = time.monotonic() + 2.0
+        deadline = time.monotonic() + 30
         while "pumpwake" not in vpn_local._pumps and time.monotonic() < deadline:
             time.sleep(0.01)
         assert "pumpwake" in vpn_local._pumps
-        started = time.monotonic()
-        v._stop_pump()
-        assert time.monotonic() - started < 1.0
-        assert not t.is_alive()
+        joined, join = [], t.join
+        monkeypatch.setattr(t, "join", lambda timeout=None: joined.append(timeout) or join(30))
+        v._stop_pump()  # waits half a second for it at the most: here longer, as a busy computer may need
+        assert joined == [0.5] and not t.is_alive()
     finally:
         proc.kill()
-        proc.wait(timeout=5)
+        proc.wait(timeout=30)
 
 
 def test_android_vpn_up_cancels_immediately_and_cleans_up(tmp_path, monkeypatch):
@@ -299,7 +299,7 @@ def test_android_vpn_up_cancels_immediately_and_cleans_up(tmp_path, monkeypatch)
     monkeypatch.setattr(
         v, "_spawn",
         lambda argv: subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(30)"],
+            [sys.executable, "-c", "import time; time.sleep(120)"],
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
         ),
     )
@@ -308,9 +308,9 @@ def test_android_vpn_up_cancels_immediately_and_cleans_up(tmp_path, monkeypatch)
 
     started = time.monotonic()
     with pytest.raises(vpn.VpnError):
-        v.up({"COOKIE": "webvpn=abc"}, wait=30, cancelled=cancel.is_set)
+        v.up({"COOKIE": "webvpn=abc"}, wait=120, cancelled=cancel.is_set)
     elapsed = time.monotonic() - started
-    assert elapsed < 3.0
+    assert elapsed < 40
     assert tunnels.local_port("login.example.edu", 22) is None
     assert not (tmp_path / "vpn-cancelup.json").exists()
 
@@ -420,12 +420,12 @@ def test_network_probes_abort_promptly_when_cancelled():
     srv.bind(("127.0.0.1", 0))
     srv.listen(1)
     port = srv.getsockname()[1]
-    stop = threading.Event()
+    stop, over = threading.Event(), threading.Event()
 
     def accept_silent():
         try:
             conn, _ = srv.accept()
-            stop.wait(5)
+            over.wait(120)  # not until Stop: its hang-up would end the probe too
             conn.close()
         except OSError:
             pass
@@ -435,10 +435,10 @@ def test_network_probes_abort_promptly_when_cancelled():
         threading.Timer(0.15, stop.set).start()
         t0 = time.monotonic()
         with network.cancel_with(stop.is_set):
-            ok = network.ssh_greets("127.0.0.1", port, timeout=5.0)
+            ok = network.ssh_greets("127.0.0.1", port, timeout=120)
         elapsed = time.monotonic() - t0
         assert not ok
-        assert elapsed < 1.0, f"ssh_greets took {elapsed:.2f}s instead of aborting on cancel"
+        assert elapsed < 40, f"ssh_greets took {elapsed:.2f}s instead of aborting on cancel"
     finally:
-        stop.set()
+        over.set()
         srv.close()

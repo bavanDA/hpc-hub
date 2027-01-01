@@ -1,4 +1,4 @@
-import { X } from 'lucide-react'
+import { MessageSquare, SquareTerminal, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import '@xterm/xterm/css/xterm.css'
@@ -7,8 +7,6 @@ import { t } from '../../i18n'
 import { useGo } from '../../nav'
 import { ChatTitle } from '../chat/ChatTitle'
 import { ChatView } from '../chat/ChatView'
-import { offersRestart } from '../chat/restart'
-import { RestartButton } from '../chat/RestartButton'
 import { FileView } from '../chat/FileView'
 import { openSpot } from '../chat/openSpot'
 import { chatAgentOf } from '../chat/agents'
@@ -44,6 +42,7 @@ export function TerminalView({ tab, shown, rail = false, plain = false }: { tab:
   const toast = useToast()
   const go = useGo()
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  if (menu && !shown) setMenu(null)  // another tab came to the front: its menu would stand over that one
   const agent = !plain && tab.cluster !== '' ? chatAgentOf(tab.session) : null  // Claude's, ChatGPT's (chat/agents.ts)
   const chats = !!agent
   const [view, setViewState] = useState<'chat' | 'terminal'>(() => chats ? lastView() : 'terminal')
@@ -54,6 +53,7 @@ export function TerminalView({ tab, shown, rail = false, plain = false }: { tab:
     if (v === 'terminal') requestAnimationFrame(() => { tab.fit.fit(); tab.term.focus() })
   }
   const chat = chats && view === 'chat'
+  const [slot, setSlot] = useState<HTMLElement | null>(null)  // in the tab's one top bar: the terminal's own jumps
   // its session isn't running (its node gone, ended, or coming back): a card says so, the bar under it too
   const facts = useTabFacts(tab)
   const dead = isDead(facts.mark)
@@ -95,9 +95,11 @@ export function TerminalView({ tab, shown, rail = false, plain = false }: { tab:
   const toggle = chats && (
     <div role="group" aria-label={t('terminals.view.view')} className="flex shrink-0 rounded-lg border border-line-strong p-0.5">
       {(['chat', 'terminal'] as const).map((v) => (
-        <button key={v} aria-pressed={view === v} onClick={() => setView(v)}
-          className={`h-7 rounded-md px-3 text-sm ${view === v ? 'bg-selected font-semibold' : 'text-dim hover:bg-hover'}`}>
-          {v === 'chat' ? t('terminals.view.chat') : t('terminals.view.terminal')}</button>
+        <button key={v} aria-pressed={view === v} onClick={() => setView(v)} title={v === 'chat' ? t('terminals.view.chat') : t('terminals.view.terminal')}
+          className={`h-7 rounded-md px-3 text-sm group-data-tiny/bar:px-2 ${view === v ? 'bg-selected font-semibold' : 'text-dim hover:bg-hover'}`}>
+          {v === 'chat' ? <MessageSquare size={15} aria-hidden className="hidden group-data-tiny/bar:block" />
+            : <SquareTerminal size={15} aria-hidden className="hidden group-data-tiny/bar:block" />}
+          <span className="group-data-tiny/bar:sr-only">{v === 'chat' ? t('terminals.view.chat') : t('terminals.view.terminal')}</span></button>
       ))}
     </div>
   )
@@ -122,15 +124,11 @@ export function TerminalView({ tab, shown, rail = false, plain = false }: { tab:
           <IconButton icon={X} label={t('terminals.view.dismiss')} size={14} onClick={() => dismiss(tab, b.id)} />
         </div>
       ))}
-      {chats && !chat && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-2">{toggle}{title}
-          {/* the agent started again in this session, same chat; not while its session is over or coming back */}
-          {offersRestart(tab, card) && agent && <><span className="flex-1" /><RestartButton tab={tab} who={agent.name} /></>}</div>
-      )}
       <div className="relative flex min-h-0 flex-1 flex-col">
-        {rail ? <HistoryFrame tab={tab} shown={shown}>{terminal}</HistoryFrame> : terminal}
-        {chat && <ChatView tab={tab} shown={shown} title={title} toggle={toggle} over={isDead(facts.mark)}
-          onTerminal={() => setView('terminal')} />}
+        {/* one top bar for both views: the chat's. Over the terminal, only the bar of it shows */}
+        {chats && <ChatView tab={tab} shown={shown && chat} terminal={!chat} barShown={shown} slot={setSlot} title={title} toggle={toggle}
+          over={isDead(facts.mark)} onTerminal={() => setView('terminal')} />}
+        {rail ? <HistoryFrame tab={tab} shown={shown} slot={chats ? slot : undefined}>{terminal}</HistoryFrame> : terminal}
         {card && <EndDock tab={tab} facts={facts} />}
       </div>
       {tab.session && tab.cluster && (card ? <DeadBar facts={facts} />
@@ -138,8 +136,8 @@ export function TerminalView({ tab, shown, rail = false, plain = false }: { tab:
       {viewing && shown && <FileView cluster={tab.cluster} path={viewing} onClose={closeView}
         onCode={() => { setViewing(null); go('code', { cluster: tab.cluster, path: viewing }) }}
         onFolder={() => { setViewing(null); go('files', { cluster: tab.cluster, path: parent(viewing) }) }} />}
-      {menu && (
-        <Popover x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
+      {menu && shown && (
+        <Popover key={`${menu.x},${menu.y}`} x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
           <MenuItem onClick={() => { setMenu(null); copy(tab, toast) }}>{t('common.copy')}</MenuItem>
           <MenuItem onClick={() => { setMenu(null); paste(tab, toast); tab.term.focus() }}>{t('terminals.view.paste')}</MenuItem>
           <MenuItem onClick={() => { setMenu(null); tab.term.selectAll() }}>{t('terminals.view.selectAll')}</MenuItem>

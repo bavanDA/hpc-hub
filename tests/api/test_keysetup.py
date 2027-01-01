@@ -62,7 +62,7 @@ def setup(monkeypatch, tmp_path):
 
 
 def wait_state(cluster, *states):
-    end = time.monotonic() + 5
+    end = time.monotonic() + 30
     while time.monotonic() < end:
         got = keysetup.status(cluster)
         if got["state"] in states:
@@ -107,7 +107,7 @@ def test_stop(setup):
     gate = threading.Event()  # the sign-in window stays open until the test has pressed Stop
     h = hub_mod._hub
     shown = h.web_login
-    h.web_login = lambda *a, **k: (gate.wait(5), shown(*a, **k))[1]
+    h.web_login = lambda *a, **k: (gate.wait(120), shown(*a, **k))[1]
     keysetup.start("sdsc")
     keysetup.stop("sdsc")
     assert keysetup.status("sdsc")["state"] == "stopped"

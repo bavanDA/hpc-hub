@@ -7,7 +7,7 @@ export function Contents({ heads, at, onGo, onClose }:
   const box = useOutside(onClose)
   const top = Math.min(...heads.map((h) => h.b.level))
   return (
-    <nav ref={box} aria-label={t('latex.reader.contents.label')} className="absolute top-2 left-2 z-30 max-h-[min(70%,560px)] w-[340px]
+    <nav ref={box} aria-label={t('latex.reader.contents.label')} className="on-top absolute top-2 left-2 z-30 max-h-[min(70%,560px)] w-[340px]
       max-w-[calc(100%-16px)] overflow-y-auto rounded-xl bg-raised p-1.5 text-sm shadow-[var(--shadow-menu)]">
       {heads.map(({ b, i }) => (
         <button key={i} onClick={() => onGo(i)} aria-current={i === at || undefined}

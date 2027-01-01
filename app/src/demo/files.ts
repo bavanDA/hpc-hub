@@ -1,10 +1,11 @@
 // Demo data for the Files page: a made-up home folder on every cluster, and two copies in the list.
+import { pictureAt } from './pictures'
 import type { CopyPlan, Entry, FileData, Listing, Place, Transfer } from '../types/files'
 
 const now = Math.floor(Date.now() / 1000)
 const HOUR = 3600, DAY = 24 * HOUR
 const HOME = '/home/jdoe'
-const THESIS = '/mmfs1/project/mygroup/jdoe/thesis'
+const THESIS = '/mmfs1/project/mygroup/jdoe/heatwave'
 
 const d = (name: string, age: number): Entry => ({ name, kind: 'd', size: 4096, mtime: now - age })
 const f = (name: string, size: number, age: number): Entry => ({ name, kind: 'f', size, mtime: now - age })
@@ -12,13 +13,13 @@ const f = (name: string, size: number, age: number): Entry => ({ name, kind: 'f'
 const TREE: Record<string, Entry[]> = {
   [HOME]: [
     d('data', 3 * DAY), d('envs', 40 * DAY), d('notebooks', 2 * HOUR), d('projects', 5 * HOUR),
-    d('slurm-logs', 20 * 60), d('.cache', 9 * DAY), f('.bashrc', 1_204, 120 * DAY), f('README.md', 2_310, 6 * DAY),
+    d('slurm-logs', 20 * 60), d('paper-reading', HOUR), d('.cache', 9 * DAY), f('.bashrc', 1_204, 120 * DAY), f('README.md', 2_310, 6 * DAY),
     f('train.py', 8_942, 35 * 60), f('run_job.sbatch', 612, 50 * 60), f('loss_curve.png', 184_220, 3 * HOUR),
     f('paper_draft.pdf', 2_481_903, 2 * DAY), f('results.tar.gz', 1_532_884_112, 4 * DAY),
     f('slurm-123456.out', 48_311, 12 * 60), f('environment.yml', 734, 40 * DAY), f('metrics.csv', 96_120, 3 * HOUR),
   ],
   [`${HOME}/projects`]: [
-    d('climate-model', 5 * HOUR), d('protein-fold', 12 * DAY), d('thesis', 400 * DAY), f('notes.txt', 3_120, DAY),
+    d('climate-model', 5 * HOUR), d('protein-fold', 12 * DAY), d('heatwave', 400 * DAY), f('notes.txt', 3_120, DAY),
   ],
   [`${HOME}/projects/climate-model`]: [
     d('src', 5 * HOUR), d('data', 2 * DAY), d('results', 6 * HOUR), d('checkpoints', 6 * HOUR),
@@ -34,10 +35,12 @@ const TREE: Record<string, Entry[]> = {
   [`${HOME}/envs`]: [d('torch', 40 * DAY), d('jax', 60 * DAY)],
   [`${HOME}/.cache`]: [],
   [THESIS]: [
-    d('src', 2 * HOUR), d('data', 6 * DAY), d('results', 40 * 60), d('slurm-logs', 25 * 60),
+    d('src', 2 * HOUR), d('data', 6 * DAY), d('figures', HOUR), d('results', 40 * 60), d('slurm-logs', 25 * 60),
     f('README.md', 1_845, 9 * DAY), f('train.py', 1_204, 30 * 60), f('run.slurm', 702, 5 * HOUR),
     f('config.yaml', 1_310, 5 * HOUR), f('environment.yml', 734, 40 * DAY),
   ],
+  [`${THESIS}/figures`]: [f('scores.csv', 213, 2 * HOUR), f('fig2_skill.png', 32_898, HOUR), f('fig2_skill.py', 2_310, HOUR)],
+  [`${HOME}/paper-reading`]: [f('graphcast.pdf', 9_812_404, DAY), f('graphcast.txt', 214_300, DAY), f('notes.md', 2_204, HOUR)],
   [`${THESIS}/src`]: [f('model.py', 6_120, 2 * HOUR), f('data.py', 3_410, DAY), f('metrics.py', 1_980, 3 * DAY)],
   [`${THESIS}/data`]: [d('raw', 30 * DAY), d('processed', 6 * DAY)],
   [`${THESIS}/results`]: [f('metrics.csv', 96_120, 40 * 60), f('loss_curve.png', 184_220, 40 * 60)],
@@ -200,6 +203,8 @@ function list({ path = '' }: { path?: string }): Listing {
 
 function read({ path }: { path: string }): FileData {
   const name = path.split('/').pop() ?? ''
+  const picture = pictureAt(path)
+  if (picture) return { kind: 'image', mime: 'image/webp', size: picture.length, data: picture, cut: false }
   if (/\.(png|jpe?g|gif|svg|webp)$/i.test(name)) {
     return { kind: 'image', mime: 'image/svg+xml', size: 1, data: chart(), cut: false }
   }

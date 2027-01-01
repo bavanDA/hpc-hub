@@ -29,7 +29,10 @@ UNREACHABLE = "unreachable"
 # not have its own command line yet, so that is looked at a few times. 1 is never a program of HPC Hub's, and to kill,
 # -1 is all you run.
 # hh_group: "number:start" of all in the group, and "read" when the programs could be listed. The one that was noted
-# may end before those it started. The group is still the same one as long as a program seen in it before is in it.
+# may end before those it started. The group is still the same one as long as a program seen in it before is in it. It
+# is taken for the same one too when the look just before found one and no new program with the group's number is in it.
+# That can be wrong in one rare case: between two looks (0.1 to 0.6 s) all of the old group ended, its number came round
+# again, and the new group's first program started another and ended. That other one, yours too, is then asked to end.
 # hh_look: hh_now=hh_group, and where nobody is in it a second look: one that starts another and ends can be missed.
 SH = r'''hh_at() {
   case ${1:-} in ''|0*|1|*[!0-9]*) return 0 ;; esac
@@ -83,10 +86,11 @@ hh_look() {
   case $hh_now in *:*) ;; *read*) sleep 0.1; hh_now=$(hh_group) ;; esac
 }
 hh_ask() {
-  hh_seen=$(hh_group); hh_n=0
+  hh_seen=$(hh_group); hh_n=0; hh_last=0
   while :; do
     case $hh_n in 0|5|9|13|17)
-      if kill -s TERM -- "-$hh_pid" 2>/dev/null; then :  # -s: dash takes no -- after -TERM
+      if kill -s TERM -- "-$hh_pid" 2>/dev/null; then  # -s: dash takes no -- after -TERM
+        [ "$hh_n" -gt 0 ] || hh_seen="$hh_seen $(hh_group)"  # and any that began since the first look
       else  # it has no group of its own: the number alone, while it is still that program's
         case "$hh_n $hh_seen" in 0*|*[!0-9]"$hh_pid":*) kill -TERM "$hh_pid" 2>/dev/null ;; *) false ;; esac ||
           [ "$hh_n" -gt 0 ] || { hh_is=gone; return 1; }
@@ -100,8 +104,10 @@ hh_ask() {
         case $hh_a in *:*) case " $hh_now " in *[!0-9]"$hh_a"[!0-9]*) hh_left=1 ;; esac ;; esac
       done
       case $hh_now in *:*) ;; *) hh_is=stopped; return 0 ;; esac
-      [ -n "$hh_left" ] || { hh_is=running; return 1; }  # only others: they aren't asked
-      hh_seen=$hh_now ;;
+      [ -n "$hh_left" ] || case "$((hh_n - hh_last)) $hh_now " in
+        1*[!0-9]"$hh_pid":*|[!1]*|1[0-9]*) hh_is=running; return 1 ;;  # they can be others: they aren't asked
+      esac
+      hh_seen=$hh_now; hh_last=$hh_n ;;
     esac
     [ "$hh_n" -lt 20 ] || { hh_is=running; return 1; }
   done

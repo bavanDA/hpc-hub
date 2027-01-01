@@ -14,6 +14,7 @@ import pytest
 from hpc_hub.backup import copy, plan, scan
 from hpc_hub.backup.model import Destination, Purge
 from hpc_hub.core.config import ComputeProfile
+from tests.helpers import until
 
 from .conftest import SBATCH, put, snapshot
 
@@ -237,18 +238,14 @@ def test_a_scan_runs_on_the_node_without_a_new_job(cluster):
 
 def test_cancelling_stops_a_scan_on_the_node(cluster):
     scan_id = scan.new_id()
-    job = "#!/bin/bash\nsleep 30\necho done > state\n"
+    job = "#!/bin/bash\nsleep 120\necho done > state\n"
     cluster.run(scan.start_command(scan_id, {"id": scan_id}, job, on_node=True))
     d = work(cluster, scan_id)
     pid = (d / "pid").read_text().strip()
     time.sleep(0.2)
     cluster.run(scan.cancel_command(scan_id))
     assert (d / "state").read_text().strip() == "cancelled"
-    for _ in range(100):
-        if subprocess.run(["kill", "-0", pid], capture_output=True).returncode:
-            return
-        time.sleep(0.05)
-    raise AssertionError("the scan is still running")
+    assert until(lambda: subprocess.run(["kill", "-0", pid], capture_output=True).returncode), "it still runs"
 
 
 def test_a_file_that_changed_during_the_copy_goes_where_its_folder_goes(cluster):

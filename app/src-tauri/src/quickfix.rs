@@ -160,7 +160,7 @@ pub struct QuickFix {
 impl QuickFix {
     /// Which fix to use for this start, if any. Release builds only; a debug build serves the dev server.
     pub fn choose(identifier: &str, version: &str) -> Option<QuickFix> {
-        if cfg!(debug_assertions) {
+        if cfg!(debug_assertions) || crate::testapp::TEST_APP {
             return None;
         }
         Some(Self::at(
@@ -402,7 +402,9 @@ mod tests {
     #[test]
     fn the_key_is_the_update_key() {
         let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        assert_eq!(conf["plugins"]["updater"]["pubkey"].as_str(), Some(PUBKEY));
+        let key = conf["plugins"]["updater"]["pubkey"].as_str();
+        // HPC Hub Dev has an update key of its own, and takes no quick fixes (build.yml, "A test build's own name")
+        assert_eq!(key == Some(PUBKEY), !crate::testapp::TEST_APP, "{key:?}");
     }
 
     #[test]

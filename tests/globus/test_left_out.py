@@ -6,7 +6,6 @@ met inside a folder is left out."""
 import fnmatch
 import os
 import shutil
-import time
 import urllib.parse
 from pathlib import Path
 
@@ -15,7 +14,7 @@ import pytest
 from hpc_hub.core.text import t
 from hpc_hub.files import transfer
 from hpc_hub.globus import api as globus
-from tests.helpers import LocalShell, names_on, on_linux_cluster
+from tests.helpers import LocalShell, cpu_seconds, names_on, on_linux_cluster
 
 
 class Service:
@@ -212,9 +211,9 @@ def test_a_part_of_the_list_is_not_taken_for_all_of_it(service, tmp_path, monkey
 def test_thousands_left_out_of_a_long_list_take_no_time(monkeypatch):
     found = [{"name": f"f{i}", "type": "file"} for i in range(99_999)]
     monkeypatch.setattr(globus, "_http", lambda *a, **k: {"DATA": found})
-    start = time.monotonic()
+    start = cpu_seconds()
     assert len(client()._rest("a", "/x", [f"f{i}" for i in range(0, 99_999, 10)])) == 89_999
-    assert time.monotonic() - start < 5  # 0.1 seconds here; name by name it took over 15
+    assert cpu_seconds() - start < 5  # 0.1 seconds here; name by name it took over 15
 
 
 @pytest.mark.parametrize("name", ["code/keys.env", "", ".", ".."])

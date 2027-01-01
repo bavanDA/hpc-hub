@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from hpc_hub.core import credentials, reset
+from tests.helpers import until
 
 
 @pytest.fixture
@@ -47,10 +48,7 @@ def test_never_outside_the_home_or_the_home_itself(home):
 def test_folders_go_after_the_app_quits(home):
     places = reset.places()
     reset.after_quit(places, [], app_pid=999999999)  # no such process: it has quit
-    for _ in range(60):
-        if not any(p.exists() for p in places):
-            break
-        time.sleep(0.1)
+    until(lambda: not any(p.exists() for p in places))
     assert not any(p.exists() for p in places)
     assert (home / ".ssh" / "id_ed25519").exists() and (home / ".config" / "other-app").exists()
 
@@ -190,10 +188,7 @@ def test_folders_wait_for_every_app_process(home):
     time.sleep(1)
     assert all(p.exists() for p in places), "removed while the app still ran"
     sleeper.wait()
-    for _ in range(60):
-        if not any(p.exists() for p in places):
-            break
-        time.sleep(0.1)
+    until(lambda: not any(p.exists() for p in places))
     assert not any(p.exists() for p in places)
 
 

@@ -4,6 +4,7 @@ import { t } from '../../i18n'
 import type { Project } from '../../types/projects'
 import { useClusters } from '../clusters/store'
 import { hasSeveralClusters } from '../multirun/picks'
+import { useSeveral } from '../multirun/switch'
 import { EButton } from '../e/EButton'
 import { StatusDot } from '../e/StatusDot'
 import { COLUMNS, type Column } from './columns'
@@ -45,7 +46,7 @@ export function ProjectRow({ p, live, act }: { p: Project; live: Live; act: RowA
     }
   }
   const { clusters } = useClusters()
-  const canTurbo = hasSeveralClusters(clusters)
+  const canTurbo = useSeveral() && hasSeveralClusters(clusters)
   return (
     <tr className="border-b border-line hover:bg-hover">
       {COLUMNS.map((c, i) => (

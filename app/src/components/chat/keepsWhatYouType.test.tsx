@@ -19,7 +19,8 @@ vi.resetModules()
 
 type Done = { ok: (v: unknown) => void; no: (e: Error) => void }
 const h = vi.hoisted(() => ({ screen: {} as object, down: '', calls: [] as { method: string; args: Record<string, unknown> }[],
-  waits: new Map<string, unknown[]>(), hold: new Set<string>() }))
+  waits: new Map<string, unknown[]>(), hold: new Set<string>(), toasts: [] as unknown[][] }))
+vi.mock('../useToast', () => ({ useToast: () => (...said: unknown[]) => { h.toasts.push(said); return () => {} } }))
 vi.mock('../markdown/MarkdownView', async () => {
   const { createElement } = await import('react')
   return { MarkdownView: ({ text }: { text: string }) => createElement('p', { 'data-md': '' }, text) }
@@ -53,7 +54,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: say, removeItem: (k: string) => say(k, null),
     get length() { return store.size }, key: (n: number) => [...store.keys()][n] ?? null })
   roots = []
-  Object.assign(h, { screen: IDLE, down: '', calls: [], waits: new Map(), hold: new Set() })
+  Object.assign(h, { screen: IDLE, down: '', calls: [], waits: new Map(), hold: new Set(), toasts: [] })
 })
 afterEach(async () => {
   await reactAct(async () => { for (const r of roots) r.unmount() })
@@ -74,14 +75,14 @@ const TALK: ChatEvent[] = [{ kind: 'user', id: 'u1', text: 'Hi' }, { kind: 'text
 /** The app's code as one window has it. After vi.resetModules() the next one is another window: a tab moved out. */
 const appWindow = async () => ({ ...await import('./ChatView'), ...await import('./useChat'), ...await import('./held'), ...await import('./draft') })
 /** A chat on the page; leave: you look at the terminal or another page, and it is gone from this one. */
-async function open(events = TALK, over = false, from?: Awaited<ReturnType<typeof appWindow>>) {
+async function open(events = TALK, over = false, from?: Awaited<ReturnType<typeof appWindow>>, extra: object = {}) {
   const { ChatView, chatState } = from ?? await appWindow()
   Object.assign(chatState('k'), { events, file: 'f', waiting: false, offset: 9, using: { model: 'claude-opus-5-6', effort: 'high' } })
   const host = (page.page.document as unknown as { createElement: (n: string) => PageElement }).createElement('div')
   page.body.appendChild(host)
   const root = createRoot(host as unknown as HTMLElement)
   roots.push(root)
-  await act(() => root.render(<ChatView tab={tab} shown over={over} title="" toggle="" onTerminal={() => {}} />))
+  await act(() => root.render(<ChatView tab={tab} shown over={over} title="" toggle="" onTerminal={() => {}} {...extra} />))
   await wait(1600)
   const box = () => host.querySelector('textarea')!
   const buttons = () => host.querySelectorAll('button')
@@ -102,6 +103,35 @@ const picture = (name: string) => ({ name, type: 'image/png', arrayBuffer: async
 const waiting = (method: string) => h.waits.get(method) as Done[]
 const sent = () => h.calls.filter((c) => c.method === 'chat.send').map((c) => c.args.text)
 const PATHS = ['a', 'b', 'c'].map((x) => `/home/jdoe/.hpc-hub/pastes/paste-${x}.png`)
+
+describe("what you type in the agent's terminal", () => {
+  const TERMINAL = { shown: false, terminal: true, barShown: true, slot: () => {} }
+  it('never comes into the chat box, and back in Chat only what is still there does', async () => {
+    const from = await appWindow()
+    const c = await open(TALK, false, from, TERMINAL)
+    for (const draft of ['rm -r', 'rm -rf old and then', '']) { h.screen = { ...IDLE, draft }; await wait(7000) }
+    expect(c.typed()).toBe('')
+    h.screen = { ...IDLE, draft: 'half' }
+    await wait(7000)
+    h.screen = { ...IDLE, draft: '' }  // sent there just now: the last look still holds the half
+    const back = (extra: object) => act(() => roots[0].render(<from.ChatView tab={tab} shown over={false} title="" toggle="" onTerminal={() => {}} {...extra} />))
+    await back({ slot: () => {} })
+    await wait(1600)
+    expect(c.typed()).toBe('')
+    await back(TERMINAL)
+    h.screen = { ...IDLE, draft: 'still there' }
+    await wait(7000)
+    await back({ slot: () => {} })
+    await wait(1600)
+    expect(c.typed()).toBe('still there')
+    await back(TERMINAL)
+    h.screen = { ...IDLE, draft: '' }  // gone there (sent, or the agent restarted): yours here stays, never lost
+    await wait(7000)
+    await back({ slot: () => {} })
+    await wait(1600)
+    expect(c.typed()).toBe('still there')
+  })
+})
 
 describe('what you pasted', () => {
   it('is there after a look at another page, in its order, and goes with your message', async () => {
@@ -128,6 +158,17 @@ describe('what you pasted', () => {
 })
 
 describe('a message on its way', () => {
+  it('to an agent that has ended is back in the box, and no bug report is offered', async () => {
+    h.hold.add('chat.send')
+    const c = await open()
+    for (const [kind, offered] of [['agent-ended', { report: false }], ['', {}]] as const) {
+      await c.type('go on')
+      await c.press('Enter')
+      await act(() => waiting('chat.send').at(-1)!.no(Object.assign(new Error('Not sent'), { kind })))
+      expect(c.typed()).toBe('go on')
+      expect(h.toasts.at(-1)).toEqual(['Not sent', { kind: 'error', ...offered }])
+    }
+  })
   it('goes once, however fast Enter comes again', async () => {
     const c = await open()
     await c.type('only once')

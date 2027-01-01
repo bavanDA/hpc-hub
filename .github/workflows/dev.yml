@@ -1,0 +1,33 @@
+name: Dev
+
+# dev is where the work meets: a pull request into it runs only the tests its change needs, on Linux, with the linters
+# and the screen tests. Every test runs on dev each night (nightly.yml), and on the pull request from dev to main (test.yml).
+# A workflow of its own: its checks are named "quick / ...", so none of them, skipped or passed, can stand for one
+# that main requires when a pull request is moved from dev to main.
+on:
+  pull_request:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quick:
+    uses: $/.github/workflows/test.yml  # this repository at this commit
+    with:
+      quick: true
+
+  # the one check that dev requires
+  dev-tests:
+    needs: quick
+    if: ${{ always() }}  # a skipped job would count as passed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: '[ "$QUICK" = success ]'
+        env:
+          QUICK: ${{ needs.quick.result }}

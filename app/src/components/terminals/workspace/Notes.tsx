@@ -10,11 +10,11 @@ import { dismissRun } from './run'
 import { getStore, setStore, useStore, type Run } from './store'
 
 /** A finished bring-back, in words: "4 sessions are back on n0057." and whether each agent got its message. */
-function backText(run: Run): string {
+export function backText(run: Run): string {
   const n = run.done.length
   const total = run.picks.length
   if (n < total) return t('terminals.bringBack.banner.backSome', { n, total, node: run.node })
-  return run.picks.some((p) => chatOf(p.session) && p.message.trim())
+  return !run.unsent && run.picks.some((p) => chatOf(p.session) && p.message.trim())
     ? tn('terminals.bringBack.banner.backMessaged', n, { node: run.node })
     : tn('terminals.bringBack.banner.back', n, { node: run.node })
 }
@@ -43,23 +43,29 @@ function Bar({ icon, children, onOk }: { icon: React.ReactNode; children: React.
 function RunBar({ run }: { run: Run }) {
   const secs = useSeconds(run.since, run.phase === 'wait')
   if (run.phase === 'wait') {
+    if (run.picks.every((p) => p.here)) {  // no node to wait for: only for the connection
+      return <Bar icon={<Spinner />}>{t('terminals.bringBack.banner.waitingHere', { cluster: clusterLabel(run.cluster) })}</Bar>
+    }
     return <Bar icon={<Spinner />}>{run.job ? t('terminals.bringBack.banner.waitingJob', { job: run.job, secs })
       : t('terminals.bringBack.banner.waiting', { secs })}</Bar>
   }
   if (run.phase === 'node') {
+    if (!run.node) return <Bar icon={<Spinner />}>{t('terminals.bringBack.banner.bringingHere')}</Bar>
     return <Bar icon={<Spinner />}>{t('terminals.bringBack.banner.bringing', { node: run.node,
       done: run.done.length + run.failed.length, total: run.picks.length })}</Bar>
   }
   return <Bar icon={<Check size={16} className="shrink-0" />} onOk={() => dismissRun(run.cluster)}>{backText(run)}</Bar>
 }
 
-/** Over the open tabs: a bring-back on its way or just done, and the tabs another computer kept, opened here. */
-export function BringBackBanners() {
+/** Over the open tabs: a bring-back on its way or just done, and the tabs another HPC Hub kept, opened here. The
+ *  second is about one cluster's tabs, so it shows over those only. cluster: the one of the tab you see; null: a page
+ *  that lists every cluster (the phone's). */
+export function BringBackBanners({ cluster }: { cluster: string | null }) {
   const { runs, elsewhere } = useStore()
   return (
     <>
       {Object.values(runs).map((run) => <RunBar key={run.cluster} run={run} />)}
-      {Object.keys(elsewhere).filter((c) => elsewhere[c]).map((c) => (
+      {Object.keys(elsewhere).filter((c) => elsewhere[c] && (cluster === null || c === cluster)).map((c) => (
         <Bar key={`e-${c}`} icon={<CloudCheck size={16} className="shrink-0 text-dim" />}
           onOk={() => setStore({ elsewhere: { ...getStore().elsewhere, [c]: false } })}>
           {t('terminals.bringBack.banner.elsewhere', { cluster: clusterLabel(c) })}</Bar>
@@ -68,7 +74,7 @@ export function BringBackBanners() {
   )
 }
 
-/** The tag by a cluster's name in Sessions once its kept tabs opened here from another computer. */
+/** The tag by a cluster's name in Sessions once its kept tabs opened here from another HPC Hub. */
 export function SameTag({ cluster }: { cluster: string }) {
   const { elsewhere } = useStore()
   if (!elsewhere[cluster]) return null
@@ -98,7 +104,9 @@ export function ClusterBringNote({ cluster, node }: { cluster: string; node: str
     )
   }
   if (run?.phase === 'wait') {
-    return <p className={box}>{tn('terminals.bringBack.cardNote.waiting', run.picks.length)}</p>
+    return <p className={box}>{run.picks.every((p) => p.here)
+      ? t('terminals.bringBack.banner.waitingHere', { cluster: clusterLabel(cluster) })
+      : tn('terminals.bringBack.cardNote.waiting', run.picks.length)}</p>
   }
   if (node || !w?.offered.length) return null
   const last = lastNode(w)

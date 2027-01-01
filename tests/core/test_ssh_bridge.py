@@ -7,6 +7,7 @@ import sys
 import threading
 
 from hpc_hub.core import ssh_bridge
+from tests.helpers import closed_port
 
 
 class Std:
@@ -86,9 +87,7 @@ def test_what_the_backend_said_is_shown_though_the_request_could_not_be_sent(mon
 def test_usage_and_no_backend(monkeypatch):
     _, err = _streams(monkeypatch)
     assert ssh_bridge.main(["exec"]) == 2 and b"usage" in err.getvalue()
-    with socket.create_server(("127.0.0.1", 0)) as s:
-        port = s.getsockname()[1]
-    assert ssh_bridge.main([str(port), "exec", "true"]) == 255 and b"Not connected" in err.getvalue()
+    assert ssh_bridge.main([str(closed_port()), "exec", "true"]) == 255 and b"Not connected" in err.getvalue()
 
 
 def test_argv_runs_this_file_alone():

@@ -1,32 +1,25 @@
-// Demo data for the tabs kept on a cluster (~/.hpc-hub/workspace.json): on Wulver, a Claude tab running on n0042,
-// and from job 123400 on n0031, which ran out of time 25 minutes ago, a Claude chat, a ChatGPT chat and a shell that
-// died with it, and "data prep", which finished by itself before. Saved last by another computer, so the tabs open
-// with its note. ?nonode (no node yet): the cluster card offers Get one, and its window lists them under Bring back.
+// Demo data for the tabs kept on a cluster (~/.hpc-hub/workspace.json): on Wulver, one research project with Claude,
+// ChatGPT, Antigravity and a terminal open on n0042.
 import type { KeptTab, Workspace } from '../components/terminals/workspace/types'
 import type { Command } from '../types/terminals'
 import { demoNode } from './clusters'
 
 const now = Math.floor(Date.now() / 1000)
-const THESIS = '/mmfs1/project/mygroup/jdoe/thesis'
+const PROJECT = '/mmfs1/project/mygroup/jdoe/heatwave'
 
 const tab = (session: string, title: string, fields: Partial<KeptTab>): KeptTab =>
-  ({ session, kind: 'tmux', title, color: '', node: 'n0031', job: '123400', folder: '/home/jdoe/survey',
-    state: 'gone', ended: now - 1500, ...fields })
+  ({ session, kind: 'tmux', title, color: '', node: 'n0042', job: '123456', folder: '/home/jdoe',
+    state: 'live', ended: 0, ...fields })
 
 const spaces: Record<string, Workspace> = {
   wulver: {
     tabs: [
-      tab('hpchub-claude-123456-3f2a9c1e', 'Claude · thesis', { color: '#d97757', node: 'n0042', job: '123456',
-        folder: THESIS, state: 'live', ended: 0 }),
-      tab('hpchub-claude-123400-ab12cd34', 'Claude · survey', { color: '#d97757' }),
-      tab('hpchub-codex-123400-cd34ef56', 'ChatGPT · notes', { color: '#10a37f', folder: '/home/jdoe/notes' }),
-      tab('hpchub-term-1201-090000', 'bootstrap', {}),
-      tab('hpchub-term-1201-080000', 'data prep', { folder: '/home/jdoe/survey/data', state: 'ended',
-        ended: now - 2700 }),
+      tab('hpchub-claude-123456-3f2a9c1e', 'Claude · heatwave', { color: '#d97757', folder: PROJECT }),
+      tab('hpchub-codex-123456-cd34ef56', 'ChatGPT · paper-reading', { color: '#10a37f', folder: '/home/jdoe/paper-reading' }),
+      tab('hpchub-agy-123456-9b1c77d2', 'Antigravity · figures', { color: '#4285f4', folder: `${PROJECT}/figures` }),
+      tab('hpchub-term-1231-091400', 'Terminal 09:14', { folder: PROJECT }),
     ],
-    jobs: { 123400: { state: 'TIMEOUT', end: now - 1500, cpus: 8, mem_gb: 32, time: '04:00:00', partition: 'general',
-      node: 'n0031' } },
-    offered: [], last: '', by: 'demo0other', updated: now - 600,
+    jobs: {}, offered: [], last: '', by: '', updated: now - 600,
   },
 }
 

@@ -18,7 +18,7 @@ import { VersionPicker } from '@shared/components/latex/history/versions/Version
 import { Spinner } from '@shared/components/ui/Spinner'
 import { copyText } from '@shared/components/terminals/xterm'
 import { t, tn, tx } from '@shared/i18n'
-import type { About, Changes, GitState, HCommit, Refs, SavedVersion } from '@shared/types/history'
+import type { About, Changes, GitState, HCommit, Refs, Restored, SavedVersion } from '@shared/types/history'
 import { Button, ConfirmDialog, Segments, useToast } from '../../../ui'
 import { DiffRows } from './DiffRows'
 import { DraftCard } from './DraftCard'
@@ -263,8 +263,8 @@ function SavedHead({ p, version, changes, switcher, onRestored }: { p: DetailPro
   }
   const restore = async () => {
     try {
-      await git('restore', where, { version: version.hash })
-      toast(t('phone.history.detail.restored'))
+      const { kept } = await git<Restored>('restore', where, { version: version.hash })
+      toast(kept?.length ? t('phone.history.detail.restoredBut', { files: kept.join(', ') }) : t('phone.history.detail.restored'))
       onRestored()
     } catch (e) { toast(lastLine((e as Error).message), { kind: 'error' }) }
   }

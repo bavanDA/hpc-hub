@@ -230,6 +230,20 @@ def _fresh_tabs(monkeypatch):
     monkeypatch.setattr(chat_codex, "_turn", {})
 
 
+def test_a_look_that_fails_is_not_tried_again_at_once(monkeypatch):
+    looks = []
+
+    def find(ssh, session, title=""):
+        looks.append(session)
+        raise RuntimeError("Permission denied")
+
+    monkeypatch.setattr(codex_where, "find", find)
+    with pytest.raises(RuntimeError, match="Permission"):
+        chat_codex.read(None, "hpchub-codex-1700001-143000")
+    assert chat_codex.read(None, "hpchub-codex-1700001-143000") == {"waiting": True}
+    assert len(looks) == 1
+
+
 def test_until_codex_writes_it_waits_and_looks_only_now_and_then(monkeypatch):
     monkeypatch.setattr(chat_codex, "_looked", {})  # a fresh tab, whatever ran before in this process
     looks = []

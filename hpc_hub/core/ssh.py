@@ -90,6 +90,7 @@ CHANNEL = "hpc-hub-channel"  # argv(tty=True) of a login no local ssh can ride: 
 REFUSED = "Session open refused by peer"
 REFUSED_WAITS = (0.5, 1.5, 3)
 CHECK = ": the connection check"  # does nothing: ClusterSession.healthy and network.link_works send it to on_login
+EXCUSED = "no answer yet, but data moves"  # its stderr when a big transfer holds it up (ssh_async._check)
 PLACE_WAIT = 15.0  # seconds a command of up to a minute waits for a place to start in (place_wait)
 NO_SHELL_WAIT = 45.0  # the same while no quick shell is open: then PLAIN_SESSIONS commands run at once, not 12 more
 PLAIN_SESSIONS = 4  # plain ssh commands at once: with the fast shells and terminals, under the server's MaxSessions

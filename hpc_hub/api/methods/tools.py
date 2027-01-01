@@ -204,7 +204,7 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
         c.remote = bool(remote_control)
     if picked:
         c.compute = picked
-    if not chat_id:
+    if not chat_id and not session_node:  # the folder you chose, not one a session came back in
         c.workdir = folder
     hub().save_clusters()
 
@@ -311,63 +311,6 @@ def agent_restart(cluster: str, session: str, node: str = "", title: str = "", f
 def _default_command(a: catalog.Agent) -> str:
     from ...core.cluster_settings import ClusterConfig
     return getattr(ClusterConfig(id="x", name="x"), a.id).command or a.id
-
-
-# ~/.local/bin, where the installers put the agents, on the PATH of interactive shells when it isn't yet
-PATH_LINE = 'export PATH="$HOME/.local/bin:$PATH"  # added by HPC Hub for its agents'
-
-
-def install_script(a: catalog.Agent) -> str:
-    """What the install terminal runs: the installer, then ~/.local/bin on PATH if a new shell can't find the
-    agent, then sign in so the agent is ready right away. Ends in a shell, so the terminal stays open to read."""
-    login = catalog.LOGIN.get(a.id, "")
-    if login:
-        done = str(t("backend.agents.install.signingIn", name=a.name))
-        ok_msg = shlex.quote(str(t("backend.agents.install.ready", name=a.name)))
-        retry_msg = shlex.quote(str(t("backend.agents.install.signInUnfinished", name=a.name)))
-        after = (f'export PATH="$HOME/.local/bin:$PATH"; '
-                 f"if {login}; then echo; echo {ok_msg}; else echo; echo {retry_msg}; fi; ")
-    else:
-        done = str(t("backend.agents.install.startAgain", name=a.name))
-        after = ""
-    return installer_script(a.name, catalog.INSTALL[a.id], _default_command(a), done, after=after)
-
-
-def installer_script(name: str, how: str, cmd: str, done: str, path: bool = True, after: str = "") -> str:
-    """A maker's own installer in a terminal (agents, Lean, uv). path: ~/.local/bin goes on PATH in ~/.bashrc when a
-    new shell can't find cmd (off when the installer sets PATH up itself). after: shell commands run right after a
-    successful install (e.g. agent sign-in)."""
-    fix = (f"if ! bash -ic {shlex.quote(f'type -t {cmd}')} >/dev/null 2>&1 </dev/null; then "
-           f"printf '\\n%s\\n' {shlex.quote(PATH_LINE)} >> ~/.bashrc && "
-           "echo && echo 'Added ~/.local/bin to your PATH in ~/.bashrc.'; fi; ") if path else ""
-    return "; ".join([
-        "set -o pipefail",  # a download that fails is a failed install, not bash happily running nothing
-        f"echo {shlex.quote(f'Installing {name} with its official installer, in your home folder:')}",
-        f"echo {shlex.quote('  ' + how)}", "echo",
-        f"if {how}; then {fix}"
-        f"echo; echo {shlex.quote(done)}; {after}"
-        f"else echo; echo {shlex.quote(f'{name} did not install. The lines above say why.')}; fi",
-        "exec bash -l",
-    ])
-
-
-def install_tab(s, key: str, title: str, script: str, color: str = "") -> dict:
-    """A terminal tab on the login node that runs script, so you watch it."""
-    name = f"hpchub-install-{key}-{tmux.stamp()}"
-    line = tmux.open_line(name, f"bash -c {shlex.quote(script)}", title, color)
-    return {"argv": s.ssh.argv(line, tty=True), "name": name, "node": "", "title": title, "color": color}
-
-
-@method("tools.agent_install")
-def agent_install(cluster: str, agent: str) -> dict:
-    """Install the agent with its maker's own installer, in a terminal on the login node, so you watch it. Only
-    in your home folder (~/.local/bin): no root. Then ~/.local/bin goes on your PATH in ~/.bashrc if it isn't."""
-    s = hub().connected(cluster)
-    a = _agent(agent)
-    how = catalog.INSTALL.get(a.id)
-    if not how:
-        raise ValueError(f"HPC Hub doesn't know how to install {a.name}")
-    return install_tab(s, a.id, f"Install {a.name}", install_script(a), tmux.AGENT_COLORS.get(a.id, ""))
 
 
 @method("tools.ask_start", slow=True)

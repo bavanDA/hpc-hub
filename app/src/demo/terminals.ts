@@ -2,7 +2,7 @@
 import type { Command, Link, Listing, TmuxSession } from '../types/terminals'
 
 const now = Math.floor(Date.now() / 1000)
-const THESIS = '/mmfs1/project/mygroup/jdoe/thesis'
+const PROJECT = '/mmfs1/project/mygroup/jdoe/heatwave'
 let opened = 0
 
 function session(name: string, fields: Partial<TmuxSession>): TmuxSession {
@@ -14,25 +14,18 @@ const listings: Record<string, Listing> = {
   wulver: {
     host: 'login01', has_tmux: true, homes: ['/home/jdoe'], nodes: { 123456: 'n0042' },
     sessions: [
-      session('hpchub-claude-123456-3f2a9c1e', { label: 'Claude · thesis', color: '#d97757', agent: 'claude',
+      session('hpchub-claude-123456-3f2a9c1e', { label: 'Claude · heatwave', color: '#d97757', agent: 'claude',
         job: '123456', node: 'n0042', command: 'claude', created: now - 2400, attached: 1,
-        remote: 'https://claude.ai/code/session_abc123', path: THESIS }),
-      session('hpchub-vscode-123456-0900', { label: 'VS Code tunnel', color: '#3584e4', agent: 'vscode',
-        job: '123456', node: 'n0042', command: 'code', created: now - 3000 }),
-      session('hpchub-term-1024-101500', { label: 'Training run', color: '#2ec27e', agent: 'term',
-        command: 'python', created: now - 3 * 3600, path: THESIS }),
-      session('hpchub-term-1024-093000', { label: 'Data prep', agent: 'term', node: 'n0042', command: 'bash',
-        created: now - 5 * 3600, path: `${THESIS}/src` }),
-      session('hpchub-term-1022-200000', { label: 'Finished run', agent: 'term', command: 'bash',
-        created: now - 30 * 3600, path: THESIS }),
-      session('build', { color: '#e5a50a', created: now - 26 * 3600 }),
-      session('4321.notes', { kind: 'screen', label: 'notes', command: '', created: 0 }),
+        remote: 'https://claude.ai/code/session_abc123', path: PROJECT }),
+      session('hpchub-codex-123456-cd34ef56', { label: 'ChatGPT · paper-reading', color: '#10a37f', agent: 'codex',
+        job: '123456', node: 'n0042', command: 'codex', created: now - 5400, path: '/home/jdoe/paper-reading' }),
+      session('hpchub-agy-123456-9b1c77d2', { label: 'Antigravity · figures', color: '#4285f4', agent: 'agy',
+        job: '123456', node: 'n0042', command: 'agy', created: now - 4000, path: `${PROJECT}/figures` }),
+      session('hpchub-term-1231-091400', { label: 'Terminal 09:14', agent: 'term', node: 'n0042', command: 'python',
+        created: now - 1500, path: PROJECT }),
     ],
   },
-  yale: { host: 'bouchet1', has_tmux: true, homes: ['/home/jdoe'], nodes: {}, sessions: [
-    session('hpchub-codex-0930', { label: 'ChatGPT · climate-model', agent: 'codex', command: 'codex',
-      created: now - 1800, path: '/home/jdoe/project/climate-model' }),
-  ] },
+  yale: { host: 'bouchet1', has_tmux: true, homes: ['/home/jdoe'], nodes: {}, sessions: [] },
 }
 
 function scan({ text }: { text: string }): Link[] {
@@ -59,15 +52,17 @@ function command({ session: name, node = '', new: spec }:
 
 export const answers: Record<string, unknown> = {
   'terminals.list': ({ cluster }: { cluster: string }) => {
-    if (!listings[cluster]) throw new Error('Connect first')
-    return listings[cluster]
+    return (listings[cluster] ??= { host: cluster, has_tmux: true, homes: ['/home/jdoe'], nodes: {}, sessions: [] })
   },
   'terminals.command': command,
   'terminals.links': scan,
   'terminals.buffer': '',
   'terminals.page': '/home/jdoe/Downloads/HPC Hub/wulver/pages/design/index.html',
-  'terminals.paste_image': '/home/jdoe/.hpc-hub/pastes/paste-20260101-120000-ab12cd.png',
   'terminals.paste_file': ({ folder, name, path }: { folder: string; name?: string; path?: string }) =>
     `${folder || '/home/jdoe'}/tmp/pasted/${(name || path || '').split('/').pop()}`,
-  'terminals.rename': { note: '' }, 'terminals.stop': null,
+  'terminals.rename': { note: '' }, 'terminals.stop': ({ cluster, session: name }: { cluster: string; session: string }) => {
+    const l = listings[cluster]
+    if (l) l.sessions = l.sessions.filter((x) => x.name !== name)
+    return { note: '' }
+  },
 }

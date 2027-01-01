@@ -74,7 +74,7 @@ export function Terminals({ shown }: { shown: boolean }) {
               <IconBtn icon={RefreshCw} label={t('common.refresh')} onClick={refresh} />
               <Button kind="primary" icon={Plus} onClick={newChat}>{t('phone.sessions.newSession')}</Button>
             </div>
-            <BringBackBanners />
+            <BringBackBanners cluster={null} />
             {!live.length && <div className="h-[50vh]"><EmptyState icon={MessagesSquare}
               title={t('phone.sessions.noneTitle')} text={t('phone.sessions.noneText')} />
             </div>}

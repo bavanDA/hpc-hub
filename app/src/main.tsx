@@ -7,6 +7,7 @@ import { DemoBar } from './components/app/DemoBar'
 import { installPageGuard } from './components/app/pageGuard'
 import { inWebDemo } from './components/app/platform'
 import { installSelectCopy } from './components/app/selectCopy'
+import { installScrollbarsLast } from './components/app/scrollbarsLast'
 import { installTextWrap } from './components/app/textWrap'
 import { fileWindow, tabWindow } from './components/app/windowNumber'
 import { FileWindowPage } from './components/chat/FileWindowPage'
@@ -21,6 +22,7 @@ installCatchers()
 installSelectCopy()
 installPageGuard()
 installTextWrap()
+installScrollbarsLast()
 // the website's demo: a bar on top says it is one, and the app sits under it (index.css .web-demo)
 if (inWebDemo) document.documentElement.classList.add('web-demo')
 

@@ -13,8 +13,8 @@ from ..core import applog
 from ..core.ssh import SshMaster
 from ..core.text import t
 from . import built, github
-from .git import BUILD_FILES, ENV, NO_HOOKS, GitError, names
-from .git_shell import g, marks, rev, run
+from .git import BUILD_FILES, NO_HOOKS, GitError, names
+from .git_shell import feed, g, marks, rev, run
 
 GAP = 300  # seconds between two automatic versions
 KEEP_DAYS = 30
@@ -23,6 +23,26 @@ SETTINGS = ("off", "cluster", "backup")
 SKIP = " ".join(shlex.quote(f":(top,exclude)*.{e}") for e in BUILD_FILES)
 IDENTITY = ('n=$(git config user.name || id -un); e=$(git config user.email || echo "$(id -un)@$(hostname)"); '
             'export GIT_AUTHOR_NAME="$n" GIT_AUTHOR_EMAIL="$e" GIT_COMMITTER_NAME="$n" GIT_COMMITTER_EMAIL="$e"')
+
+# Your branch in $b, also while a push or Get the latest puts its commits on top of the latest (git is on none then)
+BRANCH = ('b=$(git branch --show-current); [ -n "$b" ] || b=$(d=$(git rev-parse --absolute-git-dir); '
+          "sed -n 's#^refs/heads/##p' \"$d/rebase-merge/head-name\" \"$d/rebase-apply/head-name\" 2>/dev/null); ")
+
+# Before a version of $b is kept: git can't have the ref of "main" next to that of "main/two". Such a branch and yours
+# can't both be there either, so its versions go on under your branch's name.
+ROOM = r"""room() {
+  up=refs/hpc-hub/saved/$b; under=$(git for-each-ref --format='%(refname)' "$up/")
+  case $under in *$'\n'*) under= ;; esac
+  while case $up in refs/hpc-hub/saved/*/*) ;; *) false ;; esac; do
+    up=${up%/*}
+    if git rev-parse -q --verify "$up" > /dev/null; then under=$up; fi
+  done
+  [ -n "$under" ] || return 0
+  was=$(git rev-parse "$under") && git update-ref refs/hpc-hub/moving "$was" && git update-ref -d "$under" "$was" &&
+    git update-ref -m "Branch renamed" "refs/hpc-hub/saved/$b" "$was" && git update-ref -d refs/hpc-hub/moving
+}
+[ -z "$b" ] || room
+"""
 
 # A version is saved after every save and compile. By itself: no hook or file monitor, no git in a submodule, and only
 # when every filter there is Git LFS' own.
@@ -47,6 +67,77 @@ NO_SUBMODULES = ("hb_s=$(printf '\\001'); hb_l=$(git ls-files -s -z | LC_ALL=C t
                  'for hb_k in $hb_l; do set -- "$@" ":(exclude,literal)$hb_k"; done; set +f; IFS=$hb_i; ')
 
 
+# Files git ignored when HPC Hub last wrote a .gitignore (<git dir>/hpc-hub/hidden, files_now.py). Yours has the line,
+# the one that came in or an older version may not: such a file would look new, and be in the next version, which can be
+# pushed. Shell: of the names on stdin, one a line as built.py has them, those in the list $hb_hidden or in a folder of
+# it (that one ends with /).
+HIDDEN = ("{ { " + built.LINES + "; } < \"$hb_hidden\" | LC_ALL=C sed 's/^/h/'; LC_ALL=C sed 's/^/n/'; } | "
+          "LC_ALL=C awk " + shlex.quote(
+              '{ k = substr($0, 1, 1); f = substr($0, 2) } k == "h" { h[f] = 1; next } '
+              "f in h { print f; next } { g = f; while (match(g, /\\/[^\\/]*$/)) { g = substr(g, 1, RSTART - 1); "
+              'if ((g "/") in h) { print f; next } } }'))
+# While a sync runs (sync/record.py): the commit you were on, and what it put aside, whose message names the copy with
+# your ignored files
+SYNC_ORIG, SYNC_ASIDE = "refs/worktree/hpc-hub/sync/orig", "refs/worktree/hpc-hub/sync/aside"
+# Shell functions. A step that can change .gitignore first keeps the ones there are in <git dir>/hpc-hub/rules/<id>
+# (files_now.py, hide), until it is over. Of the names in the file $1 (each ./name and a NUL), one a line as built.py
+# has them: hb_before, those that git ignored by any of these; hb_now, those it ignores now. They fail when git can't
+# say, or can't read a list of rules (it only warns then; a .gitignore that is a link it never reads, so that one names
+# nothing). -v -n: git before 2.26 prints a name that a ! rule takes back too. (macOS's own awk ends an expression at
+# a / in brackets.)
+IGNORED = r"""hb_ask() {
+  LC_ALL=C git check-ignore -v -n --no-index -z --stdin < "$1" > "$1.said" 2> "$1.no"
+  [ $? -le 1 ] &&
+    [ -z "$(grep "unable to access" "$1.no" | grep -v ": Too many levels of symbolic links\$")" ] &&
+    LINES < "$1.said" |
+    LC_ALL=C awk 'NR % 4 == 3 { r = $0 } NR % 4 == 0 && r != "" && r !~ /^!/ { print substr($0, 3) }'
+}
+hb_before() {
+  for hb_r in "$gd"/hpc-hub/rules/*/; do
+    [ ! -d "$hb_r" ] || (cd "$hb_r" && export GIT_DIR="$gd" GIT_WORK_TREE="$hb_r" && hb_ask "$1") ||
+      [ ! -d "$hb_r" ] || return 1
+  done
+}
+hb_now() { (unset GIT_INDEX_FILE; cd "$(git rev-parse --show-toplevel)" && hb_ask "$1"); }
+""".replace("LINES <", f"{{ {built.LINES}; }} <")
+# Shell, in the repository with its files now in the index ($head: its last commit): take out what no version may hold.
+# One rule: a file is in it only when it was in git as the step or the sync began, or when git ignores it by none of
+# the rules since: those kept before the step, those now (asked after them: the step may end meanwhile), and the list
+# of names. A file you took out of git (the last commit has it still, but what you write in it since is yours) counts
+# as not in git, and what a sync has in its copy stays out always. $bad is there when a list could not be made: then
+# there is no version, as it could hold such a file.
+LEAVE_HIDDEN = r"""bad="$GIT_INDEX_FILE.bad"; hb_l="$GIT_INDEX_FILE.names"; hb_hidden="$gd/hpc-hub/hidden"
+IGNOREDhb_sorted() { "$@" > "$hb_l.z" && LINES < "$hb_l.z" | LC_ALL=C sort -u; }
+hb_diff() { git diff-index --cached --name-only --no-renames -z "$@"; }
+hb_real() { (unset GIT_INDEX_FILE; hb_diff "$@"); }
+hb_head=${head:-EMPTY}; hb_start=$(git rev-parse -q --verify ORIG) || hb_start=$hb_head
+( set -o pipefail  # a tool that fails must not pass for an empty list
+  hb_sorted hb_diff --diff-filter=d "$hb_head" > "$hb_l.changed" &&
+  hb_sorted hb_diff --diff-filter=A "$hb_start" > "$hb_l.new" &&
+  hb_sorted hb_real --diff-filter=D "$hb_head" >> "$hb_l.new" &&
+  LC_ALL=C sort -u "$hb_l.new" | LC_ALL=C comm -12 - "$hb_l.changed" > "$hb_l.asked" &&
+  LC_ALL=C sed 's#^#./#' "$hb_l.asked" | UNLINES > "$hb_l.rel" &&
+  { [ ! -s "$hb_l.rel" ] || { hb_before "$hb_l.rel" && hb_now "$hb_l.rel"; }; } > "$hb_l.out" &&
+  { [ ! -s "$hb_hidden" ] || HIDDEN < "$hb_l.asked" >> "$hb_l.out"; } &&
+  { hb_a=$(git rev-parse -q --verify ASIDE) || hb_a=
+    hb_own=; [ -z "$hb_a" ] || hb_own=$(git log -1 --format=%b "$hb_a" | OWN)
+    [ -z "$hb_own" ] || {
+      hb_sorted cat "$(git rev-parse --git-common-dir)/hpc-hub/own/$hb_own/priv" > "$hb_l.own" &&
+      LC_ALL=C comm -12 "$hb_l.own" "$hb_l.changed" >> "$hb_l.out"; }; } &&
+  cat "$hb_l.out" | UNLINES | git -C "$(git rev-parse --show-toplevel)" update-index -z --force-remove --stdin
+) || : > "$bad"
+rm -f "$hb_l".*
+"""
+# The copy that a version's message names, from its body: a line of its own at the start or after an empty one, as a
+# file can have such a name too and be in the list of files
+OWN = (r"sed -n -e '1s/^own: \([0-9a-f]\{16\}\)$/\1/p' -e '/^$/{' -e n -e 's/^own: \([0-9a-f]\{16\}\)$/\1/p' -e '}' "
+       "| tail -n 1")
+for _word, _sh in (("IGNORED", IGNORED), ("UNLINES", built.UNLINES), ("HIDDEN <", f"{{ {HIDDEN}; }} <"),
+                   ("EMPTY", "4b825dc642cb6eb9a060e54bf8d69288fbee4904"), ("ORIG", SYNC_ORIG), ("ASIDE", SYNC_ASIDE),
+                   (" LINES ", f" {{ {built.LINES}; }} "), ("| OWN", "| " + OWN)):
+    LEAVE_HIDDEN = LEAVE_HIDDEN.replace(_word, _sh)
+
+
 def start_script(folder: str) -> str:
     """Shell that cds to the project; git starts no hook from then on."""
     return f"cd {shlex.quote(folder)} && export {NO_HOOKS} && {{ {NAMED_HOOKS_OFF}}}"
@@ -54,9 +145,11 @@ def start_script(folder: str) -> str:
 
 def tree_script(folder: str, new_files: bool = True, made: bool = True, submodules: bool = True) -> str:
     """Shell that cds to the project and leaves the tree of its files now in $tree (and HEAD in $head). Without
-    new_files only changes to files git has are in it; without made, not the new files builds made (built.py);
+    new_files only changes to files git has are in it; without made, not the new files builds made (built.py)
+    nor those git ignored (HIDDEN);
     without submodules those stay as in HEAD, and git doesn't look into them."""
-    leave_out = "" if made else built.leave_out() + "; "
+    leave_out = "" if made else f"hb_ok=1; (set -o pipefail; {built.leave_out()}) || hb_ok=; {LEAVE_HIDDEN}"
+    check = "" if made else '[ -n "$hb_ok" ] && [ ! -e "$bad" ] || tree=; rm -f "$bad"; '
     return (f"{start_script(folder)} && gd=$(git rev-parse --absolute-git-dir) && "
             'export GIT_INDEX_FILE="$gd/hpc-hub-index.$$" && rm -f "$GIT_INDEX_FILE" && big="$gd/hpc-hub-big.$$" && '
             'head=$(git rev-parse -q --verify HEAD); { [ -z "$head" ] || git read-tree HEAD; } && '
@@ -67,7 +160,8 @@ def tree_script(folder: str, new_files: bool = True, made: bool = True, submodul
             f" > \"$big\"; "
             f"git add {'-A' if new_files else '-u'} -- . {SKIP} \"$@\" && "
             f"xargs -0 -r git rm -q --cached --ignore-unmatch -- < \"$big\"; {leave_out}"
-            'tree=$(git write-tree); rm -f "$GIT_INDEX_FILE" "$big"; unset GIT_INDEX_FILE; [ -n "$tree" ]')
+            f"tree=$(git write-tree); {check}"
+            'rm -f "$GIT_INDEX_FILE" "$big"; unset GIT_INDEX_FILE; [ -n "$tree" ]')
 
 
 def snapshot(ssh: SshMaster, folder: str, message: str, new_files: bool = True) -> dict:
@@ -77,6 +171,10 @@ def snapshot(ssh: SshMaster, folder: str, message: str, new_files: bool = True) 
               'echo "$c $tree $head"')
     out = run(ssh, script).split()
     return {"commit": out[0], "tree": out[1], "head": out[2] if len(out) > 2 else ""}
+
+
+def _branch(ssh: SshMaster, folder: str) -> str:
+    return run(ssh, f"cd {shlex.quote(folder)} && {BRANCH}printf %s \"$b\"").strip()
 
 
 def _ref(branch: str) -> str:
@@ -93,8 +191,8 @@ def save(ssh: SshMaster, folder: str, kind: str = "Saved", force: bool = False) 
               'setting=$(git config hpc-hub.saved || echo cluster); '
               'if [ "$setting" = off ]; then echo off; exit 0; fi; '
               + ("" if force else f"{ONLY_LFS} || {{ echo filter; exit 0; }}; ") +
-              f"{tree_script(folder, made=False, submodules=False)} && "
-              'b=$(git branch --show-current); ref="refs/hpc-hub/saved/${b:-detached}"; '
+              f"{tree_script(folder, made=False, submodules=False)} && " + BRANCH + ROOM +
+              'ref="refs/hpc-hub/saved/${b:-detached}"; '
               'last=$(git rev-parse -q --verify "$ref"); '
               f'if [ -n "$last" ] && [ {int(not force)} = 1 ] && '
               f'[ $(( {now} - $(git log -1 --format=%ct "$last") )) -lt {GAP} ]; then echo soon; exit 0; fi; '
@@ -126,16 +224,21 @@ def save(ssh: SshMaster, folder: str, kind: str = "Saved", force: bool = False) 
 VERSION_FMT = "{RS}%H{FS}%ct{FS}%P{FS}%s{FS}%b"  # Marks.fmt()
 
 
+def _after(body: str, head: str) -> list[str]:
+    """The lines of a version's message under a line `head`, to the next empty one."""
+    lines = body.split("\n")
+    rest = lines[lines.index(head) + 1:] if head in lines else []
+    return rest[:rest.index("")] if "" in rest else rest
+
+
 def files_of(body: str) -> list[str]:
     """A saved version's files from its message: a "files:" line, then one name a line as git prints them; or,
     from an HPC Hub before 2026-12, "files: a.tex b.tex" on one line."""
-    lines = body.split("\n")
-    for k, line in enumerate(lines):
+    for line in body.split("\n"):
         if line.startswith("files: "):
             return line[7:].split()
         if line == "files:":
-            rest = lines[k + 1:]
-            return names("\n".join(rest[:rest.index("")] if "" in rest else rest))
+            return names("\n".join(_after(body, line)))
     return []
 
 
@@ -143,7 +246,7 @@ def versions(ssh: SshMaster, folder: str, branch: str = "") -> list[dict]:
     """The saved versions of a branch (yours now if ""), newest first: {hash, time, kind, files, base (the commit
     you were on), previous}."""
     G = g(folder)
-    b = branch or run(ssh, f"{G} branch --show-current").strip()
+    b = branch or _branch(ssh, folder)
     m = marks()
     res = ssh.run(f"{G} log --first-parent -n 400 --format={shlex.quote(m.fmt(VERSION_FMT))} "
                   f"{shlex.quote(_ref(b))} --",
@@ -167,8 +270,7 @@ def versions(ssh: SshMaster, folder: str, branch: str = "") -> list[dict]:
 def prune(ssh: SshMaster, folder: str, days: int = KEEP_DAYS, branch: str = "") -> int:
     """Clear versions older than `days`: the chain is made again from the oldest one kept, with the same dates.
     Returns how many were cleared."""
-    G = g(folder)
-    b = branch or run(ssh, f"{G} branch --show-current").strip()
+    b = branch or _branch(ssh, folder)
     found = versions(ssh, folder, b)
     cut = time.time() - days * 86400
     keep = [v for v in found if v["time"] >= cut]
@@ -203,15 +305,20 @@ def setting(ssh: SshMaster, folder: str, mode: str) -> str:
 
 def restore(ssh: SshMaster, folder: str, version: str) -> dict:
     """Make the files what they were in a saved version (or any commit). What you have now is saved first, as a
-    version, so you can come back to it. Nothing is committed and the index stays as it is."""
-    now = save(ssh, folder, "Before restoring", force=True)
-    before = now["saved"] or now.get("last") or snapshot(ssh, folder, "Before restoring")["commit"]
-    G = g(folder)
-    q = shlex.quote(rev(version))
-    run(ssh, f"cd {shlex.quote(folder)} && top=$(git rev-parse --show-toplevel) && "
-             f"{G} diff --binary --no-color --no-ext-diff {shlex.quote(before)} {q} -- . {SKIP} "
-             f"| (cd \"$top\" && {ENV} git apply --binary -)")
-    return {"before": before}
+    version, whatever the setting says, so you can come back to it. Nothing is committed and the index stays as it is.
+    {before: that version, kept: files of yours that stayed as they are, as another file is in their place}."""
+    from . import files_now  # it builds on this module
+    G, version = g(folder), rev(version)
+    root = run(ssh, f"{G} rev-parse --show-toplevel").removesuffix("\n")
+    body = run(ssh, f"{G} log -1 --format=%b {shlex.quote(version)} --")
+    also, own = names("\n".join(_after(body, "also:"))), files_now.own_id(body)
+    # with either it was made around a push or Get the latest, of the whole repository
+    prefix = "" if also or own else run(ssh, f"{G} rev-parse --show-prefix").removesuffix("\n")
+    build = [p for p in also if p.endswith(tuple(f".{e}" for e in BUILD_FILES))]
+    out = files_now.said(feed(ssh, files_now.RESTORE, [root, version, prefix, own], build))
+    if out[0] == "changed":
+        raise GitError(t("backend.latex.saved.filesChanged"))
+    return {"before": out[1], "kept": [f for how, f in zip(out[2::2], out[3::2], strict=True) if how == "kept"]}
 
 
 def to_text(data: bytes) -> str:

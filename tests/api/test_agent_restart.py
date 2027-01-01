@@ -100,7 +100,7 @@ def test_every_agents_where_says_nothing_saved_the_same_way(where):
 
 
 def test_chatgpts_where_says_nothing_saved_the_same_way(monkeypatch):
-    monkeypatch.setattr(codex_where, "find", lambda *a, **k: None)
+    monkeypatch.setattr(codex_where, "look", lambda *a, **k: (None, True))
     with pytest.raises(chat_view.NotSaved):
         codex_where.where(FakeSsh(), TABS["codex"][0])
 

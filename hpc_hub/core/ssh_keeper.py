@@ -41,9 +41,9 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import applog, credentials, loopback, quickfix, ssh_async, ssh_bridge, tunnels
+from . import applog, credentials, loopback, quickfix, ssh_async, ssh_bridge, ssh_turns, tunnels
 from .config import ClusterConfig
-from .paths import WINDOW_ID, WINDOWS, runtime_dir, safe_above
+from .paths import FOLDER, WINDOW_ID, WINDOWS, runtime_dir, safe_above
 from .ssh import NODE_SSH, SshError
 from .text import disk_full, t
 
@@ -110,7 +110,7 @@ def _copies() -> Path:
     Linux (an AppImage's folder goes away when the app quits)."""
     if WINDOWS:
         return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / WINDOW_ID / "ssh"
-    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "hpc-hub" / "ssh"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / FOLDER / "ssh"
 
 
 def _sha_tag(path: Path) -> str:
@@ -1447,7 +1447,7 @@ class KeeperServer:
         reaper = None
         since = _started(os.getpid())
         try:
-            server = await asyncio.start_server(self._handle, "127.0.0.1", 0, limit=ssh_async.LINE_LIMIT)
+            server = await asyncio.start_server(self._handle, "127.0.0.1", 0, limit=ssh_turns.READ_AHEAD)
             port = server.sockets[0].getsockname()[1]
             _remember_token(self.path, os.getpid(), self.token)
             _save_keyring_token(self.path, os.getpid(), since, self.token)

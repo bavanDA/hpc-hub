@@ -146,16 +146,6 @@ def test_git_name_and_email_from_github(ssh):
     assert "git config --global user.name 'Jane Doe'" in ssh.script()
 
 
-def test_lean_and_uv_install_in_a_terminal(ssh):
-    tab = research.tool_install("wulver", "uv")
-    line = tab["argv"][-1]
-    assert tab["title"] == "Install uv" and "astral.sh/uv/install.sh" in line and "UV_NO_MODIFY_PATH=1" in line
-    lean = research.tool_install("wulver", "lean")["argv"][-1]
-    assert "elan-init.sh" in lean and "added by HPC Hub" not in lean  # elan puts itself on PATH
-    with pytest.raises(ValueError):
-        research.tool_install("wulver", "rm")
-
-
 def test_agent_sign_out_and_uninstall(ssh):
     ssh.answer = "removed=~/.claude/.credentials.json\n"
     assert research.agent_signout("wulver", "claude") == {"removed": ["~/.claude/.credentials.json"], "kept": []}
@@ -226,24 +216,3 @@ def test_the_check_shows_no_update_when_the_newest_cant_be_read(ssh, monkeypatch
     ssh.answer = WULVER
     got = research.check("wulver")
     assert got["gh"]["update"] == "" and all(x["update"] == "" for x in got["agents"])
-
-
-@pytest.mark.parametrize("agent, line", [
-    ("claude", '"$HOME/.local/bin/claude" update'), ("codex", '"$HOME/.local/bin/codex" update'),
-    ("agy", '"$HOME/.local/bin/agy" update'), ("cursor", '"$HOME/.local/bin/cursor-agent" update')])
-def test_update_runs_the_agents_own_update_in_a_terminal(ssh, agent, line):
-    tab = research.agent_update("wulver", agent)
-    assert tab["argv"][:2] == ["ssh", "-tt"] and tab["node"] == ""  # the login node, like Install
-    assert tab["name"].startswith(f"hpchub-install-update-{agent}-") and tab["title"].startswith("Update ")
-    assert line in tab["argv"][-1] and "exec bash -l" in tab["argv"][-1]
-    with pytest.raises(ValueError):
-        research.agent_update("wulver", "nope")
-
-
-def test_update_gh_and_uv(ssh):
-    gh = research.tool_update("wulver", "gh")
-    assert gh["title"] == "Update GitHub CLI" and "sha256sum -c" in gh["argv"][-1]
-    uv = research.tool_update("wulver", "uv")
-    assert uv["title"] == "Update uv" and "uv self update" in uv["argv"][-1]
-    with pytest.raises(ValueError, match="update lean"):
-        research.tool_update("wulver", "lean")

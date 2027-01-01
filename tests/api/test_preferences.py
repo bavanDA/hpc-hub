@@ -10,7 +10,8 @@ def app_file(tmp_path, monkeypatch):
     return config.APP_FILE
 
 
-OFF = {"experimental_papers": False, "experimental_skills": False, "experimental_schedules": False}
+OFF = {"experimental_papers": False, "experimental_skills": False, "experimental_schedules": False,
+       "experimental_several": False}
 # 2026-12-12: the window's text size, and the font and sizes of terminals and code
 FONTS = {"text_size": "normal", "mono_font": "", "terminal_font_size": 14, "code_font_size": 13}
 REST = {**FONTS}
@@ -19,7 +20,7 @@ REST = {**FONTS}
 def test_defaults(app_file):
     assert preferences.get() == {"browser_profile": "", "chrome_profiles": False, **OFF, "select_to_copy": True,
                                  "right_click_paste": False, "select_everywhere": False,
-                                 "monitor_bar": True, "dictionary": False,
+                                 "monitor_bar": True, "new_terminal": "node", "dictionary": False,
                                  "appearance": "system", "menu_bar": False,
                                  "beta_updates": False, **REST}
 
@@ -28,7 +29,7 @@ def test_set_saves_and_keeps_the_rest(app_file):
     config.save_app(config.AppSettings(globus_client_id="abc123"), app_file)
     on = {**OFF, "experimental_papers": True, "select_to_copy": True, "right_click_paste": False,
           "select_everywhere": False,
-          "monitor_bar": True, "dictionary": False, "appearance": "system", "menu_bar": False,
+          "monitor_bar": True, "new_terminal": "node", "dictionary": False, "appearance": "system", "menu_bar": False,
           "beta_updates": False, **REST}
     assert preferences.set_(experimental_papers=True) == {"browser_profile": "", "chrome_profiles": False, **on}
     # a Chrome profile for links only with that switch on (off by default: test_browser.py)
@@ -40,7 +41,7 @@ def test_set_saves_and_keeps_the_rest(app_file):
 
 def test_each_experiment_on_its_own(app_file):
     got = preferences.set_(experimental_skills=True)
-    assert [got[k] for k in OFF] == [False, True, False]
+    assert [got[k] for k in OFF] == [False, True, False, False]
     got = preferences.set_(experimental_schedules=True, experimental_skills=False)
     assert (got["experimental_skills"], got["experimental_schedules"]) == (False, True)
 
@@ -51,7 +52,7 @@ def test_the_old_single_switch_turns_all_three_on(app_file):
     assert preferences.get() == {"browser_profile": "", "chrome_profiles": False, **{k: True for k in OFF},
                                  "select_to_copy": True,
                                  "right_click_paste": False, "select_everywhere": False,
-                                 "monitor_bar": True, "dictionary": False,
+                                 "monitor_bar": True, "new_terminal": "node", "dictionary": False,
                                  "appearance": "dark", "menu_bar": False,
                                  "beta_updates": False, **REST}
     preferences.set_(experimental_skills=False)  # saved in the new keys; the old one is gone
@@ -67,7 +68,7 @@ def test_back_to_the_system_browser(app_file):
     preferences.set_(browser_profile="", experimental_papers=False)
     assert preferences.get() == {"browser_profile": "", "chrome_profiles": False, **OFF, "select_to_copy": True,
                                  "right_click_paste": False, "select_everywhere": False,
-                                 "monitor_bar": True, "dictionary": False,
+                                 "monitor_bar": True, "new_terminal": "node", "dictionary": False,
                                  "appearance": "system", "menu_bar": False,
                                  "beta_updates": False, **REST}
 
@@ -169,3 +170,10 @@ def test_an_app_toml_edited_by_hand_falls_back_to_the_usual_sizes(app_file):
     app_file.parent.mkdir(parents=True)
     app_file.write_text('[app]\ntext_size = "giant"\nterminal_font_size = 200\ncode_font_size = 2\n')
     assert {k: preferences.get()[k] for k in FONTS} == FONTS
+
+
+def test_where_a_new_terminal_opens(app_file):
+    assert preferences.set_(new_terminal="login")["new_terminal"] == "login"
+    assert config.load_app(app_file).new_terminal == "login"
+    with pytest.raises(ValueError, match="node, login"):
+        preferences.set_(new_terminal="moon")

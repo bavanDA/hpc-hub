@@ -1,5 +1,5 @@
 // Which question showed when you went to a tab's terminal: a Yes to something the chat can't show whole waits for that
-// (AskAnswers.tsx). Kept here, as the Chat view is gone while the terminal shows.
+// (AskAnswers.tsx). Kept here, outside the view: a phone's Chat is gone while the terminal shows.
 import { chatState } from './useChat'
 
 const at = new Map<string, string>()  // tab key -> the question's id

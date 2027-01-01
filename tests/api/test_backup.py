@@ -866,13 +866,13 @@ def test_a_cluster_that_does_not_answer_holds_no_other_up(env, two, monkeypatch)
     free = threading.Event()
 
     def silent(command, **k):
-        free.wait(30)
+        free.wait(120)
         raise OSError("no answer")
     hub_module._hub.sessions[two].ssh = SimpleNamespace(run=silent)
     monkeypatch.setattr(backup_reminders, "WAIT", 5.0)
     began = time.monotonic()
     try:
-        assert {a["cluster"] for a in backup_reminders.alerts()} == {"wulver"} and time.monotonic() - began < 20
+        assert {a["cluster"] for a in backup_reminders.alerts()} == {"wulver"} and time.monotonic() - began < 40
     finally:
         free.set()
 

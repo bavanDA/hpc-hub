@@ -14,7 +14,7 @@ from tests.helpers import SHELL_CHARS, LocalShell, random_text
 NAME_CHARS = SHELL_CHARS.replace("\t", "")
 
 
-def _bash(script: str, home, timeout: float = 10) -> subprocess.CompletedProcess:
+def _bash(script: str, home, timeout: float = 60) -> subprocess.CompletedProcess:
     env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
     return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=timeout, env=env,
                           stdin=subprocess.DEVNULL)

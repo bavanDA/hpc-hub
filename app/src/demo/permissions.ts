@@ -1,4 +1,5 @@
 // Demo data for the Permissions page: Wulver has the passcode lock, Yale does not, Expanse is not connected.
+import { demoCluster } from './clusters'
 import type { ClaudePermissions, CommandGroup, LockSetup } from '../types/permissions'
 
 const w = (text: string) => text.split(' ')
@@ -36,7 +37,7 @@ const perms: Record<string, ClaudePermissions> = {
 }
 
 function get({ cluster }: { cluster: string }): ClaudePermissions {
-  if (!perms[cluster]) throw new Error('Connect to SDSC Expanse first')
+  if (!perms[cluster]) throw new Error(`Connect to ${demoCluster(String(cluster))?.name ?? 'the cluster'} first`)
   return perms[cluster]
 }
 

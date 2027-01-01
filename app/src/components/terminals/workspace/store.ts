@@ -8,7 +8,8 @@ import type { KeptTab, Workspace } from './types'
 /** A bring-back on its way: wait (for the node), node (bringing them back one by one), done. */
 export type Run = {
   cluster: string
-  picks: { session: string; message: string }[]
+  picks: { session: string; message: string; here?: boolean }[]  // here: it ran on the server itself or the login
+                                                                 // node, so there is no node to wait for
   from: string  // the dead job they ran in
   phase: 'wait' | 'node' | 'done'
   node: string
@@ -17,6 +18,7 @@ export type Run = {
   doing: string  // the session coming back now
   done: string[]
   failed: string[]
+  unsent?: boolean  // a message was kept back: the chat it was for was never saved
 }
 
 type State = {

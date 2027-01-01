@@ -1,4 +1,5 @@
 // Demo data for the Jobs page: made-up jobs on Wulver and Yale, as jobs.list sends them.
+import { demoCluster } from './clusters'
 import { priorityName } from '../components/clusters/priority'
 import type { Job, JobDetails, JobList, JobSize } from '../types/jobs'
 import type { Account } from '../types/usage'
@@ -44,8 +45,8 @@ function job(job_id: string, name: string, user: string, partition: string, qos:
 
 const WULVER_MINE = [
   job('123456', 'hpc-hub-node', ME, 'general', 'standard', 'RUNNING', '1:12:05', '4:00:00', 4, '16G', 'n0042'),
-  job('123470', 'train-model', ME, 'gpu', 'standard', 'RUNNING', '3:41:10', '12:00:00', 8, '64G', 'n0105', 40, '2 × A100'),
-  job('123401', 'preprocess', ME, 'debug', 'debug', 'RUNNING', '8:44', '30:00', 1, '4G', 'n0001'),
+  job('123470', 'heatwave-train', ME, 'gpu', 'standard', 'RUNNING', '3:41:10', '12:00:00', 8, '64G', 'n0105', 40, '2 × A100'),
+  job('123401', 'era5-regrid', ME, 'debug', 'debug', 'RUNNING', '8:44', '30:00', 1, '4G', 'n0001'),
   job('123488', 'sweep_17', ME, 'general', 'low', 'PENDING', '0:00', '2:00:00', 2, '8G', '(Priority)'),
   job('123489', 'sweep_18', ME, 'general', 'low', 'PENDING', '0:00', '2:00:00', 2, '8G', '(Priority)'),
 ]
@@ -53,11 +54,11 @@ const WULVER_MINE = [
 const WULVER_HISTORY = [
   ...WULVER_MINE,
   job('123399', 'sweep_16', ME, 'general', 'low', 'COMPLETED', '1:48:12', '2:00:00', 2, '8G', 'n0071'),
-  job('123377', 'train-model', ME, 'gpu', 'standard', 'TIMEOUT', '12:00:21', '12:00:00', 8, '64G', 'n0102', 40, '2 × A100'),
+  job('123377', 'heatwave-train', ME, 'gpu', 'standard', 'TIMEOUT', '12:00:21', '12:00:00', 8, '64G', 'n0102', 40, '2 × A100'),
   job('123350', 'eval', ME, 'gpu', 'standard', 'COMPLETED', '0:42:09', '2:00:00', 4, '32G', 'n0103', 20, '1 × A100'),
   job('123341', 'plot-figures', ME, 'general', 'standard', 'FAILED', '0:00:14', '1:00:00', 1, '4G', 'n0043'),
   job('123322', 'hpc-hub-node', ME, 'general', 'standard', 'CANCELLED', '3:58:40', '4:00:00', 4, '16G', 'n0042'),
-  job('123310', 'download-data', ME, 'debug', 'debug', 'COMPLETED', '0:12:31', '0:30:00', 1, '4G', 'n0001'),
+  job('123310', 'era5-download', ME, 'debug', 'debug', 'COMPLETED', '0:12:31', '0:30:00', 1, '4G', 'n0001'),
   job('123288', 'sweep_15', ME, 'general', 'low', 'OUT_OF_MEMORY', '0:31:02', '2:00:00', 2, '8G', 'n0068'),
 ]
 
@@ -146,7 +147,7 @@ function details({ cluster, job_id }: Record<string, unknown>): JobDetails {
 }
 
 function list({ cluster, scope }: Record<string, unknown>): JobList {
-  if (!JOBS[String(cluster)]) throw new Error('Connect to SDSC Expanse first')
+  if (!JOBS[String(cluster)]) throw new Error(`Connect to ${demoCluster(String(cluster))?.name ?? 'the cluster'} first`)
   return { jobs: JOBS[String(cluster)][String(scope)] ?? [], user: ME, accounts: ACCOUNTS[String(cluster)],
     app_job: cluster === 'wulver' ? '123456' : '', groups: cluster === 'wulver' ? ['mygroup', 'abc123'] : ['mygroup'] }
 }
@@ -164,6 +165,6 @@ export const answers: Record<string, unknown> = {
   'jobs.size': size,
   'jobs.details': details,
   'jobs.inside': ({ job_id }: Record<string, unknown>) => job_id === '123456'
-    ? { sessions: ['Claude: thesis', 'Terminal'], app_node: true } : { sessions: [], app_node: false },
+    ? { sessions: ['Claude: heatwave', 'ChatGPT: paper-reading', 'Antigravity: figures', 'Terminal 09:14'], app_node: true } : { sessions: [], app_node: false },
   'jobs.cancel': () => new Promise((done) => setTimeout(() => done({ gone: true }), 1200)),
 }

@@ -629,7 +629,7 @@ def test_a_refused_node_request_says_why_on_every_path():
     got = []
     s.extra_node("hpc-hub-claude", lambda a, err: (got.append((a, err)), done.set()),
                  config.ComputeProfile(partition="gpu", time="01:00:00"))
-    assert done.wait(5), "the agent waiting for a node would hang"
+    assert done.wait(30), "the agent waiting for a node would hang"
     assert got[0][0] is None and "gpu queue is for GPU jobs" in got[0][1]
 
 

@@ -25,13 +25,17 @@ on:
         description: 'Publish as a beta (next version, -beta.<build>): apps with Beta updates on get it. Any systems.'
         type: boolean
         default: false
+      dev:
+        description: 'Publish as HPC Hub Dev (only from dev): every installed HPC Hub Dev offers it as an update.'
+        type: boolean
+        default: false
       notes:
         description: "What's new, shown in the app's update window"
         default: ''
 
 # Releases one at a time; a test build never waits behind another build
 concurrency:
-  group: build-${{ (inputs.publish || inputs.beta) && 'release' || github.run_id }}
+  group: build-${{ (inputs.publish || inputs.beta) && 'release' || inputs.dev && 'dev' || github.run_id }}
   cancel-in-progress: false
 
 permissions:
@@ -53,7 +57,8 @@ jobs:
     # a beta and any build of main enter it, so a release or a beta from another branch is refused before it starts.
     # A test build of another branch runs outside it (an empty name is no environment), so with no update key or Mac
     # certificate: not signed.
-    environment: ${{ (inputs.publish || inputs.beta || github.ref == 'refs/heads/main') && 'release' || '' }}
+    # HPC Hub Dev is built in the dev environment, which only dev can use and which has an update key of its own.
+    environment: ${{ (inputs.publish || inputs.beta || github.ref == 'refs/heads/main') && 'release' || inputs.dev && 'dev' || '' }}
     # The secrets are given to the steps that need them, never to the whole job: npm's packages run in npm ci and
     # the window's build, and none of them may read the update key (it signs what every app installs). Only
     # whether each is set is known job-wide.
@@ -71,8 +76,21 @@ jobs:
         run: |
           echo "::error::Tick publish for a release or beta for a beta, not both"
           exit 1
+      - name: HPC Hub Dev is built from dev, and signed
+        if: inputs.dev && (inputs.publish || inputs.beta || github.ref != 'refs/heads/dev' || env.HAS_UPDATE_KEY != 'true')
+        run: |
+          echo "::error::Tick dev alone, on the branch dev, with the dev environment's update key (docs/releasing.md)"
+          exit 1
+      - name: The release HPC Hub Dev goes to is there
+        if: inputs.dev
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view dev-build -R "$GITHUB_REPOSITORY" --json tagName || {
+            echo "::error::Make the dev-build pre-release first (docs/releasing.md, HPC Hub Dev)"; exit 1; }
       - name: A release needs all three systems
-        if: inputs.publish && !(inputs.linux && inputs.windows && inputs.macos)
+        if: (inputs.publish || inputs.dev) && !(inputs.linux && inputs.windows && inputs.macos)
         run: |
           echo "::error::Tick Linux, Windows and macOS to publish: the update file names all three"
           exit 1
@@ -82,16 +100,41 @@ jobs:
       # A beta is the next version with this build's number: 0.2.5 released, so 0.2.6-beta.<run>. Newer than the
       # release, older than 0.2.6 itself. Set here only, so every system's build of this run has the same one.
       - name: A beta's version
-        if: inputs.beta
+        if: inputs.beta || inputs.dev
         shell: bash
+        env:
+          KIND: ${{ inputs.dev && 'dev' || 'beta' }}
         run: |
           V=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
           IFS=. read -r a b c <<< "$V"
-          B="$a.$b.$((c + 1))-beta.${{ github.run_number }}"
+          B="$a.$b.$((c + 1))-$KIND.${{ github.run_number }}"
           node -e "const f='app/src-tauri/tauri.conf.json', c=JSON.parse(require('fs').readFileSync(f));
             c.version='$B'; require('fs').writeFileSync(f, JSON.stringify(c, null, 2))"
           sed -i.bak "s/^__version__ = .*/__version__ = \"$B\"/" hpc_hub/__init__.py && rm hpc_hub/__init__.py.bak
-          echo "Beta $B"
+          echo "$KIND $B"
+
+      # Every other build than main's is an app of its own, "HPC Hub Dev", so it runs beside the installed HPC Hub
+      # (app/src-tauri/src/testapp.rs)
+      - name: A test build's own name
+        if: ${{ !inputs.publish && !inputs.beta && github.ref != 'refs/heads/main' }}
+        shell: bash
+        env:
+          DEV: ${{ inputs.dev }}
+          # the public half of the dev environment's update key
+          DEV_KEY: dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJGQUJGMEMzMUEzQkZGNDQKUldSRS96c2F3L0NydjRQWkNHYlRGaWJVTnFYd2ZqbWZ1emhqMVl6Z3MrYVNRNXppNkxuNmNYcU4K
+          DEV_UPDATES: https://github.com/bavanDA/hpc-hub/releases/download/dev-build/latest.json
+        run: |
+          node -e "const fs=require('fs');
+            for (const f of ['tauri.conf.json', 'tauri.macos.conf.json'].map((x) => 'app/src-tauri/' + x)) {
+              const c=JSON.parse(fs.readFileSync(f));
+              if (c.identifier) { c.identifier='local.hpchub.HpcHubDev'; c.productName='HPC Hub Dev' }
+              if (c.plugins?.updater) Object.assign(c.plugins.updater, { pubkey: process.env.DEV_KEY, endpoints: [process.env.DEV_UPDATES] });
+              for (const w of c.app?.windows ?? []) w.title='HPC Hub Dev';
+              fs.writeFileSync(f, JSON.stringify(c, null, 2)) }"
+          echo "VITE_TEST_APP=1" >> "$GITHUB_ENV"
+          if [ "$DEV" = true ]; then echo "VITE_DEV_UPDATES=1" >> "$GITHUB_ENV"; fi
+          # no certificate here; macOS calls a downloaded app with no signature at all damaged
+          if [ "$RUNNER_OS" = macOS ]; then echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"; fi
 
       - name: Tauri's Linux libraries
         if: runner.os == 'Linux'
@@ -124,6 +167,8 @@ jobs:
       - name: Window shell tests
         if: runner.os == 'Linux'
         working-directory: app/src-tauri
+        env:
+          HPC_HUB_TEST_APP: ${{ env.VITE_TEST_APP }}
         run: |
           mkdir -p vpn  # tauri.linux.conf.json ships it; the VPN tunnel goes in below
           cargo test --locked --lib
@@ -329,10 +374,14 @@ jobs:
           node -e "const f='packaging/tauri.release.json', c=JSON.parse(require('fs').readFileSync(f));
             c.bundle.createUpdaterArtifacts = true; require('fs').writeFileSync(f, JSON.stringify(c, null, 2))"
       # A beta makes only what the updater installs (the MSI and the rpm don't take a version like 0.2.6-beta.12)
-      - run: npm run tauri:release -- ${{ inputs.beta && (runner.os == 'Linux' && '--bundles appimage'
+      # A Linux test build is the AppImage alone: its deb and rpm would hold the installed app's own files
+      - run: npm run tauri:release -- ${{ env.VITE_TEST_APP == '1' && runner.os == 'Linux' && '--bundles appimage'
+          || inputs.dev && (runner.os == 'Windows' && '--bundles nsis' || '--bundles app,dmg')
+          || inputs.beta && (runner.os == 'Linux' && '--bundles appimage'
           || runner.os == 'Windows' && '--bundles nsis' || '--bundles app') || '' }}
         working-directory: app
         env:
+          HPC_HUB_TEST_APP: ${{ env.VITE_TEST_APP }}
           # signs the update files (packaging/release.py puts the signatures in latest.json); the app only installs
           # updates signed with this key, whose public half is in app/src-tauri/tauri.conf.json
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -480,3 +529,65 @@ jobs:
             exit 1
           fi
           gh release edit "v$V" --draft=false --latest
+
+  # HPC Hub Dev: the rolling dev-build pre-release, which only HPC Hub Dev reads. No tests here: they ran on the pull
+  # request, and every night they all run on dev
+  dev-release:
+    if: inputs.dev
+    needs: installers
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: built
+      - name: Files and latest.json
+        env:
+          NOTES: ${{ inputs.notes }}
+        run: |
+          V=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          IFS=. read -r a b c <<< "$V"; V="$a.$b.$((c + 1))-dev.${{ github.run_number }}"
+          echo "V=$V" >> "$GITHUB_ENV"
+          printf '%s\n' "${NOTES:-HPC Hub Dev $V}" > notes.txt
+          python3 packaging/release.py built out "$V" notes.txt --dev
+          ls -la out
+      - name: Build records
+        id: records
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/*
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUNDLE: ${{ steps.records.outputs.bundle-path }}
+        # latest.json last: an app that reads it finds the files it names. An offer may be a little old, so the files
+        # of the two builds before this one stay
+        run: |
+          names() {  # the files with a version in their names; no answer from GitHub ends the step
+            local all; all=$(gh release view dev-build --json assets --jq '.assets[].name') || return 1
+            grep -E '^HPC-Hub-Dev_[0-9.]+-dev[.][0-9]+_' <<< "$all" || true
+          }
+          names=$(names)
+          newest=$({ cut -d_ -f2 <<< "$names"; echo "$V"; } | sort -V | tail -n 1)
+          if [ "$newest" != "$V" ]; then  # an old run, started again
+            echo "::error::$newest is there, and newer than $V. Start a new build"; exit 1
+          fi
+          cp "$BUNDLE" out/HPC-Hub-Dev.intoto.jsonl
+          mv out/latest.json latest.json
+          gh release upload dev-build out/* --clobber
+          gh release upload dev-build latest.json --clobber
+          gh release edit dev-build --prerelease --title "HPC Hub Dev $V" --notes-file notes.txt
+          names=$(names)
+          cut -d_ -f2 <<< "$names" | sort -uV | head -n -3 | while read -r old; do
+            grep -F "HPC-Hub-Dev_${old}_" <<< "$names" | while read -r f; do
+              gh release delete-asset dev-build "$f" --yes < /dev/null || echo "::warning::$f stays"
+            done
+          done

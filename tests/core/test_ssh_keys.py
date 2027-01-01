@@ -108,6 +108,13 @@ def _both():
                                    ids=["restrict", "authorize"])
 
 
+def _rounds(home, command: str) -> tuple[subprocess.CompletedProcess, int]:
+    """How often it slept while it waited for a lock, a tenth of a second each: a busy computer adds none."""
+    res = _with(home, command, _shims(home, sleep="echo >> \"$N\"; exec $REAL/sleep \"$@\""))
+    slept = home / "sleep.n"
+    return res, len(slept.read_text()) if slept.exists() else 0
+
+
 def _said(text: str) -> str:
     """text as this system's sed writes it: Git's on Windows ends every line it reads with LF."""
     return text.replace("\r\n", "\n") if os.name == "nt" else text
@@ -331,7 +338,7 @@ def test_one_command_waits_for_another(tmp_path, command):
         time.sleep(1)
         assert p.poll() is None and ssh_keys.OPTIONS not in keys.read_text()
         lock.rmdir()
-        assert p.wait(20) == 0
+        assert p.wait(60) == 0
     assert ssh_keys.OPTIONS in keys.read_text() and _nothing_left(keys)
 
 
@@ -358,9 +365,8 @@ def test_the_lock_of_a_command_that_was_killed_is_taken_at_once(tmp_path):
     with subprocess.Popen(["sh", "-c", ":"]) as gone:
         gone.wait()
     _lock_of(keys, f"{os.uname().nodename}.{gone.pid}")
-    began = time.monotonic()
-    assert _run(tmp_path, ssh_keys.restrict_command()).returncode == 0
-    assert time.monotonic() - began < 3
+    res, rounds = _rounds(tmp_path, ssh_keys.restrict_command())
+    assert res.returncode == 0 and rounds == 0, (res, rounds)  # it would wait 100, or 10 s
     assert ssh_keys.OPTIONS in keys.read_text() and _nothing_left(keys)
 
 
@@ -381,9 +387,8 @@ def test_a_lock_older_than_a_minute_is_taken_soon(tmp_path, command, left):
                  "two of them": ["elsewhere.12", "else where.x"]}.get(left, []):
         (lock / name).mkdir()
     _old(lock)
-    began = time.monotonic()
-    res = _run(tmp_path, command)
-    assert res.returncode == 0 and time.monotonic() - began < 4, res
+    res, rounds = _rounds(tmp_path, command)
+    assert res.returncode == 0 and rounds <= 10, (res, rounds)  # it would wait 100, or 10 s
     assert ssh_keys.OPTIONS in keys.read_text() and _nothing_left(keys)
 
 
@@ -402,9 +407,8 @@ def test_what_isnt_a_lock_of_ours_holds_nothing_up_and_stays(tmp_path, command, 
         _old(lock)
     else:
         lock.symlink_to(tmp_path / ("nowhere" if kind == "dangling link" else "folder"))
-    began = time.monotonic()
-    res = _run(tmp_path, command)
-    assert res.returncode == 0 and time.monotonic() - began < 4, res
+    res, rounds = _rounds(tmp_path, command)
+    assert res.returncode == 0 and rounds <= 10, (res, rounds)  # it would wait 100, or 10 s
     assert ssh_keys.OPTIONS in keys.read_text()
     assert sorted(p.name for p in keys.parent.iterdir()) == [keys.name, lock.name]
     assert kind != "full folder" or (lock / "notes").read_text() == "mine"
@@ -415,9 +419,63 @@ def test_what_isnt_a_lock_of_ours_holds_nothing_up_and_stays(tmp_path, command, 
 def test_a_command_whose_lock_was_taken_leaves_the_new_ones(tmp_path):
     keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
     lock = keys.with_name("authorized_keys.hpchub.lock")
-    taken = f"rm -r {lock}; mkdir -p {lock}/elsewhere.1; exec $REAL/find \"$@\""
-    res = _with(tmp_path, ssh_keys.authorize_command(NEW), _shims(tmp_path, cp=taken.replace("find", "cp")))
-    assert res.returncode == 0 and [p.name for p in lock.iterdir()] == ["elsewhere.1"], res
+    other = f"{os.uname().nodename}.{os.getpid()}"  # still at work
+    before = keys.read_bytes()
+    taken = f"[ -e \"$N\" ] || {{ : > \"$N\"; rmdir {lock}/* {lock}; mkdir -p {lock}/{other}; }}; exec $REAL/cp \"$@\""
+    res = _with(tmp_path, ssh_keys.authorize_command(NEW), _shims(tmp_path, cp=taken))
+    assert res.returncode != 0 and "another" in res.stderr.lower(), res
+    assert keys.read_bytes() == before and [p.name for p in lock.iterdir()] == [other]
+
+
+@posix
+@_both()
+@pytest.mark.parametrize("twin", [False, True], ids=["renamed", "in place"])
+def test_a_command_whose_lock_was_taken_never_undoes_what_the_other_one_wrote(tmp_path, command, twin):
+    """It stood still for over a minute, at any of its looks at the file: the other command took its lock, wrote a
+    file of the same length with another key in it, and was done. Then it goes on."""
+    old, added = "ssh-ed25519 AAAAold hpc-hub-phone\n", MINE.replace("jdoe@laptop7\n", "jdoe@added_7\n")
+    looks = 0
+    for at in range(1, 40):
+        home = tmp_path / str(at)
+        home.mkdir()
+        keys = _keys(home, MINE + old)
+        if twin:
+            os.link(keys, home / "twin")
+        lock = keys.with_name("authorized_keys.hpchub.lock")
+        (home / "other").write_text(added + old)
+        cksum = ("said=$($REAL/cksum); echo >> \"$N\"\n"
+                 f"if [ $(wc -l < \"$N\") -eq {at} ]; then rmdir {lock}/* {lock}; cat {home}/other > \"$K\"; fi\n"
+                 "echo \"$said\"")
+        res = _with(home, command, _shims(home, cksum=cksum))
+        looks = len((home / "cksum.n").read_text())
+        if looks < at:
+            break
+        text = keys.read_text()
+        assert res.returncode == 0 and "jdoe@added_7\n" in text and ssh_keys.OPTIONS in text, (at, res)
+        assert _nothing_left(keys) and (not twin or keys.samefile(home / "twin")), at
+    assert 4 <= looks < 39
+
+
+# the file server's clock runs another way than this computer's: what it says of a file just written is off by $OFF
+CLOCK = ("said=$($REAL/stat \"$@\") || exit; case $said in *[!0-9]*) ;; *) for a; do case $a in "
+         "*.hpchub.lock) ;; *.hpchub.*) said=$((said + OFF)) ;; esac; done ;; esac; echo \"$said\"")
+
+
+@posix
+@pytest.mark.parametrize("off,minutes", [(-300, 5), (300, -2)], ids=["behind", "ahead"])
+def test_a_locks_age_is_told_by_the_file_servers_clock_alone(tmp_path, off, minutes):
+    """Behind: a lock made just now looks five minutes old here, and is still at work. Ahead: one of three minutes
+    ago looks as if made in two minutes, and is left over."""
+    keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    lock = _lock_of(keys, f"{os.uname().nodename}.{os.getpid()}")
+    _old(lock, minutes)
+    began = time.monotonic()
+    res = _with(tmp_path, ssh_keys.restrict_command(), _shims(tmp_path, stat=CLOCK.replace("OFF", str(off))))
+    if off < 0:
+        assert res.returncode != 0 and "another" in res.stderr.lower() and lock.is_dir(), res
+        assert ssh_keys.OPTIONS not in keys.read_text()
+    else:
+        assert res.returncode == 0 and time.monotonic() - began < 6 and ssh_keys.OPTIONS in keys.read_text(), res
 
 
 @posix
@@ -449,16 +507,18 @@ def test_old_copies_that_hold_nothing_more_are_cleaned_up(tmp_path, command):
     assert {p.name for p in keys.parent.iterdir()} == stay
 
 
+@pytest.mark.by_the_clock
 @posix
 def test_a_lock_left_behind_holds_nothing_up_for_long(tmp_path):
     keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
     keys.with_name("authorized_keys.hpchub.lock").mkdir()  # its command was killed
     began = time.monotonic()
     assert _run(tmp_path, ssh_keys.restrict_command()).returncode == 0
-    assert time.monotonic() - began < 15  # a sign-in gives it 20 s
+    assert time.monotonic() - began < 20  # what a sign-in gives it
     assert ssh_keys.OPTIONS in keys.read_text() and _nothing_left(keys)
 
 
+@pytest.mark.by_the_clock
 @posix
 def test_a_lock_left_behind_holds_nothing_up_on_a_slow_computer(tmp_path):
     """Each round takes longer there: 21 s in all on GitHub's Macs (2026-12-22)."""
@@ -467,7 +527,7 @@ def test_a_lock_left_behind_holds_nothing_up_on_a_slow_computer(tmp_path):
     path = _shims(tmp_path, sleep="exec $REAL/sleep 0.4")
     began = time.monotonic()
     assert _with(tmp_path, ssh_keys.restrict_command(), path).returncode == 0
-    assert 8 < time.monotonic() - began < 15
+    assert 8 < time.monotonic() - began < 20
     assert ssh_keys.OPTIONS in keys.read_text() and _nothing_left(keys)
 
 
@@ -503,3 +563,31 @@ def test_the_new_file_takes_the_old_ones_label(tmp_path):
     res = _with(tmp_path, ssh_keys.restrict_command(), _shims(tmp_path, chcon='echo "$1" >> "$N"; exit 1'))
     assert res.returncode == 0 and ssh_keys.OPTIONS in keys.read_text()
     assert (tmp_path / "chcon.n").read_text().split() == [f"--reference={os.path.realpath(keys)}"]
+
+
+@posix
+def test_a_lock_that_became_something_else_holds_nothing_up(tmp_path):
+    """The lock was taken, and what is there now is no lock: the command goes on without one."""
+    keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    lock = keys.with_name("authorized_keys.hpchub.lock")
+    taken = f"[ -e \"$N\" ] || {{ : > \"$N\"; rmdir {lock}/* {lock}; : > {lock}; }}; exec $REAL/cp \"$@\""
+    res = _with(tmp_path, ssh_keys.restrict_command(), _shims(tmp_path, cp=taken))
+    assert res.returncode == 0 and ssh_keys.OPTIONS in keys.read_text() and lock.is_file(), res
+
+
+@posix
+def test_two_waits_for_the_lock_end_before_the_sign_in_gives_up(tmp_path):
+    """The clock runs by the rounds here, ten a second. The lock is free after 9 s, and is lost again to a command on
+    another computer: 20 s is all the sign-in waits, so the second wait ends early and changes nothing."""
+    keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    before = keys.read_bytes()
+    lock = _lock_of(keys, "elsewhere.1")
+    slept = tmp_path / "sleep.n"
+    res = _with(tmp_path, ssh_keys.restrict_command(), _shims(
+        tmp_path, sleep=f"echo >> \"$N\"; [ $(wc -l < \"$N\") -ne 90 ] || rmdir {lock}/* {lock}",
+        date=f"[ -e {slept} ] || : > {slept}; echo $((1000 + $(wc -l < {slept}) / 10))",
+        cp=f"[ -e \"$N\" ] || {{ : > \"$N\"; rmdir {lock}/* {lock}; mkdir -p {lock}/elsewhere.2; }}; "
+           "exec $REAL/cp \"$@\""))
+    assert res.returncode != 0 and "another" in res.stderr.lower(), res
+    assert 90 < len(slept.read_text()) <= 160
+    assert keys.read_bytes() == before and [p.name for p in lock.iterdir()] == ["elsewhere.2"]

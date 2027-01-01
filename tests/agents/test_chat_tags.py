@@ -3,11 +3,11 @@ that grows with the text, also when an opening tag repeats without an end, and a
 
 import random
 import re
-import time
 
 import pytest
 
 from hpc_hub.agents import chat_view
+from tests.helpers import cpu_seconds
 
 COMMAND = re.compile(r"<command-name>(.*?)</command-name>", re.S)
 ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
@@ -34,18 +34,18 @@ def texts(pieces: list[str], n: int, seed: int) -> list[str]:
     '<pasted_content id="1">a</pasted_content>'])
 def test_a_long_message_with_a_tag_again_and_again_is_read_at_once(piece):
     text = piece * (LONG // len(piece))
-    start = time.monotonic()
+    start = cpu_seconds()
     chat_view.events(user(text))
     chat_view._unpasted("x" + text)
-    assert time.monotonic() - start < 10  # under 1 second here; a search from each tag took a minute
+    assert cpu_seconds() - start < 10  # under 1 second here; a search from each tag took a minute
 
 
 @pytest.mark.parametrize("piece", [" ", "\n", "\n ", "Original prompt:", "\nOriginal prompt", "a \n"])
 def test_a_long_refusal_of_a_hook_is_read_at_once(piece):
     text = f"{BLOCKED} why{piece * (LONG // len(piece))}end"
-    start = time.monotonic()
+    start = cpu_seconds()
     assert chat_view._blocked(text)
-    assert time.monotonic() - start < 10
+    assert cpu_seconds() - start < 10
 
 
 def test_pastes_are_taken_out_as_the_plain_pattern_does():

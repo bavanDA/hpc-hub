@@ -112,6 +112,22 @@ def test_a_beta_goes_to_the_beta_release_and_may_be_one_system(tmp_path):
         release.collect(src, tmp_path / "out2", "0.2.6", "", "2026-11-15T20:00:00Z")
 
 
+def test_hpc_hub_dev_also_has_names_without_a_version_and_no_install_scripts(tmp_path):
+    files = ["appimage/HPC Hub Dev_0.2.6-dev.12_amd64.AppImage", "nsis/HPC Hub Dev_0.2.6-dev.12_x64-setup.exe",
+             "macos/HPC Hub Dev.app.tar.gz"]
+    with pytest.raises(SystemExit, match="darwin"):  # every system, or the one left out gets an updater error
+        two = built(tmp_path / "two", [x for f in files[:2] for x in (f, f + ".sig")])
+        release.collect(two, tmp_path / "no", "0.2.6-dev.12", "", "2027-01-01T20:00:00Z", dev=True)
+    src = built(tmp_path / "in", [x for f in files for x in (f, f + ".sig")])
+    latest = release.collect(src, tmp_path / "out", "0.2.6-dev.12", "A fix", "2027-01-01T20:00:00Z", dev=True)
+    assert latest["version"] == "0.2.6-dev.12" and latest["platforms"]["linux-x86_64"]["url"] == (
+        "https://github.com/bavanDA/hpc-hub/releases/download/dev-build/HPC-Hub-Dev_0.2.6-dev.12_linux_x86_64.AppImage")
+    names = {f.name for f in (tmp_path / "out").iterdir()}
+    assert {"HPC-Hub-Dev_linux_x86_64.AppImage", "HPC-Hub-Dev_windows_x64-setup.exe",
+            "latest.json", "SHA256SUMS.txt"} <= names
+    assert not any(n.startswith("install") for n in names)
+
+
 def test_the_beta_release_has_one_line_installers_that_install_the_beta(tmp_path):
     """2026-12-05, the owner: a one-line install of the beta, like the release's. The beta release's copies of
     install.ps1 and install.sh pick the beta; the release's copies stay as they are."""

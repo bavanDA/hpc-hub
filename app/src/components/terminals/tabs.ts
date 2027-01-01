@@ -1,7 +1,8 @@
 import type { FitAddon } from '@xterm/addon-fit'
 import type { Terminal } from '@xterm/xterm'
 
-import { call, on } from '../../rpc'
+import { t } from '../../i18n'
+import { call, on, type CallError } from '../../rpc'
 import type { Session } from '../../types/clusters'
 import type { Started } from '../../types/tools'
 import type { Command, Link, Listing, NewTerminal, TmuxSession } from '../../types/terminals'
@@ -9,7 +10,7 @@ import { inTauri } from '../app/platform'
 import { tabWindow } from '../app/windowNumber'
 import { clusterLabel, isConnected } from '../clusters/store'
 import { noted } from '../report/recent'
-import { banner, dismiss } from './banners'
+import { addBanner, banner, dismiss } from './banners'
 import { chatAgent, continueLabel, endedNote } from './continueChat'
 import { moveDraft } from '../chat/draft'
 import { demoShell } from './demoShell'
@@ -22,6 +23,7 @@ import { screenText } from './screenText'
 import { nextCurrent, tabKey } from './tabKey'
 import { changed, getState, getTab, select, subscribe } from './tabStore'
 import { askMain } from './window/ask'
+import { noteReplaced } from './workspace/sync'
 import { chatTeller } from '../multirun/chatTabs'
 
 // the run of a tab's terminal that counts: one let go of (or started again) while it was still opening must close
@@ -178,11 +180,16 @@ export async function continueChat(tab: Tab) {
   lostNote(tab, 'Continuing the chat. If its job ended, this waits for a compute node first.')
   try {
     const at = await call<{ chat_id: string; folder: string }>('chat.where', { cluster, session, title })
-    const c = await call<Started>('tools.agent_start', { cluster, agent, folder: at.folder,
+      .catch((e: CallError) => { if (e.kind === 'chat-not-saved') return null; throw e })
+    const c = at ? await call<Started>('tools.agent_start', { cluster, agent, folder: at.folder,
       chat_id: at.chat_id, label: continueLabel(title) })
+      : await call<Command>('workspace.bring_back', { cluster, session, message: '' })  // a new one in its folder
+    if (!at) noteReplaced(cluster, c.name, session)  // a chat resumed is known by its id
     moveDraft(cluster, session, c.name)  // what was in its message box, not sent
     close(tab.key)
     openTmux(cluster, c)
+    const folder = 'new_chat' in c && c.new_chat
+    if (folder) addBanner(tabKey(cluster, c.name), t('terminals.bringBack.newChat', { folder }))
   } catch (e) {
     if (!getState().tabs.includes(tab)) return
     lostNote(tab, `Could not continue: ${e instanceof Error ? e.message : String(e)}`, 'Try again',

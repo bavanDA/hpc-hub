@@ -52,8 +52,8 @@ Without `HPCHUB_FAKE_CLUSTER` the tests are skipped, and they say why. Port 2222
 `HPCHUB_FC_PORT` changes it. The login's host key comes from a fixed seed (`fake.host_key`), so the known_hosts entry
 is the same on every run.
 
-`.github/workflows/fake-cluster.yml` runs it on pull requests that touch `hpc_hub/compute`, `hpc_hub/connect`,
-`hpc_hub/core/ssh.py` or this folder, every night, and by hand. It keeps the image in the Actions cache, keyed on
+`.github/workflows/fake-cluster.yml` runs it on pull requests to `main` that touch `hpc_hub/compute`, `hpc_hub/connect`,
+`hpc_hub/core/ssh.py` or this folder, every night on `dev` and `main`, and by hand. It keeps the image in the Actions cache, keyed on
 `image/`.
 
 ## Tests

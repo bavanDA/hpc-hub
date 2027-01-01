@@ -3,7 +3,6 @@ when they repeat what is looked for without its end. Each took a minute or more 
 now all are well under a second, so the limit holds on a busy computer too."""
 
 import json
-import time
 
 import pytest
 
@@ -11,10 +10,10 @@ from hpc_hub.agents import agent_usage, chat_agy, chat_ask, chat_cursor, chat_vi
 from hpc_hub.agents.guard_files import headless
 from tests.agents.test_agent_usage import LocalHomeSsh
 from tests.agents.test_chats import _run, _write
-from tests.helpers import on_linux_cluster
+from tests.helpers import cpu_seconds, on_linux_cluster
 
 LONG = 200_000
-LIMIT = 10  # seconds
+LIMIT = 10  # seconds of the processor
 
 
 def long(piece: str) -> str:
@@ -47,9 +46,9 @@ def cursor_said(text):
     pytest.param(toml_texts, '"' + long('\\"'), id="a text without an end", marks=on_linux_cluster),
 ])
 def test_a_long_text_is_read_at_once(read, text):
-    start = time.monotonic()
+    start = cpu_seconds()
     read(text)
-    assert time.monotonic() - start < LIMIT
+    assert cpu_seconds() - start < LIMIT
 
 
 @on_linux_cluster
@@ -57,9 +56,9 @@ def test_a_chat_that_starts_with_many_open_paste_tags_is_listed_at_once(tmp_path
     for i in range(30):
         _write(tmp_path / ".claude/projects/-p" / f"c{i}.jsonl",
                [{"type": "user", "cwd": "/p", "message": {"content": "fix it " + long("<pasted_content ")}}], 1000 + i)
-    start = time.monotonic()
+    start = cpu_seconds()
     found = _run(tmp_path, "claude")
-    assert time.monotonic() - start < LIMIT
+    assert cpu_seconds() - start < LIMIT
     assert len(found) == 30 and all(c.first.startswith("fix it <pasted_content") for c in found)
 
 
@@ -74,9 +73,9 @@ def usage(home, said):
 
 @pytest.mark.parametrize("piece", ["Current week ", "Current week (", "Current session "])
 def test_usage_words_again_and_again_are_read_at_once(tmp_path, piece):
-    start = time.monotonic()
+    start = cpu_seconds()
     assert usage(tmp_path, f"Current session: 5% used\n{long(piece)}") == [("5-hour", 95)]
-    assert time.monotonic() - start < LIMIT
+    assert cpu_seconds() - start < LIMIT
 
 
 def test_usage_is_read_as_claude_prints_it(tmp_path):

@@ -18,6 +18,7 @@ import type { Spot } from '../chat/paths'
 import { CodeBlock, type Look } from './CodeBlock'
 import { CHAT_REMARK, rehypeDir, rehypeLines, rehypeMarks, remarkTidy } from './plugins'
 import { RemoteImage } from './RemoteImage'
+import { ReplyPicture } from '../chat/pictures'
 import { imageSource, linkTarget, safeUrl, slug } from './safe'
 import { texDelims } from './tex'
 
@@ -101,6 +102,7 @@ function MarkdownViewInner({ text, look = 'page', source, lines = false, find = 
       },
       img({ src, alt = '', title }) {
         const s = imageSource(typeof src === 'string' ? src : '', source?.dir)
+        if (s?.kind === 'file' && source && look === 'chat') return <ReplyPicture cluster={source.cluster} path={s.path} alt={alt} />
         if (s?.kind === 'file' && source) return <RemoteImage cluster={source.cluster} path={s.path} alt={alt} title={title} />
         if (s?.kind === 'web') {
           return <a href={s.url} data-url={s.url} title={t('code.markdown.webPicture', { url: s.url })}

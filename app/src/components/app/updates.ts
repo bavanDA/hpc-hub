@@ -11,6 +11,7 @@ import { t } from '../../i18n'
 import { call } from '../../rpc'
 import { keepLast } from '../latex/kept'
 import { noted } from '../report/recent'
+import { DEV_UPDATES, TEST_APP } from './name'
 import { inTauri } from './platform'
 import { quietChecks, SHOWN_EVERY_MS } from './quietChecks'
 import { unfinished } from './unfinishedUpdate'
@@ -23,7 +24,7 @@ export type UpdateState =
   | { kind: 'installing'; version: string; notes: string }
   | { kind: 'error'; text: string; version?: string; notes?: string }
 
-export const RELEASES = 'https://github.com/bavanDA/hpc-hub/releases/latest'
+export const RELEASES = `https://github.com/bavanDA/hpc-hub/releases/${TEST_APP ? 'tag/dev-build' : 'latest'}`
 const FIRST_CHECK_MS = 20_000
 const EVERY_MS = 12 * 3600_000
 const STAGE_MS = 60_000  // an update's quick fix: the update installs without it after this
@@ -74,7 +75,7 @@ export async function checkUpdates(): Promise<UpdateState> {
   try {
     const demo = demoVersion()
     if (demo) found = demoUpdate(demo)
-    else if (!inTauri) found = null
+    else if (!inTauri || TEST_APP && !DEV_UPDATES) found = null  // the build of a pull request stays as it is
     else found = await newest() ?? (unfinished() ? await again() : null)  // never "newest" over an old backend
     set(found ? { kind: 'available', version: found.version, notes: found.body ?? '' } : { kind: 'none' })
   } catch (e) {
@@ -88,6 +89,7 @@ export async function checkUpdates(): Promise<UpdateState> {
  * fix for this very version (a beta or a release). */
 async function newest(): Promise<Found | null> {
   const { check, Update } = await import('@tauri-apps/plugin-updater')
+  if (TEST_APP) return DEV_UPDATES ? await check() as unknown as Found | null : null  // its own file: no beta, no quick fix
   const beta = await betaOn()
   const [normal, ahead, fix] = await Promise.all([
     check(),
@@ -108,6 +110,7 @@ async function newest(): Promise<Found | null> {
  * (unfinishedUpdate.ts). The beta's file first with Beta updates on, then the release's; whichever is this version (or
  * newer) is the one. */
 async function again(): Promise<Found | null> {
+  if (TEST_APP && !DEV_UPDATES) return null  // a pull request's build is in no release
   const { Update } = await import('@tauri-apps/plugin-updater')
   const m = await invoke<ConstructorParameters<typeof Update>[0] | null>('check_reinstall', { beta: await betaOn() })
   if (!m) return null
@@ -241,7 +244,7 @@ export function startUpdateChecks(found: (version: string) => void) {
   const checks = quietChecks(() => {
     if (!quiet()) return
     void betaOn().then(async (on) => {
-      const f = on ? await newest() : await quickFix()  // Beta updates off: only a quick fix, one small file
+      const f = on || TEST_APP ? await newest() : await quickFix()  // Beta updates off: only a quick fix, one small file
       if (!f || !takesOver(f.version, state)) {
         void f?.close?.().catch(() => {})  // quiet: lets go of an offer not taken
         return
@@ -254,7 +257,7 @@ export function startUpdateChecks(found: (version: string) => void) {
   document.addEventListener('visibilitychange', checks.shown)
 }
 
-const betaOn = () => call<{ beta_updates: boolean }>('preferences.get').then((p) => p.beta_updates)
+const betaOn = () => TEST_APP ? Promise.resolve(false) : call<{ beta_updates: boolean }>('preferences.get').then((p) => p.beta_updates)
   .catch(() => false)  // quiet: rpc.ts keeps the failed call
 
 function setFound(f: Found) {

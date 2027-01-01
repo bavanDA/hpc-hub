@@ -69,7 +69,7 @@ def paper(tmp_path):
     return d
 
 
-def _wait(h, name, bid, seconds=10):
+def _wait(h, name, bid, seconds=30):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         got = [d for n, d in h.events if n == name and d["id"] == bid]

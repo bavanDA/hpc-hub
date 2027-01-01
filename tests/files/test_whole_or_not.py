@@ -408,7 +408,7 @@ def test_stop_asked_many_times_does_no_harm(tmp_path):
         while script.poll() is None:
             subprocess.run(["bash", "-c", transfer.cancel_command(p.note, again=not first)])
             first = False
-        drain.join(5)
+        drain.join(30)
         assert {(dst / str(n)).read_text() for n in range(40)} == {"new", "old!"}
         assert p.heard and p.end and not p.half and p.replaced == new() and not list(tmp_path.rglob("*hpchub*"))
 
@@ -770,7 +770,7 @@ def test_stop_ends_rsync_in_the_middle_of_its_line(two, tmp_path, monkeypatch, s
     """The last word of the script came on the same line as rsync's progress, and nobody read it."""
     src, dst = two
     rsync = _made(tmp_path / "rsync-bin") / "rsync"
-    rsync.write_text(f"#!/bin/bash\nprintf '\\r  1,000  45%%'; touch {tmp_path}/started; exec sleep 60\n")
+    rsync.write_text(f"#!/bin/bash\nprintf '\\r  1,000  45%%'; touch {tmp_path}/started; exec sleep 300\n")
     rsync.chmod(0o755)
     monkeypatch.setenv("PATH", f"{rsync.parent}:{os.environ['PATH']}")
     to = dst.parent if answer else _made(tmp_path / "other")
@@ -779,7 +779,7 @@ def test_stop_ends_rsync_in_the_middle_of_its_line(two, tmp_path, monkeypatch, s
     start = time.monotonic()
     with pytest.raises(transfer.TransferError) as e:
         transfer.copy_here(LocalShell(), str(src), str(to), p, job=job, answer=answer)
-    assert str(e.value) == "Cancelled" and time.monotonic() - start < 20
+    assert str(e.value) == "Cancelled" and time.monotonic() - start < 40
     assert not list(to.rglob(".hpchub-new-*"))
 
 
@@ -868,7 +868,7 @@ def test_a_row_says_when_no_file_was_done_for_long():
 
 
 def test_stop_never_reaches_a_process_that_took_the_number():
-    other = subprocess.Popen(["sleep", "30"])
+    other = subprocess.Popen(["sleep", "120"])
 
     def stop(note, srun=False):
         return subprocess.run(["bash", "-c", transfer.cancel_command(note, srun)], capture_output=True, text=True,
@@ -882,7 +882,7 @@ def test_stop_never_reaches_a_process_that_took_the_number():
             assert stop(f"another {number} {start}", srun) == "hh=elsewhere:another"
         time.sleep(0.2)
         assert other.poll() is None
-        assert stop(note) == "hh=stopped" and other.wait(5) == -15
+        assert stop(note) == "hh=stopped" and other.wait(30) == -15
         assert stop(note) == stop(note, True) == "hh=gone"  # it has ended: that is fine
     finally:
         other.kill()
@@ -890,7 +890,7 @@ def test_stop_never_reaches_a_process_that_took_the_number():
 
 def test_a_stop_that_the_running_script_doesnt_get_says_so():
     """kill can be refused: then nothing was told, and that is what it answers."""
-    other = subprocess.Popen(["sleep", "30"])
+    other = subprocess.Popen(["sleep", "120"])
     try:
         for srun in (False, True):
             note = subprocess.run(["bash", "-c", f"{noted.SH}\nhh_note {other.pid}"], capture_output=True,

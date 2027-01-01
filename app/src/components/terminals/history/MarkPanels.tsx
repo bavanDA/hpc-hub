@@ -83,7 +83,7 @@ export function MarkName({ mark, phone, title, y, onSave, onRemove, onClose }: {
   )
   if (phone) return <Sheet onClose={onClose}>{body}</Sheet>
   return (
-    <div ref={box} className="absolute left-6 z-20 w-[300px] rounded-xl bg-raised shadow-[var(--shadow-menu)]"
+    <div ref={box} className="on-top absolute left-6 z-20 w-[300px] rounded-xl bg-raised shadow-[var(--shadow-menu)]"
       style={{ top: Math.max(8, Math.min(y ?? 60, 400)) }}>{body}</div>
   )
 }
@@ -111,7 +111,7 @@ export function SavedCopy({ mark, ended, phone, onClose, note }: { mark: Mark; e
   )
   if (phone) return <Sheet onClose={onClose} tall>{body}</Sheet>
   return (
-    <div ref={box} className="absolute inset-x-10 top-10 z-20 flex max-h-[calc(100%-80px)] flex-col rounded-xl bg-raised shadow-[var(--shadow-dialog)]">
+    <div ref={box} className="on-top absolute inset-x-10 top-10 z-20 flex max-h-[calc(100%-80px)] flex-col rounded-xl bg-raised shadow-[var(--shadow-dialog)]">
       {body}
     </div>
   )

@@ -447,7 +447,7 @@ def aged(paths):  # (mtime, path), oldest first; one gone since it was listed (o
 tag = sys.argv[1]
 home = os.path.expanduser("~")
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-cid = ""
+cid = unread = ""
 log = os.path.join(home, ".hpc-hub", "agy", tag + ".log")
 try:
     size = os.path.getsize(log)
@@ -457,13 +457,24 @@ try:
     found = re.findall(r"Streaming conversation (" + UUID + ")", text) or \
         re.findall(r"Created conversation (" + UUID + ")", text)
     cid = found[-1] if found else ""
-except OSError:  # quiet: no log yet: fall back to conversations/<tag>*.db
+except FileNotFoundError:  # quiet: no log yet: fall back to conversations/<tag>*.db
     pass
+except OSError as e:  # quiet: said below, when the conversations don't have it either
+    unread = "%s: %s" % (e.filename, e.strerror)
 if not cid:
     conv = os.path.realpath(os.path.join(home, ".gemini", "antigravity-cli", "conversations"))
     dbs = [p for p in glob.glob(os.path.join(conv, tag + "*.db")) if re.match(UUID + r"\.db$", os.path.basename(p))]
     dbs = [p for _, p in aged(dbs)]
     cid = os.path.basename(dbs[-1])[:-3] if dbs else ""
+    if not cid and unread:
+        sys.exit(unread)
+if not cid:
+    try:
+        os.listdir(conv)
+    except FileNotFoundError:  # quiet: no chat was ever saved here
+        pass
+    except OSError as e:  # it can't be read now, which doesn't say that there is no chat
+        sys.exit("%s: %s" % (e.filename, e.strerror))
 folder = ""
 if cid:
     try:
@@ -490,7 +501,7 @@ def where(ssh: SshMaster, session: str) -> dict:
     except (ValueError, IndexError):
         raise RuntimeError(res.stderr.strip().splitlines()[-1] if res.stderr.strip() else t("backend.chat.notFound"))
     if not data.get("chat_id"):
-        raise chat_view.NotSaved(t("backend.chat.neverSaved"))
+        raise chat_view.NotSaved(t("backend.chat.neverSaved", agent=NAME))
     return {"chat_id": data["chat_id"], "folder": data.get("folder") or ""}
 
 

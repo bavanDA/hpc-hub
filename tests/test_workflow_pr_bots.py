@@ -7,6 +7,8 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 sys.path.insert(0, str(ROOT / ".github" / "ci"))
@@ -186,7 +188,7 @@ def test_no_dashes_or_goal_lines_in_the_comments():
 
 def test_security_checks_reads_results_and_never_runs_pull_request_code():
     on = CHECKS[CHECKS.index("\non:\n"):CHECKS.index("\npermissions:")]
-    assert "workflow_run:" in on and "workflows: [Test, CodeQL, Dependency review]" in on
+    assert "workflow_run:" in on and "workflows: [Test, Dev, CodeQL, Dependency review]" in on
     assert "types: [completed]" in on and "pull_request" not in on
     body = code(CHECKS)
     assert "head_sha }}" not in body.replace("security-checks-${{ github.event.workflow_run.head_sha }}", "")
@@ -199,9 +201,9 @@ def test_security_checks_reads_results_and_never_runs_pull_request_code():
 
 
 def test_the_workflow_names_match_the_ones_it_follows():
-    for name in ("Test", "CodeQL", "Dependency review"):
+    for name in ("Test", "Dev", "CodeQL", "Dependency review"):
         assert any((WORKFLOWS / f).read_text(encoding="utf-8").startswith(f"name: {name}\n")
-                   for f in ("test.yml", "codeql.yml", "dependency-review.yml"))
+                   for f in ("test.yml", "dev.yml", "codeql.yml", "dependency-review.yml"))
     deps = (WORKFLOWS / "dependency-review.yml").read_text(encoding="utf-8")
     assert re.search(r"uses: actions/dependency-review-action@[0-9a-f]{40} # v5\.", deps)
     assert "fail-on-severity: high" in deps
@@ -211,7 +213,7 @@ def test_the_workflow_names_match_the_ones_it_follows():
 def test_every_test_job_has_a_label():
     test = (WORKFLOWS / "test.yml").read_text(encoding="utf-8")
     jobs = re.findall(r"\n  ([a-z][\w-]*):\n", test[test.index("\njobs:"):])
-    names = {n for n, _ in security_checks.JOBS}
+    names = {n for n, _ in security_checks.JOBS} | set(security_checks.REPORTS)
     for j in jobs:
         assert j in names or any(n.startswith(j + " (") for n in names), j
 
@@ -247,6 +249,24 @@ def test_the_summary_lists_each_check():
     assert "alerts not readable yet" in security_checks.render("abc", None, None, None, "x", None, [])
 
 
+@pytest.mark.parametrize("status, conclusion", [("completed", "success"), ("completed", "failure"),
+                                                ("in_progress", None)])
+def test_a_job_that_only_reports_is_never_said_to_have_passed(status, conclusion):
+    """It passes whatever it found, and also when the report could not be made."""
+    text = security_checks.render("abc", None, [], None, "x", run("completed", "success"), [
+        {"name": "python", "status": "completed", "conclusion": "success"},
+        {"name": "test-choice", "status": status, "conclusion": conclusion}])
+    assert "- Tests: passed (Linux passed)\n- Which tests the change needs, a report: on the run's page\n" in text
+
+
+def test_a_pull_request_into_dev_shows_the_quick_jobs():
+    jobs = [{"name": "quick / python", "status": "completed", "conclusion": "success"},
+            {"name": "quick / python-windows", "status": "completed", "conclusion": "skipped"},
+            {"name": "dev-tests", "status": "completed", "conclusion": "success"}]
+    text = security_checks.render("abc", None, [], None, "x", run("completed", "success"), jobs)
+    assert "- Tests: passed (Linux passed)\n" in text
+
+
 def test_the_newest_pull_request_run_wins():
     runs = [run("completed", "success", event="push", created="2026-01-03"),
             run("completed", "failure", created="2026-01-01"), run("completed", "success", created="2026-01-02"),
@@ -270,8 +290,7 @@ def test_a_forks_run_finds_its_pull_request_by_commit():
 
 
 def test_secret_scanning_line():
-    assert security_checks.secret_scanning({}) == "the repository's settings are not readable with this " \
-                                                  "workflow's token"
+    assert security_checks.secret_scanning({}).startswith("not known here; it is under the repository's ")
     on = {"security_and_analysis": {"secret_scanning": {"status": "enabled"},
                                     "secret_scanning_push_protection": {"status": "enabled"}}}
     assert security_checks.secret_scanning(on) == "secret scanning enabled, push protection enabled"

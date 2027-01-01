@@ -3,8 +3,8 @@ type ChromeProfile = { folder: string; name: string }
 /** Chrome profiles to open links in, and the default one ("" is the system browser). */
 export type Profiles = { profiles: ChromeProfile[]; default: string }
 
-export type Preferences = { browser_profile: string; chrome_profiles: boolean; experimental_papers: boolean; experimental_skills: boolean
-  experimental_schedules: boolean; select_to_copy: boolean; right_click_paste: boolean; select_everywhere: boolean; monitor_bar: boolean; dictionary: boolean
+export type Preferences = { browser_profile: string; chrome_profiles: boolean; experimental_papers: boolean; experimental_skills: boolean; experimental_several: boolean
+  experimental_schedules: boolean; select_to_copy: boolean; right_click_paste: boolean; select_everywhere: boolean; monitor_bar: boolean; new_terminal: 'node' | 'login'; dictionary: boolean
   menu_bar: boolean  // Windows and Linux: File, Edit, View, Go and Help across the top (off by default)
   appearance: import('../../theme').Appearance; beta_updates: boolean
   // the window's text size, and the font and sizes of terminals and code (fonts.ts)
@@ -16,7 +16,7 @@ export const fontsOf = (p: Preferences): import('../../fonts').Fonts =>
 
 /** The experimental parts, each turned on by itself in Settings: the Papers page, the Skills and the Scheduled tabs
  *  of Agents. */
-export type Experiments = { papers: boolean; skills: boolean; schedules: boolean }
-export const NO_EXPERIMENTS: Experiments = { papers: false, skills: false, schedules: false }
+export type Experiments = { papers: boolean; skills: boolean; schedules: boolean; several: boolean }
+export const NO_EXPERIMENTS: Experiments = { papers: false, skills: false, schedules: false, several: false }
 export const experimentsOf = (p: Preferences): Experiments =>
-  ({ papers: p.experimental_papers, skills: p.experimental_skills, schedules: p.experimental_schedules })
+  ({ papers: p.experimental_papers, skills: p.experimental_skills, schedules: p.experimental_schedules, several: p.experimental_several })

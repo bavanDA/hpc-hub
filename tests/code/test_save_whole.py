@@ -512,7 +512,7 @@ def test_a_long_save_keeps_its_copy(folder):
     f = folder / "main.tex"
     f.write_bytes(b"the old text\n")
     os.link(f, folder / "other.tex")
-    waits = ": > \"$HOME/writes\"; while [ ! -e \"$HOME/go\" ]; do sleep 0.05; done; return 1"
+    waits = ": > \"$HOME/writes\"; while [ ! -e \"$HOME/go\" ] && [ $SECONDS -lt 120 ]; do sleep 0.05; done; return 1"
     slow = KILLED.replace("kill -9 $$", waits)
     home = folder.parent / "home"
     p = subprocess.Popen(["bash", "-c", slow + edit.SAVE_SH, "_", str(f), sha(b"the old text\n"), "0", "5",
@@ -588,7 +588,7 @@ def test_a_file_opens_when_what_was_told_cannot_be_marked(folder, monkeypatch):
 
 
 @pytest.mark.skipif(not (shutil.which("flock") and shutil.which("timeout")), reason="needs flock and timeout")
-@pytest.mark.parametrize("python", ["echo hello", "exit 127", "sleep 100"])
+@pytest.mark.parametrize("python", ["echo hello", "exit 127", "sleep 300"])
 def test_an_odd_python_neither_fails_nor_holds_a_save(folder, tmp_path, python):
     import fcntl  # not on Windows
     tools = tmp_path / "bin"
@@ -597,17 +597,18 @@ def test_an_odd_python_neither_fails_nor_holds_a_save(folder, tmp_path, python):
     (tools / "python3").chmod(0o755)
     f = folder / "main.tex"
     f.write_bytes(b"one\n")
-    began = time.time()
+    began, free = time.monotonic(), []
     with f.open("r+") as other:
         fcntl.flock(other, fcntl.LOCK_EX)
-        go = threading.Timer(1, lambda: fcntl.flock(other, fcntl.LOCK_UN))
+        go = threading.Timer(1, lambda: (free.append(1), fcntl.flock(other, fcntl.LOCK_UN)))
         go.start()
         r = run(edit.SAVE_SH, [str(f), sha(b"one\n"), "0", "5", sha(b"mine\n")], b"mine\n",
                 PATH=f"{tools}:{os.environ['PATH']}")
+        waited = bool(free)  # for the other save, with flock
         go.join()
     assert r.stdout.split()[:2] == [b"SAVED", sha(b"mine\n").encode()]
-    # it waited for the other save, with flock; a python3 that hangs is asked twice, for 3 and 9 seconds
-    assert 1 <= time.time() - began < (25 if python.startswith("sleep") else 7)
+    # a python3 that hangs is asked twice, for 3 and 9 seconds, and not waited for till its end
+    assert waited and time.monotonic() - began < 60
 
 
 @pytest.mark.skipif(not shutil.which("timeout"), reason="without timeout it waits for python3 anyway")

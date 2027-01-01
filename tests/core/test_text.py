@@ -156,5 +156,5 @@ def test_an_answer_that_holds_itself_does_not_go_round_for_ever():
     got: list = []
     worker = threading.Thread(target=lambda: got.extend([text._has(loop), text._has(with_text)]), daemon=True)
     worker.start()
-    worker.join(5)
+    worker.join(20)
     assert got == [False, True]

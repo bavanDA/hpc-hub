@@ -10,34 +10,47 @@ import { call } from '../../rpc'
 import { OnTop } from '../ui/OnTop'
 import { useEscape } from '../ui/useEscape'
 
-/** path on the cluster -> the picture, as this computer has it (pasted here) or read from the cluster once */
+/** cluster and path -> the picture, as this computer has it (pasted here) or read from the cluster; the last ones only */
 const known = new Map<string, Promise<string | null>>()
-
-/** A picture pasted here: shown from this computer, never read back from the cluster. */
-export function rememberPicture(path: string, url: string) {
-  known.set(path, Promise.resolve(url))
+const KEPT = 40
+const keyOf = (cluster: string, path: string) => `${cluster}:${path}`
+function keep(key: string, got: Promise<string | null>) {
+  known.delete(key)  // it goes to the end: the newest
+  known.set(key, got)
+  for (const old of known.keys()) { if (known.size <= KEPT) break; known.delete(old) }
 }
 
-function load(cluster: string, path: string): Promise<string | null> {
-  let got = known.get(path)
+/** A picture pasted here: shown from this computer, never read back from the cluster. */
+export function rememberPicture(cluster: string, path: string, url: string) {
+  keep(keyOf(cluster, path), Promise.resolve(url))
+}
+
+/** again: read now even when it is known, for a file that an agent may have drawn anew under the same name. */
+function load(cluster: string, path: string, again = false): Promise<string | null> {
+  const key = keyOf(cluster, path)
+  let got = again ? undefined : known.get(key)
   if (!got) {
-    got = call<{ kind: string; mime: string; data?: string }>('files.read', { cluster, path })
+    const mine = call<{ kind: string; mime: string; data?: string }>('files.read', { cluster, path })
       .then((f) => (f.kind === 'image' && f.data ? `data:${f.mime};base64,${f.data}` : null))
-      .catch(() => { known.delete(path); return null })  // not connected now: tried again next time
-    known.set(path, got)
+      .catch(() => null)  /* quiet: not connected now; it shows as gone, and is read again next time */
+      .then((u) => { if (!u && known.get(key) === mine) known.delete(key); return u })  // none: tried again next time
+    got = mine
+    keep(key, mine)
   }
   return got
 }
 
 /** The picture at path: its address, null while it comes, or 'gone' (deleted after 7 days, or no connection). */
-function usePicture(cluster: string, path: string, url?: string): string | null | 'gone' {
+function usePicture(cluster: string, path: string, url?: string, again = false): string | null | 'gone' {
   const [src, setSrc] = useState<string | null | 'gone'>(url ?? null)
   useEffect(() => {
     if (url) { setSrc(url); return }
     let live = true
-    void load(cluster, path).then((u) => { if (live) setSrc(u ?? 'gone') })
+    const had = again ? known.get(keyOf(cluster, path)) : undefined  // shown while the new one comes, so nothing jumps
+    void had?.then((u) => { if (live && u) setSrc((now) => now ?? u) })
+    void load(cluster, path, again).then((u) => { if (live) setSrc(u ?? 'gone') })
     return () => { live = false }
-  }, [cluster, path, url])
+  }, [cluster, path, url, again])
   return src
 }
 
@@ -59,18 +72,18 @@ function Whole({ src, onClose }: { src: string; onClose: () => void }) {
   )
 }
 
-/** One picture, small; a click shows it whole. url: already here (just pasted); busy: still going up. */
-export function Thumb({ cluster, path, url, busy = false, onRemove }: { cluster: string; path: string; url?: string
-  busy?: boolean; onRemove?: () => void }) {
+/** One picture, small (big: as in a message, its own shape); a click shows it whole. url: already here (just pasted); busy: still going up. */
+export function Thumb({ cluster, path, url, busy = false, big = false, onRemove }: { cluster: string; path: string; url?: string
+  busy?: boolean; big?: boolean; onRemove?: () => void }) {
   const src = usePicture(cluster, path, url)
   const [open, setOpen] = useState(false)
   const label = t('terminals.chat.picture.open')
   return (
-    <div className="group relative size-16 shrink-0">
+    <div className={`group relative ${big ? 'max-w-full' : 'size-16 shrink-0'}`}>
       <button onClick={() => src && src !== 'gone' && setOpen(true)} aria-label={label} title={label}
-        className="grid size-16 place-items-center overflow-hidden rounded-lg border border-line-strong bg-control">
+        className={`grid place-items-center overflow-hidden rounded-lg border border-line-strong bg-control ${big ? 'h-40 max-w-full min-w-16' : 'size-16'}`}>
         {src && src !== 'gone'
-          ? <img src={src} alt={t('terminals.chat.picture.alt')} className={`size-full object-cover ${busy ? 'opacity-50' : ''}`} />
+          ? <img src={src} alt={t('terminals.chat.picture.alt')} className={`${big ? 'h-40 w-auto max-w-full object-contain' : 'size-full object-cover'} ${busy ? 'opacity-50' : ''}`} />
           : src === 'gone' ? <ImageOff size={18} className="text-dim" aria-label={t('terminals.chat.picture.gone')} />
           : <Loader2 size={16} className="animate-spin text-dim" />}
         {busy && src && src !== 'gone' && <Loader2 size={16} className="absolute animate-spin text-fg" />}
@@ -86,5 +99,17 @@ export function Thumb({ cluster, path, url, busy = false, onRemove }: { cluster:
 /** The pictures of one message of yours, in a row. */
 export function Pictures({ cluster, paths }: { cluster: string; paths: string[] }) {
   if (!paths.length) return null
-  return <div className="flex flex-wrap justify-end gap-1.5">{paths.map((p, i) => <Thumb key={`${i}-${p}`} cluster={cluster} path={p} />)}</div>
+  return <div className="flex flex-wrap justify-end gap-1.5">{paths.map((p, i) => <Thumb key={`${i}-${p}`} cluster={cluster} path={p} big />)}</div>
+}
+
+/** A picture in an agent's reply (![words](file.png)): read from the chat's folder on the cluster; a click shows it whole. */
+export function ReplyPicture({ cluster, path, alt }: { cluster: string; path: string; alt: string }) {
+  const src = usePicture(cluster, path, undefined, true)
+  const [open, setOpen] = useState(false)
+  if (!src || src === 'gone') return <span className="md-img-missing" title={path}>{src && <ImageOff size={14} aria-hidden />}{alt || path}</span>
+  return <>
+    <button type="button" onClick={() => setOpen(true)} title={t('terminals.chat.picture.open')} className="block max-w-full">
+      <img src={src} alt={alt || t('terminals.chat.picture.alt')} className="max-h-80 w-auto max-w-full rounded-lg border border-line-strong" /></button>
+    {open && <Whole src={src} onClose={() => setOpen(false)} />}
+  </>
 }

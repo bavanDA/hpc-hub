@@ -3,7 +3,6 @@
 import re
 import shutil
 import subprocess
-import time
 from pathlib import Path
 
 import pytest
@@ -15,7 +14,7 @@ from hpc_hub.backup import scan
 from hpc_hub.backup.agent import PROMPT
 from hpc_hub.backup.model import Purge
 from hpc_hub.core.config import AgentSettings, ComputeProfile
-from tests.helpers import on_linux_cluster
+from tests.helpers import cpu_seconds, on_linux_cluster
 
 BASHES = sorted({b for b in (shutil.which("bash"), "/bin/bash") if b and Path(b).exists()})
 
@@ -75,9 +74,9 @@ def test_a_value_in_quotes_inside_quotes_is_seen(line, twice):
 
 @pytest.mark.parametrize("many", [r"\!", "{a", "{a}", "{", "/", "[", '"${a/', "a"])
 def test_a_long_line_is_looked_through_at_once(many):
-    began = time.monotonic()
+    began = cpu_seconds()
     assert not quoted_twice('"${a/' + many * 5000)
-    assert time.monotonic() - began < 5
+    assert cpu_seconds() - began < 5
 
 
 @pytest.mark.source_scan

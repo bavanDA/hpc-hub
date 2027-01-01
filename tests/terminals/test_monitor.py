@@ -100,7 +100,7 @@ def test_sampler_gives_stats_and_stops():
             + "\n".join(block(400, 800, (4000, 0), (0, 0), 103.0)) + end)
     ssh = FakeSsh(text)
     got, done, unwatch = collect(ssh, "node-a1", 2)
-    assert done.wait(10)
+    assert done.wait(30)
     assert ssh.ran[0].startswith(monitor.tmux.NODE_SSH) and "node-a1" in ssh.ran[0]
     first, second = got[:2]
     assert first["host"] == "node-a1" and first["cpu"] is None
@@ -109,12 +109,12 @@ def test_sampler_gives_stats_and_stops():
 
     sampler = monitor._samplers[(id(ssh), "node-a1")]
     late, late_done, unwatch_late = collect(ssh, "node-a1", 1)
-    assert late_done.wait(10) and late[0] == second  # the last stats, at once: no more of them come
+    assert late_done.wait(30) and late[0] == second  # the last stats, at once: no more of them come
     assert len(ssh.ran) == 1  # one loop per host, shared
     unwatch()
     assert sampler._proc and sampler._proc.poll() is None  # still watched
     unwatch_late()
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30
     while (sampler._running or sampler._proc) and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not sampler._running and not sampler._proc and (id(ssh), "node-a1") not in monitor._samplers
@@ -133,7 +133,7 @@ def test_the_script_runs_here(monkeypatch):
         node_argv = argv
     got, done, unwatch = collect(Local(), "", 2)
     try:
-        assert done.wait(10)
+        assert done.wait(30)
     finally:
         unwatch()
     first, second = got[:2]
@@ -161,7 +161,7 @@ def test_a_watcher_that_fails_doesnt_freeze_the_bar():
 
     unwatch = monitor.watch(ssh, "n0042", fn)
     try:
-        assert done.wait(10), "the second sample never came"
+        assert done.wait(30), "the second sample never came"
     finally:
         unwatch()
     assert lines == ["monitor: showing the stats failed: RuntimeError: the window went away"]

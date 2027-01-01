@@ -1,12 +1,14 @@
 # HPC Hub features
 
 Everything HPC Hub does, so you can focus on your research instead of the cluster. For step by step guides, see the
-[docs](https://hpchub.staylazy.app).
+[docs](https://hpchub.staylazy.app). To look around without a cluster, open the
+[demo](https://hpchub.staylazy.app/demo/).
 
 **Contents:** [Connect](#connect) · [Compute nodes](#compute-nodes) · [VS Code](#vs-code) ·
 [Terminals and AI agents](#terminals-and-ai-agents) · [Projects](#projects) · [Files and transfers](#files-and-transfers) ·
 [Jobs and usage](#jobs-and-usage) · [Back up scratch](#back-up-scratch) · [Android](#android) ·
-[Install and updates](#install-and-updates) · [Safety and privacy](#safety-and-privacy) · [Experimental](#experimental)
+[Server engine](#server-engine) · [Install and updates](#install-and-updates) ·
+[Safety and privacy](#safety-and-privacy) · [Experimental](#experimental)
 
 ## Connect
 
@@ -65,7 +67,7 @@ ends.
   uv, Conda and each AI agent. Install gh (checked against GitHub's checksums) and sign in with a code, install Lean or
   uv, sign out of an agent, or uninstall it with or without its sign-in. Chats always stay.
 
-<p align="center"><img src="docs/screenshots/terminals.png" alt="Terminal sessions on two clusters" width="720"></p>
+<p align="center"><img src="docs/screenshots/terminals.png" alt="A chat with Claude on a compute node, beside the other sessions" width="720"></p>
 
 ## Projects
 
@@ -123,6 +125,15 @@ The same pages on your phone (preview, not in a store yet).
 - The phone and the computer see the same sessions, marks and jobs.
 - Notifications for Duo, a node's time, a finished job or copy, and files close to deletion.
 
+## Server engine
+
+A command for a Linux server without a screen, so a connection stays open while your laptop is closed.
+
+- `hpc-hub-engine connect CLUSTER` signs in from a terminal: the VPN, your password and Duo.
+- `hpc-hub-engine run CLUSTER 'COMMAND'` runs a command on the cluster, for you or an AI agent on that server.
+- It opens no network port, and only your own account on the server can use it. After a restart you sign in again.
+- See the [guide](wiki/docs/server-engine.md) for how to install it and what it can't do yet.
+
 ## Install and updates
 
 One command installs HPC Hub; nothing is installed on the cluster.
@@ -171,5 +182,6 @@ Off until you turn them on in Settings, under Experimental. They may change.
 
 ---
 
-Built in: SDSC Expanse, NJIT Wulver and Yale Bouchet. Adding yours takes [one file](CONTRIBUTING.md).
+Built in: SDSC Expanse, NCSA Delta, NJIT Wulver and Yale Bouchet. Adding yours takes
+[one file](CONTRIBUTING.md#add-a-cluster).
 Back to the [README](README.md).

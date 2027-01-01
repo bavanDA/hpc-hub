@@ -36,7 +36,8 @@ export function DeadBar({ facts }: { facts: TabFacts }) {
   return (
     <div className={`${base} bg-view text-dim`}>
       <span className="flex items-center gap-1.5"><Loader2 size={12} className="animate-spin" />
-        {mark === 'waiting' || !node ? t('terminals.bringBack.bar.waiting') : t('terminals.bringBack.bar.starting', { node })}</span>
+        {mark === 'waiting' ? t('terminals.bringBack.bar.waiting')
+          : !node ? t('terminals.bringBack.bar.startingHere') : t('terminals.bringBack.bar.starting', { node })}</span>
     </div>
   )
 }

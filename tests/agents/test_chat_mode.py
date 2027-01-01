@@ -8,7 +8,7 @@ import sys
 import pytest
 
 from hpc_hub.agents import chat_mode, chat_view
-from tests.helpers import tmux_socket
+from tests.helpers import tmux_socket, until
 
 RULE = "─" * 100
 FOOT = {"ask": "  ⏸ manual mode on · ? for shortcuts",
@@ -78,10 +78,8 @@ def test_how_the_claude_in_the_pane_was_started(tmp_path, args, settings, said):
     inside = f"cd {tmp_path}; {sys.executable} {tmp_path}/claude {args.format(here=tmp_path)}; true"
     try:
         assert Ssh().on_login(f"tmux new-session -d -s chat 'sh -c \"{inside}\"'").returncode == 0
-        for _ in range(50):
-            if (got := chat_mode.bypass_there(Ssh(), "chat")) != "unknown":
-                break
-        assert got == said
+        until(lambda: chat_mode.bypass_there(Ssh(), "chat") != "unknown")
+        assert chat_mode.bypass_there(Ssh(), "chat") == said
         assert chat_mode.bypass_there(Ssh(), "nobody") == "unknown"
         Ssh().on_login("tmux new-session -d -s shell sh")
         assert chat_mode.bypass_there(Ssh(), "shell") == "unknown"

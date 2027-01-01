@@ -4,6 +4,7 @@ from dataclasses import asdict
 
 from ...clusters import site
 from ...core.config import ClusterConfig
+from ...core.text import t
 from ..server import method
 
 
@@ -65,7 +66,7 @@ def status() -> dict:
     from ...core import single
     from ..hub import hub
     h = hub()
-    here = {"here": True} if h.blocked and h.why != single.MESSAGE else {}
+    here = {"here": True} if h.blocked and h.why not in (single.MESSAGE, t("backend.engine.holds")) else {}
     return {"blocked": h.blocked, "message": h.why if h.blocked else "", **here}
 
 

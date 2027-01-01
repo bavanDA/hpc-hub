@@ -3,7 +3,6 @@ answer, a full disk, a desktop whose VNC port is gone, sacct missing on the clus
 
 import subprocess
 import threading
-import time
 
 import pytest
 
@@ -12,7 +11,7 @@ from hpc_hub.compute.sizing import size_measure
 from hpc_hub.compute.usage import accounts
 from hpc_hub.core.config import ComputeProfile
 from tests.compute.test_guide import EXPANSE
-from tests.helpers import closed_port
+from tests.helpers import closed_port, until
 
 
 class Said:
@@ -75,7 +74,7 @@ class Waiting:
     @property
     def stdout(self):
         yield "salloc: Pending job allocation 79\n"
-        self.ended.wait(10)
+        self.ended.wait(120)
 
     def poll(self):
         return 0 if self.ended.is_set() else None
@@ -108,7 +107,7 @@ def test_stopping_salloc_when_scancel_fails_still_ends_it():
             got.append(e)
     t = threading.Thread(target=go, daemon=True)
     t.start()
-    t.join(5)
+    t.join(30)
     assert not t.is_alive(), "allocate still waits on salloc"
     assert proc.terminated
     # Stop waiting whose scancel failed: said, never a quiet "Cancelled" (the job may still wait, or run)
@@ -174,11 +173,9 @@ def test_the_desktop_whose_vnc_port_is_gone_is_said(capsys):
         s, head = upgrade(bridge.port, bridge.token)
         s.close()
         assert b"502" in head
-        for _ in range(50):
-            if "didn't answer" in (err := capsys.readouterr().err):
-                break
-            time.sleep(0.05)
-        assert f"Desktop: the desktop's VNC port {dead} didn't answer" in err
+        err = []
+        said = f"Desktop: the desktop's VNC port {dead} didn't answer"
+        assert until(lambda: err.append(capsys.readouterr().err) or said in "".join(err)), err
     finally:
         bridge.close()
 

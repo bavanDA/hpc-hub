@@ -94,7 +94,7 @@ def _answers(out: io.StringIO) -> dict:
     return {m.get("id"): m for m in (json.loads(x) for x in out.getvalue().splitlines())}
 
 
-def _wait_for(out: io.StringIO, rid, seconds: float = 5) -> dict | None:
+def _wait_for(out: io.StringIO, rid, seconds: float = 30) -> dict | None:
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         got = _answers(out).get(rid)

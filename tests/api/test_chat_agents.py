@@ -89,8 +89,9 @@ def test_chatgpt_is_named_when_a_message_cant_go(hub, monkeypatch):
     with pytest.raises(RuntimeError, match="^ChatGPT is asking something"):
         chat.send("wulver", CODEX, "hi")
     monkeypatch.setattr(chat_codex, "screen", lambda *a, **k: {"gone": True})
-    with pytest.raises(RuntimeError, match="This ChatGPT session has ended"):
+    with pytest.raises(RuntimeError, match="^ChatGPT has ended here, so nothing was sent. Press Continue") as e:
         chat.send("wulver", CODEX, "hi")
+    assert e.value.kind == "agent-ended"  # the window offers no bug report for it
     assert hub.ran == []
 
 

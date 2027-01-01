@@ -33,7 +33,16 @@ from pathlib import Path
 
 from ..core import applog, ssh_bridge
 from ..core.config import ClusterConfig
-from ..core.paths import SSO_BIN, WINDOW_ID, WINDOWS, resources_dir, runtime_dir, safe_above
+from ..core.paths import (
+    FOLDER,
+    SSO_BIN,
+    WINDOW_ID,
+    WINDOWS,
+    WINDOWS_FOLDER,
+    resources_dir,
+    runtime_dir,
+    safe_above,
+)
 from ..core.text import t
 from . import key_page_proxy, vpn_android, vpn_helper
 from .vpn import VpnError, shipped_ca
@@ -120,7 +129,7 @@ def _copies() -> Path:
     <data>/hpc-hub/vpn elsewhere."""
     if WINDOWS:
         return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / WINDOW_ID / "vpn"
-    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "hpc-hub" / "vpn"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / FOLDER / "vpn"
 
 
 def _copy_roots() -> list[Path]:
@@ -128,7 +137,7 @@ def _copy_roots() -> list[Path]:
     folder (%LOCALAPPDATA%\\HPC Hub\\vpn)."""
     roots = [_copies()]
     if WINDOWS:
-        legacy = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "HPC Hub" / "vpn"
+        legacy = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / WINDOWS_FOLDER / "vpn"
         if legacy != roots[0]:
             roots.append(legacy)
     return roots

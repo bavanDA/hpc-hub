@@ -241,7 +241,7 @@ export function Files() {
   return (
     <div className="flex h-full flex-col bg-window">
       {connected && <PathBar path={path}
-        connected={connected} loading={loading} places={places} count={listing ? entries.length : null}
+        connected={connected} loading={loading} places={places}
         preview={preview} onPreview={() => { memory.preview = !preview; setPreview(!preview) }}
         onGo={go} onUp={() => path && go(parent(path))} onRefresh={refresh} onNewFolder={newFolder}
         onUpload={upload} />}
@@ -261,7 +261,7 @@ export function Files() {
             onOpenFile={openInCode} />
         )}
       </div>
-      {connected && <ActionBar picked={chosen} onAction={(a) => act(a)} />}
+      {connected && <ActionBar picked={chosen} count={listing ? entries.length : null} onAction={(a) => act(a)} />}
       <Transfers items={transfers.items.filter((x) => !x.finished)} onX={transfers.x} />
       {items && <ContextMenu x={menu.x} y={menu.y} sections={items} onClose={() => setMenu(null)} />}
       {dialog}

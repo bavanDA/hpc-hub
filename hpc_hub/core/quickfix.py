@@ -25,6 +25,7 @@ import zipfile
 from pathlib import Path
 
 from . import applog, fixload
+from .paths import TEST_APP
 from .text import t
 
 FEED = "https://github.com/bavanDA/hpc-hub/releases/download/beta/quick-fix.json"
@@ -48,7 +49,7 @@ class BadFix(Exception):
 def folder() -> Path | None:
     """Where quick fixes are kept; None in a build that can't use them (a debug build, a browser)."""
     d = os.environ.get("HPC_HUB_QUICKFIX_DIR", "")
-    return Path(d) if d else None
+    return Path(d) if d and not TEST_APP else None
 
 
 def app_version() -> str:
