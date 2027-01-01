@@ -152,13 +152,12 @@ export function UsagePopover({ cluster, agentId, agentName, phone, asked = 0, sh
                       : ''
                     return (
                       <div key={`${w.label}-${i}`} className="flex flex-col gap-1">
-                        <div className="flex items-baseline gap-2 text-xs">
-                          <span className="font-medium text-text">{w.label}</span>
+                        <div className="flex flex-wrap items-baseline gap-x-2 text-xs whitespace-nowrap">
+                          <span title={w.label} className="max-w-full min-w-0 truncate font-medium text-text">{w.label}</span>
                           <span className={`font-semibold ${tone.text}`}>
                             {w.reset_since ? t('terminals.chat.usage.resetSince')
                               : t('terminals.chat.usage.pctLeft', { pct: w.left })}</span>
-                          <span className="flex-1" />
-                          {right && <span className="text-dim">{right}</span>}
+                          {right && <span className="ml-auto text-dim">{right}</span>}
                         </div>
                         <div className="h-1.5 w-full overflow-hidden rounded-full bg-inset">
                           <div className={`h-full rounded-full transition-all duration-300 ${tone.bar}`}
@@ -214,7 +213,7 @@ export function UsagePopover({ cluster, agentId, agentName, phone, asked = 0, sh
       )}
       {open && !phone && (
         <div role="dialog" aria-label={t('terminals.chat.usage.title')}
-          style={place} className="menu-in absolute top-full right-0 z-30 mt-1.5 flex w-[380px] flex-col rounded-2xl
+          style={place} className="menu-in absolute top-full right-0 z-30 mt-1.5 flex w-[420px] flex-col rounded-2xl
             border border-line bg-raised p-4 shadow-[var(--shadow-menu)]">
           {body}
         </div>

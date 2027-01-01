@@ -27,9 +27,13 @@ describe('the Usage card', () => {
   })
 
   it('stays inside a low or narrow window', () => {
-    expect(cardPlace({ bottom: 150, right: 780 }, { width: 800, height: 600 })).toEqual({ width: 380, maxHeight: 436, right: 0 })
-    expect(cardPlace({ bottom: 150, right: 300 }, { width: 800, height: 600 }).right).toBe(-88)  // 8 px from the left
+    expect(cardPlace({ bottom: 150, right: 780 }, { width: 800, height: 600 })).toEqual({ width: 420, maxHeight: 436, right: 0 })
+    expect(cardPlace({ bottom: 150, right: 300 }, { width: 800, height: 600 }).right).toBe(-128)  // 8 px from the left
     expect(cardPlace({ bottom: 90, right: 290 }, { width: 300, height: 700 })).toMatchObject({ width: 284, right: -2 })
+  })
+
+  it('a row never breaks inside its words: the reset time goes under them when there is no room', () => {
+    expect(pill).toContain('flex flex-wrap items-baseline gap-x-2 text-xs whitespace-nowrap')
   })
 
   it('left open and not used for 10 minutes, it stops asking', () => {
