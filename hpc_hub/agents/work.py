@@ -46,7 +46,8 @@ def script(tool: str, kind: str, command: str = "") -> str:
     exe = shlex.quote(command_of(tool, command))
     say = f"hh() {{ printf '\\n{MARK}%s\\n' \"$1\"; }}"
     end = f"sleep {AFTER}; exit"
-    lines = ['hh_path=$PATH', research.PRELUDE, "set -o pipefail", say, f"( sleep {LONGEST}; kill $$ ) >/dev/null 2>&1 &", "hh run"]
+    lines = ["hh_path=$PATH", research.PRELUDE, "set -o pipefail", say,
+             f"( sleep {LONGEST}; kill $$ ) >/dev/null 2>&1 &", "hh run"]
     if kind in ("install", "update"):
         lines.append(f"if ! {{ {how(tool, kind)}; }}; then hh fail; {end}; fi")
     if kind == "install" and tool != "lean":  # elan sets up its own PATH

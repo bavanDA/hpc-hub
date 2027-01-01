@@ -903,7 +903,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   useLayoutEffect(() => {
     if (!bar.current || typeof ResizeObserver === 'undefined') return
     const el = bar.current
-    const sized = new ResizeObserver(() => { 
+    const sized = new ResizeObserver(() => {
       const w = el.offsetWidth
       if (w) setWide(w < BAR_TINY ? 'tiny' : w < BAR_TITLE ? 'tight' : w < BAR_WORDS ? 'icons' : 'all')
     })
