@@ -1,7 +1,8 @@
 # HPC Hub features
 
 Everything HPC Hub does, so you can focus on your research instead of the cluster. For step by step guides, see the
-[docs](https://hpchub.staylazy.app).
+[docs](https://hpchub.staylazy.app). To look around without a cluster, open the
+[demo](https://hpchub.staylazy.app/demo/).
 
 **Contents:** [Connect](#connect) · [Compute nodes](#compute-nodes) · [VS Code](#vs-code) ·
 [Terminals and AI agents](#terminals-and-ai-agents) · [Projects](#projects) · [Files and transfers](#files-and-transfers) ·
@@ -131,7 +132,7 @@ A command for a Linux server without a screen, so a connection stays open while 
 - `hpc-hub-engine connect CLUSTER` signs in from a terminal: the VPN, your password and Duo.
 - `hpc-hub-engine run CLUSTER 'COMMAND'` runs a command on the cluster, for you or an AI agent on that server.
 - It opens no network port, and only your own account on the server can use it. After a restart you sign in again.
-- See the [guide](https://hpchub.staylazy.app/server-engine/) for how to install it and what it can't do yet.
+- See the [guide](wiki/docs/server-engine.md) for how to install it and what it can't do yet.
 
 ## Install and updates
 
@@ -181,5 +182,6 @@ Off until you turn them on in Settings, under Experimental. They may change.
 
 ---
 
-Built in: SDSC Expanse, NJIT Wulver and Yale Bouchet. Adding yours takes [one file](CONTRIBUTING.md).
+Built in: SDSC Expanse, NCSA Delta, NJIT Wulver and Yale Bouchet. Adding yours takes
+[one file](CONTRIBUTING.md#add-a-cluster).
 Back to the [README](README.md).
