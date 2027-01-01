@@ -319,7 +319,7 @@ function Menu<T extends string>({ label, value, choices, onPick, note, brief = l
         <div className="fixed inset-0 z-50 flex flex-col justify-end bg-scrim" style={{ bottom: 'var(--kb, 0px)' }}
           onClick={() => setOpen(false)}>
           <div role="menu" aria-label={label} onClick={(e) => e.stopPropagation()}
-            className="chat-in max-h-[85%] overflow-y-auto rounded-t-2xl bg-raised px-2 pt-2 pb-[calc(var(--bottom,0px)+12px)]
+            className="on-top chat-in max-h-[85%] overflow-y-auto rounded-t-2xl bg-raised px-2 pt-2 pb-[calc(var(--bottom,0px)+12px)]
               shadow-[var(--shadow-dialog)]">
             <div className="mx-auto mb-1 h-1 w-9 rounded-full bg-line-strong" />
             <div className="px-3 pt-2 pb-1 font-semibold">{label}</div>

@@ -83,7 +83,7 @@ export function MarkName({ mark, phone, title, y, onSave, onRemove, onClose }: {
   )
   if (phone) return <Sheet onClose={onClose}>{body}</Sheet>
   return (
-    <div ref={box} className="absolute left-6 z-20 w-[300px] rounded-xl bg-raised shadow-[var(--shadow-menu)]"
+    <div ref={box} className="on-top absolute left-6 z-20 w-[300px] rounded-xl bg-raised shadow-[var(--shadow-menu)]"
       style={{ top: Math.max(8, Math.min(y ?? 60, 400)) }}>{body}</div>
   )
 }

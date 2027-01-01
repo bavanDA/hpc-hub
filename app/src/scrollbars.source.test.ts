@@ -14,3 +14,15 @@ it('every scrollbar is thin and hidden until the pointer is over what scrolls', 
   const at = css.indexOf('* { scrollbar-width: thin;')
   expect(css.lastIndexOf('@layer base {', at)).toBeGreaterThan(-1)
 })
+
+it('hides the other scrollbars while a menu is open, in the Linux app only', () => {
+  expect(css).toContain('  :root[data-scrollbars-last]:has(.menu-in, .on-top) *:not(.menu-in, .on-top, .menu-in *, .on-top *) { scrollbar-width: none; }')
+})
+
+it('marks every menu and panel over the page, so that the rule above knows it is open', () => {
+  const sources = import.meta.glob<string>('./components/**/*.tsx', { query: '?raw', import: 'default', eager: true })
+  const menus = Object.entries(sources).filter(([path]) => !path.includes('.test.'))
+    .flatMap(([path, text]) => [...text.matchAll(/<[a-z]+ [^<]*?role="menu"[^<]*?className=[{"`]+([^"`]*)/g)].map((m) => [path, m[1]]))
+  expect(menus.length).toBeGreaterThan(5)
+  expect(menus.filter(([, classes]) => !/menu-in|on-top/.test(classes))).toEqual([])
+})

@@ -57,13 +57,14 @@ function RunBar({ run }: { run: Run }) {
   return <Bar icon={<Check size={16} className="shrink-0" />} onOk={() => dismissRun(run.cluster)}>{backText(run)}</Bar>
 }
 
-/** Over the open tabs: a bring-back on its way or just done, and the tabs another computer kept, opened here. */
-export function BringBackBanners() {
+/** Over the open tabs: a bring-back on its way or just done, and the tabs another HPC Hub kept, opened here. The
+ *  second is about one cluster's tabs, so it shows over those only. cluster: the one of the tab you see. */
+export function BringBackBanners({ cluster }: { cluster?: string }) {
   const { runs, elsewhere } = useStore()
   return (
     <>
       {Object.values(runs).map((run) => <RunBar key={run.cluster} run={run} />)}
-      {Object.keys(elsewhere).filter((c) => elsewhere[c]).map((c) => (
+      {Object.keys(elsewhere).filter((c) => elsewhere[c] && c === cluster).map((c) => (
         <Bar key={`e-${c}`} icon={<CloudCheck size={16} className="shrink-0 text-dim" />}
           onOk={() => setStore({ elsewhere: { ...getStore().elsewhere, [c]: false } })}>
           {t('terminals.bringBack.banner.elsewhere', { cluster: clusterLabel(c) })}</Bar>
@@ -72,7 +73,7 @@ export function BringBackBanners() {
   )
 }
 
-/** The tag by a cluster's name in Sessions once its kept tabs opened here from another computer. */
+/** The tag by a cluster's name in Sessions once its kept tabs opened here from another HPC Hub. */
 export function SameTag({ cluster }: { cluster: string }) {
   const { elsewhere } = useStore()
   if (!elsewhere[cluster]) return null

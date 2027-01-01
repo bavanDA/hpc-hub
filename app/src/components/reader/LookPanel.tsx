@@ -11,7 +11,7 @@ export function LookPanel({ look, set, hasSource, onClose }:
   const dark = document.documentElement.dataset.theme === 'dark'
   const bg = look.bg || (dark ? 'black' : 'white')
   return (
-    <div ref={box} role="dialog" aria-label={t('latex.reader.readingSettings')} className="absolute top-2 right-3 z-30 max-h-[calc(100%-16px)]
+    <div ref={box} role="dialog" aria-label={t('latex.reader.readingSettings')} className="on-top absolute top-2 right-3 z-30 max-h-[calc(100%-16px)]
       w-[348px] max-w-[calc(100%-24px)] overflow-y-auto rounded-xl bg-raised px-4 pt-1.5 pb-2.5 text-sm
       shadow-[var(--shadow-menu)]">
       <div className="flex min-h-10 items-center justify-between border-b border-line">
