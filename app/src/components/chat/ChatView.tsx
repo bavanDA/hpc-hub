@@ -436,6 +436,8 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     if (!read || !fresh) return
     if (echo) { sent.current!.seen = true; return }
     if (!given) {
+      // it was sent or cleared in the terminal, and you changed nothing of it here: it goes here too
+      if (editing.current && screen?.box && draft === editing.current) setDraft('')
       took.current = editing.current = ''
       if (sent.current?.seen) sent.current = null  // Enter took it: what shows there from now on is Claude's
       return

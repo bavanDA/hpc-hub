@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 from ..clusters import vpn_domains, vpn_gateways
 from ..core import applog
 from ..core.config import ClusterConfig
-from ..core.paths import WINDOWS, resources_dir
+from ..core.paths import TEST_APP, WINDOWS, resources_dir
 from ..core.text import message, t
 from .vpn import CERT_PIN, CERT_SERVER, Vpn, VpnError, is_server_pin, joined, nm_secrets, shipped_ca, split_errors
 
@@ -551,7 +551,8 @@ def _run_as_admin_windows(program: str, parameters: str, seconds: int = ELEVATED
 
 def tunnel_name(cluster_id: str) -> str:
     """The helper's name for a cluster's tunnel: 1 to 32 of a-z, 0-9 and -."""
-    name = re.sub(r"[^a-z0-9-]+", "-", cluster_id.lower()).strip("-")[:32].strip("-")
+    own = "test-" if TEST_APP else ""  # a test build never ends the installed app's tunnel
+    name = re.sub(r"[^a-z0-9-]+", "-", own + cluster_id.lower()).strip("-")[:32].strip("-")
     return name or "vpn"
 
 
@@ -624,8 +625,11 @@ class HelperVpn(Vpn):
         errors = split_errors(self.cfg) or domain_errors(self.cfg)
         if errors:
             raise VpnError(joined(errors))
-        if installed_version(self.address) == VERSION:
+        there = installed_version(self.address)
+        if there == VERSION:
             return
+        if TEST_APP and there is not None:  # the installed app uses that one
+            raise VpnError(t("backend.vpn.helperOfTheApp"))
         host = urlsplit(self.cfg.vpn.gateway if "//" in self.cfg.vpn.gateway else "//" + self.cfg.vpn.gateway)
         system = "Windows" if WINDOWS else "macOS"
         standard = standard_user()

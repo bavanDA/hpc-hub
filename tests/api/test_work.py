@@ -194,6 +194,20 @@ def test_any_login_shell(here, shell):
     assert until("signin")["step"] == "signin"
 
 
+@linux
+def test_a_restart_whose_stop_does_not_get_through_keeps_the_old_one(here, monkeypatch):
+    methods.start("wulver", "claude", "install")
+    until("signin")
+    old = methods._jobs["wulver", "claude"]
+
+    def no(ssh, line):
+        raise RuntimeError("connection closed")
+    monkeypatch.setattr(tmux, "run", no)
+    with pytest.raises(RuntimeError):
+        methods.start("wulver", "claude", "install")
+    assert methods._jobs["wulver", "claude"] is old
+
+
 def test_without_tmux_it_says_what_to_run_yourself(here, monkeypatch):
     def no(ssh, line):
         raise RuntimeError(methods.t("backend.terminals.noTmux"))

@@ -343,7 +343,9 @@ jobs:
           node -e "const f='packaging/tauri.release.json', c=JSON.parse(require('fs').readFileSync(f));
             c.bundle.createUpdaterArtifacts = true; require('fs').writeFileSync(f, JSON.stringify(c, null, 2))"
       # A beta makes only what the updater installs (the MSI and the rpm don't take a version like 0.2.6-beta.12)
-      - run: npm run tauri:release -- ${{ inputs.beta && (runner.os == 'Linux' && '--bundles appimage'
+      # A Linux test build is the AppImage alone: its deb and rpm would hold the installed app's own files
+      - run: npm run tauri:release -- ${{ env.VITE_TEST_APP == '1' && runner.os == 'Linux' && '--bundles appimage'
+          || inputs.beta && (runner.os == 'Linux' && '--bundles appimage'
           || runner.os == 'Windows' && '--bundles nsis' || '--bundles app') || '' }}
         working-directory: app
         env:

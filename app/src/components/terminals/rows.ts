@@ -43,7 +43,7 @@ export async function closeRows(rows: RowData[]): Promise<{ closed: number; erro
     try {
       const remove = gone.filter((r) => r.kept).map((r) => r.s.name)
       if (remove.length) putSpace(cluster, await call<Workspace>('workspace.change', { cluster, add: [], remove, by: '' }))
-      for (const r of gone) close(r.key)
+      for (const r of gone) if (!r.tab?.node || r.tab.node === r.s.node) close(r.key)  // not the tab of another node's
       closed += gone.length
     } catch (e) {
       errors.push(e instanceof Error ? e.message : String(e))

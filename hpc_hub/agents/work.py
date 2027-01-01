@@ -109,7 +109,7 @@ def page(tool: str, text: str) -> str:
     for url in _URL.findall(text):
         try:
             host = (urlsplit(url).hostname or "").lower()
-        except ValueError:  # "https://[docs]": no address at all
+        except ValueError:  # quiet: "https://[docs]" is no address at all
             continue
         if any(host == h or host.endswith("." + h) for h in PAGES.get(tool, ())):
             return url

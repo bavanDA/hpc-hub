@@ -124,6 +124,12 @@ describe("what you type in the agent's terminal", () => {
     await back({ slot: () => {} })
     await wait(1600)
     expect(c.typed()).toBe('still there')
+    await back(TERMINAL)
+    h.screen = { ...IDLE, draft: '' }  // sent in the terminal after all
+    await wait(7000)
+    await back({ slot: () => {} })
+    await wait(1600)
+    expect(c.typed()).toBe('')
   })
 })
 

@@ -103,9 +103,9 @@ def start(cluster: str, tool: str, kind: str) -> dict:
     job = Job(Work(kind), in_session)
     with _turn(cluster, tool):
         old = _jobs.get((cluster, tool))
-        _jobs[cluster, tool] = job
-        if old:
+        if old:  # a stop that does not get through changes nothing: the old one is still what is known
             _drop(s, cluster, tool, old)
+        _jobs[cluster, tool] = job
         if in_session:
             try:
                 _begin(s, tool, kind, job)

@@ -88,6 +88,8 @@ def _linux_app() -> list[Path]:
     if not image.endswith(".AppImage") or not Path(image).is_file():
         raise ResetError(t("backend.core.notAppImage"))
     app = Path(image)
+    if TEST_APP:  # the menu entry, icon and note beside it are the installed app's
+        return [app]
     share = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
     return [app, app.parent / ".hpc-hub-version", share / "applications" / "hpc-hub.desktop",
             share / "icons" / "hicolor" / "128x128" / "apps" / "hpc-hub.png"]
@@ -126,7 +128,7 @@ def remove_vpn_helper(log) -> None:
     like setting it up did. A No, or no answer in time, is a ResetError: the uninstall stops there. A helper that
     couldn't be removed for another reason stays, and the rest goes ahead."""
     from ..connect import vpn_helper
-    if not vpn_helper.needs_helper():
+    if not vpn_helper.needs_helper() or TEST_APP:  # a test build's helper is the installed app's too
         return
     if vpn_helper.installed_version() is None:
         code, said = remove_vpn_setups(log)
@@ -144,7 +146,7 @@ def remove_vpn_setups(log) -> tuple[int, str]:
     """The admin-only folders of VPN setups that were stopped part way (vpn_helper.setups_left), which only an
     administrator can remove: asks for permission, only when there is one. The helper, if set up, stays."""
     from ..connect import vpn_helper
-    if not vpn_helper.needs_helper() or not vpn_helper.setups_left():
+    if not vpn_helper.needs_helper() or TEST_APP or not vpn_helper.setups_left():
         return 0, ""
     return _elevated("clean", log, "Files left by a stopped VPN setup removed",
                      "Files left by a stopped VPN setup were left in place")

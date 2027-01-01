@@ -110,9 +110,15 @@ A test build (no publish) ticks only the systems it needs: Linux alone is the de
 builds work on any branch (only builds of `main` are signed), never wait for each other, and reuse the frozen backend
 when no Python changed.
 
-A test build of a branch is an app of its own, **HPC Hub Test**. It installs and runs beside the installed HPC Hub, with
-its own settings, logs and connections (`hpc-hub-test` in place of `hpc-hub` in their folders), and it takes no updates or
-quick fixes. Only the saved logins in the system keyring are shared. To try a pull request: Actions, **Build**, Run
+A test build of a branch is an app of its own, **HPC Hub Test**. It runs beside the installed HPC Hub, with its own
+settings, logs and connections (`hpc-hub-test` in place of `hpc-hub` in their folders), and it takes no updates or quick
+fixes. On Linux it is the AppImage only. The two apps still share:
+
+- the saved logins in the system keyring, the `Downloads/HPC Hub` folder and, on Windows and macOS, the VPN helper;
+- everything on the cluster: its `~/.hpc-hub` folder, the sessions and the compute node, so **Release node** in one app
+  releases it for both.
+
+Sign in to one app at a time: two sign-ins at once get in each other's way at the VPN and at Duo. To try a pull request: Actions, **Build**, Run
 workflow, choose its branch, then download the file under **Artifacts** of that run.
 
 ### Immutable releases

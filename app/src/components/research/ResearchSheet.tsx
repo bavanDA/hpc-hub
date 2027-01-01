@@ -140,11 +140,15 @@ function WorkRow({ cluster, place, tool, icon, name, line, installed, signIn = f
   // looks again when it ends, also when this window was opened after it began
   const was = useRef(work)
   useEffect(() => { if (was.current && !work) onEnd(); was.current = work }, [work, onEnd])
-  const start = (kind: WorkKind) => (kind === 'signout' ? askWork(cluster, tool, kind) : startWork(cluster, tool, kind, ended))
+  const here = useRef(true)
+  useEffect(() => { here.current = true; return () => { here.current = false } }, [])
+  // with this window closed, no row says it
+  const failed = (why: string) => { if (!here.current) toast(`${name}: ${why}`, { kind: 'error' }) }
+  const start = (kind: WorkKind) => (kind === 'signout' ? askWork(cluster, tool, kind) : startWork(cluster, tool, kind, ended, undefined, failed))
   const button = (label: string, kind: WorkKind) => <EButton small onClick={() => start(kind)}>{label}</EButton>
   return (
     <ToolRow icon={icon} name={name} line={work ? workLine(work) : line}
-      below={work && <WorkPanel cluster={cluster} tool={tool} name={name} place={place} work={work} onEnd={ended} />}>
+      below={work && <WorkPanel cluster={cluster} tool={tool} name={name} place={place} work={work} onAgain={start} onEnd={ended} />}>
       {!work && <>
         {!installed && button(t('terminals.research.sheet.install'), 'install')}
         {signIn && button(t('terminals.research.sheet.signIn'), 'signin')}
