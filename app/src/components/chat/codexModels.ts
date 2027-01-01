@@ -21,7 +21,10 @@ export function effortValue(shown: string | undefined): string {
   return low === 'extra high' ? 'xhigh' : low
 }
 
-export const modelChoices = (list: CodexModel[]) => list.map((m) => ({ value: m.slug, label: m.name, note: m.note }))
+/** The list, and before it the model in use when the list doesn't have it (a new one): its name still shows. */
+export const modelChoices = (list: CodexModel[], now = '') => [
+  ...(now && !list.some((m) => m.slug === now) ? [{ value: now, label: now, note: '' }] : []),
+  ...list.map((m) => ({ value: m.slug, label: m.name, note: m.note }))]
 
 export const effortChoices = (m: CodexModel | undefined) =>
   (m?.efforts ?? []).map((e) => ({ value: e.value, label: Object.hasOwn(LEVELS, e.value) ? t(LEVELS[e.value]) : e.value, note: e.note }))

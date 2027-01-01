@@ -38,6 +38,14 @@ export function nextPrompt(
   return prompts.find((p) => p.top > opts.scrollTop + PROMPT_PAD + SLOP)
 }
 
+/** Whether you are still at the prompt you jumped to. A drag on the scrollbar says nothing else, so a jump from long ago
+ *  said "This is the first prompt" at the end of a chat (2027-01-01 report). One in the page that doesn't show counts as
+ *  left; one that isn't in the page isn't known. */
+export function stillThere(prompts: PromptSpot[], id: string, scrollTop: number, height: number): boolean {
+  const at = prompts.find((p) => p.id === id)
+  return !!at && at.top > scrollTop - PROMPT_PAD && at.top < scrollTop + height
+}
+
 /** The prompt loaded just before `beforeId` after an `earlier()` read, or the newest loaded one if none was held. */
 export function earlierPrompt(prompts: PromptSpot[], beforeId: string | null): PromptSpot | undefined {
   if (!prompts.length) return undefined

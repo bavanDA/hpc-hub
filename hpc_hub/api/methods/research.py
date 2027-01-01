@@ -79,7 +79,7 @@ def gh_install(cluster: str) -> dict:
     if got.get("failed") or not got.get("version"):
         why = got.get("failed", "")
         applog.note(f"{cluster}: gh did not install: {why or 'no answer'}")
-        raise RuntimeError(t(f"backend.research.ghFailed.{why if why in GH_FAILED else 'other'}", name=s.cfg.name))
+        raise RuntimeError(t(f"backend.research.ghFailed.{why if why in GH_FAILED else 'unknown'}", name=s.cfg.name))
     return {"version": got.get("version", ""), "path_added": got.get("path") == "added"}
 
 

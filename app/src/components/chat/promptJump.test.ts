@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { earlierPrompt, nextPrompt, PROMPT_PAD, promptSpots, type PromptSpot } from './promptJump'
+import { earlierPrompt, nextPrompt, PROMPT_PAD, promptSpots, stillThere, type PromptSpot } from './promptJump'
 
 const spots = (...ys: number[]): PromptSpot[] => ys.map((top, i) => ({ id: `p${i + 1}`, top }))
 
@@ -47,6 +47,21 @@ describe('nextPrompt', () => {
   it('falls back to scroll position if the jumped prompt id is no longer present', () => {
     const ps = spots(20, 500, 1200)
     expect(nextPrompt(ps, -1, { jumpedId: 'pending-1', scrollTop: 700, atEnd: false })).toEqual({ id: 'p2', top: 500 })
+  })
+})
+
+describe('stillThere', () => {
+  const ps = spots(20, 500, 1200)
+  it('a jump counts while its prompt shows', () => {
+    expect(stillThere(ps, 'p2', 500 - PROMPT_PAD, 600)).toBe(true)
+    expect(stillThere(ps, 'p1', 4, 600)).toBe(true)
+    expect(stillThere(ps, 'p3', 700, 600)).toBe(true)  // near the end it can't go to the top
+  })
+
+  it('not once you scrolled away from it, whatever you scrolled with', () => {
+    expect(stillThere(ps, 'p1', 1400, 600)).toBe(false)
+    expect(stillThere(ps, 'p3', 0, 600)).toBe(false)
+    expect(stillThere(ps, 'gone', 0, 600)).toBe(false)
   })
 })
 

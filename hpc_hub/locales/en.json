@@ -8239,7 +8239,7 @@
         "download": "GitHub didn't give the file for gh. Nothing was changed. Try again later",
         "sum": "The gh that came doesn't match GitHub's checksum, so it wasn't installed. Try again",
         "save": "gh couldn't be saved on {name}. Check that your home folder there has free space",
-        "other": "gh didn't install on {name}, and it didn't say why. Try again"
+        "unknown": "gh didn't install on {name}, and it didn't say why. Try again"
       },
       "notInstallable": "HPC Hub doesn't install {tool}",
       "grokBuild": "Grok Build {version}",
