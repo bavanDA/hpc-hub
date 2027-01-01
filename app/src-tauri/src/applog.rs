@@ -120,7 +120,10 @@ mod tests {
             false => ("hpc-hub", "HPC Hub"),
             true => ("hpc-hub-dev", "HPC Hub Dev"),
         };
-        assert_eq!(dir_from(env, false), Some(PathBuf::from("/home/jdoe/.cache").join(plain)));
+        assert_eq!(
+            dir_from(env, false),
+            Some(PathBuf::from("/home/jdoe/.cache").join(plain))
+        );
         assert_eq!(
             dir_from(env, true),
             Some(
