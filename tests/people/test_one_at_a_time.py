@@ -201,6 +201,15 @@ def test_a_link_put_where_the_new_home_goes_is_not_followed(server, lab):
     assert not server.user("lee") and not server.has("getent group lee")
 
 
+def test_the_new_group_goes_too_where_userdel_leaves_it(server, lab):
+    server.root("useradd -m pi && sed -i 's/^USERGROUPS_ENAB.*/USERGROUPS_ENAB no/' /etc/login.defs && mkdir /data && "
+                "chown root:pi /data && chmod 1775 /data && useradd -D -b /data && mkdir -m 755 /root/made-up")
+    instead(server, "useradd", '[ "$1" = -D ] || runuser -u pi -- ln -s /root/made-up /data/lee; exec "$real" "$@"')
+    with pytest.raises(ValueError, match="already where their home folder would go"):
+        people.add(lab, "lee", "", "", False)
+    assert not server.user("lee") and not server.has("getent group lee")
+
+
 def test_a_home_the_person_swaps_after_the_check_stays(server, lab):
     server.root("useradd -m -d /srv/lee lee && mkdir /data && chown root:lee /data && chmod 1775 /data && "
                 "mv /srv/lee /data/lee && usermod -d /data/lee lee && mkdir /srv/work && touch /srv/work/of-root && "

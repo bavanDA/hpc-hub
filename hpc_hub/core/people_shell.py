@@ -61,7 +61,8 @@ HELPERS = [
     # anyone who can open a file can lock it. Names that differ only in case can be one account (SSSD): one lock. 2:
     # another holds it
     ("alone_on", 'alone_on() { mkdir -p "$d/locks" && chmod 755 "$d" && chmod 700 "$d/locks" || return 1; '
-                 'exec 8>"$d/locks/$(printf %s "$u" | LC_ALL=C tr A-Z a-z)"; flock -n 8 || return 2; }'),
+                 'exec 8>"$d/locks/$(printf %s "$u" | LC_ALL=C tr "[:upper:]" "[:lower:]")"; '
+                 'flock -n 8 || return 2; }'),
     # what HPC Hub's line for $u says in column $1, "" when there is none
     ("was", "was() { awk -F'\\t' -v u=\"$u\" -v n=\"$1\" '$1 == u {print $n}' \"$f\" 2>/dev/null | tail -n 1; }"),
     # whether a sudoers file sudo reads has an active "%$1 ..." line (not one commented out)
@@ -71,7 +72,8 @@ HELPERS = [
     ("group", 'group() { g=""; for x in sudo wheel admin; do '
               'if getent group "$x" >/dev/null 2>&1 && grants "$x"; then g=$x; break; fi; done; }'),
     # whether a program of theirs runs (a sign-in that is open is one too): it keeps the groups it started with
-    # One under their sub-numbers (/etc/subuid, a container's) counts. True too when /proc shows nothing at all
+    # One under their sub-numbers (/etc/subuid, a container's; not ones a directory service gives) counts. True too
+    # when /proc shows nothing at all
     ("busy", 'busy() { all=$(stat -c %u /proc/[0-9]* 2>/dev/null); [ -n "$all" ] || return 0; '
              'x=/etc/subuid; if [ ! -e "$x" ]; then x=/dev/null; fi; '
              "printf '%s\\n' \"$all\" | awk -F: -v u=\"$u\" -v id=\"$uid\" "

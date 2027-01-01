@@ -82,7 +82,10 @@ _BODIES = {
         # in a folder with the sticky bit someone can have put a link or a folder there first. That one isn't the new
         # account's, so the account goes again (without -r: the folder stays)
         'x=$(stat -c %u -- "$home")',
-        'if [ -n "$x" ] && [ "$x" != "$new" ] && userdel "$u"; then fail 11 "$w_homethere"; fi',
+        'if [ -n "$x" ] && [ "$x" != "$new" ] && userdel "$u"; then '
+        # where login.defs says USERGROUPS_ENAB no, userdel leaves the group useradd just made
+        'case "$(getent group "$u")" in "$u:"*":$new:"*) groupdel "$u" || fail 19 "$w_half";; esac; '
+        'fail 11 "$w_homethere"; fi',
         # the account is there from here on; its home folder is closed before anything else can fail
         'r=0; if [ "$x" != "$new" ] || ! chmod 700 "$home"; then r=1; fi',
         'if ! keep 0 0 || [ "$r" -ne 0 ]; then fail 19 "$w_half"; fi',
