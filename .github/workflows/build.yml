@@ -167,6 +167,8 @@ jobs:
       - name: Window shell tests
         if: runner.os == 'Linux'
         working-directory: app/src-tauri
+        env:
+          HPC_HUB_TEST_APP: ${{ env.VITE_TEST_APP }}
         run: |
           mkdir -p vpn  # tauri.linux.conf.json ships it; the VPN tunnel goes in below
           cargo test --locked --lib
@@ -569,14 +571,19 @@ jobs:
         # latest.json last: an app that reads it finds the files it names. An offer may be a little old, so the files
         # of the two builds before this one stay
         run: |
+          names() { gh release view dev-build --json assets --jq '.assets[].name' | { grep -E '^HPC-Hub-Dev_[0-9.]+-dev[.][0-9]+_' || true; }; }
+          newest=$({ names | cut -d_ -f2; echo "$V"; } | sort -V | tail -n 1)
+          if [ "$newest" != "$V" ]; then  # an old run, started again
+            echo "::error::$newest is there, and newer than $V. Start a new build"; exit 1
+          fi
           cp "$BUNDLE" out/HPC-Hub-Dev.intoto.jsonl
           mv out/latest.json latest.json
           gh release upload dev-build out/* --clobber
           gh release upload dev-build latest.json --clobber
           gh release edit dev-build --prerelease --title "HPC Hub Dev $V" --notes-file notes.txt
-          names=$(gh release view dev-build --json assets --jq '.assets[].name' | grep -E '^HPC-Hub-Dev_[0-9.]+-dev[.][0-9]+_')
+          names=$(names)
           cut -d_ -f2 <<< "$names" | sort -uV | head -n -3 | while read -r old; do
             grep -F "HPC-Hub-Dev_${old}_" <<< "$names" | while read -r f; do
-              gh release delete-asset dev-build "$f" --yes < /dev/null
+              gh release delete-asset dev-build "$f" --yes < /dev/null || echo "::warning::$f stays"
             done
           done

@@ -115,17 +115,25 @@ mod tests {
             "APPDATA" => Some(OsString::from("C:\\Users\\jdoe\\AppData\\Roaming")),
             _ => None,
         };
-        assert_eq!(dir_from(env, false), Some(PathBuf::from("/home/jdoe/.cache/hpc-hub")));
+        // as in hpc_hub/core/paths.py: HPC Hub Dev has folders of its own
+        let (plain, windows) = match crate::testapp::TEST_APP {
+            false => ("hpc-hub", "HPC Hub"),
+            true => ("hpc-hub-dev", "HPC Hub Dev"),
+        };
+        assert_eq!(
+            dir_from(env, false),
+            Some(PathBuf::from("/home/jdoe/.cache").join(plain))
+        );
         assert_eq!(
             dir_from(env, true),
             Some(
                 PathBuf::from("C:\\Users\\jdoe\\AppData\\Roaming")
-                    .join("HPC Hub")
+                    .join(windows)
                     .join("logs")
             )
         );
         let xdg = |k: &str| (k == "XDG_CACHE_HOME").then(|| OsString::from("/tmp/c"));
-        assert_eq!(dir_from(xdg, false), Some(PathBuf::from("/tmp/c/hpc-hub")));
+        assert_eq!(dir_from(xdg, false), Some(PathBuf::from("/tmp/c").join(plain)));
     }
 
     #[test]

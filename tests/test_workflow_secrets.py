@@ -94,6 +94,7 @@ def test_hpc_hub_dev_has_its_own_key_and_address():
     assert ("inputs.publish || inputs.beta || github.ref != 'refs/heads/dev' || env.HAS_UPDATE_KEY != 'true'" in first
             and "exit 1" in first)
     dev = jobs(ROOT / ".github" / "workflows" / "build.yml")["dev-release"]
+    assert "if: (inputs.publish || inputs.dev) && !(inputs.linux && inputs.windows && inputs.macos)" in BUILD
     assert "    if: inputs.dev\n    needs: installers\n" in dev and "secrets." not in dev
     assert set(re.findall(r"gh release \w+ (\S+)", dev)) == {"dev-build"}
     assert dev.index("upload dev-build out/*") < dev.index("upload dev-build latest.json")
@@ -129,7 +130,52 @@ def test_other_builds_than_mains_trust_only_the_dev_key(tmp_path):
         assert updater["pubkey"] != theirs["plugins"]["updater"]["pubkey"]
         assert updater["endpoints"] == ["https://github.com/bavanDA/hpc-hub/releases/download/dev-build/latest.json"]
         assert conf["identifier"] != theirs["identifier"] and conf["productName"] == "HPC Hub Dev"
+        assert "APPLE_SIGNING_IDENTITY=-\n" in env  # a Mac calls a download without any signature damaged
         assert "VITE_TEST_APP=1\n" in env and ("VITE_DEV_UPDATES=1\n" in env) == (dev == "true")
+
+
+GH = """#!/usr/bin/env bash
+case "$2" in
+  view) cat "$THERE" ;;
+  delete-asset) echo "$4" >> "$GONE"; [ -z "$REFUSE" ] ;;
+  *) echo "$2 ${*:4}" >> "$DONE" ;;
+esac
+"""
+
+
+def published(tmp_path: Path, there: list[str], version: str, refuse: str = "") -> tuple[int, str, list[str]]:
+    """The Publish step of HPC Hub Dev with a stand-in gh: its exit code, what it uploaded and what it deleted."""
+    import os
+    import subprocess
+    import textwrap
+    (tmp_path / "out").mkdir(parents=True)
+    (tmp_path / "gh").write_text(GH)
+    (tmp_path / "gh").chmod(0o755)
+    for name in ("out/latest.json", "bundle", "notes.txt", "done", "gone"):
+        (tmp_path / name).write_text("")
+    (tmp_path / "there").write_text("".join(f"{x}\n" for x in there))
+    step = next(s for s in steps(jobs(ROOT / ".github" / "workflows" / "build.yml")["dev-release"])
+                if s.startswith("name: Publish"))
+    env = os.environ | {"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "V": version, "BUNDLE": "bundle",
+                        "THERE": "there", "DONE": "done", "GONE": "gone", "REFUSE": refuse}
+    got = subprocess.run(["bash", "-e", "-c", textwrap.dedent(step.split("        run: |\n")[1])], cwd=tmp_path,
+                         env=env, timeout=60)
+    return got.returncode, (tmp_path / "done").read_text(), (tmp_path / "gone").read_text().splitlines()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the step runs in bash; Linux checks it")
+def test_the_files_of_the_last_three_builds_of_hpc_hub_dev_stay(tmp_path):
+    def files(*numbers):
+        return ["latest.json", "HPC-Hub-Dev_linux_x86_64.AppImage"] + [
+            f"HPC-Hub-Dev_0.2.11-dev.{n}_linux_x86_64.AppImage{end}" for n in numbers for end in ("", ".minisig")]
+    assert published(tmp_path / "first", [], "0.2.11-dev.9")[::2] == (0, [])
+    assert published(tmp_path / "three", files(9, 10, 11), "0.2.11-dev.11")[::2] == (0, [])
+    for refuse in ("", "1"):  # a file that can't be deleted stays, and the build is published all the same
+        code, done, gone = published(tmp_path / f"four{refuse}", files(100, 9, 10, 11), "0.2.11-dev.100", refuse)
+        assert code == 0 and gone == files(9)[2:]
+        assert done.splitlines()[1] == "upload latest.json --clobber"  # last of the uploads
+    code, done, gone = published(tmp_path / "old", files(10, 11), "0.2.11-dev.9")  # an old run, started again
+    assert code == 1 and not done and not gone
 
 
 def test_a_merge_into_dev_builds_all_three_systems_for_hpc_hub_dev():
