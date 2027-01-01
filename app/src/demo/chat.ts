@@ -1,45 +1,81 @@
 // Demo data for the Chat view of a Claude tab: a made-up conversation, and a question waiting for an answer.
+import { FIG1, FIG2, FIG3D } from './pictures'
+import { FIGURE_ANSWER, FIGURE_ANSWER2, FIGURE_ASK, FIGURE_ASK2, PLAN_AGY, PLAN_CHATGPT, QUESTION, READ_ANSWER, READ_ANSWER2, READ_ASK, READ_ASK2 } from './real'
+import { footOf, rowsOf } from './tui'
 import type { ChatEvent, ReadAnswer, Screen } from '../components/chat/model'
 
-const CWD = '/home/jdoe/thesis'
-const FILE = '~/.claude/projects/-home-jdoe-thesis/3f2a9c1e-0000-4000-8000-000000000001.jsonl'
+const CWD = '/home/jdoe/heatwave'
+const FILE = '~/.claude/projects/-home-jdoe-heatwave/3f2a9c1e-0000-4000-8000-000000000001.jsonl'
 
 const EVENTS: ChatEvent[] = [
-  { kind: 'user', id: 'u1', text: 'The k=80 run ran out of memory again. Can you find why and resubmit it with the right size?' },
-  { kind: 'text', id: 'a1', text: "I'll look at the last run's log and at what Slurm measured for the earlier runs." },
-  { kind: 'tool', id: 't1', name: 'Read', input: { file_path: `${CWD}/logs/run-1606.out` } },
-  { kind: 'result', id: 'r1', tool: 't1', error: false,
-    text: 'k=80  building hub table (h=21)…\nslurmstepd: error: Detected 1 oom_kill event in StepId=1606.batch.\nSome of the step tasks have been OOM Killed.' },
-  { kind: 'tool', id: 't2', name: 'Bash', input: { command: 'hpchub-size job.sh', description: 'What earlier runs used' } },
-  { kind: 'result', id: 'r2', tool: 't2', error: false,
-    text: 'run 1606  k=80  peak 41.2 GB of 32 GB asked   out of memory\nrun 1591  k=60  peak 18.7 GB of 32 GB asked   7.6 of 8 cores busy\nSuggested: --mem=50G --cpus-per-task=8 --time=02:00:00' },
-  { kind: 'text', id: 'a2', text: 'The hub table grows past **32 GB** at k=80, so the job is killed partway. Its size grows with $k^{h/10}$:\n\n$$\nM_k \\approx M_{60} \\left(\\frac{k}{60}\\right)^{2.1}\n$$\n\n| run | k | peak memory | asked |\n|---|---:|---:|---:|\n| 1591 | 60 | 18.7 GB | 32 GB |\n| 1606 | 80 | 41.2 GB | 32 GB |\n\nThe runs so far are in ~/proj/notes/report.html. I\'ll ask for 50 GB, keep 8 cores, and resubmit:\n```bash\nsbatch job.sh  # about 2 hours\n```' },
-  { kind: 'tool', id: 't3', name: 'Edit', input: { file_path: `${CWD}/job.sh`,
-    old_string: '#SBATCH --cpus-per-task=8\n#SBATCH --mem=32G\n#SBATCH --time=02:00:00',
-    new_string: '#SBATCH --cpus-per-task=8\n#SBATCH --mem=50G\n#SBATCH --time=02:00:00' } },
-  { kind: 'result', id: 'r3', tool: 't3', error: false, text: 'The file job.sh has been updated.' },
+  { kind: 'user', id: 'u1', text: `I want to predict heat waves 10 days ahead for 312 US cities. Before you write any code, make a plan with me.
+
+Start from this paper: Lopez-Gomez et al. (2023), Global Extreme Heat Forecasting Using Neural Weather Models, arXiv 2205.10972. They got better heat wave forecasts by training with a loss that cares more about extremes than mean squared error does. I want to know if that also works for single cities.
+
+Goal: beat the persistence forecast (tomorrow is like today) by at least 15% on CRPS, averaged over all cities.
+Data: ERA5 for 1980 to 2025 in /project/mygroup/era5 (3.1 TB, read only) and station records in data/stations.csv.
+Limits: one GPU, 12 hours per run, 2,000 SU for the whole project.
+Rule: 2021 to 2025 is only for the final test. Don't look at it before that.
+
+Ask ChatGPT and Antigravity for their ideas too, without showing them yours. I want to see where you disagree. Then give me one plan.` },
+  { kind: 'tool', id: 't0', name: 'WebFetch', input: { url: 'https://arxiv.org/abs/2205.10972', prompt: 'Data split, loss functions, baselines' } },
+  { kind: 'result', id: 'r0', tool: 't0', error: false, text: 'Split by year: train 1979 to 2012, validate 2013 to 2016, test 2017 to 2021.\nLosses: mean squared error, and exponential losses that weigh extremes more.\nBaselines: persistence and the ECMWF control forecast.\nResolution about 200 km, 1 to 28 days ahead.' },
+  { kind: 'text', id: 'a1', text: "The paper works on a grid of about 200 km, so it can't tell two nearby cities apart. That is the gap your project can fill. I'll write the question down once, so all of us answer the same one. Then I'll ask both of them and compare." },
+  { kind: 'tool', id: 't1', name: 'Write', input: { file_path: `${CWD}/question.md`, content: QUESTION } },
+  { kind: 'result', id: 'r1', tool: 't1', error: false, text: 'File created.' },
+  { kind: 'tool', id: 't2', name: 'Bash', input: { command: 'codex exec -s read-only "$(cat question.md)"', description: 'Ask ChatGPT' } },
+  { kind: 'result', id: 'r2', tool: 't2', error: false, text: PLAN_CHATGPT },
+  { kind: 'tool', id: 't3', name: 'Bash', input: { command: 'agy --sandbox -p "$(cat question.md)"', description: 'Ask Antigravity' } },
+  { kind: 'result', id: 'r3', tool: 't3', error: false, text: PLAN_AGY },
+  { kind: 'text', id: 'a2', text: `Here is where we agree and where we don't:
+
+| | ChatGPT | Antigravity | Me |
+|---|---|---|---|
+| Model | one small network for all cities | small CNN on North America maps | **boosting first**, a network must beat it |
+| Train, tune | 1980-2015, 2016-2020 | 1980-2014, 2015-2020 | **1980-2015, 2016-2020** |
+| Biggest risk | a good average hides bad heat waves | the extreme loss makes normal days too hot | both are real |
+| First test | 12 cities, both losses | 10 cities, summer only | **12 cities, summer, both losses** |
+| Your goal | also beat the seasonal climate | drop persistence, it is too easy | **they are right** |
+
+They didn't see each other's answer, and both say your goal is too easy: 10 days ahead, "like today" is a weak forecast. I had missed that. We should compare with climatology, the usual temperature for that date.
+
+**Plan**
+1. Make a small copy of ERA5 for North America, instead of reading 3.1 TB in every run.
+2. Score persistence and climatology first. Every model has to beat both.
+3. Define a heat wave as ChatGPT says: 3 days in a row above the city's 95th percentile, from training years only. Score it separately.
+4. Boosting on 12 cities, once with the plain loss and once with the extreme one. Check normal days too, for Antigravity's risk.
+5. Stop and talk if the extreme loss doesn't help heat waves. Else all 312 cities, then the network.
+6. Open 2021 to 2025 once, at the end.
+
+Do you want to change the goal to climatology?` },
+  { kind: 'user', id: 'u2', text: 'Yes, change it: beat climatology by 10%, and score heat wave days separately. Start with the small run.' },
+  { kind: 'text', id: 'a3', text: 'The year 2025 is missing from the ERA5 folder. The download asks for your Copernicus key, so please run this yourself in a terminal:\n```bash\npython data/get_era5.py --year 2025\n```\nThe small run doesn\'t need it, so I\'ll go on.' },
   { kind: 'tool', id: 't4', name: 'TodoWrite', input: { todos: [
-    { content: 'Find why k=80 failed', status: 'completed' }, { content: 'Size the job from earlier runs', status: 'completed' },
-    { content: 'Resubmit and watch the first minutes', status: 'in_progress' }] } },
-  { kind: 'tool', id: 't5', name: 'Bash', input: { command: 'sbatch job.sh', description: 'Submit the resized job' } },
+    { content: 'Make the small copy of ERA5', status: 'completed' }, { content: 'Score persistence and climatology', status: 'completed' },
+    { content: 'Boosting on 12 cities, both losses', status: 'in_progress' }, { content: 'Decide: go on or stop', status: 'pending' }] } },
+  { kind: 'tool', id: 't5', name: 'Bash', input: { command: 'sbatch run_small.slurm', description: 'Train on 12 cities, about 40 minutes' } },
 ]
 
+const USING = { model: 'claude-opus-5-6', effort: 'low' }
 let answered = ''
 let mode: Screen['mode'] = 'ask'
 // what you send in the demo: in the chat a moment later, as from Claude's file, and a short answer after it
-const said: ChatEvent[] = []
+const saidIn: Record<string, ChatEvent[]> = {}
+const saidTo = (key: string) => saidIn[key] ??= []
+const said = saidTo('claude')
 let busyUntil = 0
 
-function say(text: string) {
+function say(text: string, key = 'claude', who = 'Claude') {
+  const said = saidTo(key)
   if (text.trim().startsWith('/')) return
   const n = said.length
   setTimeout(() => said.push({ kind: 'user', id: `d${n}`, text: text.trim() }), 1200)
-  busyUntil = Date.now() + 3500
+  if (key === 'claude') busyUntil = Date.now() + 3500
   setTimeout(() => said.push({ kind: 'text', id: `d${n}-a`,
-    text: 'This is the demo, so nothing ran. On a cluster Claude would answer here.' }), 3500)
+    text: 'This is the demo, so nothing ran. On a cluster ' + who + ' would answer here.' }), 3500)
 }
 
-const ASK = { id: 'demo', question: 'Do you want to proceed?', detail: 'Bash command\n\n  sbatch job.sh\n  Submit the resized job',
+const ASK = { id: 'demo', question: 'Do you want to proceed?', detail: 'Bash command\n\n  sbatch run_small.slurm\n  Train on 12 cities, about 40 minutes',
   permission: true, options: [{ key: '1', label: 'Yes' },
     { key: '2', label: `Yes, and don't ask again for sbatch commands in ${CWD}` },
     { key: '3', label: 'No, and tell Claude what to do differently (esc)' }] }
@@ -47,32 +83,63 @@ const ASK = { id: 'demo', question: 'Do you want to proceed?', detail: 'Bash com
 function read({ offset }: { offset: number }): ReadAnswer {
   const after: ChatEvent[] = answered === '3' ? [{ kind: 'result', id: 'r5', tool: 't5', error: true, text: 'You said no.' }]
     : answered ? [{ kind: 'result', id: 'r5', tool: 't5', error: false, text: 'Submitted batch job 1606417' },
-      { kind: 'text', id: 'a3', text: 'Submitted. Where things stand:\n\n| | k | memory | state |\n|---|---|---|---|\n| **1591** | 60 | 18.7 of 32 GB | done |\n| **1606** | 80 | over 32 GB | out of memory |\n| **1606417** | 80 | asks `--mem=50G` | waiting |\n\nI\'ll check on it once it starts.' }] : []
-  if (offset >= 0 && !after.length && !said.length) return { file: FILE, offset, size: offset, trimmed: false, cwd: CWD, events: [] }
-  return { file: FILE, offset: 9000 + after.length + said.length, size: 9000, trimmed: false, cwd: CWD,
+      { kind: 'text', id: 'a4', text: 'Submitted as job 1606417. The scores to beat on these 12 cities:\n\n| Forecast | CRPS, day 10 | Heat waves found |\n|---|---:|---:|\n| Persistence | 3.41 | 12% |\n| Climatology | 2.87 | 0% |\n\nThis shows why the goal had to change: 15% better than persistence is 2.90, and climatology alone is already better than that, without ever finding a heat wave. I\'ll look at the run when it ends.' }] : []
+  if (offset >= 0 && !after.length && !said.length) return { file: FILE, offset, size: offset, trimmed: false, cwd: CWD, events: [], now: USING }
+  return { file: FILE, offset: 9000 + after.length + said.length, size: 9000, trimmed: false, cwd: CWD, now: USING,
     events: [...EVENTS, ...after, ...said] }
 }
 
-// a ChatGPT tab's chat in the demo: Codex's steps, as chat_codex.py reads them from its rollout
-const CODEX_CWD = '/home/jdoe/project/climate-model'
-const CODEX: ChatEvent[] = [
-  { kind: 'user', id: 'um-1', text: 'Why does the 2027 forecast step take twice as long as last week?' },
-  { kind: 'text', id: 'msg-1', text: "I'll compare the two runs' timings." },
-  { kind: 'tool', id: 'exec-1', name: 'Bash', input: { command: 'grep -h "step time" logs/forecast-*.out | tail -n 4' } },
-  { kind: 'result', id: 'exec-1-r', tool: 'exec-1', error: false,
-    text: 'last week  step time 41 s  (8 ranks)\nthis week  step time 87 s  (4 ranks)' },
-  { kind: 'tool', id: 'exec-2-0', name: 'Patch', input: { file_path: `${CODEX_CWD}/forecast.sbatch`, change: 'update',
-    diff: '@@ -2,3 +2,3 @@\n #SBATCH --time=04:00:00\n-#SBATCH --ntasks=4\n+#SBATCH --ntasks=8\n #SBATCH --mem-per-cpu=4G' } },
-  { kind: 'result', id: 'exec-2-0-r', tool: 'exec-2-0', error: false, text: '' },
-  { kind: 'text', id: 'msg-2', text: 'This week ran on **4 ranks** instead of 8, so each step took twice as long. I set `--ntasks=8` in `forecast.sbatch` again.' },
+// The other tabs' chats: ChatGPT helps read a paper, Antigravity draws a figure (their own words: real.ts)
+const READING: ChatEvent[] = [
+  { kind: 'user', id: 'um-1', text: `${READ_ASK} ${FIG1}` },
+  { kind: 'tool', id: 'exec-1', name: 'Bash', input: { command: 'rg -n -i "mesh|autoregress|encoder|decoder" graphcast.txt' } },
+  { kind: 'result', id: 'exec-1-r', tool: 'exec-1', error: false, text: 'GraphCast: Learning skillful medium-range global weather forecasting\n(The rest is left out in the demo.)' },
+  { kind: 'text', id: 'msg-1', text: READ_ANSWER },
+  { kind: 'user', id: 'um-2', text: READ_ASK2 },
+  { kind: 'text', id: 'msg-2', text: READ_ANSWER2 },
 ]
-const codexRead = ({ offset }: { offset: number }): ReadAnswer => offset >= 0
-  ? { file: '~/.codex/sessions/rollout-demo.jsonl', offset, size: offset, trimmed: false, cwd: CODEX_CWD, events: [] }
-  : { file: '~/.codex/sessions/rollout-demo.jsonl', offset: 4000, size: 4000, trimmed: false, cwd: CODEX_CWD, events: CODEX }
-const codex = (session: string) => session.startsWith('hpchub-codex-')
+const FIGURE: ChatEvent[] = [
+  { kind: 'user', id: 'g1', text: `${FIGURE_ASK} ${FIG2} ${FIG3D}` },
+  { kind: 'tool', id: 'gt1', name: 'Write', input: { file_path: 'fig2_skill.py', content: '"""Plot Figure 2: CRPS skill and normalized difference from baseline (GraphCast Fig. 2 style)."""\n' } },
+  { kind: 'result', id: 'gr1', tool: 'gt1', error: false, text: 'File created.' },
+  { kind: 'text', id: 'g2', text: FIGURE_ANSWER },
+  { kind: 'user', id: 'g3', text: FIGURE_ASK2 },
+  { kind: 'tool', id: 'gt2', name: 'Edit', input: { file_path: 'fig2_skill.py', old_string: '"label": "Boosting",', new_string: '"label": "Boosting (example)",' } },
+  { kind: 'result', id: 'gr2', tool: 'gt2', error: false, text: 'File updated.' },
+  { kind: 'text', id: 'g4', text: FIGURE_ANSWER2 },
+]
+type Other = { file: string; cwd: string; events: ChatEvent[]; model: string; effort: string }
+const OTHERS: Record<string, Other> = {
+  codex: { file: '~/.codex/sessions/rollout-demo.jsonl', cwd: '/home/jdoe/paper-reading', events: READING, model: 'GPT-X', effort: 'medium' },
+  agy: { file: '~/.gemini/antigravity-cli/demo.jsonl', cwd: `${CWD}/figures`, events: FIGURE, model: 'Gemini 4 Neon', effort: 'high' },
+}
+const agentOf = (session: string) => /^hpchub-(codex|agy)-/.exec(session)?.[1] ?? ''
+const other = (session: string): Other | undefined => OTHERS[agentOf(session)]
+const otherRead = (o: Other, key: string, offset: number): ReadAnswer => {
+  const said = saidTo(key), size = 4000 + said.length
+  return { file: o.file, offset: size, size: 4000, trimmed: false, cwd: o.cwd, events: offset === size ? [] : [...o.events, ...said] }
+}
+
+/** A tab's whole chat as its terminal shows it (terminal_history.ts reads it too). */
+export function chatRows(session: string, cols: number): string[] | null {
+  const o = other(session)
+  if (o) return rowsOf(agentOf(session), otherRead(o, agentOf(session), -1).events ?? [], o.cwd, cols)
+  return session === 'hpchub-claude-123456-3f2a9c1e' ? rowsOf('claude', read({ offset: -1 }).events ?? [], CWD, cols) : null
+}
+
+function terminal({ session, cols, typed }: { session: string; cols: number; typed: string }) {
+  const o = other(session), agent = agentOf(session) || 'claude'
+  const ask = o || answered ? null : ASK
+  const foot = footOf(agent, cols, o ? `${o.model} · ${o.effort}` : 'Opus 5.6 · low effort', ask, typed)
+  return { text: [...(chatRows(session, cols) ?? []), ...foot.rows].join('\r\n'), up: foot.up, right: foot.right, asks: !!ask }
+}
 
 export const answers: Record<string, unknown> = {
-  'chat.read': (a: { session: string; offset: number }) => codex(a.session) ? codexRead(a) : read(a),
+  'demo.terminal': terminal,
+  'chat.read': (a: { session: string; offset: number }) => {
+    const o = other(a.session)
+    return o ? otherRead(o, agentOf(a.session), a.offset) : read(a)
+  },
   'chat.elsewhere': () => ({ ago: null }),
   'chat.read_before': () => ({ start: 0, trimmed: false, events: [], links: [] }),  // the demo chat is whole
   'chat.codex_models': () => [
@@ -117,16 +184,16 @@ export const answers: Record<string, unknown> = {
       ],
     }
   },
-  'chat.where': () => ({ chat_id: '3f2a9c1e-1111-4222-8333-444455556666', folder: '/home/jdoe/thesis' }),
-  'chat.screen': ({ session }: { session: string }): Screen => codex(session)
-    ? { busy: false, mode: 'ask', ask: null, ready: true, box: true, draft: '', using: { model: 'GPT-X', effort: 'medium' } }
+  'chat.where': () => ({ chat_id: '3f2a9c1e-1111-4222-8333-444455556666', folder: '/home/jdoe/heatwave' }),
+  'chat.screen': ({ session }: { session: string }): Screen => other(session)
+    ? { busy: false, mode: 'ask', ask: null, ready: true, box: true, draft: '', using: { model: other(session)!.model, effort: other(session)!.effort } }
     : { busy: Date.now() < busyUntil, mode, ask: answered ? null : ASK, agents: [
-      { kind: 'fork', task: 'Reading the timings of the last runs', time: '1m 37s', tokens: '↓ 64.5k tokens' },
-      { kind: 'Explore', task: 'Looking for where the batch size is set', time: '42s', tokens: '↓ 12.1k tokens' }] },
+      { kind: 'fork', task: 'Checking that no script opens 2021 to 2025', time: '1m 37s', tokens: '↓ 64.5k tokens' },
+      { kind: 'Explore', task: 'Reading the station records for gaps', time: '42s', tokens: '↓ 12.1k tokens' }] },
   'chat.key': ({ key }: { key: string }) => { if (/^[1-3]$/.test(key)) answered = key; return { pressed: true } },
   'chat.answer': () => ({ pressed: true, sent: true }),
   'chat.send': ({ text, session }: { text: string; session: string }) => {
-    if (!codex(session)) say(text)
+    say(text, agentOf(session) || 'claude', { codex: 'ChatGPT', agy: 'Antigravity' }[agentOf(session)] ?? 'Claude')
     return { replaced: false }
   },
   'chat.stop': () => ({ stopped: false }),

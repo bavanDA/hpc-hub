@@ -1,33 +1,31 @@
 // The cluster card's Tools: what this cluster has for research, each with what you can do about it. It looks when
 // it opens (one quick read-only call on the login node), not on every page load; Check again looks once more.
-import { ArrowLeftRight, GitCommitHorizontal, Layers, LogOut, MoreVertical, Package, RefreshCw, Sigma, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { ArrowLeftRight, GitCommitHorizontal, KeyRound, Layers, LogOut, MoreVertical, Package, RefreshCw, Sigma, Trash2, type LucideIcon } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { t } from '../../i18n'
+import { t, tn } from '../../i18n'
 import { useGo } from '../../nav'
 import { call } from '../../rpc'
 import type { GlobusStatus } from '../../types/globus'
 import type { AgentTool, Research } from '../../types/research'
-import type { Started } from '../../types/tools'
 import { agentIcon } from '../agents/AgentIcon'
 import { EButton } from '../e/EButton'
 import { EDialog } from '../e/EDialog'
 import { Menu, type MenuItem } from '../projects/Menu'
-import { openTmux } from '../terminals/tabs'
+import { markOld, restartOld } from '../terminals/updated'
 import { Spinner } from '../ui/Spinner'
 import { useToast } from '../useToast'
-import { GhInstallDialog, GhSignInDialog, GitDialog, SignOutDialog, ToolInstallDialog, UninstallDialog } from './dialogs'
+import { GhTokenDialog, GitDialog, UninstallDialog } from './dialogs'
 import { GithubIcon, Group, ToolRow } from './parts'
-import { agentLine, checkedWords, condaLine, ghLine, gitLine, globusLine, leanLine, updateTo, uvLine } from './words'
+import { WorkPanel } from './WorkPanel'
+import { askWork, startWork, useWork, type WorkKind } from './work'
+import { agentLine, checkedWords, condaLine, ghLine, gitLine, globusLine, leanLine, updateTo, uvLine, workLine, type Line } from './words'
 
-type Open = null | 'gh-install' | 'gh-signin' | 'gh-signout' | { git: boolean } | { install: 'lean' | 'uv' }
-  | { signout: AgentTool } | { uninstall: AgentTool }
+type Open = null | 'token' | { git: boolean } | { uninstall: AgentTool }
 
 const errorOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
-/** onAgent: start the agent (its first start asks you to sign in). */
-export function ResearchSheet({ cluster, name, onClose, onAgent }:
-  { cluster: string; name: string; onClose: () => void; onAgent: (agent: string) => void }) {
+export function ResearchSheet({ cluster, name, onClose }: { cluster: string; name: string; onClose: () => void }) {
   const toast = useToast()
   const go = useGo()
   const [data, setData] = useState<Research | null>(null)
@@ -52,42 +50,24 @@ export function ResearchSheet({ cluster, name, onClose, onAgent }:
   const load = useCallback(() => { setBusy(true); look(); lookGlobus() }, [look, lookGlobus])
 
   const done = useCallback((text: string) => { setOpen(null); toast(text); load() }, [toast, load])
-  const signedIn = useCallback(() => { setOpen({ git: true }); load() }, [load])
-
-  async function terminal(method: string, params: Record<string, unknown>) {
-    try {
-      const tab = await call<Started>(method, { cluster, ...params })
-      openTmux(cluster, tab)
-      onClose()
-      go('terminals')
-    } catch (e) {
-      toast(errorOf(e), { kind: 'error' })
-    }
-  }
 
   const btn = (label: string, onClick: () => void, quiet = false) =>
     <EButton small kind={quiet ? 'quiet' : 'plain'} onClick={onClick}>{label}</EButton>
-  // a newer version is out (tools.research asked where its installer looks): its own update, in a terminal
-  const update = (version: string, method: string, params: Record<string, unknown>) => updateTo(version)
-    && btn(updateTo(version), () => terminal(method, params))
   const more = (label: string, items: MenuItem[]) => items.length > 0 && (
     <Menu groups={[items]} label={label} trigger={<MoreVertical size={20} />}
       className="grid size-9 shrink-0 place-items-center rounded-full text-dim hover:bg-hover" />)
 
+  const row = { cluster, place: name, onEnd: load }
   function agentRow(a: AgentTool) {
-    const items: MenuItem[] = [
-      ...(a.signed_in && a.can_sign_out ? [{ label: t('terminals.research.sheet.signOutOf', { name: a.name }), icon: LogOut,
-        onClick: () => setOpen({ signout: a }) }] : []),
-      ...(a.can_uninstall ? [{ label: t('terminals.research.sheet.uninstall', { name: a.name }), icon: Trash2, danger: true,
-        onClick: () => setOpen({ uninstall: a }) }] : []),
-    ]
     return (
-      <ToolRow key={a.id} icon={agentIcon(a.id)} name={a.name} line={agentLine(a)}>
-        {!a.installed && btn(t('terminals.research.sheet.install'), () => terminal('tools.agent_install', { agent: a.id }))}
-        {a.installed && !a.signed_in && btn(t('terminals.research.sheet.signIn'), () => { onClose(); onAgent(a.id) })}
-        {update(a.update, 'tools.agent_update', { agent: a.id })}
-        {more(t('terminals.research.sheet.moreFor', { name: a.name }), items)}
-      </ToolRow>
+      <WorkRow key={a.id} {...row} tool={a.id} icon={agentIcon(a.id)} name={a.name} line={agentLine(a)}
+        installed={a.installed} signIn={a.installed && !a.signed_in} update={a.update}
+        menu={(work) => more(t('terminals.research.sheet.moreFor', { name: a.name }), [
+          ...(a.signed_in && a.can_sign_out ? [{ label: t('terminals.research.sheet.signOutOf', { name: a.name }), icon: LogOut,
+            onClick: () => work('signout') }] : []),
+          ...(a.can_uninstall ? [{ label: t('terminals.research.sheet.uninstall', { name: a.name }), icon: Trash2, danger: true,
+            onClick: () => setOpen({ uninstall: a }) }] : []),
+        ])} />
     )
   }
 
@@ -105,26 +85,20 @@ export function ResearchSheet({ cluster, name, onClose, onAgent }:
         {d && (
           <div className={busy ? 'opacity-60' : ''}>
             <Group title="GitHub">
-              <ToolRow icon={GithubIcon} name="GitHub CLI (gh)" line={ghLine(d.gh)}>
-                {!d.gh.installed && btn(t('terminals.research.sheet.install'), () => setOpen('gh-install'))}
-                {d.gh.installed && !d.gh.signed_in && btn(t('terminals.research.sheet.signIn'), () => setOpen('gh-signin'))}
-                {update(d.gh.update, 'tools.tool_update', { tool: 'gh' })}
-                {d.gh.signed_in && more(t('terminals.research.sheet.moreFor', { name: 'GitHub CLI' }),
-                  [{ label: t('terminals.research.sheet.signOutOf', { name: 'GitHub' }), icon: LogOut, onClick: () => setOpen('gh-signout') }])}
-              </ToolRow>
+              <WorkRow {...row} tool="gh" icon={GithubIcon} name="GitHub CLI (gh)" line={ghLine(d.gh)}
+                installed={d.gh.installed} signIn={d.gh.installed && !d.gh.signed_in} update={d.gh.update}
+                menu={(work) => d.gh.installed && more(t('terminals.research.sheet.moreFor', { name: 'GitHub CLI' }), !d.gh.signed_in
+                  ? [{ label: t('terminals.research.work.withToken'), icon: KeyRound, onClick: () => setOpen('token') }]
+                  : [{ label: t('terminals.research.sheet.signOutOf', { name: 'GitHub' }), icon: LogOut, onClick: () => work('signout') }])} />
               <ToolRow icon={GitCommitHorizontal} name={t('terminals.research.gitName')} line={gitLine(d.git)}>
                 {d.git.installed && (d.git.name && d.git.email ? btn(t('terminals.research.sheet.change'), () => setOpen({ git: false }), true)
                   : btn(d.gh.signed_in ? t('terminals.research.sheet.setFromGitHub') : t('terminals.research.sheet.set'), () => setOpen({ git: false })))}
               </ToolRow>
             </Group>
             <Group title={t('terminals.research.sheet.languages')}>
-              <ToolRow icon={Sigma} name="Lean" line={leanLine(d.lean)}>
-                {!d.lean.installed && btn(t('terminals.research.sheet.install'), () => setOpen({ install: 'lean' }))}
-              </ToolRow>
-              <ToolRow icon={Package} name="uv" line={uvLine(d.uv)}>
-                {!d.uv.installed && btn(t('terminals.research.sheet.install'), () => setOpen({ install: 'uv' }))}
-                {update(d.uv.update, 'tools.tool_update', { tool: 'uv' })}
-              </ToolRow>
+              <WorkRow {...row} tool="lean" icon={Sigma} name="Lean" line={leanLine(d.lean)} installed={d.lean.installed} />
+              <WorkRow {...row} tool="uv" icon={Package} name="uv" line={uvLine(d.uv)} installed={d.uv.installed}
+                update={d.uv.update} />
               <ToolRow icon={Layers} name="Conda" line={condaLine(d.conda)} />
             </Group>
             <Group title={t('terminals.research.sheet.aiAgents')}>{d.agents.map(agentRow)}</Group>
@@ -135,21 +109,54 @@ export function ResearchSheet({ cluster, name, onClose, onAgent }:
           </div>
         )}
       </EDialog>
-      {d && open === 'gh-install' && <GhInstallDialog data={d} onClose={close}
-        onDone={() => { setOpen('gh-signin'); load() }} />}
-      {d && open === 'gh-signin' && <GhSignInDialog data={d} onClose={close} onDone={signedIn} />}
-      {d && open === 'gh-signout' && <SignOutDialog data={d} agent={null} onClose={close} onDone={done} />}
+      {d && open === 'token' && <GhTokenDialog data={d} onClose={close} onDone={() => { setOpen({ git: true }); load() }} />}
       {d && open && typeof open === 'object' && 'git' in open && <GitDialog data={d} after={open.git} onClose={close}
         onDone={() => { setOpen(null); load() }} />}
-      {d && open && typeof open === 'object' && 'install' in open && <ToolInstallDialog data={d} tool={open.install}
-        onClose={close} onInstall={() => terminal('tools.tool_install', { tool: open.install })} />}
-      {d && open && typeof open === 'object' && 'signout' in open && <SignOutDialog data={d} agent={open.signout}
-        onClose={close} onDone={done} />}
       {d && open && typeof open === 'object' && 'uninstall' in open && <UninstallDialog data={d} agent={open.uninstall}
         onClose={close} onDone={done} />}
     </>
   )
 }
+
+/** A tool that can be installed, updated, signed in to or out of, all in its row. */
+function WorkRow({ cluster, place, tool, icon, name, line, installed, signIn = false, update = '', menu, onEnd }: {
+  cluster: string; place: string; tool: string; icon: LucideIcon; name: string; line: Line; installed: boolean
+  signIn?: boolean; update?: string; menu?: (work: (kind: WorkKind) => void) => ReactNode; onEnd: () => void
+}) {
+  const toast = useToast()
+  const work = useWork(cluster, tool)
+  const ended = (kind: WorkKind) => {
+    if (kind !== 'update' || !AGENT_IDS.has(tool)) return void toast(t(DONE[kind], { name }))
+    // its running chats keep the old version until they restart
+    markOld(cluster, tool, name, update).then((keys) => {
+      if (!keys.length) return toast(t(DONE.update, { name }))
+      toast(tn('terminals.updated.toast', keys.length, { who: name }), { stay: true, action: { label: tn('terminals.updated.restartAll', keys.length),
+        run: () => void restartOld(keys).then((n) => {
+          const left = keys.length - n
+          toast([n > 0 && tn('terminals.updated.done', n), left > 0 && tn('terminals.updated.left', left)].filter(Boolean).join('. '))
+        }) } })
+    }).catch(() => toast(t(DONE.update, { name })))  // the list couldn't be read: the update itself went well
+  }
+  // looks again when it ends, also when this window was opened after it began
+  const was = useRef(work)
+  useEffect(() => { if (was.current && !work) onEnd(); was.current = work }, [work, onEnd])
+  const start = (kind: WorkKind) => (kind === 'signout' ? askWork(cluster, tool, kind) : startWork(cluster, tool, kind, ended))
+  const button = (label: string, kind: WorkKind) => <EButton small onClick={() => start(kind)}>{label}</EButton>
+  return (
+    <ToolRow icon={icon} name={name} line={work ? workLine(work) : line}
+      below={work && <WorkPanel cluster={cluster} tool={tool} name={name} place={place} work={work} onEnd={ended} />}>
+      {!work && <>
+        {!installed && button(t('terminals.research.sheet.install'), 'install')}
+        {signIn && button(t('terminals.research.sheet.signIn'), 'signin')}
+        {update && button(updateTo(update), 'update')}
+        {menu?.(start)}
+      </>}
+    </ToolRow>
+  )
+}
+const AGENT_IDS = new Set(['claude', 'codex', 'agy', 'cursor'])
+const DONE = { install: 'terminals.research.work.doneInstall', update: 'terminals.research.work.doneUpdate',
+  signin: 'terminals.research.work.doneSignin', signout: 'terminals.research.work.doneSignout' } as const
 
 function Skeleton() {
   const row = (w: number) => (

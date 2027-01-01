@@ -1,5 +1,5 @@
 // Demo data for Run on several clusters: made-up runs as multirun.runs and multirun.status send them, so the Jobs page
-// shows its run tabs and boards. thesis r3fa91c is going: Wulver is at its SU cap (Change cap raises it), Yale has none,
+// shows its run tabs and boards. heatwave r3fa91c is going: Wulver is at its SU cap (Change cap raises it), Yale has none,
 // and SDSC is in the run with Jobs here off (no jobs go there). genes has two runs waiting with the same jobs (the
 // yellow line; Stop the older one stops it here), and survey has two finished runs (the Done menu).
 import type { Board, Pick, Picker, PickRow, RunList, RunStatus, RunSummary, SuLeft } from '../types/multirun'
@@ -7,7 +7,7 @@ import { demoConnected } from './clusters'
 import type { Started } from '../types/tools'
 
 const now = Math.floor(Date.now() / 1000)
-const FOLDER = '/mmfs1/project/mygroup/jdoe/thesis'
+const FOLDER = '/mmfs1/project/mygroup/jdoe/heatwave'
 const WULVER = { id: 'wulver', name: 'Wulver (NJIT)', rank: 1, agent: 'claude' }
 const YALE = { id: 'yale', name: 'Yale Bouchet', rank: 2, agent: '' }
 
@@ -17,7 +17,7 @@ const other = (id: string, project: string, hours: number, jobs: number): RunSum
   clusters: [WULVER, YALE] })
 
 const runs: RunList = {
-  runs: [{ id: 'r3fa91c', project: 'thesis', cluster: 'wulver', cluster_name: 'Wulver (NJIT)', folder: FOLDER,
+  runs: [{ id: 'r3fa91c', project: 'heatwave', cluster: 'wulver', cluster_name: 'Wulver (NJIT)', folder: FOLDER,
     created: now - 5 * 3600, jobs: 7, clusters: [WULVER, YALE, { id: 'sdsc', name: 'SDSC Expanse', rank: 3, agent: '' }] },
   other('r7b21c0', 'genes', 20, 5), other('r6e40d2', 'genes', 26, 5),
   other('r1c09aa', 'survey', 50, 4), other('r0b55f1', 'survey', 120, 6)],

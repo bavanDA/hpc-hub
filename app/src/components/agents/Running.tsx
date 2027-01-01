@@ -13,6 +13,7 @@ import { IconBtn } from '../e/IconBtn'
 import { ItemRow } from '../e/ItemRow'
 import { List } from '../e/List'
 import { hasSeveralClusters } from '../multirun/picks'
+import { useSeveral } from '../multirun/switch'
 import { RunPickDialog } from '../multirun/RunPickDialog'
 import { useListings, useLive } from '../terminals/data'
 import { SessionMenu } from '../terminals/SessionMenu'
@@ -36,7 +37,7 @@ export function Running() {
   const tools = useTools()
   const go = useGo()
   const [several, setSeveral] = useState(false)
-  const canTurbo = hasSeveralClusters(clusters)
+  const canTurbo = useSeveral() && hasSeveralClusters(clusters)
   const rows: { cluster: string; name: string; s: TmuxSession }[] = []
   for (const c of live) {
     for (const s of listings[c.id]?.listing?.sessions ?? []) {

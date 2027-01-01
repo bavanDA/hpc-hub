@@ -1,5 +1,5 @@
 import {
-  Bot, FileCode2, FileText, FolderOpen, Gauge, LayoutGrid, ListChecks, Server, SquareTerminal, type LucideIcon,
+  Bot, FileCode2, FileText, FolderOpen, Gauge, LayoutGrid, ListChecks, Network, Server, SquareTerminal, type LucideIcon,
 } from 'lucide-react'
 
 import { t, type TextKey } from '../../i18n'
@@ -8,7 +8,7 @@ import type { Experiments } from './types'
 /** The pages in the sidebar. The rest are older names that now open a tab of one of them (App.tsx MOVED). */
 export type Page = 'clusters' | 'projects' | 'terminals' | 'code' | 'agents' | 'backup' | 'latex' | 'jobs' | 'usage' |
   'files' |
-  'permissions' | 'skills' | 'schedules' | 'globus'
+  'permissions' | 'skills' | 'schedules' | 'globus' | 'several'
 
 /** title: its name, looked up in the text file each time it is read (when drawn), never kept from the start.
  *  experiment: shown only while that experimental part is on in Settings. */
@@ -27,15 +27,16 @@ export const GROUPS: [string, Item[]][] = [
   group('app.sidebar.groups.work', [
     item('projects', 'app.sidebar.pages.projects', LayoutGrid),
     item('terminals', 'app.sidebar.pages.terminals', SquareTerminal),
-    item('code', 'app.sidebar.pages.code', FileCode2),
     item('agents', 'app.sidebar.pages.agents', Bot),
     item('latex', 'app.sidebar.pages.papers', FileText, 'papers'),
+  ]),
+  group('app.sidebar.groups.data', [
+    item('files', 'app.sidebar.pages.files', FolderOpen),
+    item('code', 'app.sidebar.pages.code', FileCode2),
   ]),
   group('app.sidebar.groups.cluster', [
     item('jobs', 'app.sidebar.pages.jobs', ListChecks),
     item('usage', 'app.sidebar.pages.usage', Gauge),
-  ]),
-  group('app.sidebar.groups.data', [
-    item('files', 'app.sidebar.pages.files', FolderOpen),
+    item('several', 'app.sidebar.pages.several', Network, 'several'),
   ]),
 ]

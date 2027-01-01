@@ -6,7 +6,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from ..clusters import default_clusters
-from .app_settings import APPEARANCES, EXPERIMENTS, FONT_SIZE_RANGE, TEXT_SIZES, AppSettings
+from .app_settings import APPEARANCES, EXPERIMENTS, FONT_SIZE_RANGE, NEW_TERMINAL, TEXT_SIZES, AppSettings
 from .cluster_settings import (
     CHROME_WINDOW,
     LATEX_ENGINES,
@@ -28,7 +28,7 @@ from .toml_file import CONTROL, merge, table, toml_value
 
 __all__ = [
     "APPEARANCES", "APP_FILE", "CHROME_WINDOW", "CONFIG_DIR", "CONFIG_FILE", "EXPERIMENTS", "FONT_SIZE_RANGE",
-    "LATEX_ENGINES", "NO_CLUSTERS", "SERVER", "SERVER_ID", "TEXT_SIZES", "TUNNEL", "VPN_PROTOCOLS",
+    "LATEX_ENGINES", "NEW_TERMINAL", "NO_CLUSTERS", "SERVER", "SERVER_ID", "TEXT_SIZES", "TUNNEL", "VPN_PROTOCOLS",
     "AgentSettings", "AppSettings", "ClusterConfig", "ComputeProfile", "GlobusSettings", "LatexSettings", "Machine",
     "VpnSettings", "VsCodeSettings", "chosen", "default_clusters", "dumps", "first_run", "load", "load_app",
     "new_server", "remove", "save", "save_app", "save_chosen", "server_id", "short_time", "use_ids",

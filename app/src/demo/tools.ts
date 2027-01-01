@@ -2,36 +2,37 @@
 import { failure } from '../rpc'
 import type { Profile } from '../types/clusters'
 import { demoCluster } from './clusters'
+import { agentInstalled } from './research'
 import type { AgentInfo, Chat, Chats, Opened, Started, ToolSetup, VsFound, VsStarted, VsStatus } from '../types/tools'
 
 const now = Math.floor(Date.now() / 1000)
 const profile: Profile = { cpus: 4, mem_gb: 16, time: '04:00:00', partition: 'general', account: 'mygroup', qos: '',
   gpus: 0 }
-const EFFORT: [string, string][] = [['', 'Default'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'],
+const EFFORT: [string, string][] = [['', 'Low (default)'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'],
   ['xhigh', 'Extra high'], ['max', 'Max']]
 
 function agent(id: string, name: string, command: string, remote: [string, string],
   options: AgentInfo['options']): AgentInfo {
   return { id, name, remote_label: remote[0], remote_hint: remote[1], options, profile,
-    settings: { command, workdir: '~/thesis', new_node: false, remote: false,
+    settings: { command, workdir: '~/heatwave', new_node: false, remote: false,
       ...Object.fromEntries(options.map((o) => [o.key, ''])) } }
 }
 
 const AGENTS: AgentInfo[] = [
   agent('claude', 'Claude', 'claude', ['Remote control', 'Use this session from claude.ai/code or the Claude app'], [
     { key: 'model', label: 'Model',
-      choices: [['', 'Default'], ['fable', 'Fable'], ['opus', 'Opus 5.6'], ['sonnet', 'Sonnet 5.6'], ['haiku', 'Haiku 5.5']] },
-    { key: 'mode', label: 'Permission mode', choices: [['', 'Auto'], ['manual', 'Ask before changes'], ['acceptEdits', 'Accept edits'],
+      choices: [['', 'Opus 5.6 (default)'], ['fable', 'Fable'], ['opus', 'Opus 5.6'], ['sonnet', 'Sonnet 5.6'], ['haiku', 'Haiku 5.5']] },
+    { key: 'mode', label: 'Permission mode', choices: [['', 'Auto (default)'], ['manual', 'Ask before changes'], ['acceptEdits', 'Accept edits'],
       ['plan', 'Plan only'], ['dontAsk', "Don't ask"]] },
     { key: 'effort', label: 'Effort', choices: EFFORT }]),
   agent('codex', 'ChatGPT', 'codex', ['ChatGPT remote', 'Use this session from the ChatGPT app, one session at a time'], [
-    { key: 'sandbox', label: 'Sandbox', choices: [['', 'Default'], ['read-only', 'Read only'],
+    { key: 'sandbox', label: 'Sandbox', choices: [['', 'Write in the folder (default)'], ['read-only', 'Read only'],
       ['workspace-write', 'Write in the folder']] },
     { key: 'effort', label: 'Reasoning effort', choices: EFFORT.slice(0, 5) }]),
   agent('agy', 'Antigravity', 'agy', ['Remote control', 'Use this session from Antigravity on another device'], [
-    { key: 'mode', label: 'Mode', choices: [['', 'Default'], ['accept-edits', 'Accept edits'], ['auto', 'Auto']] }]),
+    { key: 'mode', label: 'Mode', choices: [['', 'Ask first (default)'], ['accept-edits', 'Accept edits'], ['auto', 'Auto']] }]),
   agent('cursor', 'Cursor', 'cursor-agent', ['', ''], [
-    { key: 'model', label: 'Model', choices: [['', 'Default'], ['auto', 'Auto']] }]),
+    { key: 'model', label: 'Model', choices: [['', 'Auto (default)'], ['auto', 'Auto']] }]),
 ]
 
 function setup({ cluster }: { cluster: string }): ToolSetup {
@@ -50,9 +51,9 @@ function chat(id: string, name: string, cwd: string, hoursAgo: number, size: num
 }
 
 const CHATS: Chat[] = [
-  chat('a1b2c3d4-0001', 'Fix the loss plot axis labels', '/home/jdoe/thesis', 1, 1_250_000),
-  chat('a1b2c3d4-0002', 'Speed up the data loader', '/home/jdoe/thesis/src', 20, 3_400_000),
-  chat('a1b2c3d4-0003', 'Write the methods section draft', '/home/jdoe/thesis/paper', 50, 820_000),
+  chat('a1b2c3d4-0001', 'Plan the 10-day heat wave model', '/home/jdoe/heatwave', 1, 1_250_000),
+  chat('a1b2c3d4-0002', 'Speed up the ERA5 data loader', '/home/jdoe/heatwave/src', 20, 3_400_000),
+  chat('a1b2c3d4-0003', 'Write the methods section', '/home/jdoe/heatwave/paper', 50, 820_000),
   chat('a1b2c3d4-0004', 'Why does sbatch reject my job', '/home/jdoe', 200, 96_000),
   chat('a1b2c3d4-0005', 'Port train.py to the new cluster', '/project/mygroup/abc123', 900, 2_100_000),
 ]
@@ -113,9 +114,9 @@ export const answers: Record<string, unknown> = {
   'tools.vscode_open': ({ tunnel, folder }: { tunnel: string; folder: string }): Opened =>
     ({ app: false, url: `https://vscode.dev/tunnel/${tunnel}${folder}`, missing: false }),
   'tools.forward': 'http://127.0.0.1:50123/',
-  'tools.agent_start': ({ agent, folder, label }: { agent: string; folder: string; label?: string }) => {
+  'tools.agent_start': ({ cluster, agent, folder, label }: { cluster: string; agent: string; folder: string; label?: string }) => {
     const a = AGENTS.find((x) => x.id === agent)!
-    if (agent === 'agy') throw failure("Antigravity isn't installed on Wulver (NJIT)", 'not-installed')
+    if (!agentInstalled(cluster, agent)) throw failure(`${a.name} isn't installed on ${demoCluster(cluster)?.name ?? cluster}`, 'not-installed')
     const colors: Record<string, string> = { claude: '#d97757', codex: '#10a37f', agy: '#4285f4', cursor: '#8b8b8b' }
     return started(`hpchub-${agent}-123456-${now}`, `${a.name} · ${label || folder.split('/').pop() || folder}`,
       colors[agent])

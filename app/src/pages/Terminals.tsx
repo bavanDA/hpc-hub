@@ -1,9 +1,13 @@
 import { PanelLeftOpen, SquareTerminal } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 import { StartMenu } from '../components/agents/StartMenu'
-import { useListings, useLive } from '../components/terminals/data'
-import { NewTerminalDialog } from '../components/terminals/NewTerminal'
+import { noSlurm } from '../components/clusters/server'
+import { shortName } from '../components/clusters/loginCopy'
+import { useClusters } from '../components/clusters/store'
+import { useListings, useLive, type Live } from '../components/terminals/data'
+import { openTerminal } from '../components/terminals/newTerminal'
+import { NewTerminalMenu } from '../components/terminals/NewTerminalMenu'
 import { SessionList } from '../components/terminals/SessionList'
 import { setNotify } from '../components/terminals/tabNotify'
 import { TabStrip } from '../components/terminals/TabStrip'
@@ -23,6 +27,7 @@ import { t } from '../i18n'
 import { usePageParams } from '../nav'
 
 let listShown = true  // kept while you visit other pages
+let asked: unknown = null  // the new=1 already answered
 
 export function Terminals() {
   const toast = useToast()
@@ -36,11 +41,24 @@ export function Terminals() {
   const [list, setListState] = useState(listShown)
   const setList = (on: boolean) => { listShown = on; setListState(on) }
   const params = usePageParams()  // { cluster, new: '1', folder? }: a cluster card's or a project's Terminal
-  const [creating, setCreating] = useState(params.new === '1')
-  // File > New terminal (Ctrl+Shift+T) while this page shows: opened again with new=1
-  const [seen, setSeen] = useState(params)
-  if (seen !== params) { setSeen(params); if (params.new === '1') setCreating(true) }
-  const newTerminal = () => (live.length ? setCreating(true) : toast(t('terminals.page.connectFirst')))
+  const { clusters, sessions } = useClusters()
+  const newTerminal = useCallback((c?: Live, folder = '') => {
+    if (!c) { toast(t('terminals.page.connectFirst')); return }
+    openTerminal(c, folder).then((onLogin) => {
+      const bare = noSlurm(clusters?.find((x) => x.id === c.id), sessions[c.id])
+      if (onLogin && !bare) toast(t('terminals.newTerminal.openedOnLogin', { cluster: shortName(c) }))
+      setTimeout(refresh, 2000)
+    }).catch((e: Error) => toast(t('terminals.newTerminal.couldNotOpen', { error: e.message })))
+  }, [clusters, sessions, refresh, toast])
+  // a cluster's Terminal button, or File > New terminal (Ctrl+Shift+T): on that cluster, or the one of the tab you see
+  const here = all.find((x) => x.key === current)?.cluster
+  useEffect(() => {
+    if (params.new !== '1' || asked === params || !live.length) return
+    const c = params.cluster ? live.find((x) => x.id === params.cluster) : live.find((x) => x.id === here) ?? live[0]
+    if (!c) return
+    asked = params
+    newTerminal(c, params.folder)
+  }, [params, live, here, newTerminal])
   // the list's edge drags, as the sidebar's (2026-12-12: "I should be able to modify their width")
   const { width, dragging, edge } = useWidth(SESSIONS)
 
@@ -75,15 +93,13 @@ export function Terminals() {
               text={list ? t('terminals.page.emptyWithList') : t('terminals.page.empty')}
               action={<div className="flex flex-wrap items-center justify-center gap-2">
                 <StartMenu onStart={(c, name, key) => void tools.open(c, name, key)} />
-                <Button onClick={newTerminal}>{t('terminals.newTerminal.title')}</Button>
+                <NewTerminalMenu live={live} onNew={newTerminal} className="h-9 rounded-md border border-line-strong px-3.5
+                  font-semibold hover:bg-hover active:bg-pressed">{t('terminals.newTerminal.title')}</NewTerminalMenu>
               </div>} />
           )}
         </div>
       </section>
       {tools.dialog}
-      {creating && live.length > 0 && <NewTerminalDialog live={live} cluster={params.cluster}
-        folder={params.folder} onClose={() => setCreating(false)}
-        onOpened={() => setTimeout(refresh, 2000)} />}
       <NodeWindowHost />
     </div>
   )

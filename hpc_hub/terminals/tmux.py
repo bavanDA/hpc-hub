@@ -23,6 +23,7 @@ NODE_MARK = "@@NODE "
 # nodes read at once: one without a kept shell hops from the login node's shell, which runs 4 commands at a time
 # (fastshell.SLOTS), so one slot stays free for the rest of the app even when a node takes long to answer
 NODE_READS = 3
+HIDDEN = "hpchub-work-"  # an install or a sign-in the Tools window shows (agents/work.py), not a terminal of yours
 READ_MARK = "@@READ"  # after a node's sessions: the node answered (none listed then means none there)
 # -u: without a UTF-8 locale in its environment (the shells kept on the cluster have none when ssh sends no LANG,
 # as from Windows) tmux 3.2a prints "_" for the separator and 3.4 the text \037, and nothing reads as a session
@@ -200,6 +201,7 @@ def parse(text: str) -> Listing:
     for m in SCREEN_RE.finditer(screen_part):
         out.append(Session(f"{m.group(1)}.{m.group(2)}", "screen", attached=int(m.group(3) == "Attached"),
                            label=m.group(2)))
+    out = [s for s in out if not s.name.startswith(HIDDEN)]
     out.sort(key=lambda s: (s.kind != "tmux", -s.created, s.name))
     return Listing(host, has_tmux, out, nodes, homes, read)
 

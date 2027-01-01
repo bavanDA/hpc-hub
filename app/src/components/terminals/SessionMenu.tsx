@@ -23,7 +23,9 @@ export type Renamed = { note: string }  // why the agent's own chat kept its nam
 export const inputClass = 'h-10 w-full rounded-lg border border-line-strong bg-window px-3 outline-none '
   + 'focus:border-accent focus:ring-1 focus:ring-accent'
 
-export function SessionMenu({ target, onChanged }: { target: Target; onChanged: () => void }) {
+/** remote: the agent's own page for this chat (claude.ai), or the code that pairs the ChatGPT app. */
+export function SessionMenu({ target, onChanged, remote }: { target: Target; onChanged: () => void
+  remote?: { label: string; act: () => void } }) {
   const toast = useToast()
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
   const button = useRef<HTMLSpanElement>(null)
@@ -53,6 +55,7 @@ export function SessionMenu({ target, onChanged }: { target: Target; onChanged: 
           {open && canMoveOut(open) && (
             <MenuItem onClick={() => { setAt(null); void moveOut(open) }}>{t('terminals.window.open')}</MenuItem>
           )}
+          {remote && <MenuItem onClick={() => { setAt(null); remote.act() }}>{remote.label}</MenuItem>}
           <MenuItem onClick={() => { setAt(null); setDialog('rename') }}>{t('terminals.menu.rename')}</MenuItem>
           <MenuItem danger onClick={() => { setAt(null); setDialog('stop') }}>{t('terminals.menu.stop')}</MenuItem>
         </Popover>

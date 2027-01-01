@@ -1,4 +1,5 @@
 // Demo data for the Scheduled agents page: Wulver has three schedules, Yale none, Expanse is not connected.
+import { demoCluster } from './clusters'
 import type { Schedule, ScheduleLog, ScheduleOptions, ScheduleStatus } from '../types/schedules'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -61,10 +62,10 @@ function status(s: Schedule, extra: Partial<ScheduleStatus> = {}): ScheduleStatu
 const base = { enabled: true, compute: {}, minutes: 120, days: [] as number[] }
 const lists: Record<string, ScheduleStatus[]> = {
   wulver: [
-    status({ ...base, name: 'cleanup-thesis', agent: 'claude', folder: '/mmfs1/project/mygroup/jdoe/thesis',
+    status({ ...base, name: 'cleanup-heatwave', agent: 'claude', folder: '/mmfs1/project/mygroup/jdoe/heatwave',
       task: presets[0].task, time: '02:00', days: [1, 2, 3, 4, 5], minutes: 180 },
     { job_id: '812345', state: 'PENDING', start: next('02:00', [1, 2, 3, 4, 5]), last_run: last('02:00', [1, 2, 3, 4, 5]),
-      last_log: '/home/jdoe/.hpc-hub/schedules/cleanup-thesis/logs/2026-10-24-0200.md' }),
+      last_log: '/home/jdoe/.hpc-hub/schedules/cleanup-heatwave/logs/2026-10-24-0200.md' }),
     status({ ...base, name: 'bugs-solver', agent: 'codex', folder: '~/project/solver', task: presets[1].task,
       time: '03:30', days: [6, 7], compute: { cpus: 8, mem_gb: 32, gpus: 1, gpu_type: 'a100_10g', partition: 'gpu' } },
     { job_id: '812399', state: 'PENDING', start: next('03:30', [6, 7]), last_run: last('03:30', [6, 7]),
@@ -78,7 +79,7 @@ const lists: Record<string, ScheduleStatus[]> = {
   yale: [],
 }
 
-const LOG = `I looked at the code in thesis and made three small changes on the branch agent/cleanup-2026-10-24.
+const LOG = `I looked at the code in heatwave and made three small changes on the branch agent/cleanup-2026-10-24.
 
 1. Removed plot_old.py. Nothing imports it any more.
 2. Split analysis.py (840 lines) into load.py, fit.py and plots.py. Each does one thing now.
@@ -88,7 +89,7 @@ All 42 tests pass. Nothing was pushed.
 `
 
 function get(cluster: string) {
-  if (!lists[cluster]) throw new Error('Connect to SDSC Expanse first')
+  if (!lists[cluster]) throw new Error(`Connect to ${demoCluster(String(cluster))?.name ?? 'the cluster'} first`)
   return lists[cluster]
 }
 const find = (cluster: string, name: string) => {

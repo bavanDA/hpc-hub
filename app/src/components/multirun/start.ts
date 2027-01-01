@@ -22,7 +22,7 @@ export async function startRun(p: RunProject, go: Go, toast: Toast) {
     const err = e as CallError
     if (err.kind === 'not-installed') {
       toast(`${err.message}.`, { stay: true, report: false,
-        action: { label: t('multirun.start.install'), run: () => installAgent(p.cluster, 'claude', 'Claude', go) } })
+        action: { label: t('multirun.start.install'), run: () => installAgent(p.cluster, 'claude', 'Claude') } })
     } else toast(err.message, { kind: 'error' })
   }
 }

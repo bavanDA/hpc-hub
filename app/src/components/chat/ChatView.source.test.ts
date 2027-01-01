@@ -51,7 +51,7 @@ describe('the chat view can be read, copied and followed', () => {
   })
   // 2026-11-29 reports: a path in a reply opens in Code, on the chat's cluster and from its folder
   it('a path in a reply is a link that opens it in Code', () => {
-    expect(view).toContain('<MarkdownView text={text} look="chat" find={mayHold(text, q) ? q : \'\'} phone={phone} onSpot={open} />')
+    expect(view).toContain('<MarkdownView text={text} look="chat" source={source} find={mayHold(text, q) ? q : \'\'} phone={phone} onSpot={open} />')
     expect(page).toContain('onClick={go(() => onSpot(s))}')
     expect(view).toContain('opening.current = { cluster: tab.cluster, cwd: state.cwd, go, toast }')
     expect(view).toContain('openSpot(o.cluster, o.cwd, s, o.go')

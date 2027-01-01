@@ -1,9 +1,8 @@
 import { ArrowUp, FolderPlus, House, PanelRight, RefreshCw, Upload } from 'lucide-react'
 import { useState } from 'react'
 
-import { t, tn } from '../../i18n'
+import { t } from '../../i18n'
 import type { Place } from '../../types/files'
-import { Segments } from '../e/Segments'
 import { placeLabel } from './placeWords'
 import { IconButton } from '../ui/IconButton'
 import { Spinner } from '../ui/Spinner'
@@ -13,7 +12,6 @@ type Props = {
   connected: boolean
   loading: boolean
   places: Place[]
-  count: number | null
   preview: boolean
   onPreview: () => void
   onGo: (path: string) => void
@@ -35,10 +33,16 @@ export function PathBar(p: Props) {
 
   return (
     <div className="shrink-0 border-b border-line bg-window">
-      <div className="flex items-center gap-1 px-2 pt-2">
+      <div className="flex items-center gap-0.5 px-2 py-1.5 max-sm:flex-wrap">
         <IconButton icon={ArrowUp} label={t('code.files.pathBar.up')} onClick={p.onUp} />
-        <IconButton icon={House} label={t('code.files.pathBar.home')} onClick={() => p.onGo('')} />
+        {!p.places.length && <IconButton icon={House} label={t('code.files.pathBar.home')} onClick={() => p.onGo('')} />}
         <IconButton icon={RefreshCw} label={t('common.refresh')} onClick={p.onRefresh} />
+        {p.places.length > 0 && <div role="radiogroup" aria-label={t('code.files.pathBar.places')}
+          className="flex max-w-[45%] overflow-x-auto pl-1 [scrollbar-width:none] max-sm:order-last max-sm:max-w-full max-sm:basis-full">
+          {p.places.map((pl) => <button key={pl.path} type="button" role="radio" aria-checked={pl === here} onClick={() => p.onGo(pl.path)}
+            className={`h-7 rounded-md px-2.5 text-sm whitespace-nowrap max-sm:h-10 ${pl === here ? 'bg-selected font-semibold text-text'
+              : 'text-dim hover:bg-hover hover:text-text'}`}>{placeLabel(pl)}</button>)}
+        </div>}
         <div className="relative mx-1 min-w-0 flex-1">
           <input value={text} onChange={(e) => setText(e.target.value)} disabled={!p.connected}
             placeholder="/path" spellCheck={false} aria-label={t('code.files.pathBar.path')}
@@ -46,7 +50,7 @@ export function PathBar(p: Props) {
               if (e.key === 'Enter') p.onGo(text.trim())
               if (e.key === 'Escape') { setText(p.path); e.currentTarget.blur() }
             }}
-            className="h-9 w-full rounded-lg bg-soft px-3 pr-9 font-mono text-sm outline-none select-text
+            className="h-8 w-full rounded-md bg-soft px-3 pr-9 font-mono text-sm outline-none select-text
               focus:ring-1 focus:ring-accent disabled:opacity-50" />
           {p.loading && <span className="absolute right-2.5 top-1/2 -translate-y-1/2"><Spinner size={16} /></span>}
         </div>
@@ -59,15 +63,6 @@ export function PathBar(p: Props) {
           <PanelRight size={18} />
         </button>
       </div>
-      {p.connected ? <div className="flex min-h-12 items-center gap-2 px-3 py-2">
-        {p.places.length > 0 && <div className="min-w-0 flex-1 overflow-x-auto [scrollbar-width:none]">
-          <div className="w-max"><Segments label={t('code.files.pathBar.places')} value={here?.path ?? ''} fit
-            onChange={(path) => p.onGo(path)}
-            options={p.places.map((pl) => [pl.path, placeLabel(pl)] as const)} /></div></div>}
-        <span className="ml-auto shrink-0 pl-2 text-sm text-dim">
-          {p.count === null ? '' : tn('code.files.items', p.count)}
-        </span>
-      </div> : <div className="h-2" />}
     </div>
   )
 }

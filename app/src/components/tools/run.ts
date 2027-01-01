@@ -1,9 +1,11 @@
 // Outside React, so a VS Code job keeps opening its folder while another page is shown.
+import { t } from '../../i18n'
 import type { Go } from '../../nav'
 import { call, on, type CallError } from '../../rpc'
 import type { Session } from '../../types/clusters'
 import type { Follow, Opened, Started, Target, VsStarted, VsStatus } from '../../types/tools'
 import { openLink } from '../app/openLink'
+import { startWork } from '../research/work'
 import { addBanner } from '../terminals/banners'
 import { copyText } from '../terminals/xterm'
 import type { ToastOptions } from '../useToast'
@@ -53,16 +55,15 @@ export function startAgent(cluster: string, run: AgentRun, go: Go) {
     .then(async (c) => { (await chatTab()).openChat(cluster, c); go('terminals') })
     .catch((e: CallError) => e.kind === 'not-installed'
       ? notify(`${e.message}.`, { stay: true, report: false,
-        action: { label: `Install ${name}`, run: () => installAgent(cluster, run.agent, name, go) } })
+        action: { label: `Install ${name}`, run: () => installAgent(cluster, run.agent, name) } })
       : failed(e))
 }
 
-/** The agent's own installer in a terminal on the login node: you watch it, then start the agent again. */
-export function installAgent(cluster: string, agent: string, name: string, go: Go) {
-  notify(`Installing ${name}…`)
-  call<Started>('tools.agent_install', { cluster, agent })
-    .then(async (c) => { (await tabs()).openTmux(cluster, c); go('terminals') })
-    .catch(failed)
+/** The agent's own installer, on the login node and without a terminal; a message says when it is done. */
+export function installAgent(cluster: string, agent: string, name: string) {
+  notify(t('terminals.research.work.installing'))
+  startWork(cluster, agent, 'install', () => notify(t('terminals.research.work.doneSignin', { name })),
+    () => notify(t('terminals.research.work.installedNext', { name }), { stay: true }))
 }
 
 type AskRun = { folder: string; out: string; prompt: string; agents: string[]; discuss: boolean
