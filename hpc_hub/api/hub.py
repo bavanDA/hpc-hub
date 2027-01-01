@@ -44,6 +44,7 @@ def session_json(s: ClusterSession) -> dict:
 
 
 CONNECTED: list[Callable[[str], None]] = []  # run (on a thread of their own) when a cluster connects
+DISCONNECTED: list[Callable[[str], None]] = []  # run when you disconnect one (a dropped connection is no Disconnect)
 
 
 class Hub:
@@ -220,6 +221,9 @@ class Hub:
         if s.connected and not was:
             for hook in CONNECTED:
                 threading.Thread(target=hook, args=(s.cfg.id,), daemon=True).start()
+        if s.state == State.DISCONNECTED:
+            for hook in DISCONNECTED:
+                hook(s.cfg.id)
 
     def before_sleep(self) -> None:
         """The laptop is about to sleep (sleep_watch.py): the window closes its terminals' views first, for at most

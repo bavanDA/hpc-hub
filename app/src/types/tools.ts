@@ -1,3 +1,4 @@
+import type { PasswordStore } from '../components/clusters/PasswordStoreInfo'
 import type { Profile } from './clusters'
 import type { Command } from './terminals'
 
@@ -10,9 +11,17 @@ export type AgentInfo = {
   remote_label: string  // "" = no remote control (Cursor)
   remote_hint: string
   options: AgentOption[]
-  settings: { command: string; workdir: string; new_node: boolean; remote: boolean } & Record<string, unknown>
+  settings: { command: string; workdir: string; new_node: boolean; remote: boolean
+    key_here?: boolean; key_dollars?: number; key_hours?: number } & Record<string, unknown>
   profile: Profile  // what a node for it asks for
 }
+
+/** Claude with the API key that stays on this computer: what one tab may use (api/methods/agent_keys.py). */
+export type KeyChoice = { here: boolean; dollars: number; hours: number }
+
+/** The saved key and the tabs that use it; over: why one can't any more, '' while it can. */
+export type KeyState = { saved: boolean; store: PasswordStore
+  tabs: { cluster: string; tab: string; title: string; spent: number; dollars: number; ends: number; over: string }[] }
 
 export type Target = 'desktop' | 'browser'
 

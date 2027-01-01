@@ -28,6 +28,9 @@ class FakeSsh:
         return subprocess.CompletedProcess(command, 0, out, "")
     on_login = run
 
+    def run_on_host(self, host, command, timeout=60):
+        return self.run(command, timeout)
+
     def forward(self, host, port):
         self.forwarded = (host, port)
         return 50123

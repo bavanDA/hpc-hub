@@ -3,7 +3,7 @@ import { t } from '../../i18n'
 import type { Go } from '../../nav'
 import { call, on, type CallError } from '../../rpc'
 import type { Session } from '../../types/clusters'
-import type { Follow, Opened, Started, Target, VsStarted, VsStatus } from '../../types/tools'
+import type { Follow, KeyChoice, Opened, Started, Target, VsStarted, VsStatus } from '../../types/tools'
 import { openLink } from '../app/openLink'
 import { startWork } from '../research/work'
 import { addBanner } from '../terminals/banners'
@@ -46,6 +46,7 @@ export async function whenConnected(cluster: string, name: string): Promise<void
 type AgentRun = {
   agent: string; name: string; folder: string; chat_id: string; label: string; task: string
   options: Record<string, string>; new_node: boolean; remote_control: boolean; profile: Record<string, unknown> | null
+  key?: KeyChoice
 }
 
 export function startAgent(cluster: string, run: AgentRun, go: Go) {

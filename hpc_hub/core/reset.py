@@ -66,12 +66,14 @@ def _ours(path: Path) -> bool:
 
 def forget_logins(cluster_ids: list[str]) -> int:
     """Remove the saved passwords and tokens from the system keyring. Returns how many kinds were cleared."""
+    from ..agents.key_links import KEY as AGENT_KEY
     from ..globus.api import KEY as GLOBUS
     from .community import KEY as COMMUNITY
     if TEST_APP:  # the logins are the installed app's too: a test build forgets only what is its own
         return 0
     done = 0
-    for key in [*((c, k) for c in cluster_ids for k in (credentials.SSH, credentials.VPN)), GLOBUS, COMMUNITY]:
+    logins = ((c, k) for c in cluster_ids for k in (credentials.SSH, credentials.VPN))
+    for key in [*logins, GLOBUS, COMMUNITY, AGENT_KEY]:
         try:
             credentials.clear(*key)
             done += 1

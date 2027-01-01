@@ -10,7 +10,7 @@ import uuid
 from concurrent.futures import Future
 from dataclasses import asdict, replace
 
-from ...agents import ask_all, catalog, chat_agents, chat_agy, chat_cache, chat_view, notes, permissions
+from ...agents import ask_all, catalog, chat_agents, chat_agy, chat_cache, chat_view, key_relay, notes, permissions
 from ...agents import chats as chat_store
 from ...compute import slurm
 from ...compute.limits import slurm_time
@@ -23,6 +23,7 @@ from ...files import remote_fs
 from ...terminals import tmux
 from ..hub import hub
 from ..server import method
+from . import agent_keys
 from . import chat as chat_methods
 from .clusters import _profile
 
@@ -52,6 +53,7 @@ def _agent_json(cfg, a: catalog.Agent) -> dict:
     return {"id": a.id, "name": a.name, "remote_label": a.remote_label, "remote_hint": a.remote_hint,
             "options": [{"key": o.key, "label": o.label, "choices": [list(x) for x in o.choices]} for o in a.options],
             "settings": {"command": c.command, "workdir": c.workdir, "new_node": c.new_node, "remote": c.remote,
+                         "key_here": c.key_here, "key_dollars": c.key_dollars, "key_hours": c.key_hours,
                          **{o.key: getattr(c, o.key) for o in a.options}},
             "profile": _base_profile(cfg, c)}
 
@@ -186,8 +188,10 @@ def _task_file(s, task: str) -> str:
 @method("tools.agent_start", slow=True)
 def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", label: str = "", task: str = "",
                 options: dict | None = None, new_node: bool | None = None, remote_control: bool | None = None,
-                profile: dict | None = None, session_node: bool = False) -> dict:
+                profile: dict | None = None, session_node: bool = False, key: dict | None = None) -> dict:
     """Start (or resume chat_id) the agent in folder on a compute node; saves the choices first.
+    key: Claude with the API key that stays on this computer (agent_keys.limits), None = as the chat had it, and
+    never for a new chat.
     profile: resources when a node gets requested. session_node: on the session's own node, whatever the agent's
     saved new-node choice (kept as it is): a session brought back comes back on the node you got for it."""
     s = hub().connected(cluster)
@@ -198,6 +202,12 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
     folder = folder.strip() or "~"
     picked = _profile(c.compute if c.compute.cpus else s.cfg.profile, profile) if profile else None
     _set_options(a, c, options or {})
+    if key is not None and a is catalog.CLAUDE:
+        agent_keys.limits(c, key)
+    # only what you picked for this chat: the key is billed by use, so no other start may take it by itself
+    key_here = a is catalog.CLAUDE and (c.key_here if key is not None else bool(chat_id) and agent_keys.had(s, chat_id))
+    if key_here:
+        agent_keys.check()
     if new_node is not None:
         c.new_node = bool(new_node)
     if remote_control is not None:
@@ -210,6 +220,8 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
 
     progress(cluster, f"Checking {a.name} on {s.cfg.name}…")
     run_as = _runnable(s, a, c)
+    if key_here:  # remote control needs a claude.ai sign-in, which this start doesn't use
+        run_as = replace(run_as, remote=False)
     # a server without Slurm: on the server itself (the choice stays saved)
     new_node = c.new_node and _slurm(s) and not session_node
     if new_node:
@@ -222,7 +234,7 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
         permissions.migrate_quietly(s.ssh)  # an older HPC Hub's broad suggestion, narrowed once
     if a.remote_setting:  # remote control comes from the agent's settings, not a flag: set it first
         try:
-            permissions.set_remote(s.ssh, a.remote_setting, c.remote)
+            permissions.set_remote(s.ssh, a.remote_setting, run_as.remote)
         except OSError as e:  # quiet: said in the progress the window shows
             progress(cluster, f"Could not set remote control: {e}")
     # a new Claude or Cursor chat gets its id now: the tmux name ends in its start, so the Chat view finds its file
@@ -234,7 +246,16 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
         label = label.strip().removeprefix(f"{a.name} · ")
     title = f"{a.name} · {label.strip() or posixpath.basename(folder.rstrip('/')) or folder}"
     line = catalog.command(a, run_as, chat_id, _task_file(s, task), session_id, tag if a is catalog.AGY else "")
-    return _tab(s, node, f"hpchub-{a.id}-{node.job_id}-{tag}", line, folder, title,
+    name = f"hpchub-{a.id}-{node.job_id}-{tag}"
+    if key_here:
+        # the chat's tab still runs: this only opens it again, and its Claude keeps the pass it has
+        if not (chat_id and tmux.runs(s.ssh, name, node.node)):
+            progress(cluster, t("backend.agentKey.linking", cluster=s.cfg.name))
+            agent_keys.give(s, cluster, node.node, name, title, c)
+            line = key_relay.claude_env(name) + line
+    elif a is catalog.CLAUDE and chat_id and not tmux.runs(s.ssh, name, node.node):
+        agent_keys.not_here(s, chat_id)
+    return _tab(s, node, name, line, folder, title,
                 tmux.AGENT_COLORS.get(a.id, ""))
 
 
@@ -263,7 +284,8 @@ AGENT_TAB = re.compile(r"^hpchub-(claude|agy|cursor)-(?:host-|\d*-?)[0-9a-f]{8}$
                        r"|^hpchub-(codex)-(?:\d+-|host-)?(?:[0-9a-f]{8}|\d{6})(?:[0-9a-f]{4})?$")
 
 
-def restart_line(a: catalog.Agent, run_as, session: str, node: str, chat_id: str, folder: str) -> str:
+def restart_line(a: catalog.Agent, run_as, session: str, node: str, chat_id: str, folder: str,
+                 key_here: bool = False) -> str:
     """The shell line that starts the agent again in its tab's own tmux session (the pane's program, the agent, hung
     or not, or the shell it left, is ended and replaced): with chat_id, resumed in folder with its own resume option
     (catalog.command); without, the pane's first command again, so a chat nothing was saved in yet starts as it did."""
@@ -271,7 +293,7 @@ def restart_line(a: catalog.Agent, run_as, session: str, node: str, chat_id: str
     if not chat_id:
         return tmux.on(node, f"tmux respawn-pane -k -t {target}")
     tag = chat_agy.tag_of(session) if a is catalog.AGY else ""  # agy logs to the same file the Chat view reads
-    line = catalog.command(a, run_as, chat_id, tag=tag)
+    line = (key_relay.claude_env(session) if key_here else "") + catalog.command(a, run_as, chat_id, tag=tag)
     return tmux.on(node, f"tmux respawn-pane -k -t {target} {shlex.quote(remote.node_shell(folder or '~', line))}")
 
 
@@ -301,7 +323,11 @@ def agent_restart(cluster: str, session: str, node: str = "", title: str = "", f
     if chat_id and not CHAT_ID.fullmatch(chat_id):
         raise ValueError(t("backend.chat.badChatId"))
     folder = (found["folder"] or tmux.folder_of(s.ssh, session, node)) if chat_id else ""
-    tmux.run(s.ssh, restart_line(a, run_as, session, node, chat_id, folder))
+    key_here = a is catalog.CLAUDE and agent_keys.has(s, session)
+    if key_here:  # a new pass: the old one may be used up, or went with an HPC Hub that closed
+        run_as = replace(run_as, remote=False)
+        agent_keys.give(s, cluster, node, session, title or session, run_as)
+    tmux.run(s.ssh, restart_line(a, run_as, session, node, chat_id, folder, key_here))
     chat_methods.forget(session)
     chat_methods.no_key(session)
     hub().log(s, f"Restarted {a.name} in {session}" + (" (same chat)" if chat_id else " (new start)"))
