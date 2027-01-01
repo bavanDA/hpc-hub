@@ -116,6 +116,7 @@ export const answers = {
     if (!j.paste) Object.assign(j, { waiting: true, at: Date.now() })
     return {}
   },
+  'tools.work_pick': {},
   'tools.work_code': (p: { cluster: string; tool: string; code: string }) => {
     finish(p.cluster, p.tool, 'signin')
     jobOf(p).step = 'done'

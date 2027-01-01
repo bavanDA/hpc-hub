@@ -7,9 +7,10 @@ import { openLink } from '../app/openLink'
 
 export type WorkKind = 'install' | 'update' | 'signin' | 'signout'
 /** step: ask = a question first; run = the cluster works; signin = your turn, in the browser; fail = said in error.
- * percent: -1 when its installer doesn't tell. url: the sign-in page. code: to type in the browser. paste: the browser gives a code to paste here. */
+ * choices: ways to sign in, to pick one from. percent: -1 when its installer doesn't tell. url: the sign-in page. code: to type in the browser. paste: the browser gives a code to paste here. */
 export type Work = { kind: WorkKind; step: 'ask' | 'run' | 'signin' | 'fail' | 'done'; percent: number; lines: string[]
-  url: string; code: string; paste: boolean; waiting: boolean; error: string }
+  url: string; code: string; paste: boolean; waiting: boolean; error: string
+  choices?: string[] }  // none from a backend of before
 type Ended = (kind: WorkKind) => void
 const AGAIN_MS = 3000
 const GIVE_UP_MS = 10 * 60_000  // a connection that stays away this long: the row says so
@@ -96,6 +97,12 @@ export function cancelWork(cluster: string, tool: string) {
 export function openSignIn(cluster: string, tool: string, url: string) {
   void openLink(url)
   call('tools.work_opened', { cluster, tool }).catch(() => {})  // quiet: only the row's words wait for it
+}
+/** One of the ways to sign in that the program offers. */
+export function pickWay(cluster: string, tool: string, choice: string) {
+  const key = keyOf(cluster, tool), w = all.get(key)
+  if (w) set(key, { ...w, choices: [] })
+  call('tools.work_pick', { cluster, tool, choice }).catch((e: Error) => { next(key); fail(key, e) })
 }
 /** The code the browser gave. */
 export function giveCode(cluster: string, tool: string, code: string) {

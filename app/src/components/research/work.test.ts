@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 const call = vi.hoisted(() => vi.fn())
 vi.mock('../../rpc', () => ({ call, on: () => () => {} }))
 vi.mock('../app/openLink', () => ({ openLink: vi.fn() }))
-import { startWork } from './work'
+import { pickWay, startWork } from './work'
 
 const W = { kind: 'install', step: 'run', percent: -1, lines: [], url: '', code: '', paste: false, waiting: false, error: '' }
 let looks: (() => Promise<unknown>)[]
@@ -33,6 +33,18 @@ it('says what failed on the cluster, and gives up after ten minutes without an a
   startWork('wulver', 'uv', 'install', () => {}, undefined, failed)
   await vi.advanceTimersByTimeAsync(11 * 60_000)
   expect(failed).toHaveBeenLastCalledWith('gone away')
+})
+
+it('a picked way to sign in goes to the cluster, and one that is refused is said', async () => {
+  const failed = vi.fn()
+  looks = [() => Promise.resolve({ ...W, choices: ['One', 'Two'] })]
+  startWork('wulver', 'cursor', 'signin', () => {}, undefined, failed)
+  await vi.advanceTimersByTimeAsync(10)
+  call.mockImplementation((m: string) => (m === 'tools.work_pick' ? Promise.reject(new Error('gone')) : Promise.resolve(W)))
+  pickWay('wulver', 'cursor', 'Two')
+  await vi.advanceTimersByTimeAsync(10)
+  expect(call).toHaveBeenCalledWith('tools.work_pick', { cluster: 'wulver', tool: 'cursor', choice: 'Two' })
+  expect(failed).toHaveBeenCalledWith('gone')
 })
 
 it('begun again, the answer to the first one is dropped', async () => {

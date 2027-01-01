@@ -261,6 +261,51 @@ def test_antigravity_asks_for_a_code_and_cursor_for_neither():
     assert got["step"] == "signin" and not got["paste"] and not got["code"]
 
 
+GROK = ("Choose a sign-in method", "", "  ▶ Sign in with Grok Build", "    Sign in with Grok", "",
+        "Select ↑/↓ | Continue Enter | Cancel Esc")
+
+
+def test_a_menu_of_ways_to_sign_in_is_offered():
+    got = work.read("cursor", said(*GROK))
+    assert got["choices"] == ["Sign in with Grok Build", "Sign in with Grok"]
+    assert got["step"] == "run" and not got["lines"]
+    assert work.read("cursor", said(*GROK, "Opening your browser"))["choices"] == []  # picked already
+    assert work.read("cursor", said("Select ↑/↓"))["choices"] == []
+    assert work.pick_line("cursor", 1).count("Down") == 1 and "Up" not in work.pick_line("cursor", 1)
+    assert work.pick_line("cursor", -2).count("Up") == 2
+
+
+@linux
+def test_the_way_you_pick_is_the_one_that_goes_on(here):
+    (here.home / "fake/cursor-agent").write_text(r"""#!/bin/bash
+at=0
+while :; do
+  printf '\033[H\033[2J'; echo "Choose a sign-in method"
+  for i in 0 1; do
+    [ $i = $at ] && m='▶' || m=' '; [ $i = 0 ] && n='Grok Build' || n=Grok; echo "$m Sign in with $n"
+  done
+  echo "Select ↑/↓ | Continue Enter | Cancel Esc"
+  IFS= read -rsn1 k
+  [ -z "$k" ] && break
+  read -rsn2 k; [ "$k" = '[B' ] && at=1; [ "$k" = '[A' ] && at=0
+done
+echo "picked $at"; echo "Open https://accounts.x.ai/device?picked=$at"; sleep 30
+""")
+    os.chmod(here.home / "fake/cursor-agent", 0o755)
+    methods.start("wulver", "cursor", "signin")
+    for _ in range(80):
+        if got := methods.look("wulver", "cursor")["choices"]:
+            break
+        time.sleep(0.1)
+    assert got == ["Sign in with Grok Build", "Sign in with Grok"]
+    with pytest.raises(RuntimeError):
+        methods.pick("wulver", "cursor", "Something else")
+    methods.pick("wulver", "cursor", "Sign in with Grok")
+    got = until("signin", "cursor")
+    assert got["url"] == "https://accounts.x.ai/device?picked=1" and got["choices"] == []
+    assert here.ssh.on_login("tmux kill-server").returncode == 0
+
+
 @pytest.mark.parametrize("url", ["https://evil.example/claude.ai", "https://claude.ai.evil.example/x",
                                  "https://notclaude.ai/x", "http://claude.ai/x", "https://claude.ai@evil.example/",
                                  "https://evil.example\\@claude.ai/"])

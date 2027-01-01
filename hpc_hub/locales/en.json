@@ -3885,6 +3885,7 @@
         "doneSignout": "Signed out of {name}",
         "installedNext": "{name} is installed. To sign in, open Tools on the cluster's card.",
         "pageOnly": "Sign in to {name} in your browser.",
+        "pickHow": "How do you want to sign in to {name}?",
         "withToken": "Sign in with a token"
       },
       "sheet": {
