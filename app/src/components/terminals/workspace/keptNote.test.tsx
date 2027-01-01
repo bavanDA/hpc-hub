@@ -1,8 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 
-vi.stubGlobal('window', { addEventListener: () => {}, matchMedia: () => ({ matches: false, addEventListener: () => {} }) })
-vi.stubGlobal('document', { documentElement: { dataset: {}, style: { setProperty: () => {} } }, addEventListener: () => {} })
+vi.mock('../../../rpc', () => ({ call: () => new Promise(() => {}), on: () => () => {}, notify: () => {} }))
 vi.mock('../../../nav', () => ({ useGo: () => () => {} }))
 vi.mock('../../clusters/store', () => ({ clusterLabel: (id: string) => id }))
 // a render on its own has no store to follow: the state as it is
