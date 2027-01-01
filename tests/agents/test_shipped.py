@@ -288,3 +288,18 @@ def test_a_gh_that_is_a_link_or_script_of_yours_stays(home, link):
         gh.symlink_to(script)
     res = subprocess.run(["bash", "-c", f"curl() {{ false; }}; {install_gh()}"], capture_output=True, text=True)
     assert res.returncode != 0 and "stays as it is" in res.stdout and script.read_text() == "#!/bin/sh\n"
+
+
+WRITES_NO = 'while [ $# -gt 0 ]; do [ "$1" = -o ] && echo no > "$2"; shift; done; true'
+
+
+@pytest.mark.parametrize("curl,why", [("return 7", "net"), ("return 6", "net"), ("return 28", "net"),
+                                      ("return 18", "net"), ("return 23", "save"),
+                                      ("return 22", "download"), (WRITES_NO, "sum")])
+def test_a_gh_that_cant_be_installed_says_why_and_the_old_one_stays(home, curl, why):
+    gh = home / ".local/bin/gh"
+    gh.parent.mkdir(parents=True)
+    gh.write_bytes(b"\x7fELF old")
+    res = subprocess.run(["bash", "-c", f"set -o pipefail; curl() {{ {curl}; }}; {install_gh()} || echo \"why=$why\""],
+                         capture_output=True, text=True)
+    assert res.stdout.splitlines()[-1] == f"why={why}" and gh.read_bytes() == b"\x7fELF old"

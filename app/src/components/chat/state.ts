@@ -25,7 +25,7 @@ export function merge(s: State, r: ReadAnswer): State {
   const note: ChatEvent[] = switched && !r.reset ? [{ kind: 'note', id: `new-${r.file}`, text: t('terminals.chat.newConversation') }] : []
   const seen = r.events?.length ? new Set(events.map((e) => e.id)) : null
   const fresh = seen ? r.events!.filter((e) => !seen.has(e.id)) : []
-  const using = { model: r.now?.model || s.using.model, effort: r.now?.effort || s.using.effort }
+  const using = { model: r.now?.model || s.using.model, effort: r.now?.effort ?? s.using.effort }  // '': a model without levels
   const begun = !s.file || switched || !!r.reset  // this read is the first of its file: its start is the file's
   const next: State = { ...s, using: using.model === s.using.model && using.effort === s.using.effort ? s.using : using,
     waiting: false, unknown: false, apart: r.apart ?? '', error: '', file: r.file ?? s.file, offset: r.offset ?? s.offset,

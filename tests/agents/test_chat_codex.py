@@ -82,6 +82,15 @@ def test_a_long_chat_shows_its_end_first_and_a_huge_string_is_cut(home, monkeypa
     assert [e["text"] for e in chat_codex.events(run(h, file=SHOWN)["lines"])] == ["z" * 200, "y" * 200]
 
 
+def test_the_latest_turns_model_and_level_come_with_the_chat(home):
+    h, day = home
+    turn = lambda **p: json.dumps({"type": "turn_context", "payload": {"cwd": "/home/jdoe", **p}}) + "\n"  # noqa: E731
+    (day / NAME).write_text(turn(model="gpt-a", effort="low") + turn(model="gpt-b", effort="high") + turn(model=None))
+    lines = run(h, file=SHOWN)["lines"]
+    assert chat_codex.used(lines) == {"model": "gpt-b", "effort": "high"}
+    assert chat_codex.used([]) == {}
+
+
 def test_only_codex_rollouts_are_read(home):
     h, day = home
     (h / "notes.jsonl").write_text('{"type": "event_msg"}\n')

@@ -5,7 +5,7 @@ import { t } from '../../i18n'
 import { EButton } from '../e/EButton'
 import { Field } from '../e/Field'
 import { copyText } from '../terminals/xterm'
-import { cancelWork, giveCode, openSignIn, startWork, type Work, type WorkKind } from './work'
+import { cancelWork, giveCode, openSignIn, pickWay, startWork, type Work, type WorkKind } from './work'
 
 export function WorkPanel({ cluster, tool, name, place, work: w, onAgain, onEnd, onFail }:
   { cluster: string; tool: string; name: string; place: string; work: Work; onAgain: (kind: WorkKind) => void; onEnd: (kind: WorkKind) => void; onFail: (why: string) => void }) {
@@ -40,6 +40,13 @@ export function WorkPanel({ cluster, tool, name, place, work: w, onAgain, onEnd,
         <EButton small kind="primary" onClick={again}>{t('terminals.research.work.tryAgain')}</EButton>
         {show}{stop}
       </div>
+    </div>
+  )
+  if (w.choices?.length) return (
+    <div className="text-sm">
+      <p className="mb-2">{t('terminals.research.work.pickHow', { name })}</p>
+      <div className="flex flex-wrap gap-2">
+        {w.choices.map((c) => <EButton key={c} small onClick={() => pickWay(cluster, tool, c)}>{c}</EButton>)}{stop}</div>
     </div>
   )
   if (w.step === 'signin') return (

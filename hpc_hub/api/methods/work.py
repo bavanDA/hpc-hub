@@ -15,6 +15,7 @@ from ..server import method
 from . import research
 
 GH_LOOK = 3  # seconds between two looks at GitHub's sign-in
+PICKED = 4  # seconds a picked way to sign in may take before the choices come back
 SENT = 20  # seconds a pasted code may take before the box for it comes back
 CODE_MAX = 4000
 
@@ -28,6 +29,7 @@ class Work:
     url: str = ""
     code: str = ""
     paste: bool = False
+    choices: list[str] = field(default_factory=list)  # ways to sign in, one of which you pick
     waiting: bool = False
     error: str = ""
 
@@ -37,6 +39,7 @@ class Job:
     work: Work
     session: bool  # in a hidden session on the cluster, else on a thread here
     opened: bool = False
+    picked: float = -1e9
     sent: float = -1e9
     looked: float = 0.0
     dropped: bool = False
@@ -156,10 +159,13 @@ def _look(s, tool: str, job: Job) -> None:
     if got["step"] == "signin":
         w.kind = "signin"  # an install goes on to it
     w.step, w.lines, w.url, w.code, w.paste = got["step"], got["lines"], got["url"], got["code"], got["paste"]
+    w.choices = [] if time.monotonic() - job.picked < PICKED else got["choices"]
     if w.paste and time.monotonic() - job.sent < SENT:
         w.paste = False
     if w.step == "fail":
-        w.error = t("backend.research.work.signInFailed" if w.kind == "signin" else "backend.research.work.failed")
+        w.error = (t("backend.research.work.signInFailed") if w.kind == "signin"
+                   else t("backend.research.work.offline", name=s.cfg.name) if work.offline(w.lines)
+                   else t("backend.research.work.failed"))
     if w.step in ("done", "fail"):
         tmux.run(s.ssh, work.end_line(tool))
 
@@ -208,6 +214,35 @@ def opened(cluster: str, tool: str) -> dict:
     if job := _jobs.get((cluster, tool)):
         job.opened = True
     return {}
+
+
+@method("tools.work_pick")
+def pick(cluster: str, tool: str, choice: str) -> dict:
+    """The way to sign in you picked, in the menu that waits for it. Its screen is read again before each key: they go
+    only to a menu that has this choice, and Enter only once the arrow stands on it."""
+    s = hub().connected(cluster)
+    with _turn(cluster, tool):
+        job = _jobs.get((cluster, tool))
+        if not job or not job.session:
+            raise RuntimeError(t("backend.research.work.gone"))
+        if time.monotonic() - job.picked < PICKED:  # a second click: the first one is on its way
+            return {}
+        before, job.picked, job.work.choices = job.work.choices, time.monotonic(), []
+        try:
+            for _ in range(work.MENU_MAX + 1):
+                names, at = work.menu(tmux.read_on(s.ssh, "", work.read_line(tool)).stdout)
+                if choice not in names:
+                    raise RuntimeError(t("backend.research.work.gone"))
+                to = names.index(choice)
+                if to == at:
+                    tmux.run(s.ssh, work.key_line(tool, "Enter"))
+                    job.picked = time.monotonic()
+                    return {}
+                tmux.run(s.ssh, work.key_line(tool, "Down" if to > at else "Up"))
+            raise RuntimeError(t("backend.research.work.gone"))
+        except RuntimeError:
+            job.picked, job.work.choices = -1e9, before
+            raise
 
 
 @method("tools.work_code")

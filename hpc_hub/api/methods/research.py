@@ -62,6 +62,9 @@ def check(cluster: str) -> dict:
 
 
 # -- GitHub CLI ------------------------------------------------------------------------------------------------------
+GH_FAILED = ("link", "build", "net", "download", "sum", "save")  # install_gh's $why
+
+
 @method("tools.gh_install", slow=True)
 def gh_install(cluster: str) -> dict:
     """gh's official release for this machine into ~/.local/bin, checked against the checksum file GitHub publishes
@@ -71,9 +74,12 @@ def gh_install(cluster: str) -> dict:
     script = (f"set -o pipefail; if {install_gh()}; then echo \"version=$v\"; "
               f"if ! bash -ic 'type -t gh' >/dev/null 2>&1 </dev/null; then "
               f"printf '\\n%s\\n' {shlex.quote(PATH_LINE)} >> ~/.bashrc && echo path=added; fi; "
-              "else echo \"error=gh did not install: ~/.local/bin/gh is a link or script of your own, "
-              "or the download failed or did not match GitHub's checksum\"; fi")
+              "else echo \"failed=$why\"; fi")
     got = research.parse(_run(s, script, timeout=300))
+    if got.get("failed") or not got.get("version"):
+        why = got.get("failed", "")
+        applog.note(f"{cluster}: gh did not install: {why or 'no answer'}")
+        raise RuntimeError(t(f"backend.research.ghFailed.{why if why in GH_FAILED else 'unknown'}", name=s.cfg.name))
     return {"version": got.get("version", ""), "path_added": got.get("path") == "added"}
 
 

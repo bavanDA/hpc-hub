@@ -112,7 +112,8 @@ def kept(d):
     kind, p = d.get("type"), d.get("payload")
     p = p if isinstance(p, dict) else {}
     if kind in ("session_meta", "turn_context"):
-        return {"type": kind, "payload": {"cwd": p.get("cwd") if isinstance(p.get("cwd"), str) else ""}}
+        return {"type": kind, "payload": {"cwd": p.get("cwd") if isinstance(p.get("cwd"), str) else "",
+                                          **dict((k, p[k]) for k in ("model", "effort") if isinstance(p.get(k), str))}}
     if kind == "compacted":
         return {"type": kind}
     if kind == "event_msg" and p.get("type") in EVENTS:
@@ -675,7 +676,16 @@ def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, ago: fl
     return {**({"apart": _apart[session]} if session in _apart else {}),
             "file": data["file"], "offset": data["offset"], "size": data["size"], "trimmed": data["trimmed"],
             "reset": reset or data.get("reset", False), "cwd": cwd,
-            "events": before + chat_view.own_ids(items, data["file"]), "links": []}
+            "events": before + chat_view.own_ids(items, data["file"]), "links": [], "now": used(lines)}
+
+
+def used(lines: list[dict]) -> dict:
+    """The model and level of the latest turn in these lines. The line under Codex's box says them too (_using), but it
+    isn't there while Codex works, asks, or has ended (2027-01-01 report: "why doesn't it show what model")."""
+    for d in reversed(lines):
+        if d.get("type") == "turn_context" and d["payload"].get("model"):
+            return {"model": d["payload"]["model"], "effort": d["payload"].get("effort") or ""}
+    return {}
 
 
 # -- the conversation, as the Chat view shows it --------------------------------------------------------

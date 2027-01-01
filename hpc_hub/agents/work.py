@@ -25,6 +25,14 @@ PATH_LINE = 'export PATH="$HOME/.local/bin:$PATH"  # added by HPC Hub for its ag
 _URL = re.compile(r"https://[\w.~:/?#\[\]!$&'()*+,;=%-]+")  # no @ and no backslash: a browser reads those another way
 _CODE = re.compile(r"(?<![\w-])[A-Z0-9]{4}-[A-Z0-9]{4,5}(?![\w-])")
 _PASTE = re.compile(r"paste (?:the |your )?(?:authorization )?code", re.I)
+# what curl, git and node say when the cluster has no way to the internet
+_OFFLINE = re.compile(r"Could(?:n't| not) (?:connect to server|resolve host)|Failed to connect to|"
+                      r"Network is unreachable|Temporary failure in name resolution|Connection timed out|"
+                      r"\bE(?:NOTFOUND|CONNREFUSED|NETUNREACH|AI_AGAIN)\b", re.I)
+_MENU = re.compile(r"(?:choose|select|pick) .*(?:sign.?in|log.?in)", re.I)
+_MENU_END = re.compile("↑.*↓")  # the line under a menu: "Select ↑/↓ | Continue Enter | Cancel Esc"
+_ARROW = re.compile(r"^[▶►❯›>]\s*")
+MENU_MAX = 9
 _LONG = re.compile(r"[\w#%+/=.~-]{40,}")  # a code, a token or a link's end: never shown
 
 
@@ -132,6 +140,31 @@ def shown(text: str) -> list[str]:
     return [x[:300] for x in lines if not x.startswith(MARK.strip())][-40:]
 
 
+def menu(text: str) -> tuple[list[str], int]:
+    """The ways to sign in that the program asks you to pick from (Grok Build, 2026-12: "Choose a sign-in method"), and
+    which one its arrow is on; [] when it asks for none. Only a menu at the very end of what it said still waits."""
+    rows = [x.strip() for x in text.splitlines() if x.strip()]
+    if not rows or not _MENU_END.search(rows[-1]):
+        return [], 0
+    for i in range(len(rows) - 2, max(len(rows) - MENU_MAX - 3, -1), -1):
+        if _MENU.search(rows[i]):
+            picks = rows[i + 1:-1]
+            at = [n for n, x in enumerate(picks) if _ARROW.match(x)]
+            names = [_ARROW.sub("", x)[:80] for x in picks]
+            return (names, at[0]) if len(at) == 1 and len(names) > 1 and len(set(names)) == len(names) else ([], 0)
+    return [], 0
+
+
+def key_line(tool: str, key: str) -> str:
+    """One key for its menu, and a moment for it to draw the next screen."""
+    return f"tmux send-keys -t {shlex.quote('=' + SESSION + tool + ':')} {key} && sleep 0.2"
+
+
+def offline(lines: list[str]) -> bool:
+    """Whether what it said last is that the internet can't be reached from there."""
+    return any(_OFFLINE.search(x) for x in lines[-10:])
+
+
 def read(tool: str, text: str) -> dict:
     """How far it is, from what the session shows: step (run, signin, done, fail), lines, url, code, paste."""
     at, step, rows = 0, "run", text.splitlines()
@@ -139,10 +172,12 @@ def read(tool: str, text: str) -> dict:
         if row.startswith(MARK):
             at, step = i, row[len(MARK):].strip()
     got = {"step": step if step in ("done", "fail") else "run", "lines": shown(text), "url": "", "code": "",
-           "paste": False}
+           "paste": False, "choices": []}
     if step != "login":
         return got
     said = "\n".join(rows[at + 1:])
+    if choices := menu(said)[0]:
+        return {**got, "lines": [], "choices": choices}
     url = page(tool, said)
     if not url:
         return got

@@ -3885,6 +3885,7 @@
         "doneSignout": "Signed out of {name}",
         "installedNext": "{name} is installed. To sign in, open Tools on the cluster's card.",
         "pageOnly": "Sign in to {name} in your browser.",
+        "pickHow": "How do you want to sign in to {name}?",
         "withToken": "Sign in with a token"
       },
       "sheet": {
@@ -8232,6 +8233,15 @@
       "tokenTimeout": "GitHub did not answer in time. Try again",
       "signInFailed": "The sign-in on {cluster} failed",
       "identityNotSaved": "git could not save your name and email",
+      "ghFailed": {
+        "link": "gh wasn't changed: ~/.local/bin/gh on {name} is a link or a script of your own",
+        "build": "GitHub has no gh for the kind of computer {name} is",
+        "net": "{name} can't reach github.com right now, so gh couldn't be downloaded. Nothing was changed. Try again later",
+        "download": "GitHub didn't give the file for gh. Nothing was changed. Try again later",
+        "sum": "The gh that came doesn't match GitHub's checksum, so it wasn't installed. Try again",
+        "save": "gh couldn't be saved on {name}. Check that your home folder there has free space",
+        "unknown": "gh didn't install on {name}, and it didn't say why. Try again"
+      },
       "notInstallable": "HPC Hub doesn't install {tool}",
       "grokBuild": "Grok Build {version}",
       "work": {
@@ -8239,6 +8249,7 @@
         "elsewhere": "This went on on another login node, {host}, which can't be read from here. It ends there by itself within 30 minutes. Try again",
         "noTmux": "This needs tmux, which wasn't found on the cluster. To do it yourself, run this in a terminal there: {command}",
         "failed": "It did not finish. The details say why",
+        "offline": "{name} can't reach the internet right now, so nothing could be downloaded. Try again later",
         "signInFailed": "The sign-in did not finish. Try again",
         "notACode": "That doesn't look like the code from your browser"
       }

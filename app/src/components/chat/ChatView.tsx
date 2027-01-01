@@ -41,7 +41,7 @@ import { DRAFTS_CLEARED, isEcho } from './draft'
 import { agentOver } from './ending'
 import { looked } from './looked'
 import { mayHold, placeIn, spotAt, useHits, type Spot as HitSpot } from './findHits'
-import { earlierPrompt, nextPrompt, PROMPT_PAD, promptSpots, type PromptSpot } from './promptJump'
+import { earlierPrompt, nextPrompt, stillThere, PROMPT_PAD, promptSpots, type PromptSpot } from './promptJump'
 import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, OTHER_MODES, modelFamily, modelsNow, needsTerminal, opensUsage, sameItem, starting, takesPlaceOf, toolHolds, type Item, type Mode } from './model'
 import { goesToSignIn, needsLoginPrompt } from './signIn'
 import { backInto, pend, PENDING_MS, pendingNote, pends, settle, without, type Pending } from './pending'
@@ -580,6 +580,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   }, [tip])
   const endLabel = t(below ? 'terminals.chat.view.newMessages' : 'terminals.chat.view.toEnd')
   const jumpedPrompt = useRef<string | null>(null)  // the prompt you last jumped to: Up and Down step from it
+  const jumpedAt = useRef(0)
   const wantEarlier = useRef<{ beforeId: string | null; hops: number } | null>(null)
   useEffect(() => { jumpedPrompt.current = null; wantEarlier.current = null }, [tab.key, state.file])
   useEffect(() => { if (!readingBack && state.error) wantEarlier.current = null }, [readingBack, state.error])
@@ -593,6 +594,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     ...promptSpots(list.current!, content.current!).filter((s) => left.some((p) => p.id === s.id))]
   const jumpTo = (id: string) => {
     jumpedPrompt.current = id
+    jumpedAt.current = performance.now()
     wantEarlier.current = null
     const there = rowNow(id)
     if (!rows.current?.reveal(id, focusPrompt) && there) focusPrompt(there, true)
@@ -615,10 +617,14 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     }
   }
   const MAX_EARLIER_HOPS = 5
+  const GLIDE_MS = 1500  // the longest a smooth jump takes
   const jumpPrompt = (dir: 1 | -1) => {
     const el = list.current, body = content.current
     if (!el || !body) return
     const spots = prompts()
+    // while a jump still glides it isn't there yet
+    if (jumpedPrompt.current && performance.now() - jumpedAt.current > GLIDE_MS
+      && !stillThere(spots, jumpedPrompt.current, el.scrollTop, el.clientHeight)) jumpedPrompt.current = null
     const picked = nextPrompt(spots, dir, { jumpedId: jumpedPrompt.current, scrollTop: el.scrollTop, atEnd: atEnd.current })
     if (picked) { jumpTo(picked.id); return }
     if (dir < 0 && state.start > 0) {
@@ -850,8 +856,10 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   }, [agent.id, tab.cluster])
   const [codexPick, setCodexPick] = useState<{ model?: string; effort?: string }>({})  // until the footer says it
   useEffect(() => { setCodexPick({}) }, [shownUsing.model, shownUsing.effort])
-  const codexNow = codexPick.model || codexSlug(codexList, shownUsing.model)
-  const codexEffort = codexPick.effort || effortValue(shownUsing.effort)
+  // under its box stands what the next message uses; while that isn't known, what the latest turn in its file used
+  const codexSays = shownUsing.model ?? used.model
+  const codexNow = codexPick.model || codexSlug(codexList, codexSays) || codexSays
+  const codexEffort = codexPick.effort || effortValue(shownUsing.effort ?? used.effort)
   const codexGo = (line: string, pick: { model?: string; effort?: string }) => {
     if (codexBusy) {
       toast(screen?.busy ? t('terminals.chat.view.codexWorking') : t('terminals.chat.view.codexAnswerFirst'))
@@ -860,14 +868,17 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     setCodexPick(pick)
     send(line).catch((e: Error) => { setCodexPick({}); fail(e) })
   }
+  // a model the list doesn't have: its levels aren't known, so none of another model's are offered
+  const codexLevels = effortChoices(codexNow ? codexList.find((x) => x.slug === codexNow) : codexList[0])
   const codexMenus = codexList.length > 0 && <>
-    <Menu label={t('terminals.chat.view.model')} value={codexNow} choices={modelChoices(codexList)} note={t('terminals.chat.view.sends', { command: '/model', who })}
+    <Menu label={t('terminals.chat.view.model')} value={codexNow} choices={modelChoices(codexList, codexNow)} note={t('terminals.chat.view.sends', { command: '/model', who })}
       onPick={(v) => {
         const m = codexList.find((x) => x.slug === v)
         if (m) codexGo(modelLine(m, codexEffort), { model: v })
       }} />
-    <Menu label={t('terminals.chat.view.effort')} value={codexEffort} choices={effortChoices(codexList.find((x) => x.slug === codexNow) ?? codexList[0])}
-      note={t('terminals.chat.view.sends', { command: '/model', who })} onPick={(v) => codexGo(effortLine(v), { effort: v })} />
+    {codexLevels.length > 0 && (
+      <Menu label={t('terminals.chat.view.effort')} value={codexEffort} choices={codexLevels}
+        note={t('terminals.chat.view.sends', { command: '/model', who })} onPick={(v) => codexGo(effortLine(v), { effort: v })} />)}
   </>
   const codexModel = (
     <button type="button" aria-disabled={codexBusy} onClick={() => {
@@ -877,8 +888,8 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
       className={`flex shrink-0 items-center gap-1.5 rounded-lg border border-line-strong text-sm hover:bg-hover
         ${phone ? 'h-9 px-3' : 'h-8 px-2.5'}`}>
       <span className="text-dim">{t('terminals.chat.view.model')}</span>
-      <b className="font-semibold">{shownUsing.model ?? 'ChatGPT'}</b>
-      {shownUsing.effort && <><span className="text-dim">·</span><b className="font-semibold">{shownUsing.effort}</b></>}
+      <b className="font-semibold">{codexSays || 'ChatGPT'}</b>
+      {(shownUsing.effort ?? used.effort) && <><span className="text-dim">·</span><b className="font-semibold">{shownUsing.effort ?? used.effort}</b></>}
       <ChevronDown size={12} className="text-dim" />
     </button>
   )

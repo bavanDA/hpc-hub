@@ -20,6 +20,9 @@ describe("ChatGPT's Model and Effort menus, like Claude's", () => {
 
   it("lists Codex's own models and each one's levels", () => {
     expect(modelChoices(LIST).map((c) => c.label)).toEqual(['GPT-X', 'GPT-Y'])
+    // the one in use, when Codex's list doesn't have it: its name, not only "Model"
+    expect(modelChoices(LIST, 'gpt-z').map((c) => c.label)).toEqual(['gpt-z', 'GPT-X', 'GPT-Y'])
+    expect(modelChoices(LIST, 'gpt-y')).toHaveLength(2)
     expect(effortChoices(LIST[0])).toEqual([{ value: 'low', label: 'Low', note: 'Lighter' },
       { value: 'xhigh', label: 'Extra high', note: 'Extra' }])
   })
@@ -31,7 +34,7 @@ describe("ChatGPT's Model and Effort menus, like Claude's", () => {
   })
 
   it('shows them where Claude shows its own, and says to wait while ChatGPT works', () => {
-    expect(view).toContain("<Menu label={t('terminals.chat.view.model')} value={codexNow} choices={modelChoices(codexList)}")
+    expect(view).toContain("<Menu label={t('terminals.chat.view.model')} value={codexNow} choices={modelChoices(codexList, codexNow)}")
     expect(view).toContain("call<CodexModel[]>('chat.codex_models', { cluster: tab.cluster })")
     expect(view).toContain("t('terminals.chat.view.codexWorking')")
     expect(en.terminals.chat.view.codexWorking).toBe('ChatGPT is working. Change the model when it is done')

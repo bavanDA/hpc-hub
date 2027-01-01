@@ -119,6 +119,7 @@ def test_an_install_that_fails_says_why_and_changes_nothing(here):
     methods.start("wulver", "agy", "install")
     got = until("done", "agy")
     assert got["step"] == "fail" and "curl: (6) Could not resolve host" in got["lines"]
+    assert got["error"].startswith("Wulver can't reach the internet right now")
     assert (here.home / ".bashrc").read_text() == ""
 
 
@@ -162,7 +163,7 @@ def test_signing_in_again_on_another_login_node_says_where_it_went_on(here):
     methods.start("wulver", "claude", "install")
     methods._jobs["wulver", "claude"].host = "login9"
     here.ssh.on_login("tmux kill-server")
-    assert "login9" in methods.look("wulver", "claude")["error"]
+    assert "login9" in until("fail")["error"]  # a server that is just ending can still look like a broken connection
 
 
 @linux
@@ -260,12 +261,68 @@ def test_antigravity_asks_for_a_code_and_cursor_for_neither():
     assert got["step"] == "signin" and not got["paste"] and not got["code"]
 
 
+GROK = ("Choose a sign-in method", "", "  ▶ Sign in with Grok Build", "    Sign in with Grok", "",
+        "Select ↑/↓ | Continue Enter | Cancel Esc")
+
+
+def test_a_menu_of_ways_to_sign_in_is_offered():
+    got = work.read("cursor", said(*GROK))
+    assert got["choices"] == ["Sign in with Grok Build", "Sign in with Grok"]
+    assert got["step"] == "run" and not got["lines"]
+    assert work.read("cursor", said(*GROK, "Opening your browser"))["choices"] == []  # picked already
+    assert work.read("cursor", said("Select ↑/↓"))["choices"] == []
+
+
+@linux
+def test_the_way_you_pick_is_the_one_that_goes_on(here):
+    (here.home / "fake/cursor-agent").write_text(r"""#!/bin/bash
+at=0
+while :; do
+  printf '\033[H\033[2J'; echo "Choose a sign-in method"
+  for i in 0 1; do
+    [ $i = $at ] && m='▶' || m=' '; [ $i = 0 ] && n='Grok Build' || n=Grok; echo "$m Sign in with $n"
+    [ $i = 0 ] && echo "  For teams"
+  done
+  echo "Select ↑/↓ | Continue Enter | Cancel Esc"
+  IFS= read -rsn1 k
+  [ -z "$k" ] && break
+  read -rsn2 k; [ "$k" = '[B' ] && at=1; [ "$k" = '[A' ] && at=0
+done
+echo "picked $at"; echo "Open https://accounts.x.ai/device?picked=$at"; sleep 30
+""")
+    os.chmod(here.home / "fake/cursor-agent", 0o755)
+    methods.start("wulver", "cursor", "signin")
+    for _ in range(80):
+        if got := methods.look("wulver", "cursor")["choices"]:
+            break
+        time.sleep(0.1)
+    assert got == ["Sign in with Grok Build", "For teams", "Sign in with Grok"]  # a line of words looks like one
+    with pytest.raises(RuntimeError):
+        methods.pick("wulver", "cursor", "Something else")
+    with pytest.raises(RuntimeError):
+        methods.pick("wulver", "cursor", "For teams")  # the arrow never stands there: no Enter
+    methods.pick("wulver", "cursor", "Sign in with Grok")
+    assert methods.pick("wulver", "cursor", "Sign in with Grok") == {}  # clicked twice
+    got = until("signin", "cursor")
+    assert got["url"] == "https://accounts.x.ai/device?picked=1" and got["choices"] == []
+    assert here.ssh.on_login("tmux kill-server").returncode == 0
+
+
 @pytest.mark.parametrize("url", ["https://evil.example/claude.ai", "https://claude.ai.evil.example/x",
                                  "https://notclaude.ai/x", "http://claude.ai/x", "https://claude.ai@evil.example/",
                                  "https://evil.example\\@claude.ai/"])
 def test_only_the_makers_own_page_is_opened(url):
     assert "evil" not in work.page("claude", url) and "not" not in work.page("claude", url)
     assert work.page("claude", "see http://claude.ai/x") == ""
+
+
+@pytest.mark.parametrize("line,is_it", [
+    ("curl: (7) Failed to connect to claude.ai port 443 after 2 ms: Couldn't connect to server", True),
+    ("curl: (7) Couldn't connect to server", True), ("curl: (6) Could not resolve host: astral.sh", True),
+    ("Error: getaddrinfo ENOTFOUND claude.ai", True), ("curl: (22) The requested URL returned error: 404", False),
+    ("No space left on device", False)])
+def test_no_internet_is_told_from_other_failures(line, is_it):
+    assert work.offline(["Installing", line]) is is_it
 
 
 def test_codes_and_tokens_are_not_in_the_details():
