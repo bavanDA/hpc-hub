@@ -111,7 +111,7 @@ export function SavedCopy({ mark, ended, phone, onClose, note }: { mark: Mark; e
   )
   if (phone) return <Sheet onClose={onClose} tall>{body}</Sheet>
   return (
-    <div ref={box} className="absolute inset-x-10 top-10 z-20 flex max-h-[calc(100%-80px)] flex-col rounded-xl bg-raised shadow-[var(--shadow-dialog)]">
+    <div ref={box} className="on-top absolute inset-x-10 top-10 z-20 flex max-h-[calc(100%-80px)] flex-col rounded-xl bg-raised shadow-[var(--shadow-dialog)]">
       {body}
     </div>
   )

@@ -14,7 +14,7 @@ vi.mock('./store', async (real) => {
 
 const { BringBackBanners } = await import('./Notes')
 const { resetStore, setStore } = await import('./store')
-const shown = (cluster?: string) => renderToStaticMarkup(<BringBackBanners cluster={cluster} />)
+const shown = (cluster: string | null) => renderToStaticMarkup(<BringBackBanners cluster={cluster} />)
 
 beforeEach(resetStore)
 
@@ -23,5 +23,6 @@ it('has the note about kept tabs over the tabs of their own cluster only', () =>
   setStore({ elsewhere: { one: true } })
   expect(shown('one')).toContain('They are kept on one')
   expect(shown('two')).toBe('')
-  expect(shown()).toBe('')
+  expect(shown('')).toBe('')  // no tab open
+  expect(shown(null)).toContain('They are kept on one')  // the phone's page, with every cluster
 })

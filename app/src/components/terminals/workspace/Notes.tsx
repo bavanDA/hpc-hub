@@ -58,13 +58,14 @@ function RunBar({ run }: { run: Run }) {
 }
 
 /** Over the open tabs: a bring-back on its way or just done, and the tabs another HPC Hub kept, opened here. The
- *  second is about one cluster's tabs, so it shows over those only. cluster: the one of the tab you see. */
-export function BringBackBanners({ cluster }: { cluster?: string }) {
+ *  second is about one cluster's tabs, so it shows over those only. cluster: the one of the tab you see; null: a page
+ *  that lists every cluster (the phone's). */
+export function BringBackBanners({ cluster }: { cluster: string | null }) {
   const { runs, elsewhere } = useStore()
   return (
     <>
       {Object.values(runs).map((run) => <RunBar key={run.cluster} run={run} />)}
-      {Object.keys(elsewhere).filter((c) => elsewhere[c] && c === cluster).map((c) => (
+      {Object.keys(elsewhere).filter((c) => elsewhere[c] && (cluster === null || c === cluster)).map((c) => (
         <Bar key={`e-${c}`} icon={<CloudCheck size={16} className="shrink-0 text-dim" />}
           onOk={() => setStore({ elsewhere: { ...getStore().elsewhere, [c]: false } })}>
           {t('terminals.bringBack.banner.elsewhere', { cluster: clusterLabel(c) })}</Bar>

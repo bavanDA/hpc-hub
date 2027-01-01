@@ -19,7 +19,7 @@ export function RunningCard({ job, onCancel }: { job: Job; onCancel: () => void 
     lines: tn('latex.history.runningCard.lines', a.lines ?? 0) })
     : a?.notes !== undefined ? tn('latex.history.runningCard.openNotes', a.notes) : a?.title ?? ''
   return (
-    <div role="status" className="menu-in pointer-events-auto rounded-xl border border-line bg-raised px-3.5 py-3
+    <div role="status" className="menu-in stays pointer-events-auto rounded-xl border border-line bg-raised px-3.5 py-3
       shadow-[var(--shadow-dialog)]">
       <div className="flex items-center gap-2.5"><Loader2 size={15} className="animate-spin text-dim" />
         <b className="flex-1">{title}</b><span className="text-sm text-dim"><Seconds from={job.started} /></span></div>
