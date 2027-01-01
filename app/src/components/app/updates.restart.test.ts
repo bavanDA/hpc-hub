@@ -48,7 +48,7 @@ describe('an update', () => {
     h.keep.mockResolvedValue(false)
     await installUpdate()
     expect(getUpdate()).toMatchObject({ kind: 'error', version: '99.0.0',
-      text: t('app.update.notInstalled', { error: t('app.update.notKept') }) })
+      text: t('app.update.notInstalled', { app: 'HPC Hub', error: t('app.update.notKept', { app: 'HPC Hub' }) }) })
     expect([h.install.mock.calls.length, h.invoke.mock.calls]).toEqual([0, []])  // the backend still runs
     h.keep.mockResolvedValue(true)
     await installUpdate()  // Retry
@@ -70,6 +70,6 @@ describe('an update', () => {
     expect([getUpdate().kind, h.download.mock.calls.length, h.install.mock.calls.length]).toEqual(['error', 1, 0])
   })
   it('says the way out when the text cannot be saved either: its cluster is gone', () => {
-    expect(t('app.update.notKept')).toMatch(/can't save it.*copy the text.*quit.*open.*update/i)
+    expect(t('app.update.notKept', { app: 'HPC Hub' })).toMatch(/can't save it.*copy the text.*quit.*open.*update/i)
   })
 })
