@@ -81,8 +81,16 @@ jobs:
         run: |
           echo "::error::Tick dev alone, on the branch dev, with the dev environment's update key (docs/releasing.md)"
           exit 1
+      - name: The release HPC Hub Dev goes to is there
+        if: inputs.dev
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view dev-build -R "$GITHUB_REPOSITORY" --json tagName || {
+            echo "::error::Make the dev-build pre-release first (docs/releasing.md, HPC Hub Dev)"; exit 1; }
       - name: A release needs all three systems
-        if: inputs.publish && !(inputs.linux && inputs.windows && inputs.macos)
+        if: (inputs.publish || inputs.dev) && !(inputs.linux && inputs.windows && inputs.macos)
         run: |
           echo "::error::Tick Linux, Windows and macOS to publish: the update file names all three"
           exit 1
@@ -125,6 +133,8 @@ jobs:
               fs.writeFileSync(f, JSON.stringify(c, null, 2)) }"
           echo "VITE_TEST_APP=1" >> "$GITHUB_ENV"
           if [ "$DEV" = true ]; then echo "VITE_DEV_UPDATES=1" >> "$GITHUB_ENV"; fi
+          # no certificate here; macOS calls a downloaded app with no signature at all damaged
+          if [ "$RUNNER_OS" = macOS ]; then echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"; fi
 
       - name: Tauri's Linux libraries
         if: runner.os == 'Linux'
@@ -556,10 +566,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           BUNDLE: ${{ steps.records.outputs.bundle-path }}
-        # latest.json last: an app that reads it finds the files it names
+        # latest.json last: an app that reads it finds the files it names. An offer may be a little old, so the files
+        # of the two builds before this one stay
         run: |
           cp "$BUNDLE" out/HPC-Hub-Dev.intoto.jsonl
           mv out/latest.json latest.json
           gh release upload dev-build out/* --clobber
           gh release upload dev-build latest.json --clobber
           gh release edit dev-build --prerelease --title "HPC Hub Dev $V" --notes-file notes.txt
+          names=$(gh release view dev-build --json assets --jq '.assets[].name' | grep -E '^HPC-Hub-Dev_[0-9.]+-dev[.][0-9]+_')
+          cut -d_ -f2 <<< "$names" | sort -uV | head -n -3 | while read -r old; do
+            grep -F "HPC-Hub-Dev_${old}_" <<< "$names" | while read -r f; do
+              gh release delete-asset dev-build "$f" --yes < /dev/null
+            done
+          done

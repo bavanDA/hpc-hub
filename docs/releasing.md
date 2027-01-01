@@ -47,6 +47,8 @@ to deploy to release"). The jobs that take the secrets:
   branch runs outside it, so it has no update key or Mac certificate: no update files, and the Mac app is not signed.
 - **Quick fix**, `sign`: always in `release`.
 
+HPC Hub Dev is built in the `dev` environment instead, with a key of its own ([HPC Hub Dev](#hpc-hub-dev)).
+
 `tests/test_workflow_secrets.py` checks that no other job names these secrets. Environment secrets win over
 repository secrets of the same name, so a copy left repository-wide changes nothing for these jobs, but it is still
 readable from any branch: once a beta from `main` has signed with the environment's copies, delete the repository
@@ -107,7 +109,7 @@ other release file, have a build record:
 files are what OpenSSF Scorecard's Signed releases check looks for. A new update key means a new public key here.
 
 A test build (no publish) ticks only the systems it needs: Linux alone is the default and takes about 4 minutes. Test
-builds work on any branch (only builds of `main` are signed), never wait for each other, and reuse the frozen backend
+builds work on any branch (only builds of `main` and HPC Hub Dev are signed), never wait for each other, and reuse the frozen backend
 when no Python changed.
 
 A test build of a branch is an app of its own, **HPC Hub Dev**. It runs beside the installed HPC Hub, with its own
@@ -120,7 +122,9 @@ fixes. On Linux it is the AppImage only. The two apps still share:
 
 Sign in to one app at a time: two sign-ins at once get in each other's way at the VPN and at Duo. To try a pull
 request: Actions, **Build**, Run workflow, choose its branch, then download the file under **Artifacts** of that run.
-That build doesn't update itself.
+That build doesn't
+update itself. It has the name and settings of HPC Hub Dev and, on Windows and macOS, takes its place: install HPC Hub
+Dev again to go back.
 
 ## HPC Hub Dev
 
@@ -137,8 +141,13 @@ The private half is in `~/.tauri/hpc-hub-dev-updater.key` and in the `dev` envir
 which only the branch `dev` can use. The public half is in `build.yml`. The Mac app is not signed with HPC Hub's
 certificate, so macOS asks about the Keychain again after an update.
 
-The workflow never makes the `dev-build` release: an immutable release could not be updated (see
-[Immutable releases](#immutable-releases)).
+The installed app gets its updates from files with the version in their names; the files of the last three builds stay.
+The installers are also there without a version, for the links in the README.
+
+The workflow never makes the `dev-build` release, because an immutable one could not be updated (see
+[Immutable releases](#immutable-releases)). Make it once, while that setting is off:
+
+    gh release create dev-build -R bavanDA/hpc-hub --target dev --prerelease --latest=false --title "HPC Hub Dev" --notes "The app built from dev."
 
 ### Immutable releases
 

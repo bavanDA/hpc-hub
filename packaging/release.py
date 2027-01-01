@@ -5,7 +5,7 @@
 
 A beta (--beta) goes to the rolling "beta" pre-release, read only by apps with Beta updates on; it may cover some
 systems only, so the others simply see no beta. A build of dev (--dev) goes to the rolling "dev-build" pre-release, read
-only by HPC Hub Dev. Its files have no version in their names, so a link to one always gets the newest.
+only by HPC Hub Dev. Its installers go along a second time without a version in their names, for links to the newest.
 
 Each installer gets a plain name (HPC-Hub_<version>_<system>_<arch>.<ext>). An installer with a .sig next to it
 (the update signature, made with the TAURI_SIGNING_PRIVATE_KEY secret) is offered as an update for its platform; its
@@ -62,9 +62,13 @@ def collect(src: Path, out: Path, version: str, notes: str, date: str, beta: boo
         kind = next((k for k in KINDS if f.name.endswith(k[0])), None)
         if not kind:
             continue
-        name = f"HPC-Hub-Dev_{kind[1]}" if dev else f"HPC-Hub_{version}_{kind[1]}"
+        name = f"HPC-Hub{'-Dev' if dev else ''}_{version}_{kind[1]}"
         shutil.copyfile(f, out / name)
-        sums.append(f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {name}")
+        digest = hashlib.sha256(f.read_bytes()).hexdigest()
+        sums.append(f"{digest}  {name}")
+        if dev and not name.endswith(".tar.gz"):  # the updater's files keep their version: an offer fits its signature
+            shutil.copyfile(f, out / f"HPC-Hub-Dev_{kind[1]}")
+            sums.append(f"{digest}  HPC-Hub-Dev_{kind[1]}")
         sig = f.with_name(f.name + ".sig")
         if sig.exists():
             signature = sig.read_text().strip()
@@ -81,7 +85,7 @@ def collect(src: Path, out: Path, version: str, notes: str, date: str, beta: boo
         raise SystemExit("There are no update signatures: is the TAURI_SIGNING_PRIVATE_KEY secret set?")
     missing = [p for p in NEEDED if p not in platforms]
     # a partial latest.json gives those users updater errors: every system, or no release
-    if missing and not beta and not dev:
+    if missing and not beta:
         raise SystemExit(f"No signed update for {', '.join(missing)}: build every system before publishing.")
     latest = {"version": version, "notes": notes, "pub_date": date, "platforms": platforms}
     (out / "latest.json").write_text(json.dumps(latest, indent=2) + "\n")

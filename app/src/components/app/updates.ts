@@ -24,7 +24,7 @@ export type UpdateState =
   | { kind: 'installing'; version: string; notes: string }
   | { kind: 'error'; text: string; version?: string; notes?: string }
 
-export const RELEASES = 'https://github.com/bavanDA/hpc-hub/releases/latest'
+export const RELEASES = `https://github.com/bavanDA/hpc-hub/releases/${TEST_APP ? 'tag/dev-build' : 'latest'}`
 const FIRST_CHECK_MS = 20_000
 const EVERY_MS = 12 * 3600_000
 const STAGE_MS = 60_000  // an update's quick fix: the update installs without it after this
@@ -110,6 +110,7 @@ async function newest(): Promise<Found | null> {
  * (unfinishedUpdate.ts). The beta's file first with Beta updates on, then the release's; whichever is this version (or
  * newer) is the one. */
 async function again(): Promise<Found | null> {
+  if (TEST_APP && !DEV_UPDATES) return null  // a pull request's build is in no release
   const { Update } = await import('@tauri-apps/plugin-updater')
   const m = await invoke<ConstructorParameters<typeof Update>[0] | null>('check_reinstall', { beta: await betaOn() })
   if (!m) return null

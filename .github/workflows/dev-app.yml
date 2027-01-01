@@ -12,6 +12,7 @@ permissions: {}
 
 jobs:
   build:
+    if: github.repository == 'bavanDA/hpc-hub'  # a fork has no dev key and no dev-build release
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
