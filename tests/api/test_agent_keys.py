@@ -19,7 +19,7 @@ HERE = {"here": True, "dollars": 3, "hours": 2}
 def keyed(env, monkeypatch):  # noqa: F811
     links = key_links.Links()
     env.opened = []
-    monkeypatch.setattr(links, "open", lambda cluster, node, login: env.opened.append((cluster, node, login())))
+    monkeypatch.setattr(links, "open", lambda p, login: env.opened.append((p.cluster, p.node, login())))
     monkeypatch.setattr(agent_keys, "LINKS", links)
     monkeypatch.setattr(agent_keys, "hub", lambda: env)
     monkeypatch.setattr(key_links, "saved", lambda: "sk-ant-" + "k" * 40)
@@ -42,7 +42,8 @@ def test_claude_starts_with_a_pass_and_no_key(keyed):
     assert p.token not in line(got) and "sk-ant" not in line(got)  # on no command line
     assert len(line(got)) < 8000  # tmux takes no command over about 16 kB
     [(script, args, data)] = keyed.piped
-    assert (script, args) == (key_relay.WRITE, [got["name"]]) and data.decode().split()[:2] == [p.token, key_links.RUN]
+    assert (script, args) == (key_relay.WRITE, [got["name"]]) and (
+        data.decode().split()[:3] == [p.token, key_links.link_name("n0042"), "7200"])
     c = keyed.s.cfg.claude
     assert (c.key_here, c.key_dollars, c.key_hours) == (True, 3, 2) and c.remote  # your own choice stays
     assert tools.setup("wulver")["agents"][0]["settings"]["key_here"] is True
@@ -52,6 +53,27 @@ def test_without_it_claude_starts_as_ever(keyed):
     for agent, key in (("claude", None), ("claude", {**HERE, "here": False}), ("codex", HERE)):
         assert "ANTHROPIC_BASE_URL" not in line(tools.agent_start("wulver", agent, "~/x", key=key))
     assert keyed.opened == [] and not keyed.links.live()
+
+
+def test_only_a_chat_that_had_it_goes_on_with_the_key(keyed):
+    """The key is billed by use: no start takes it because the last one did."""
+    chat = "3f2a9c1e-0000-4000-8000-000000000001"
+    tools.agent_start("wulver", "claude", "~/x", key=HERE)
+    keyed.links.stop()
+    assert "ANTHROPIC_BASE_URL" not in line(tools.agent_start("wulver", "claude", "~/x"))  # a new one
+    assert "ANTHROPIC_BASE_URL" not in line(tools.agent_start("wulver", "claude", "~/x", chat_id=chat))
+    assert any("rm -f" in c and "3f2a9c1e" in c for c in keyed.s.ssh.ran)  # so that Restart doesn't find it either
+    keyed.s.ssh.answers["grep -q -- '-3f2a9c1e$'"] = "here\n"
+    assert "ANTHROPIC_BASE_URL" in line(tools.agent_start("wulver", "claude", "~/x", chat_id=chat))
+
+
+def test_a_chat_whose_tab_runs_keeps_its_pass(keyed, monkeypatch):
+    chat = "3f2a9c1e-0000-4000-8000-000000000001"
+    tools.agent_start("wulver", "claude", "~/x", chat_id=chat, key=HERE)
+    [p] = keyed.links.live()
+    monkeypatch.setattr(tools.tmux, "runs", lambda *a: True)
+    tools.agent_start("wulver", "claude", "~/x", chat_id=chat, key=HERE)
+    assert keyed.links.live() == [p] and not p.stopped
 
 
 def test_no_key_saved_asks_for_no_node(keyed, monkeypatch):
@@ -109,7 +131,7 @@ def test_state_and_stop(keyed):
     assert got["saved"] and [x["tab"] for x in got["tabs"]] == [name] and "sk-ant" not in str(got)
     assert keyed.links.live()[0].token not in str(got)
     assert agent_keys.stop("wulver", name)["tabs"] == []
-    assert keyed.piped[-1][2].decode().split() == ["-", key_relay.STOPPED]
+    assert keyed.piped[-1][2].decode().split() == ["-", key_relay.STOPPED, "0"]
 
 
 def test_forget_ends_every_tab(keyed, monkeypatch):

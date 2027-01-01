@@ -242,6 +242,33 @@ def test_stop_ends_an_answer_that_is_being_written(api):
     until(lambda: not p._held)
 
 
+@pytest.mark.parametrize("streamed", [True, False])
+def test_an_answer_cut_short_is_never_free(streamed, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(key_proxy.time, "monotonic", lambda: now[0])
+    u = key_proxy.Usage(streamed, "claude-opus-5-6", 40_000)
+    u.feed(event("ping") if streamed else b'{"model": ')
+    now[0] += 20  # it thought, and showed nothing of it
+    assert u.end() == {"output_tokens": 20 * key_proxy.A_SECOND, "input_tokens": 10_000}
+
+
+def test_a_big_request_is_set_aside_with_what_it_reads():
+    p = a_pass(dollars=5)
+    p.begin("claude-opus-5-6", 4_000_000)  # about a million tokens: 4 dollars
+    with pytest.raises(key_proxy.Refused):
+        p.begin("claude-opus-5-6", 4_000_000)
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_an_answer_with_nothing_in_it_ends_once(api, status):
+    api.status, api.says, p = status, [], a_pass()
+    c = Client(p)
+    for _ in range(2):  # the same connection again: nothing of the first answer is left in it
+        c.request("POST", "/v1/messages", b'{"model": "claude-opus-5-6"}', {"Authorization": f"Bearer {p.token}"})
+        r = c.getresponse()
+        assert (r.status, r.read()) == (status, b"")
+
+
 def test_an_answer_cut_short_counts_what_was_written():
     u = key_proxy.Usage(True, "claude-opus-5-6")
     u.feed(event("message_start", message={"model": "claude-opus-5-6", "usage": {"input_tokens": 10,
@@ -363,9 +390,9 @@ class Node:
             self.streams.append(subprocess.Popen(["sh", "-c", command], stdin=theirs, stdout=theirs, env=self.env))
         return mine
 
-    def write(self, token, link=key_links.RUN):
-        subprocess.run(["bash", "-c", key_relay.WRITE, "_", TAB], input=key_relay.tab_file(token, link), env=self.env,
-                       check=True, timeout=30)
+    def write(self, token, link=key_links.link_name(""), seconds=600):
+        subprocess.run(["bash", "-c", key_relay.WRITE, "_", TAB], input=key_relay.tab_file(token, link, seconds),
+                       env=self.env, check=True, timeout=30)
 
     def tab(self, script: str = "") -> subprocess.Popen:
         """A tab's shell: says its port and pass, runs script, and stays until its stdin closes."""
@@ -402,7 +429,7 @@ def post(url: str, token: str):
 def test_from_a_tab_on_the_node_to_the_api_and_back(api, node):
     links = key_links.Links()
     p = a_pass()
-    links.open("wulver", "", lambda: node)
+    links.open(p, lambda: node)
     links.add(p)
     node.write(p.token)
     assert (node.dir.stat().st_mode & 0o777, (node.dir / TAB).stat().st_mode & 0o777) == (0o700, 0o600)
@@ -469,11 +496,96 @@ def test_a_pass_works_only_from_its_own_node(api, node):
 
 
 @linux
+def test_two_nodes_that_share_a_home_each_have_their_link(api, node, monkeypatch):
+    real = key_relay.link_command
+    monkeypatch.setattr(key_links.key_relay, "link_command", lambda link, there="": real(link))  # no ssh in a test
+    links = key_links.Links()
+    for n in ("n1", "n2"):
+        p = a_pass(node=n, tab=f"hpchub-claude-{n}")
+        links.open(p, lambda: node)
+        links.add(p)
+    assert len(list(node.dir.glob("*.sock"))) == 2
+    for p in links.live():
+        node.write(p.token, key_links.link_name(p.node))
+        with node.tab() as tab:
+            assert post(*tab.stdout.readline().split())[0] == 200
+            tab.stdin.close()
+    links.stop()
+
+
+@linux
+def test_a_stop_elsewhere_leaves_a_tab_that_is_starting(node):
+    links = key_links.Links()
+    p = a_pass()
+    links.open(p, lambda: node)
+    links.stop("wulver", "some-other-tab")
+    links.add(p)
+    time.sleep(0.5)
+    assert next(iter(links._links.values())).up.is_set()
+    q = a_pass(tab="second")
+    links.open(q, lambda: node)
+    links.stop("wulver")  # Disconnect, while it starts
+    with pytest.raises(RuntimeError, match="stopped"):
+        links.add(q)
+    until(lambda: next(iter(links._links.values())).ended)
+
+
+@linux
+def test_a_tab_that_ends_gives_its_pass_back(api, node):
+    links = key_links.Links()
+    p = a_pass()
+    links.open(p, lambda: node)
+    links.add(p)
+    node.write(p.token)
+    with node.tab() as tab:
+        assert post(*tab.stdout.readline().split())[0] == 200
+        tab.stdin.close()
+        tab.wait(20)
+        until(lambda: p.stopped)
+    assert not links.live()
+
+
+@linux
+def test_a_node_that_is_gone_ends_its_passes(node, monkeypatch):
+    monkeypatch.setattr(key_links, "NODE_GONE", 0.3)
+    links = key_links.Links()
+    p = a_pass()
+    links.open(p, lambda: node)
+    links.add(p)
+    node.away = True
+    node.streams[-1].kill()
+    until(lambda: p.stopped)
+
+
+@linux
+def test_when_the_time_is_over_the_node_says_so_by_itself(node):
+    node.dir.mkdir(parents=True)
+    node.write("hpchub-x", seconds=0)
+    with node.tab() as tab:
+        status, said = post(*tab.stdout.readline().split())
+        tab.stdin.close()
+    assert status == 403 and "time" in words(said)
+
+
+@linux
+def test_ctrl_c_in_the_tab_and_a_proxy_there_leave_the_way_alone(node):
+    node.write("hpchub-x")
+    node.env["NO_PROXY"] = "example.edu"
+    with node.tab('echo "$NO_PROXY $no_proxy";') as tab:
+        url, token = tab.stdout.readline().split()
+        assert tab.stdout.readline().split() == ["127.0.0.1,example.edu", "127.0.0.1"]
+        os.killpg(tab.pid, 2)  # what Ctrl-C sends to all of the tab's own programs
+        time.sleep(0.3)
+        assert post(url, token)[0] == 503  # still there: nobody else can take its address while the tab lives
+        tab.kill()
+
+
+@linux
 def test_a_node_without_an_answer_is_said(node, monkeypatch):
     monkeypatch.setattr(key_links, "FIRST_WAIT", 0.5)
     node.away = True
     with pytest.raises(RuntimeError, match="no way there"):
-        key_links.Links().open("wulver", "", lambda: node)
+        key_links.Links().open(a_pass(), lambda: node)
 
 
 @linux

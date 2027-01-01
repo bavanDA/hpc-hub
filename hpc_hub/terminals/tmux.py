@@ -251,6 +251,12 @@ def read_on(ssh: SshMaster, node: str, line: str, timeout: float = 20):
     return ssh.on_login(on(node, line), timeout=timeout)
 
 
+def runs(ssh: SshMaster, session: str, node: str = "") -> bool:
+    """Whether this session is there on node, so that opening it again only attaches to it."""
+    there = f"tmux has-session -t {shlex.quote('=' + session)} 2>/dev/null && echo here; true"
+    return "here" in read_on(ssh, node, there).stdout.split()
+
+
 def folder_of(ssh: SshMaster, session: str, node: str = "") -> str:
     """The folder a session's program works in; "" when it can't be told."""
     pane = shlex.quote("=" + session + ":")

@@ -46,6 +46,9 @@ UNKNOWN = (10, 50, 1)  # a model newer than this list: the highest price, so tha
 HAIKU_LONG = 100_000  # tokens of a prompt above which Haiku 5.5 costs five times as much
 SEARCH = 0.01  # dollars for one web search
 HELD = 8000  # tokens of an answer set aside for each request that still runs
+BYTES_A_TOKEN = 4  # of a request, about
+A_SECOND = 60  # tokens an answer writes in a second, about
+CHEAPEST = "claude-haiku-5-5"  # counting tokens and the list of models cost nothing: hardly anything set aside
 
 
 def price(model: str) -> tuple[float, float, float]:
@@ -111,8 +114,12 @@ class Pass:
             return "time"
         return "money" if self.spent >= self.dollars else ""
 
-    def begin(self, model: str) -> int:
-        """A place for one request; Refused when a limit says no."""
+    def answering(self, late: float) -> bool:
+        """The time is over, and an answer that began before is still being written (late: seconds it may take)."""
+        return self.over == "time" and bool(self._held) and time.time() < self.ends + late
+
+    def begin(self, model: str, size: int = 0) -> int:
+        """A place for one request of size bytes; Refused when a limit says no."""
         with self._lock:
             why = self.over
             if why:
@@ -121,7 +128,8 @@ class Pass:
             now = time.monotonic()
             while self._starts and now - self._starts[0] > 60:
                 self._starts.popleft()
-            hold = HELD * price(model)[1] / 1e6
+            into, out = price(model)[:2]
+            hold = (HELD * out + size / BYTES_A_TOKEN * into) / 1e6
             # what still runs counts before its usage is known, so many at once can't run far past the limit
             if len(self._held) >= AT_ONCE or (self._held and self.spent + sum(self._held.values()) + hold
                                               > self.dollars):
@@ -143,8 +151,10 @@ class Pass:
 class Usage:
     """Reads the usage out of an answer as it goes by, streamed or whole. Nothing of it is kept."""
 
-    def __init__(self, streamed: bool, model: str):
+    def __init__(self, streamed: bool, model: str, size: int = 0):
+        """size: bytes of the request, for an answer that ends before it says what it read."""
         self.streamed, self.model, self.usage = streamed, model, {}
+        self._size, self._began = size, time.monotonic()
         self._rest = b""
         self._letters = 0
         self._whole = False  # the last usage of a stream came
@@ -182,7 +192,8 @@ class Usage:
             self.model = holder["model"]
 
     def end(self) -> dict:
-        """The usage. An answer cut short has no last count: its length says about how much was written."""
+        """The usage. An answer cut short has no last count: its length says about how much was written, and its time
+        when it wrote what it doesn't show (its thinking)."""
         if not self.streamed:
             try:
                 whole = json.loads(self._rest)
@@ -190,8 +201,11 @@ class Usage:
                 whole = None
             if isinstance(whole, dict):
                 self._take(whole)
-        elif not self._whole:
-            self.usage["output_tokens"] = max(self.usage.get("output_tokens") or 0, self._letters // 3)
+                self._whole = True
+        if not self._whole:
+            self.usage["output_tokens"] = max(self.usage.get("output_tokens") or 0, self._letters // 3,
+                                              int((time.monotonic() - self._began) * A_SECOND))
+            self.usage.setdefault("input_tokens", self._size // BYTES_A_TOKEN)
         return self.usage
 
 
@@ -224,8 +238,9 @@ class Handler(BaseHTTPRequestHandler):
     server_version, sys_version = "hpc-hub", ""
     timeout = IDLE
 
-    def __init__(self, conn: socket.socket, find: Callable[[str], Pass | None], key: Callable[[], str]):
-        self.find, self.key = find, key
+    def __init__(self, conn: socket.socket, find: Callable[[str], Pass | None], key: Callable[[], str],
+                 left: Callable[[Pass], object]):
+        self.find, self.key, self.left = find, key, left
         super().__init__(conn, ("agent", 0), None)  # type: ignore[arg-type]
 
     def log_message(self, format: str, *args) -> None:  # noqa: A002 - the base class's name
@@ -242,6 +257,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         self._answer()
+
+    def do_DELETE(self) -> None:
+        """The tab's own program says that the tab has ended (key_relay.HOLDER): its pass goes."""
+        try:
+            p = self._pass()
+            if self.path != "/tab":
+                raise Refused(403, "permission_error", str(t("backend.agentKey.notAllowed")))
+        except Refused as e:
+            self._refuse(e)
+            return
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        self.left(p)
 
     def _pass(self) -> Pass:
         given = self.headers.get("authorization", "")
@@ -273,7 +303,7 @@ class Handler(BaseHTTPRequestHandler):
             key = self.key()
             if not key:
                 raise Refused(403, "permission_error", str(t("backend.agentKey.noKey")))
-            place = p.begin(str(ask.get("model") or ""))
+            place = p.begin(str(ask.get("model") or "") if counts else CHEAPEST, len(body) if counts else 0)
         except Refused as e:
             self._refuse(e)
             return
@@ -311,7 +341,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._back(answer, [why])
                 return 0.0
             streamed = "text/event-stream" in (answer.getheader("content-type") or "")
-            usage = Usage(streamed, str(ask.get("model") or ""))
+            usage = Usage(streamed, str(ask.get("model") or ""), len(body))
             try:
                 self._back(answer, self._pieces(answer, p, usage if counts and answer.status == 200 else None))
             finally:
@@ -337,7 +367,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_header(name, value)
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
-            for data in pieces:
+            for data in filter(None, pieces):  # an empty one would end the answer
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
             self.wfile.write(b"0\r\n\r\n")
         except (OSError, http.client.HTTPException):  # quiet: you pressed Esc, or the way there ended; it is closed
@@ -361,10 +391,11 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
 
-def serve(conn: socket.socket, find: Callable[[str], Pass | None], key: Callable[[], str]) -> None:
-    """One connection of an agent, until it closes."""
+def serve(conn: socket.socket, find: Callable[[str], Pass | None], key: Callable[[], str],
+          left: Callable[[Pass], object] = lambda p: None) -> None:
+    """One connection of an agent, until it closes. left: told when the tab of a pass has ended."""
     try:
-        Handler(conn, find, key)
+        Handler(conn, find, key, left)
         conn.shutdown(socket.SHUT_WR)
         conn.settimeout(5)
         while conn.recv(65536):  # the rest of a request that was refused, or the answer could be lost with it

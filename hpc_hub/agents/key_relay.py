@@ -3,13 +3,14 @@ the key here). Two small programs run on the agent's node, both with the node's 
 
 HOLDER belongs to the agent's tab. It listens on 127.0.0.1 for as long as the tab lives, so no other program can take
 that address while this computer is away. It lets in only programs of your own account, and passes each connection on
-to LINK's socket file. Nobody there: it answers 503, which the agent tries again by itself.
+to LINK's socket file. Nobody there: it answers 503, which the agent tries again by itself. When the tab ends, it gives
+the pass back.
 
 LINK is the other end of one SSH stream (SshMaster.open_stream). It listens on a socket file in your private folder
 and carries every connection made there over the stream, in frames: 4 bytes connection, 1 byte kind, 4 bytes length.
 
-Files, in ~/.hpc-hub/agent-keys (0700): <tab> holds the tab's pass and the name of the link, <link>.sock is the link's
-socket, holder.py is HOLDER."""
+Files, in ~/.hpc-hub/agent-keys (0700): <tab> holds the tab's pass, the name of the link and when the pass ends,
+<link>.sock is the link's socket, holder.py is HOLDER."""
 
 import base64
 import queue
@@ -36,8 +37,11 @@ STOPPED = "stopped"  # in a tab's file instead of a link's name: you took its pa
 STUCK = 20  # seconds a reader here may take no byte before its connection is closed
 
 HOLDER = r"""import json, os, socket, sys, threading, time
-folder, tab, shell, away, over = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
+folder, tab, shell = sys.argv[1], sys.argv[2], int(sys.argv[3])
+away, words = sys.argv[4], {"stopped": sys.argv[5], "time": sys.argv[6]}
 os.chdir(os.path.expanduser(folder))
+with open(tab) as f:
+    token = f.readline().strip()
 ears = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 ears.bind(("127.0.0.1", 0))
 ears.listen(64)
@@ -45,6 +49,7 @@ port = ears.getsockname()[1]
 if os.fork():
     print(port, flush=True)
     os._exit(0)
+os.setsid()  # Ctrl-C in the tab is for the agent, not for this
 null = os.open(os.devnull, os.O_RDWR)
 for fd in (0, 1, 2):
     os.dup2(null, fd)
@@ -66,13 +71,15 @@ def mine(peer):
 def link():
     try:
         with open(tab) as f:
-            name = f.read().split("\n")[1]
+            _, name, ends = f.read().split("\n")[:3]
         if name == "stopped":
             return name
+        if time.time() >= int(ends):
+            return "time"
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s.connect(name + ".sock")
         return s
-    except (OSError, IndexError):
+    except (OSError, ValueError):
         return None
 
 
@@ -121,8 +128,8 @@ def serve(c, peer):
             s = link()
             if s is None:
                 refuse(c, b"503 Service Unavailable", "api_error", away)
-            elif s == "stopped":
-                refuse(c, b"403 Forbidden", "permission_error", over)
+            elif isinstance(s, str):
+                refuse(c, b"403 Forbidden", "permission_error", words[s])
             else:
                 with s:
                     t = threading.Thread(target=copy, args=(s, c), daemon=True)
@@ -141,7 +148,21 @@ def watch():
         try:
             os.kill(shell, 0)
         except OSError:
+            goodbye()
             os._exit(0)
+
+
+def goodbye():
+    # the tab ended: its pass isn't needed any more
+    s = link()
+    if s is not None and not isinstance(s, str):
+        try:
+            s.settimeout(10)
+            s.sendall(b"DELETE /tab HTTP/1.1\r\nAuthorization: Bearer " + token.encode() +
+                      b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            s.recv(1000)
+        except OSError:
+            pass
 
 
 threading.Thread(target=watch, daemon=True).start()
@@ -286,20 +307,28 @@ def link_command(link: str, node: str = "") -> str:
     return f"exec {NODE_SSH} {NODE_ALIVE} -- {shlex.quote(_safe(node))} {shlex.quote(line)}" if node else line
 
 
-# A tab's file, from stdin: its pass is never on a command line. After its two lines comes HOLDER, into a file too, as
+# A tab's file, from stdin: its pass is never on a command line. After its three lines comes HOLDER, into a file too, as
 # tmux takes no command over about 16 kB. Files of tabs a month old go.
 WRITE = (f'umask 077 && {PRIVATE} && mkdir -p -m 700 "$HOME/{DIR}" && cd "$HOME/{DIR}" && '
          f'{{ find . -type f -mtime +30 -delete 2>/dev/null; true; }} && IFS= read -r a && IFS= read -r b && '
-         f'printf "%s\\n" "$a" "$b" > "$1.new" && mv "$1.new" "$1" && cat > "$1.py.new" && '
+         f'IFS= read -r c && printf "%s\\n" "$a" "$b" "$(($(date +%s) + c))" > "$1.new" && mv "$1.new" "$1" && '
+         f'cat > "$1.py.new" && '
          f'if [ -s "$1.py.new" ]; then mv "$1.py.new" {HOLDER_FILE}; else rm -f "$1.py.new"; fi')
 
 
-def tab_file(token: str, link: str) -> bytes:
-    return f"{token}\n{_safe(link)}\n{'' if link == STOPPED else HOLDER}".encode()
+def tab_file(token: str, link: str, seconds: int = 0) -> bytes:
+    """seconds: how long the pass is good, counted there, whatever that clock says."""
+    return f"{token}\n{_safe(link)}\n{int(seconds)}\n{'' if link == STOPPED else HOLDER}".encode()
 
 
 def has_file(tab: str) -> str:
-    return f'test -f "$HOME/{DIR}/{_safe(tab)}" && echo here || :'
+    """Says "here" when the tab was started with the key that stays here."""
+    return f'test -f "$HOME/{DIR}/{_safe(tab)}" && echo here; true'
+
+
+def had_file(tag: str) -> str:
+    """The same for a chat (the start of its id, which its tabs' names end in), also when its tab has ended."""
+    return f'ls "$HOME/{DIR}/" 2>/dev/null | grep -q -- {shlex.quote("-" + _safe(tag) + "$")} && echo here; true'
 
 
 def remove(tab: str) -> str:
@@ -310,10 +339,11 @@ def claude_env(tab: str) -> str:
     """Shell in front of Claude's line: starts HOLDER for this tab and points Claude at it, with the tab's pass
     instead of a key. It fails aloud, and Claude doesn't start: it must not use another sign-in without a word."""
     file = f'"$HOME/{DIR}/{_safe(tab)}"'
-    away, over = str(t("backend.agentKey.away")), str(t("backend.agentKey.over.stopped"))
-    return (f'{{ {PYTHON}hpchub_port=$("$py" -I "$HOME/{DIR}/{HOLDER_FILE}" "$HOME/{DIR}" {tab} $$ {shlex.quote(away)} '
-            f'{shlex.quote(over)}); }} && '
+    said = " ".join(shlex.quote(str(t(f"backend.agentKey.{k}"))) for k in ("away", "over.stopped", "over.time"))
+    return (f'{{ {PYTHON}hpchub_port=$("$py" -I "$HOME/{DIR}/{HOLDER_FILE}" "$HOME/{DIR}" {tab} $$ {said}); }} && '
             f'[ -n "$hpchub_port" ] && unset ANTHROPIC_API_KEY && '
+            f'export NO_PROXY="127.0.0.1${{NO_PROXY:+,$NO_PROXY}}" && '
+            f'export no_proxy="127.0.0.1${{no_proxy:+,$no_proxy}}" && '
             f'export ANTHROPIC_BASE_URL="http://127.0.0.1:$hpchub_port" '
             f'ANTHROPIC_AUTH_TOKEN="$(head -n 1 {file})" CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 && ')
 

@@ -26,10 +26,11 @@ stays on this computer**.
 | Money | 5 dollars for each tab by default, from Anthropic's published prices |
 | Time | 8 hours by default |
 | Speed | 8 requests at once and 60 a minute for each tab |
-| End | Stop, Disconnect, closing the tab, removing the key or closing HPC Hub end the pass |
+| End | Stop, Disconnect, the end of the tab, removing the key, or closing HPC Hub ends the pass |
 
 A lost connection only pauses Claude: it tries again until HPC Hub is connected. **Restart** in the tab gives it a new
-pass and goes on with the same chat.
+pass and goes on with the same chat. Other starts never turn this on by themselves: only a chat that used the key goes
+on with it.
 
 HPC Hub's log has the number of requests and the cost of each tab. It never has prompts, answers, passes or keys.
 

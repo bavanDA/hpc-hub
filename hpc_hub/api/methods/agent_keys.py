@@ -34,13 +34,17 @@ def check() -> None:
 def give(s, cluster: str, node: str, tab: str, title: str, c) -> None:
     """A new pass for the tab, and a link to its node that answers. Nothing is left of it when that fails."""
     check()
-    LINKS.open(cluster, node, lambda: s.ssh if s.connected else None)
-    p = key_proxy.Pass(cluster, tab, title, float(c.key_dollars), time.time() + c.key_hours * 3600, node)
+    seconds = c.key_hours * 3600
+    p = key_proxy.Pass(cluster, tab, title, float(c.key_dollars), time.time() + seconds, node)
     try:
-        remote_fs.pipe(s.ssh, key_relay.WRITE, [tab], key_relay.tab_file(p.token, key_links.RUN), timeout=60)
+        LINKS.open(p, lambda: s.ssh if s.connected else None)
+        remote_fs.pipe(s.ssh, key_relay.WRITE, [tab],
+                       key_relay.tab_file(p.token, key_links.link_name(node), seconds), timeout=60)
+        LINKS.add(p)
     except remote_fs.FsError as e:
         raise RuntimeError(t("backend.agentKey.notWritten", error=str(e))) from e
-    LINKS.add(p)
+    finally:
+        LINKS.give_up(p)  # nothing, once it was added
 
 
 def has(s, tab: str) -> bool:
@@ -48,10 +52,20 @@ def has(s, tab: str) -> bool:
     return "here" in s.ssh.run(key_relay.has_file(tab), timeout=30).stdout.split()
 
 
+def had(s, chat_id: str) -> bool:
+    """Whether this chat's last tab used the key here: a chat you continue goes on with what you chose for it."""
+    return "here" in s.ssh.run(key_relay.had_file(chat_id[:8]), timeout=30).stdout.split()
+
+
 def ended(s, cluster: str, tab: str) -> None:
     """The tab is gone: so is its pass, and its file there."""
     if LINKS.stop(cluster, tab):
-        s.ssh.run(key_relay.remove(tab), timeout=30)
+        not_here(s, tab)
+
+
+def not_here(s, tab: str) -> None:
+    """The tab starts without the key: no file from before says otherwise to Restart."""
+    s.ssh.run(key_relay.remove(tab), timeout=30)
 
 
 @method("agent_keys.state")

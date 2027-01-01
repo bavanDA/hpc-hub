@@ -190,7 +190,8 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
                 options: dict | None = None, new_node: bool | None = None, remote_control: bool | None = None,
                 profile: dict | None = None, session_node: bool = False, key: dict | None = None) -> dict:
     """Start (or resume chat_id) the agent in folder on a compute node; saves the choices first.
-    key: Claude with the API key that stays on this computer (agent_keys.limits), None = as it was last.
+    key: Claude with the API key that stays on this computer (agent_keys.limits), None = as the chat had it, and
+    never for a new chat.
     profile: resources when a node gets requested. session_node: on the session's own node, whatever the agent's
     saved new-node choice (kept as it is): a session brought back comes back on the node you got for it."""
     s = hub().connected(cluster)
@@ -203,7 +204,8 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
     _set_options(a, c, options or {})
     if key is not None and a is catalog.CLAUDE:
         agent_keys.limits(c, key)
-    key_here = a is catalog.CLAUDE and c.key_here
+    # only what you picked for this chat: the key is billed by use, so no other start may take it by itself
+    key_here = a is catalog.CLAUDE and (c.key_here if key is not None else bool(chat_id) and agent_keys.had(s, chat_id))
     if key_here:
         agent_keys.check()
     if new_node is not None:
@@ -246,9 +248,13 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
     line = catalog.command(a, run_as, chat_id, _task_file(s, task), session_id, tag if a is catalog.AGY else "")
     name = f"hpchub-{a.id}-{node.job_id}-{tag}"
     if key_here:
-        progress(cluster, t("backend.agentKey.linking", cluster=s.cfg.name))
-        agent_keys.give(s, cluster, node.node, name, title, c)
-        line = key_relay.claude_env(name) + line
+        # the chat's tab still runs: this only opens it again, and its Claude keeps the pass it has
+        if not (chat_id and tmux.runs(s.ssh, name, node.node)):
+            progress(cluster, t("backend.agentKey.linking", cluster=s.cfg.name))
+            agent_keys.give(s, cluster, node.node, name, title, c)
+            line = key_relay.claude_env(name) + line
+    elif a is catalog.CLAUDE and chat_id and not tmux.runs(s.ssh, name, node.node):
+        agent_keys.not_here(s, name)
     return _tab(s, node, name, line, folder, title,
                 tmux.AGENT_COLORS.get(a.id, ""))
 
