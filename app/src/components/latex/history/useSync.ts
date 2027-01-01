@@ -66,7 +66,13 @@ export function useSync({ where, commits, onSave, onPause, onFiles, refresh, set
     return true
   }, [where, onPause, setSel, show])
 
+  const starting = useRef(false)  // a second press while the files are saved and the cluster asked changes nothing
   const start = async (push: boolean, to = '') => {
+    if (starting.current) return
+    starting.current = true
+    try { await begin(push, to) } finally { starting.current = false }
+  }
+  const begin = async (push: boolean, to: string) => {
     if (!(await onSave())) return
     before.current = commits()
     setPaused(null)
