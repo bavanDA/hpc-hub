@@ -84,7 +84,7 @@ _BODIES = {
         'x=$(stat -c %u -- "$home")',
         'if [ -n "$x" ] && [ "$x" != "$new" ] && userdel "$u"; then '
         # where login.defs says USERGROUPS_ENAB no, userdel leaves the group useradd just made
-        'case "$(getent group "$u")" in "$u:"*":$new:"*) groupdel "$u" || fail 19 "$w_half";; esac; '
+        'case "$(getent group "$u")" in "$u:"*":$new:"*) groupdel "$u" || fail 1 "$w_failed";; esac; '
         'fail 11 "$w_homethere"; fi',
         # the account is there from here on; its home folder is closed before anything else can fail
         'r=0; if [ "$x" != "$new" ] || ! chmod 700 "$home"; then r=1; fi',

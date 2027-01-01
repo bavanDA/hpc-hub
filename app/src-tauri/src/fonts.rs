@@ -6,6 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::testapp::folder;
+
 /// Font files left out: COLRv1 builds name themselves so (Fedora's Noto-COLRv1.ttf, Noto-COLRv1-noflags.ttf).
 pub const REJECT: &str = "*COLRv1*";
 const SYSTEM: &str = "/etc/fonts/fonts.conf";
@@ -39,7 +41,7 @@ pub fn plan(
     if !appimage || keep {
         return None;
     }
-    let ours = cache.join("hpc-hub").join("fonts.conf");
+    let ours = cache.join(folder(false)).join("fonts.conf");
     let base = current.filter(|c| !c.is_empty()).unwrap_or(SYSTEM);
     if Path::new(base) == ours || !exists(Path::new(base)) {
         return None; // never include itself (a second start from this one)
@@ -100,7 +102,7 @@ mod tests {
     #[test]
     fn an_appimage_gets_a_config_without_colrv1_fonts() {
         let (file, text) = plan(true, false, None, Path::new(CACHE), yes).unwrap();
-        assert_eq!(file, Path::new("/home/jdoe/.cache/hpc-hub/fonts.conf"));
+        assert_eq!(file, Path::new(CACHE).join(folder(false)).join("fonts.conf"));
         assert!(text.contains("<include ignore_missing=\"no\">/etc/fonts/fonts.conf</include>"));
         assert!(text.contains("<rejectfont><glob>*COLRv1*</glob></rejectfont>"));
     }
@@ -138,16 +140,8 @@ mod tests {
     #[test]
     fn never_without_a_base_config_and_never_including_itself() {
         assert!(plan(true, false, None, Path::new(CACHE), |_| false).is_none());
-        assert!(
-            plan(
-                true,
-                false,
-                Some("/home/jdoe/.cache/hpc-hub/fonts.conf"),
-                Path::new(CACHE),
-                yes
-            )
-            .is_none()
-        );
+        let ours = format!("{CACHE}/{}/fonts.conf", folder(false));
+        assert!(plan(true, false, Some(&ours), Path::new(CACHE), yes).is_none());
     }
 
     #[test]

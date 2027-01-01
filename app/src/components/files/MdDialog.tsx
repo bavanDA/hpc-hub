@@ -46,7 +46,7 @@ export function MdDialog({ cluster, path, subtitle, onClose, onEdit, onDownload,
     <OnTop>
       <div className="fixed inset-0 z-40 bg-black/40" onMouseDown={onClose}>
         <div role="dialog" aria-label={basename(path)} style={frame.style} onMouseDown={(e) => e.stopPropagation()}
-          className="absolute rounded-2xl bg-window shadow-2xl">
+          className="on-top absolute rounded-2xl bg-window shadow-2xl">
           <div className="flex h-full w-full flex-col overflow-hidden rounded-2xl">
             <div {...frame.dragProps}
               className="flex h-[52px] shrink-0 cursor-grab touch-none items-center gap-1.5 border-b border-line px-2 select-none active:cursor-grabbing">

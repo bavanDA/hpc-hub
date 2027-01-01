@@ -6,6 +6,7 @@ line, below that history) never leave this file."""
 import re
 import shlex
 
+from ..core import applog
 from ..core.ssh import SshMaster
 from ..core.text import t
 from .tmux import _opt, found, on
@@ -80,6 +81,8 @@ def answer(stdout: str) -> tuple[dict, list[str]] | None:
 def _read(ssh: SshMaster, node: str, line: str, timeout: float = TIMEOUT) -> str:
     res = read(ssh, node, line, timeout)
     if res.returncode != 0 and answer(res.stdout) is not None:  # GONE in the pane's text isn't gone
+        applog.note(f"terminal history: exit {res.returncode}, {len(res.stdout)} characters, "
+                    f"{'on a node' if node else 'on the login node'}")
         raise RuntimeError(res.stderr.strip() or t("backend.terminals.historyUnread"))
     return res.stdout
 

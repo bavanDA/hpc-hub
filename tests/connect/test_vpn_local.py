@@ -8,6 +8,7 @@ Needs openconnect (on PATH, or HPC_HUB_TEST_OPENCONNECT) and the two Rust progra
 HPC_HUB_TEST_OPENCONNECT is the patched openconnect.exe, in its folder of DLLs."""
 
 import base64
+import contextlib
 import datetime
 import hashlib
 import json
@@ -662,8 +663,12 @@ def test_the_vpn_outlives_the_hpc_hub_that_started_it_when_the_network_drops(ser
         assert server.seen.count("tunnel") == 2, f"openconnect didn't get back in: {server.seen}"
         time.sleep(1)
         assert vpn.is_active(), "openconnect ended once HPC Hub was gone"
-        with socket.create_connection(("127.0.0.1", state["port"]), timeout=30) as c:
-            assert c.makefile("rb").readline() == b"SSH-2.0-far-side\r\n"  # and the tunnel still carries
+        said, deadline = b"", time.monotonic() + 30
+        while not said and time.monotonic() < deadline:  # back in, it may need a moment before it carries again
+            with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", state["port"]), timeout=30) as c:
+                said = c.makefile("rb").readline()
+            time.sleep(0.2)
+        assert said == b"SSH-2.0-far-side\r\n"
         said = vpn.messages_file().read_text()
         assert said.strip() and COOKIE not in said
     finally:

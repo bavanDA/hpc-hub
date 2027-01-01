@@ -16,6 +16,7 @@ from . import research
 
 GH_LOOK = 3  # seconds between two looks at GitHub's sign-in
 PICKED = 4  # seconds a picked way to sign in may take before the choices come back
+ARROW_WAIT = 3  # seconds its arrow may take to move before the pick is given up
 SENT = 20  # seconds a pasted code may take before the box for it comes back
 CODE_MAX = 4000
 
@@ -239,6 +240,12 @@ def pick(cluster: str, tool: str, choice: str) -> dict:
                     job.picked = time.monotonic()
                     return {}
                 tmux.run(s.ssh, work.key_line(tool, "Down" if to > at else "Up"))
+                # a slow screen still shows the old place: another key now would go one line too far
+                until = time.monotonic() + ARROW_WAIT
+                while work.menu(tmux.read_on(s.ssh, "", work.read_line(tool)).stdout) in ((names, at), ([], 0)):
+                    if time.monotonic() > until:
+                        raise RuntimeError(t("backend.research.work.gone"))
+                    time.sleep(0.2)
             raise RuntimeError(t("backend.research.work.gone"))
         except RuntimeError:
             job.picked, job.work.choices = -1e9, before

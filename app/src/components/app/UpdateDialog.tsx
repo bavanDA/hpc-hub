@@ -9,6 +9,7 @@ import { EButton } from '../e/EButton'
 import { EDialog } from '../e/EDialog'
 import { MainButton } from '../e/MainButton'
 import { useToast } from '../useToast'
+import { appName } from './name'
 import { openLink } from './openLink'
 import { onUnfinished, unfinishedUpdate } from './unfinishedUpdate'
 import { installUpdate, reinstall, RELEASES, setOpener, startUpdateChecks, useUpdateState } from './updates'
@@ -22,7 +23,7 @@ export function UpdateDialog({ onClose }: { onClose: () => void }) {
   const version = 'version' in s ? s.version : undefined
   const notes = 'notes' in s ? s.notes : ''
   return (
-    <EDialog title={version ? t('app.update.titleVersion', { version }) : t('app.update.title')} icon={Download}
+    <EDialog title={version ? t('app.update.titleVersion', { app: appName(), version }) : t('app.update.title')} icon={Download}
       onClose={busy ? () => {} : onClose}
       actions={s.kind === 'error'
         ? <div className="flex w-full gap-2">
@@ -55,7 +56,7 @@ export function UpdateChecker() {
   const [open, setOpen] = useState(false)
   useEffect(() => {
     setOpener(() => setOpen(true))
-    startUpdateChecks((version) => toast(t('app.update.readyToast', { version }),
+    startUpdateChecks((version) => toast(t('app.update.readyToast', { app: appName(), version }),
       { action: { label: t('app.update.update'), run: () => setOpen(true) } }))
     void restartNote().then((note) => { if (note) toast(note, { stay: true }) })  // the window came back from a crash
     // an update that left an older backend in place: said once, from app.version or a method it doesn't have yet;
