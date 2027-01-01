@@ -113,8 +113,9 @@ builds work on any branch (only builds of `main` and HPC Hub Dev are signed), ne
 when no Python changed.
 
 A test build of a branch is an app of its own, **HPC Hub Dev**. It runs beside the installed HPC Hub, with its own
-settings, logs and connections (`hpc-hub-dev` in place of `hpc-hub` in their folders), and it takes no betas or quick
-fixes. On Linux it is the AppImage only. The two apps still share:
+settings, logs and connections (`hpc-hub-dev` in place of `hpc-hub` in their folders), its own logo
+(`app/src-tauri/icons-dev`), and it takes no betas or quick fixes. On Linux it is the AppImage only. The two apps still
+share:
 
 - the saved logins in the system keyring, the `Downloads/HPC Hub` folder and, on Windows and macOS, the VPN helper;
 - everything on the cluster: its `~/.hpc-hub` folder, the sessions and the compute node, so **Release node** in one app

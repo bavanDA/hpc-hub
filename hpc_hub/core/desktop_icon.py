@@ -6,7 +6,7 @@ picture until you log out, so a menu entry install.sh made with the old path (be
 import os
 from pathlib import Path
 
-from . import applog
+from . import applog, paths
 
 INSIDE = "usr/share/icons/hicolor/128x128/apps/hpc-hub.png"  # where the AppImage has it (as install.sh reads it)
 THEMED = Path(".local/share/icons/hicolor/128x128/apps/hpc-hub.png")  # under home: the icon theme's copy
@@ -16,7 +16,10 @@ ENTRY = Path(".local/share/applications/hpc-hub.desktop")  # under home: install
 
 def refresh(appdir: str | None = None, home: Path | None = None) -> bool:
     """Bring this AppImage's icon to the menu. Only for an install made by install.sh (its menu entry is there):
-    never touches another app's files. True when something changed."""
+    never touches another app's files. HPC Hub Dev has a logo of its own, and that entry isn't its: it changes nothing.
+    True when something changed."""
+    if paths.TEST_APP:
+        return False
     appdir = appdir if appdir is not None else os.environ.get("APPDIR", "")
     home = home or Path.home()
     entry = home / ENTRY

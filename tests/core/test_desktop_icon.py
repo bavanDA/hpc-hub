@@ -49,3 +49,12 @@ def test_a_link_is_left_alone(tmp_path):
     (home / desktop_icon.THEMED).symlink_to(other)
     desktop_icon.refresh(app, home)
     assert other.read_bytes() == b"theirs"
+
+
+def test_hpc_hub_dev_leaves_the_installed_apps_icon_alone(tmp_path, monkeypatch):
+    monkeypatch.setattr(desktop_icon.paths, "TEST_APP", True)
+    app, home = setup(tmp_path, entry_icon="old-path", old=b"old")
+    before = (home / desktop_icon.ENTRY).read_text()
+    assert desktop_icon.refresh(app, home) is False
+    assert not (home / desktop_icon.THEMED).exists() and (home / desktop_icon.OLD).read_bytes() == b"old"
+    assert (home / desktop_icon.ENTRY).read_text() == before
