@@ -3,7 +3,7 @@ import { Clock, Search } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 
 import { t } from '../../../i18n'
-import type { AgentInfo, AgentOption, Chat, ToolSetup } from '../../../types/tools'
+import type { AgentInfo, AgentOption, Chat, KeyChoice, ToolSetup } from '../../../types/tools'
 import type { Profile } from '../../../types/clusters'
 import { NodeFields } from '../../clusters/node/NodeFields'
 import { SelectField } from '../../e/SelectField'
@@ -11,6 +11,7 @@ import { TextArea } from '../../e/TextArea'
 import { ToggleRow } from '../../e/ToggleRow'
 import { FolderPicker } from '../../projects/FolderPicker'
 import { short, when } from '../format'
+import { KeyPart } from './KeyPart'
 
 export type StartState = {
   setup: ToolSetup; agent: AgentInfo; title: string; home: string
@@ -20,6 +21,7 @@ export type StartState = {
   task: string; setTask: (s: string) => void
   options: AgentOption[]; values: Record<string, string>; setValue: (key: string, v: string) => void
   remote: boolean; setRemote: (on: boolean) => void
+  key: KeyChoice; setKey: (k: KeyChoice) => void  // Claude only
   bare: boolean; newNode: boolean; setNewNode: (on: boolean) => void
   asks: boolean  // it has to ask for a node
   profile: Profile; setProfile: (p: Profile) => void; fits: boolean; setFits: (ok: boolean) => void
@@ -41,7 +43,7 @@ const words = (o: string, text: string) => {
 }
 /** "Opus 5.6 · Auto · Low effort · Node n0042": all settings in a line, after the first message if there is one. */
 export const summary = (x: StartState) => [x.task.trim() && t('terminals.start.withMessage'), ...x.options.map((o) => words(o.label, said(x, o.key))),
-  nodeWords(x), x.remote && t('terminals.start.remote')].filter(Boolean).join(' · ')
+  x.agent.id === 'claude' && x.key.here && t('terminals.start.key.summary', { dollars: x.key.dollars }), nodeWords(x), x.remote && t('terminals.start.remote')].filter(Boolean).join(' · ')
 
 export const chatSub = (x: StartState, c: Chat) => `${when(c.mtime)} · ${short(c.cwd, x.home) || '~'}`
 export const matches = (chats: Chat[], q: string) => {
@@ -94,7 +96,8 @@ export function Settings({ x, message = true }: { x: StartState; message?: boole
       ))}
       {!x.bare && <ToggleRow label={t('terminals.start.useNewNode')} checked={x.newNode} onChange={x.setNewNode}
         sub={x.newNode ? t('terminals.start.justFor') : x.setup.node ? t('terminals.start.shares', { node: x.setup.node }) : t('terminals.start.sharesLater')} />}
-      {x.agent.remote_label && <ToggleRow label={x.agent.remote_label} sub={x.agent.remote_hint} checked={x.remote}
+      {x.agent.id === 'claude' && <KeyPart choice={x.key} onChange={x.setKey} />}
+      {x.agent.remote_label && !x.key.here && <ToggleRow label={x.agent.remote_label} sub={x.agent.remote_hint} checked={x.remote}
         onChange={x.setRemote} />}
       {message && <div className="px-5 pt-2 pb-1"><Message x={x} /></div>}
     </div>

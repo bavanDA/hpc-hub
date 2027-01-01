@@ -98,6 +98,10 @@ class AgentSettings:
     approval: str = ""
     minutes: int = 0  # older configs: time on a new node; 0 = the cluster's usual time
     compute: ComputeProfile = field(default_factory=lambda: ComputeProfile(cpus=0))  # cpus 0 = not picked yet
+    # Claude with an API key that stays on this computer (api/methods/agent_keys.py), and what one tab may use
+    key_here: bool = False
+    key_dollars: int = 5
+    key_hours: int = 8
 
 
 @dataclass
