@@ -111,7 +111,8 @@ Every test also runs on `dev` each night.
 
 ## Pull requests
 
-1. **Create a branch** from `dev` in your fork.
+1. **Create a branch** from `dev` in your fork. When you make the fork, untick **Copy the `main` branch only**, or the
+   fork has no `dev`.
 2. **Make one change.** Small pull requests are tested, reviewed and merged much faster than large ones. Send
    unrelated changes separately.
 3. **Add tests.** A bug fix needs a test that fails without the fix. A feature needs tests for its normal use and for

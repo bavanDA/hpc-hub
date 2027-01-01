@@ -296,7 +296,7 @@ The times are those of the longest job, without the wait for a free computer. Th
 | Push to `main` | Backend, screen and window tests on every system, CodeQL |
 | Every night, on `dev` | Backend, screen and window tests on every system, desktop end-to-end, fake cluster, VPN lab |
 | Every night, on `main` | Fake cluster, VPN lab |
-| Every week | CodeQL, OpenSSF Scorecard, the openconnect build, a check for outdated tools |
+| Every week | Mutation tests of a part of the backend, CodeQL, OpenSSF Scorecard, the openconnect build, a check for outdated tools |
 | Beta or release | Backend, screen and window tests on every system. The release is published only when all of them pass |
 
 ## Write a test
