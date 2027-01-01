@@ -14,7 +14,7 @@ import posixpath
 import re
 import shlex
 from dataclasses import dataclass
-from datetime import datetime, timedelta, tzinfo
+from datetime import datetime, timedelta, timezone, tzinfo
 
 from ..core.ssh import SshMaster
 from ..core.text import t
@@ -25,13 +25,15 @@ from . import chat_view
 TAB = re.compile(r"^hpchub-codex-(?:(\d+)-|host-)?([0-9a-f]{8}|\d{6})(?:[0-9a-f]{4})?$")
 SKEW = 120  # seconds this computer's clock and the cluster's may differ
 STARTUP = 300  # Codex starts its chat within this long of the tab (a cold start, an update and a restart)
+HALF_HOUR = 1800  # seconds
 NONE = "backend.chat.codexSavedNone"
 
-# Runs on the cluster (python3 3.6+). argv: tag, job id ("" for none). Prints one JSON object: the job's start and
+# Runs on the cluster (python3 3.6+). argv: tag, job id ("" for none), "recent" to
+# leave out chats not written to lately when the job's start is unknown. Prints one JSON object: the job's start and
 # end (epoch seconds, from sacct; 0 when unknown), the cluster's clock, and the rollouts that may be the tab's.
 SCRIPT = r'''
 import calendar, glob, json, os, re, subprocess, sys, time
-tag, job = sys.argv[1], sys.argv[2]
+tag, job, recent = sys.argv[1], sys.argv[2], sys.argv[3:] == ["recent"]
 now = int(time.time())
 start = end = 0
 if job:
@@ -47,7 +49,7 @@ if job:
         pass
 root = os.path.realpath(os.path.expanduser("~/.codex/sessions"))
 hexed = len(tag) == 8
-since = start - 86400 if start else 0  # no start known: all of them, for look to say whether one may be the tab's
+since = start - 86400 if start else now - 4 * 86400 if recent else 0  # unknown: all, for look to be sure
 found = []
 try:
     os.listdir(root)
@@ -158,17 +160,31 @@ def pick(tag: str, chats: list[Rollout], start: int, end: int, folder: str = "",
     return best[1] if best else None
 
 
+def _other_zone(tag: str, chats: list[Rollout], start: int, end: int, folder: str) -> bool:
+    """Whether one of them may be the tab's, had a computer in another time zone started it: nearly all
+    zones differ by whole half hours, so the minutes and seconds within one still fit. Only a chat begun right after
+    the tab counts: with more, a later tab's chat would often be taken for this one's."""
+    if not moments(tag, start, start + 86400, timezone.utc):
+        return False
+    past = (int(tag[2:4]) * 60 + int(tag[4:])) % HALF_HOUR
+    return any(start - SKEW <= c.ts <= end + SKEW and (c.ts - past + 10) % HALF_HOUR <= 70
+               and (not folder or _same_folder(c, folder)) for c in chats)
+
+
 def find(ssh: SshMaster, session: str, title: str = "", tz: tzinfo | None = None) -> Rollout | None:
-    """The tab's chat, as look finds it."""
-    return look(ssh, session, title, tz)[0]
+    """The tab's chat, as look finds it. Chat asks again every few seconds, so older chats aren't read for it."""
+    return look(ssh, session, title, tz, recent=True)[0]
 
 
-def look(ssh: SshMaster, session: str, title: str = "", tz: tzinfo | None = None) -> tuple[Rollout | None, bool]:
+def look(ssh: SshMaster, session: str, title: str = "", tz: tzinfo | None = None,
+         recent: bool = False) -> tuple[Rollout | None, bool]:
     """The chat of a ChatGPT tab (running or ended), or None while Codex has saved none for it. title: the tab's,
     which names its folder. And whether None is sure: without the job's start only the last days are searched, so
-    a chat begun before them, at the time of day the tab was, may be its own."""
+    a chat begun before them, at the time of day the tab was, may be its own; so may one that a computer in another time
+    zone began."""
     job, tag = parse_tab(session)
-    res = ssh.run(f"python3 -I -c {shlex.quote(SCRIPT)} {shlex.quote(tag)} {shlex.quote(job)}", timeout=60)
+    res = ssh.run(f"python3 -I -c {shlex.quote(SCRIPT)} {shlex.quote(tag)} {shlex.quote(job)}"
+                  + (" recent" if recent else ""), timeout=60)
     try:
         data = json.loads(res.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -184,8 +200,10 @@ def look(ssh: SshMaster, session: str, title: str = "", tz: tzinfo | None = None
                      str(c.get("path") or ""))
              for c in data.get("chats") or [] if isinstance(c, dict) and c.get("id")]
     found = pick(tag, chats, start, end, folder_of(title), tz)
-    sure = known or len(tag) == 8 or not any(moments(tag, c.ts - STARTUP, c.ts, tz) for c in chats)
-    return found, sure
+    if len(tag) == 8 or found:
+        return found, True
+    sure = known or not any(moments(tag, c.ts - STARTUP, c.ts, tz) for c in chats)
+    return None, sure and not _other_zone(tag, chats, start, end, folder_of(title))
 
 
 def where(ssh: SshMaster, session: str, title: str = "", tz: tzinfo | None = None) -> dict:
