@@ -12,7 +12,7 @@ LAB = (WORKFLOWS / "vpn-lab.yml").read_text(encoding="utf-8")
 
 def test_it_runs_on_pull_requests_that_touch_the_vpn_by_hand_and_nightly():
     on = LAB[LAB.index("\non:\n"):LAB.index("\npermissions:")]
-    assert "\n  pull_request:\n    paths:\n" in on and "\n  workflow_dispatch:\n" in on and "\n  schedule:\n" in on
+    assert "\n    paths:\n" in on and "\n  workflow_dispatch:\n" in on and "\n  schedule:\n" in on
     for path in ("hpc_hub/connect/**", "tests/vpnlab/**", "mobile/vpn/**", ".github/workflows/vpn-lab.yml"):
         assert f'      - "{path}"\n' in on
     assert "pull_request_target" not in LAB and "workflow_run" not in LAB

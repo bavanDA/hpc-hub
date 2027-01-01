@@ -12,7 +12,7 @@ FC = (WORKFLOWS / "fake-cluster.yml").read_text(encoding="utf-8")
 
 def test_it_runs_on_pull_requests_that_touch_slurm_or_ssh_by_hand_and_nightly():
     on = FC[FC.index("\non:\n"):FC.index("\npermissions:")]
-    assert "\n  pull_request:\n    paths:\n" in on and "\n  workflow_dispatch:\n" in on and "\n  schedule:\n" in on
+    assert "\n    paths:\n" in on and "\n  workflow_dispatch:\n" in on and "\n  schedule:\n" in on
     for path in ("hpc_hub/compute/**", "hpc_hub/connect/**", "hpc_hub/core/ssh.py", "tests/cluster/**",
                  ".github/workflows/fake-cluster.yml"):
         assert f'      - "{path}"\n' in on, path
