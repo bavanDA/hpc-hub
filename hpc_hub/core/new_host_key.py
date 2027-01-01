@@ -6,6 +6,7 @@ look reads the key and hangs up: no user name, password or key of yours is sent 
 ssh_config is signed in to on the way, and its own key must be known already."""
 
 import asyncio
+import errno
 import os
 import threading
 from collections.abc import Callable
@@ -23,8 +24,6 @@ TIMEOUT = 20.0  # seconds to reach a server and read its key
 # the kinds a server may show, best first; never a certificate: what you compare and what is saved is a plain key
 KINDS = ("ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
          "rsa-sha2-512", "rsa-sha2-256")
-# none of your keys is even read for this
-NO_KEYS = asyncssh.SSHClientConnectionOptions(config=None, client_keys=None, agent_path=None)
 NAMES = {"ssh-ed25519": "ED25519", "ssh-rsa": "RSA"}
 
 
@@ -43,12 +42,24 @@ class HostKey:
     fingerprint: str = ""  # SHA256:..., as OpenSSH writes it
     trusted: list[dict] = field(default_factory=list)  # changed: the keys known for it, {kind, fingerprint}
     text: str = ""  # why it is refused, or why it wasn't reached
+    entry: str = ""  # changed: what the line of the known key calls it ("[lab]:2222"), for ssh-keygen -R
 
     def json(self) -> dict:
         return asdict(self)
 
 
-_seen: dict[tuple[str, int], tuple[str, asyncssh.SSHKey]] = {}  # (host, port) -> its name in known_hosts, its key
+@dataclass(frozen=True)
+class Shown:
+    """A key, and how the sign-in looks it up: not always under the name you typed (HostName, HostKeyAlias and
+    CanonicalizeHostname in your ssh_config change it)."""
+    name: str
+    addr: str
+    port: int
+    key: asyncssh.SSHKey
+    alias: bool = False  # name is a HostKeyAlias: OpenSSH looks that up without the port
+
+
+_seen: dict[tuple[str, int], Shown] = {}  # (host, port) as it was asked -> the last new key shown for it
 _seen_lock = threading.Lock()
 
 
@@ -67,53 +78,101 @@ def _told(host: str, port: int):
         return None
 
 
+def _name(host: str, told) -> tuple[str, bool]:
+    """The name its line in known_hosts has, as far as your ssh_config says it, and whether that is an alias."""
+    if told and told.host_key_alias:
+        return told.host_key_alias, True
+    return (told and told.host) or host, False
+
+
 def _more_files(told) -> list[Path]:
-    """Files OpenSSH also reads for it and a sign-in here doesn't: your ssh_config's own known_hosts, and the old
+    """Files OpenSSH also reads for it and a sign-in here doesn't: the ones your ssh_config names, and the old
     known_hosts2. A key in one of them is one you trust already."""
-    named = told.config.get("UserKnownHostsFile") if told else None
-    files = [Path(f).expanduser() for f in named or [] if f != "none"]
-    return [f for f in [*files, ssh_async.KNOWN_HOSTS.with_name("known_hosts2")] if f != ssh_async.KNOWN_HOSTS]
+    named = [f for option in ("UserKnownHostsFile", "GlobalKnownHostsFile")
+             for f in (told.config.get(option) if told else None) or [] if f != "none"]
+    files = [*(Path(f).expanduser() for f in named), ssh_async.KNOWN_HOSTS.with_name("known_hosts2")]
+    return [f for f in files if f != ssh_async.KNOWN_HOSTS]
 
 
-def _known(m: ssh_async.AsyncSshMaster, name: str, port: int) -> tuple:
-    """(keys, authorities, revoked) known for it. A file that can't be read raises: it never makes a key new. A
-    HostKeyAlias stands without its port in OpenSSH, so that line counts too."""
-    found = m._known_hosts(strict=True, say=False)
-    sets = [found.match(name, "", port)]
-    if name != m.cfg.host and port != 22:
-        sets.append(found.match(name, "", 22))
+def _files(m: ssh_async.AsyncSshMaster) -> known_hosts.Known:
+    """What a sign-in reads. A file that can't be read raises: it never makes a key new."""
+    return m._known_hosts(strict=True, say=False)
+
+
+def _ports(port: int, alias: bool) -> tuple[int, ...]:
+    return (port, 22) if alias and port != 22 else (port,)
+
+
+def _accepted(known: known_hosts.Known, name: str, addr: str, port: int, alias: bool) -> tuple:
+    """(keys, authorities, revoked) a sign-in goes by (ssh_async._known_by_now)."""
+    sets = [known.match(name, addr, p) for p in _ports(port, alias)]
     return tuple([key for one in sets for key in one[n]] for n in range(3))
 
 
+def _own(known: known_hosts.Known, name: str, port: int, alias: bool) -> dict[str, list]:
+    """The keys known for exactly this server, by what their line calls it. A line without the port is about the
+    server on port 22: another key there says nothing of this one, as in OpenSSH."""
+    found = {known_hosts.form(name, p).decode("utf-8", "surrogateescape"): known.exactly(name, p)[0]
+             for p in _ports(port, alias)}
+    return {entry: keys for entry, keys in found.items() if keys}
+
+
 def is_new(host: str, port: int) -> bool:
-    """Nothing is known of this server on this computer: its key has to be shown before a sign-in."""
+    """This computer knows no key for exactly this server: it has to be looked at before a sign-in."""
     told = _told(host, port)
+    name, alias = _name(host, told)
     try:
-        return not any(_known(_master(host, port), (told and told.host_key_alias) or host, port))
+        known = _files(_master(host, port))
+        return not (_own(known, name, port, alias) or _accepted(known, name, "", port, alias)[1])
     except (OSError, ValueError, asyncssh.Error):  # quiet: the sign-in refuses it then, and says which file it was
         return False
 
 
-async def _read(m: ssh_async.AsyncSshMaster, kinds) -> asyncssh.SSHKey | None:
-    """The key the server shows for one of kinds. asyncssh ends the connection right after the key exchange."""
+class _Look(asyncssh.SSHClient):
+    """Takes down the key and the names a sign-in would look it up by, and refuses it: the connection ends there,
+    before a user name is sent."""
+    got: tuple | None = None
+
+    def validate_host_public_key(self, host: str, addr: str, port: int, key: asyncssh.SSHKey) -> bool:
+        self.got = (host, addr, port, key)
+        return False
+
+
+async def _read(m: ssh_async.AsyncSshMaster, kinds) -> tuple | None:
+    """(name, address, port, key) the server shows for one of kinds."""
     local = tunnels.local_port(m.cfg.host, m.cfg.port)
     options = {k: v for k, v in ssh_async.OPTIONS.items() if k == "config"}
     if local:
         options["tunnel"] = ssh_async._LocalPort(local)
-    folder = await asyncio.to_thread(m._jump_hosts_known, options)
-    if folder:
-        options["config"] = m._with_copy(options, folder)
-    try:
-        async with asyncio.timeout(TIMEOUT):
-            return await asyncssh.get_server_host_key(m.cfg.host, m.cfg.port, server_host_key_algs=list(kinds),
-                                                      options=NO_KEYS, **options)
-    finally:
+
+    async def once(options: dict) -> tuple | None:
+        folder = await asyncio.to_thread(m._jump_hosts_known, options)
         if folder:
-            m._remove_copy(folder)
+            options = {**options, "config": m._with_copy(options, folder)}
+        client = _Look()
+        try:
+            async with asyncio.timeout(TIMEOUT):
+                conn = await asyncssh.connect(
+                    m.cfg.host, m.cfg.port, username="", client_factory=lambda: client, client_keys=None,
+                    agent_path=None, known_hosts=lambda *_: ([], [], []), server_host_key_algs=list(kinds), **options)
+                conn.abort()  # never here: a key that _Look refuses ends it
+        except asyncssh.HostKeyNotVerifiable:
+            if client.got is None:  # a jump host's key
+                raise
+        finally:
+            if folder:
+                m._remove_copy(folder)
+        return client.got
+    try:
+        return await once(options)
+    except OSError as e:
+        if e.errno != errno.ENOENT:
+            raise
+        return await once({**options, "config": []})  # your ssh_config names a missing program: as the sign-in does
 
 
-def _shown(m: ssh_async.AsyncSshMaster, kinds) -> asyncssh.SSHKey | None:
-    return ssh_async.call(_read(m, kinds), TIMEOUT + 10)
+def _shown(m: ssh_async.AsyncSshMaster, kinds) -> tuple | None:
+    return ssh_async.call(_read(m, kinds), TIMEOUT * 2 + 10)
 
 
 def _fits(keys: list) -> list[str]:
@@ -123,87 +182,101 @@ def _fits(keys: list) -> list[str]:
 
 def look(host: str, port: int = 22) -> HostKey:
     """Read the server's key, without signing in, and say whether it is known."""
+    found, shown = _look(host, port)
+    if shown:
+        with _seen_lock:
+            _seen[host, port] = shown
+    return found
+
+
+def _look(host: str, port: int) -> tuple[HostKey, Shown | None]:
+    """What look says, and with a new key what trusting it saves."""
     m, told = _master(host, port), _told(host, port)
-    name = (told and told.host_key_alias) or host
+    name, alias = _name(host, told)
+
+    def unreachable(text: str) -> tuple[HostKey, None]:
+        return HostKey("unreachable", host, port, text=text), None
     try:
-        keys, authorities, revoked = _known(m, name, port)
+        known = _files(m)
     except (OSError, ValueError, asyncssh.Error) as e:
-        return HostKey("unreachable", host, port, text=m._unusable(host, e))
+        return unreachable(m._unusable(host, e))
+    keys, authorities, _ = _accepted(known, name, "", port, alias)
     if authorities and not keys:  # a certificate: the sign-in checks it, there is no key to compare
-        return HostKey("known", host, port)
+        return HostKey("known", host, port), None
     try:
-        key = _shown(m, _fits(keys) or KINDS)  # as a sign-in, which takes only the kinds that are known
-        if key is None:
+        got = _shown(m, _fits(keys) or KINDS)  # as a sign-in, which takes only the kinds that are known
+        if got is None:
             raise asyncssh.ConnectionLost("no key")
     except asyncssh.HostKeyNotVerifiable as e:  # a jump host's: the server's own isn't checked in there
-        return HostKey("unreachable", host, port, text=ssh_async.jump_host_message(host, e.reason))
+        return unreachable(ssh_async.jump_host_message(host, e.reason))
     except (OSError, ValueError, TimeoutError, asyncssh.Error, SshError) as e:
+        got = None
         if keys:
             try:
-                key = _shown(m, KINDS)  # it has none of the kinds known for it: as much a changed key
+                got = _shown(m, KINDS)  # it has none of the kinds known for it: as much another key
             except (OSError, ValueError, TimeoutError, asyncssh.Error, SshError):  # quiet: e says why
-                key = None
-        else:
-            key = None
-        if key is None:
+                got = None
+        if got is None:
             old = ssh_async.old_key_message(host, getattr(e, "reason", ""))
             why = str(getattr(e, "reason", "") or getattr(e, "strerror", "") or e)
             applog.note(f"host key: {host}:{port} showed none ({type(e).__name__}: {why})")
-            return HostKey("unreachable", host, port, text=old or t("backend.servers.hostKey.unreachable", host=host,
-                                                                    port=port))
+            return unreachable(old or t("backend.servers.hostKey.unreachable", host=host, port=port))
+    shown = Shown(*got, alias=bool(told and told.host_key_alias == got[0]))
+    key, where = shown.key, (shown.name, shown.addr, shown.port, shown.alias)
     found = HostKey("known", host, port, kind_name(key), key.get_fingerprint())
-    if key in revoked:
+    accepted = _accepted(known, *where)
+    if key in accepted[2]:
         found.state = "revoked"
-        found.text = ssh_async.revoked_key_message(host, [(name, port, m._known_files())])
-    elif key in keys:
-        pass
-    elif keys:
-        found.state = "changed"
-        found.trusted = [{"kind": kind_name(k), "fingerprint": k.get_fingerprint()} for k in keys]
-        found.text = t("backend.servers.hostKey.changed", host=host)
-    else:
-        mine = known_hosts.Known([ssh_async._parsed(f) for f in _more_files(told)])
-        sets = [mine.match(name, "", p) for p in {port, 22 if name != host else port}]
-        if any(key in one[2] for one in sets):
+        found.text = ssh_async.revoked_key_message(host, [(shown.name, shown.port, m._known_files())])
+        return found, None
+    if key in accepted[0]:
+        return found, None
+    own = _own(known, shown.name, shown.port, shown.alias)
+    if not own:
+        more = known_hosts.Known([ssh_async._parsed(f) for f in _more_files(told)])
+        also = _accepted(more, *where)
+        if key in also[2]:
             found.state, found.text = "revoked", t("backend.servers.hostKey.revoked", host=host)
-        elif any(one[0] and key not in one[0] for one in sets):
-            found.state, found.text = "changed", t("backend.servers.hostKey.changed", host=host)
-            found.trusted = [{"kind": kind_name(k), "fingerprint": k.get_fingerprint()} for one in sets for k in one[0]]
-        elif any(key in one[0] for one in sets):
-            _save(m, name, port, key)  # you trust it in ssh already: a sign-in reads only known_hosts
-        else:
-            found.state = "new"
-            with _seen_lock:
-                _seen[host, port] = (name, key)
-    return found
+            return found, None
+        if key in also[0]:
+            _save(m, shown)  # you trust it in ssh already: a sign-in reads only known_hosts
+            return found, None
+        own = _own(more, shown.name, shown.port, shown.alias)
+    if own:
+        found.state, found.entry = "changed", next(iter(own))
+        found.text = t("backend.servers.hostKey.changed", host=host)
+        found.trusted = [{"kind": kind_name(k), "fingerprint": k.get_fingerprint()} for keys in own.values()
+                         for k in keys]
+        return found, None
+    found.state = "new"
+    return found, shown
 
 
 def trust(host: str, port: int, fingerprint: str) -> None:
     """Save the key you were just shown, and only that one. Never in the place of another key."""
     with _seen_lock:
-        name, key = _seen.get((host, port), ("", None))
-    if key is None or key.get_fingerprint() != fingerprint:
+        shown = _seen.get((host, port))
+    if shown is None or shown.key.get_fingerprint() != fingerprint:
         raise ValueError(t("backend.servers.hostKey.notShown", host=host))
-    _save(_master(host, port), name, port, key)
-    with _seen_lock:
-        _seen.pop((host, port), None)
+    _save(_master(host, port), shown)
 
 
-def _save(m: ssh_async.AsyncSshMaster, name: str, port: int, key: asyncssh.SSHKey) -> None:
+def _save(m: ssh_async.AsyncSshMaster, shown: Shown) -> None:
     """One line more in your known_hosts. One HPC Hub at a time: two windows can't each save another key."""
-    host = m.cfg.host
+    host, name, port, key = m.cfg.host, shown.name, shown.port, shown.key
     try:
         ssh_async.KNOWN_HOSTS.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with ssh_async.known_hosts_turn():
-            keys, authorities, revoked = _known(m, name, port)
+            known = _files(m)
+            keys, _, revoked = _accepted(known, name, shown.addr, port, shown.alias)
             if key in revoked:
                 raise ValueError(t("backend.servers.hostKey.revoked", host=host))
             if key in keys:
                 return
-            if keys or authorities:
+            if _own(known, name, port, shown.alias):
                 raise ValueError(t("backend.servers.hostKey.changed", host=host))
             entry = name if port == 22 else f"[{name}]:{port}"
-            if name != host and port != 22:  # OpenSSH looks a HostKeyAlias up without the port
+            if shown.alias and port != 22:  # OpenSSH looks a HostKeyAlias up without the port
                 entry = f"{name},{entry}"
             kind, data = key.export_public_key().decode().split()[:2]
             with open(ssh_async.KNOWN_HOSTS, "a+b") as fh:
@@ -226,11 +299,14 @@ def settle(cfg: ClusterConfig, ask: Callable[[HostKey], bool] | None) -> None:
     refuses every key that isn't known and says why."""
     if not cfg.host or not is_new(cfg.host, cfg.port):
         return
-    found = look(cfg.host, cfg.port)
-    if found.state != "new":
+    found, shown = _look(cfg.host, cfg.port)
+    if shown is None:
         return
     if ask is None:
         raise SshError(t("backend.ssh.newHostKey", host=cfg.host))
     if not ask(found):
         raise SshError(t("backend.ssh.keyNotTrusted", host=cfg.host))
-    trust(cfg.host, cfg.port, found.fingerprint)
+    try:
+        _save(_master(cfg.host, cfg.port), shown)  # fine when another window saved this very key meanwhile
+    except ValueError as e:  # and another key, or this one revoked
+        raise SshError(str(e)) from e

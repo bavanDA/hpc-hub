@@ -18,7 +18,7 @@ vi.mock('../../app/clipboard', () => ({ copyText: () => Promise.resolve() }))
 
 const T = en.clusters.addServer.trust
 const KEY: HostKey = { state: 'new', host: 'lab.example.edu', port: 2222, kind: 'ED25519', fingerprint: 'SHA256:now',
-  trusted: [], text: '' }
+  trusted: [], text: '', entry: '[lab.example.edu]:2222' }
 const nothing = () => {}
 const html = (found: HostKey, error = '') =>
   renderToStaticMarkup(<TrustKey name="Lab server" found={found} error={error} onTrust={nothing} onCancel={nothing} />)
@@ -43,8 +43,8 @@ describe("a server's key", () => {
   it('the commands fit the key and the port', () => {
     expect(showCommand('ECDSA')).toBe('ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub')
     expect(showCommand('RSA')).toContain('ssh_host_rsa_key.pub')
-    expect(forgetCommand('lab.example.edu', 22)).toBe('ssh-keygen -R lab.example.edu')
-    expect(forgetCommand('lab.example.edu', 2222)).toBe("ssh-keygen -R '[lab.example.edu]:2222'")
+    expect(forgetCommand('lab.example.edu')).toBe('ssh-keygen -R lab.example.edu')
+    expect(forgetCommand('[lab.example.edu]:2222')).toBe("ssh-keygen -R '[lab.example.edu]:2222'")
   })
   it('comes before the sign-in and before the Terminal tab where a password is typed', () => {
     expect(add.indexOf('trusted(target)')).toBeGreaterThan(0)

@@ -52,6 +52,9 @@ async function work(s) {
     await one('Connect', button(text('clusters.card.connect')), 60_000)
     await s.run(WATCH)
     await press(text('clusters.card.connect'))
+    const print = there('ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub').split(' ')[1]
+    await see(print, 30_000)  // its key is new here: shown before the password is asked
+    await press(text('clusters.addServer.trust.yes'))
     await fill(text('clusters.question.answer'), PASSWORD)
     await press(text('clusters.question.send'))
     await see(text('clusters.card.status.connected'), 90_000)

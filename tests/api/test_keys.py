@@ -159,7 +159,8 @@ class FakeMaster:
 def test_no_ssh_program_checks_through_asyncssh(home, monkeypatch, prompts, ends, reason):
     class SshError(Exception):
         pass
-    fake = types.SimpleNamespace(AsyncSshMaster=FakeMaster, SshError=SshError, pinned_keys=lambda host, port: [])
+    fake = types.SimpleNamespace(AsyncSshMaster=FakeMaster, SshError=SshError, pinned_keys=lambda host, port: [],
+                                 KNOWN_HOSTS=home / ".ssh" / "known_hosts")
     # both places: "from . import ssh_async" takes the package's attribute when the real module was loaded before
     # (asyncssh installed, as on GitHub), and sys.modules only when it wasn't
     import hpc_hub.core

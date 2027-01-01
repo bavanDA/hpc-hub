@@ -11,8 +11,7 @@ import { Spinner } from '../../ui/Spinner'
 /** The command that shows a server's fingerprint on the server itself, and the one that forgets a key here. */
 export const showCommand = (kind: string) =>
   `ssh-keygen -lf /etc/ssh/ssh_host_${/^(ecdsa|rsa)$/i.exec(kind)?.[0].toLowerCase() ?? 'ed25519'}_key.pub`
-export const forgetCommand = (host: string, port: number) =>
-  `ssh-keygen -R ${port === 22 ? host : `'[${host}]:${port}'`}`
+export const forgetCommand = (entry: string) => `ssh-keygen -R ${/^[\w.-]+$/.test(entry) ? entry : `'${entry}'`}`
 
 function Fact({ label, mono, children }: { label: string; mono?: boolean; children: ReactNode }) {
   return (
@@ -52,8 +51,8 @@ export function TrustKey({ name, found, busy = false, error = '', onTrust, onCan
             {found.trusted.map((k) => <Fact key={k.fingerprint} label={t(`${K}.before`)} mono>{k.kind} {k.fingerprint}</Fact>)}
             <Fact label={t(`${K}.now`)} mono>{found.kind} {found.fingerprint} <CopyPrint text={found.fingerprint} /></Fact>
           </dl>
-          {changed && <div className="text-sm text-dim">{t(`${K}.forget`)}
-            <Command text={forgetCommand(found.host, found.port)} /></div>}
+          {changed && found.entry && <div className="text-sm text-dim">{t(`${K}.forget`)}
+            <Command text={forgetCommand(found.entry)} /></div>}
         </div>
       </EDialog>
     )

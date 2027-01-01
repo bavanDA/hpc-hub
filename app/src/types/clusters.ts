@@ -223,7 +223,8 @@ export type KeyTest = {
 
 /** A server's own key (servers.host_key). Only a new one can be trusted. text: why it is refused, or not reached. */
 export type HostKey = { state: 'known' | 'new' | 'changed' | 'revoked' | 'unreachable'; host: string; port: number
-  kind: string; fingerprint: string; trusted: { kind: string; fingerprint: string }[]; text: string }
+  kind: string; fingerprint: string; trusted: { kind: string; fingerprint: string }[]; text: string
+  entry: string }  // changed: the name on the known key's line, for ssh-keygen -R
 
 /** The keys an added server can use (servers.keys): only the *.pub files in ~/.ssh are listed. */
 export type ServerKeys = { default: MyKey | null; keys: { file: string; path: string; kind: string }[]

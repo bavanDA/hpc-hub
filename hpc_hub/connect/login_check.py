@@ -34,7 +34,9 @@ def check(cfg: ClusterConfig, askpass, username: str, password: str) -> dict:
             return {"ok": None, "text": t("backend.connect.checkLaterVpn", name=cfg.name)}
         return {"ok": None, "text": t("backend.connect.checkLater", name=cfg.name)}
     from ..core import new_host_key  # only now: it loads asyncssh
-    if new_host_key.is_new(cfg.host, cfg.port):  # Connect shows its key first: no password goes there before
+    try:
+        new_host_key.settle(cfg, None)
+    except SshError:  # quiet: a new key; Connect shows it first, and no password goes there before
         return {"ok": None, "text": t("backend.connect.checkLaterKey", name=cfg.name)}
     seen = {"passwords": 0, "past": False, "change": False}
     # what the sign-in said, as the real connect reads it (session.py ssh_log): Duo turned the account off, or the

@@ -1265,7 +1265,7 @@ read = ssh_async.AsyncSshMaster._known_hosts
 ssh_async.AsyncSshMaster._known_hosts = lambda *a, **k: (read(*a, **k), time.sleep(0.1))[0]
 print("ready", flush=True)
 sys.stdin.readline()
-new_host_key._seen["new.example", 22] = ("new.example", key)  # what this window showed
+new_host_key._seen["new.example", 22] = new_host_key.Shown("new.example", "", 22, key)  # what this window showed
 try:
     new_host_key.trust("new.example", 22, key.get_fingerprint())
     print(True)

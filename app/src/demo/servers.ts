@@ -63,7 +63,7 @@ export const answers = {
       unreachable: `Can't reach ${host} on port ${port}. Check the address and the port. Some servers answer only on the campus network or its VPN. Nothing was sent or saved.` }
     return { state, host, port, kind: 'ED25519', fingerprint: 'SHA256:q7Jm2xVt0sLrYc9eNfWbA4uKzP1dHgTi8oRkXj5MvEw',
       trusted: state === 'changed' ? [{ kind: 'ED25519', fingerprint: 'SHA256:Zk3hRn8yQpB6wUfT1aXcJe0vLmS9gDoI4iNrY7tHxKu' }] : [],
-      text: words[state] }
+      text: words[state], entry: port === 22 ? host : `[${host}]:${port}` }
   }, 500),
   'servers.trust_key': ({ host, port }: { host: string; port: number }) => slow(() => {
     trusted.add(`${host}:${port}`)

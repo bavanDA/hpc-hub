@@ -173,6 +173,10 @@ class Known:
                 break
         return keys, authorities, revoked
 
+    def exactly(self, host: str, port: int | None) -> tuple[list, list, list]:
+        """As match, from the lines for this name on this port alone."""
+        return self._lines(form(host, port))
+
     def only(self, host: str, port: int | None) -> bytes:
         """known_hosts lines with what is known of this host and nothing else: hashed, so they stand for exactly this
         name, whatever is in it."""

@@ -228,9 +228,10 @@ def test_another_port_is_another_server(sshd):
 
 
 @pytest.mark.parametrize("port,entry", [(22, "::1 "), (2222, "[::1]:2222 ")])
-def test_an_ipv6_address_is_saved_as_openssh_writes_it(monkeypatch, port, entry):
+def test_an_ipv6_address_is_saved_as_openssh_writes_it(monkeypatch, tmp_path, port, entry):
+    monkeypatch.setattr(ssh_async, "KNOWN_HOSTS", tmp_path / "known_hosts")
     key = a_key().convert_to_public()
-    monkeypatch.setattr(new_host_key, "_shown", lambda m, kinds: key)
+    monkeypatch.setattr(new_host_key, "_shown", lambda m, kinds: ("::1", "::1", port, key))
     new_host_key.trust("::1", port, new_host_key.look("::1", port).fingerprint)
     assert saved().startswith(entry) and new_host_key.look("::1", port).state == "known"
 
@@ -243,6 +244,96 @@ def test_a_name_your_ssh_config_gives_it_is_the_one_saved(sshd, tmp_path, monkey
     assert saved().startswith(f"lab-alias,[lab-alias]:{sshd.port} ")
     sign_in(config(sshd)).stop()
     new_host_key.settle(config(sshd), None)
+
+
+def settings(tmp_path, monkeypatch, text: str):
+    """Your ~/.ssh/config, for these sign-ins."""
+    conf = tmp_path / "config"
+    conf.write_text(text)
+    monkeypatch.setattr(ssh_async, "OPTIONS", {**ssh_async.OPTIONS, "config": [str(conf)]})
+    return conf
+
+
+def once(cfg) -> int:
+    """How many questions two Connects ask; both must sign in."""
+    asked = []
+    for _ in range(2):
+        new_host_key.settle(cfg, lambda key: asked.append(key) or True)
+        sign_in(cfg).stop()
+    return len(asked)
+
+
+def test_a_short_name_of_your_ssh_config_is_asked_once_and_signs_in(sshd, tmp_path, monkeypatch):
+    settings(tmp_path, monkeypatch, "Host lab\n  HostName 127.0.0.1\n")
+    assert once(config(sshd, host="lab")) == 1 and saved() == line(sshd.key, sshd)
+    new_host_key.settle(config(sshd, host="lab"), None)
+
+
+def test_a_short_name_of_a_server_known_by_its_real_name(sshd, tmp_path, monkeypatch):
+    settings(tmp_path, monkeypatch, "Host lab\n  HostName 127.0.0.1\n")
+    know(line(sshd.key, sshd))
+    new_host_key.settle(config(sshd, host="lab"), None)
+    know(line(a_key(), sshd))
+    found = new_host_key.look("lab", sshd.port)
+    assert (found.state, found.entry) == ("changed", f"[{HOST}]:{sshd.port}")
+
+
+def test_a_full_name_your_ssh_config_completes(sshd, tmp_path, monkeypatch):
+    settings(tmp_path, monkeypatch, "CanonicalizeHostname yes\nCanonicalDomains localdomain\nHost localhost*\n"
+                                    "  HostName localhost\n")
+    assert once(config(sshd, host="localhost")) == 1
+
+
+@pytest.mark.parametrize("who", ["this server", "every server"])
+def test_another_key_that_is_revoked_still_leaves_a_question(sshd, who):
+    old = line(a_key(), sshd, mark="@revoked ")
+    know(old if who == "this server" else old.replace(f"[{HOST}]:{sshd.port}", "*"))
+    assert once(config(sshd)) == 1
+
+
+@pytest.mark.parametrize("what,state", [("same", "known"), ("other", "changed"), ("revoked", "revoked")])
+def test_the_computers_file_your_ssh_config_names_counts(sshd, tmp_path, monkeypatch, what, state):
+    computers = tmp_path / "global"
+    know(line(a_key() if what == "other" else sshd.key, sshd, mark="@revoked " if what == "revoked" else ""), computers)
+    settings(tmp_path, monkeypatch, f"Host *\n  GlobalKnownHostsFile {computers.as_posix()}\n")
+    assert new_host_key.look(HOST, sshd.port).state == state
+
+
+def test_the_key_of_port_22_says_nothing_of_another_port(sshd):
+    first = f"{HOST} {line(a_key(), sshd).split(' ', 1)[1]}"
+    know(first)
+    assert once(config(sshd)) == 1 and saved() == first + line(sshd.key, sshd)
+
+
+def test_the_same_key_as_on_port_22_is_no_question(sshd):
+    know(f"{HOST} {line(sshd.key, sshd).split(' ', 1)[1]}")
+    new_host_key.settle(config(sshd), None)
+    sign_in(config(sshd)).stop()
+
+
+def test_a_missing_program_in_your_ssh_config_is_no_dead_end(sshd, tmp_path, monkeypatch):
+    settings(tmp_path, monkeypatch, "Host *\n  ProxyCommand /nonexistent/proxy %h %p\n")
+    assert once(config(sshd)) == 1
+
+
+def test_a_server_known_by_its_address_alone_is_no_question(sshd):
+    know(line(sshd.key, sshd))
+    new_host_key.settle(config(sshd, host="localhost"), None)
+    sign_in(config(sshd, host="localhost")).stop()
+
+
+def test_the_same_key_trusted_in_another_window_meanwhile_is_fine(sshd):
+    def ask(found):
+        new_host_key.look(HOST, sshd.port)
+        new_host_key.trust(HOST, sshd.port, found.fingerprint)
+        return True
+    new_host_key.settle(config(sshd), ask)
+    assert saved() == line(sshd.key, sshd)
+
+
+def test_another_key_saved_in_another_window_meanwhile_is_said(sshd):
+    with pytest.raises(ssh.SshError, match="another key"):
+        new_host_key.settle(config(sshd), lambda found: know(line(a_key(), sshd)) or True)
 
 
 # -- OpenSSH takes only what you trusted -------------------------------------------------------------------------------
