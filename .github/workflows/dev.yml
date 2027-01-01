@@ -1,15 +1,12 @@
 name: Dev
 
 # dev is where the work meets: a pull request into it runs only the tests its change needs, on Linux, with the linters
-# and the screen tests. Every test runs on dev each night, and on the pull request from dev to main (test.yml).
+# and the screen tests. Every test runs on dev each night (nightly.yml), and on the pull request from dev to main (test.yml).
 # A workflow of its own: its checks are named "quick / ...", so none of them, skipped or passed, can stand for one
 # that main requires when a pull request is moved from dev to main.
 on:
   pull_request:
     branches: [dev]
-  schedule:
-    - cron: "23 7 * * *"  # 2:23 or 3:23 in New York; GitHub starts it from main
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,7 +17,6 @@ concurrency:
 
 jobs:
   quick:
-    if: github.event_name == 'pull_request'
     uses: $/.github/workflows/test.yml  # this repository at this commit
     with:
       quick: true
@@ -28,23 +24,10 @@ jobs:
   # the one check that dev requires
   dev-tests:
     needs: quick
-    if: ${{ always() && github.event_name == 'pull_request' }}  # a skipped job would count as passed
+    if: ${{ always() }}  # a skipped job would count as passed
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - run: '[ "$QUICK" = success ]'
         env:
           QUICK: ${{ needs.quick.result }}
-
-  nightly:
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      actions: write  # starts the workflows below
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          for w in test e2e-desktop fake-cluster vpn-lab; do gh workflow run "$w.yml" --ref dev; done

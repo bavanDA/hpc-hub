@@ -1,6 +1,7 @@
 # HPC Hub use cases
 
-HPC Hub is a free, open source desktop app for Windows, macOS and Linux that connects to university HPC clusters running Slurm.
+HPC Hub is a free, open source desktop app for Windows, macOS and Linux that connects to university HPC clusters running Slurm. You can look around in the
+[demo](https://hpchub.staylazy.app/demo/) without a cluster.
 
 ## You want to give an agent a long task and check back tomorrow
 

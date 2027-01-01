@@ -7,7 +7,7 @@ name: VPN lab
 # them /dev/net/tun and NET_ADMIN), and HPC Hub's own VPN needs none (openconnect --script-tun, userspace tunnel).
 on:
   pull_request:
-    branches: [main]  # takes long: on dev it runs each night (dev.yml)
+    branches: [main]  # takes long: on dev it runs each night (nightly.yml)
     paths:
       - "hpc_hub/connect/**"
       - "hpc_hub/engine/**"

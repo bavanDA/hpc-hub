@@ -49,6 +49,16 @@ The HPC Hub apps and the code in this repository are in scope.
 Clusters, their login systems, Duo and university VPNs are out of scope. Report vulnerabilities in those systems to
 the cluster's or university's support team.
 
+## How changes are checked
+
+- Every change goes through a pull request. Nobody can push to `main` directly, and a pull request to `main` needs its
+  tests to pass and the approval of a second person.
+- CodeQL scans each pull request, and a new alert blocks the merge. Dependency review reports new packages with known
+  vulnerabilities, and GitHub's secret scanning blocks a push that contains a known kind of key.
+- Every third-party package and workflow action is pinned to an exact version, and most to a hash.
+- The app installs an update only when its signature is valid. Release files carry a build record that you can check
+  yourself: see [Verify your download](README.md#install).
+
 ## Your cluster login on your computer
 
 After you sign in (password and Duo), HPC Hub keeps the login open so it doesn't ask again. On every system that login
