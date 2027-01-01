@@ -34,7 +34,9 @@ def test_the_workflow_runs_every_part_once_and_checks_them(name):
     assert f"\n          name: {name}-part-${{{{ matrix.part }}}}\n" in text and "if-no-files-found: error" in text
     check = job(name)
     needs = re.match(r"    needs: \[?([\w, -]+)\]?\n", check)[1].split(", ")
-    assert f"{name}-part" in needs and "if: ${{ always() }}" in check
+    ends = "" if name == "python" else " && !inputs.quick"  # a pull request into dev runs on Linux alone
+    assert f"{name}-part" in needs and f"if: ${{{{ always(){ends} }}}}" in check
+    assert ("    if: ${{ !inputs.quick }}\n" in text) == (name != "python")
     assert f"pattern: {name}-part-*\n" in check
     assert f'tests/parts.py "$RUNNER_TEMP/parts" {len(numbers)}\n' in check
     # every job it needs has to have passed

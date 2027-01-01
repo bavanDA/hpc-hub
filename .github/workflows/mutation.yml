@@ -28,6 +28,7 @@ name: Mutation
 # summary checks that every mutant Stryker made is there, each this shard's or marked as the shard's that tests it.
 on:
   pull_request:
+    branches: [main]  # takes long: not for each change on dev
     paths: ["hpc_hub/**.py", "app/src/**.ts", "app/src/**.tsx", "app/src-tauri/src/**.rs", "app/vpn-helper/src/**.rs"]
   schedule:
     - cron: "23 4 * * 6"  # the night to Saturday, 23:23 or 0:23 in New York

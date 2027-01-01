@@ -5,6 +5,7 @@ name: Fake cluster
 # no write permission, and publishes nothing.
 on:
   pull_request:
+    branches: [main]  # takes long: on dev it runs each night (dev.yml)
     paths:
       - "hpc_hub/compute/**"
       - "hpc_hub/connect/**"
