@@ -136,14 +136,14 @@ def test_other_builds_than_mains_trust_only_the_dev_key(tmp_path):
 
 GH = """#!/usr/bin/env bash
 case "$2" in
-  view) cat "$THERE" ;;
+  view) [ -e "$THERE" ] && cat "$THERE" ;;
   delete-asset) echo "$4" >> "$GONE"; [ -z "$REFUSE" ] ;;
   *) echo "$2 ${*:4}" >> "$DONE" ;;
 esac
 """
 
 
-def published(tmp_path: Path, there: list[str], version: str, refuse: str = "") -> tuple[int, str, list[str]]:
+def published(tmp_path: Path, there: list[str] | None, version: str, refuse: str = "") -> tuple[int, str, list[str]]:
     """The Publish step of HPC Hub Dev with a stand-in gh: its exit code, what it uploaded and what it deleted."""
     import os
     import subprocess
@@ -153,7 +153,8 @@ def published(tmp_path: Path, there: list[str], version: str, refuse: str = "") 
     (tmp_path / "gh").chmod(0o755)
     for name in ("out/latest.json", "bundle", "notes.txt", "done", "gone"):
         (tmp_path / name).write_text("")
-    (tmp_path / "there").write_text("".join(f"{x}\n" for x in there))
+    if there is not None:
+        (tmp_path / "there").write_text("".join(f"{x}\n" for x in there))
     step = next(s for s in steps(jobs(ROOT / ".github" / "workflows" / "build.yml")["dev-release"])
                 if s.startswith("name: Publish"))
     env = os.environ | {"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "V": version, "BUNDLE": "bundle",
@@ -175,6 +176,8 @@ def test_the_files_of_the_last_three_builds_of_hpc_hub_dev_stay(tmp_path):
         assert code == 0 and gone == files(9)[2:]
         assert done.splitlines()[1] == "upload latest.json --clobber"  # last of the uploads
     code, done, gone = published(tmp_path / "old", files(10, 11), "0.2.11-dev.9")  # an old run, started again
+    assert code == 1 and not done and not gone
+    code, done, gone = published(tmp_path / "silent", None, "0.2.11-dev.12")  # GitHub gives no answer
     assert code == 1 and not done and not gone
 
 
