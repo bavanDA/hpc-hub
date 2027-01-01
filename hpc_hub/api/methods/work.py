@@ -159,7 +159,9 @@ def _look(s, tool: str, job: Job) -> None:
     if w.paste and time.monotonic() - job.sent < SENT:
         w.paste = False
     if w.step == "fail":
-        w.error = t("backend.research.work.signInFailed" if w.kind == "signin" else "backend.research.work.failed")
+        w.error = (t("backend.research.work.signInFailed") if w.kind == "signin"
+                   else t("backend.research.work.offline", name=s.cfg.name) if work.offline(w.lines)
+                   else t("backend.research.work.failed"))
     if w.step in ("done", "fail"):
         tmux.run(s.ssh, work.end_line(tool))
 

@@ -136,6 +136,16 @@ def test_gh_install_reuses_the_checked_install(ssh):
     assert "sha256sum -c" in script and "gh_${v}_checksums.txt" in script and ".local/bin/gh" in script
 
 
+@pytest.mark.parametrize("answer,said", [
+    ("failed=net\n", "can't reach github.com right now"), ("failed=link\n", "a script of your own"),
+    ("failed=sum\n", "doesn't match GitHub's checksum"), ("failed=\n", "didn't say why"), ("", "didn't say why")])
+def test_gh_install_says_the_one_thing_that_went_wrong(ssh, answer, said):
+    ssh.answer = answer
+    with pytest.raises(RuntimeError) as e:
+        research.gh_install("wulver")
+    assert said in str(e.value)
+
+
 def test_git_name_and_email_from_github(ssh):
     ssh.answer = "login=jdoe\nid=1234567\nname=\n"
     assert research.git_suggest("wulver") == {"name": "jdoe", "email": "1234567+jdoe@users.noreply.github.com",

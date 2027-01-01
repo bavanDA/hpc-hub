@@ -119,6 +119,7 @@ def test_an_install_that_fails_says_why_and_changes_nothing(here):
     methods.start("wulver", "agy", "install")
     got = until("done", "agy")
     assert got["step"] == "fail" and "curl: (6) Could not resolve host" in got["lines"]
+    assert got["error"].startswith("Wulver can't reach the internet right now")
     assert (here.home / ".bashrc").read_text() == ""
 
 
@@ -162,7 +163,7 @@ def test_signing_in_again_on_another_login_node_says_where_it_went_on(here):
     methods.start("wulver", "claude", "install")
     methods._jobs["wulver", "claude"].host = "login9"
     here.ssh.on_login("tmux kill-server")
-    assert "login9" in methods.look("wulver", "claude")["error"]
+    assert "login9" in until("fail")["error"]  # a server that is just ending can still look like a broken connection
 
 
 @linux
@@ -266,6 +267,15 @@ def test_antigravity_asks_for_a_code_and_cursor_for_neither():
 def test_only_the_makers_own_page_is_opened(url):
     assert "evil" not in work.page("claude", url) and "not" not in work.page("claude", url)
     assert work.page("claude", "see http://claude.ai/x") == ""
+
+
+@pytest.mark.parametrize("line,is_it", [
+    ("curl: (7) Failed to connect to claude.ai port 443 after 2 ms: Couldn't connect to server", True),
+    ("curl: (7) Couldn't connect to server", True), ("curl: (6) Could not resolve host: astral.sh", True),
+    ("Error: getaddrinfo ENOTFOUND claude.ai", True), ("curl: (22) The requested URL returned error: 404", False),
+    ("No space left on device", False)])
+def test_no_internet_is_told_from_other_failures(line, is_it):
+    assert work.offline(["Installing", line]) is is_it
 
 
 def test_codes_and_tokens_are_not_in_the_details():

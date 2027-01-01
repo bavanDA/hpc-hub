@@ -25,6 +25,10 @@ PATH_LINE = 'export PATH="$HOME/.local/bin:$PATH"  # added by HPC Hub for its ag
 _URL = re.compile(r"https://[\w.~:/?#\[\]!$&'()*+,;=%-]+")  # no @ and no backslash: a browser reads those another way
 _CODE = re.compile(r"(?<![\w-])[A-Z0-9]{4}-[A-Z0-9]{4,5}(?![\w-])")
 _PASTE = re.compile(r"paste (?:the |your )?(?:authorization )?code", re.I)
+# what curl, git and node say when the cluster has no way to the internet
+_OFFLINE = re.compile(r"Could(?:n't| not) (?:connect to server|resolve host)|Failed to connect to|"
+                      r"Network is unreachable|Temporary failure in name resolution|Connection timed out|"
+                      r"\bE(?:NOTFOUND|CONNREFUSED|NETUNREACH|AI_AGAIN)\b", re.I)
 _LONG = re.compile(r"[\w#%+/=.~-]{40,}")  # a code, a token or a link's end: never shown
 
 
@@ -130,6 +134,11 @@ def shown(text: str) -> list[str]:
         rows.append(x)
     lines = [_CODE.sub("…", _LONG.sub("…", research.clean(x.strip()))) for x in rows]
     return [x[:300] for x in lines if not x.startswith(MARK.strip())][-40:]
+
+
+def offline(lines: list[str]) -> bool:
+    """Whether what it said last is that the internet can't be reached from there."""
+    return any(_OFFLINE.search(x) for x in lines[-10:])
 
 
 def read(tool: str, text: str) -> dict:
