@@ -47,6 +47,6 @@ export const inUse = (last: number, now = Date.now()) => now - last < 10 * 60_00
 
 /** Where the card goes under its button (at) in a window of this size: never over the lower or the left edge. */
 export function cardPlace(at: { bottom: number; right: number }, size: { width: number; height: number }) {
-  const width = Math.min(380, size.width - 16)
+  const width = Math.min(420, size.width - 16)
   return { width, maxHeight: Math.max(160, size.height - at.bottom - 14), right: Math.min(0, at.right - width - 8) }
 }
