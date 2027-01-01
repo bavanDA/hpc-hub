@@ -309,20 +309,21 @@ echo "picked $at"; echo "Open https://accounts.x.ai/device?picked=$at"; sleep 30
 
 
 @linux
-def test_a_slow_menu_is_waited_for_and_no_line_is_passed(here):
-    """It draws the arrow's new place only a while after the key."""
+@pytest.mark.parametrize("how", ["draws late", "loses the first key"])
+def test_a_slow_menu_is_waited_for_and_no_line_is_passed(here, how):
     (here.home / "fake/cursor-agent").write_text(r"""#!/bin/bash
-at=0
+at=0; lost=LOST
 while :; do
   printf '\033[H\033[2J'; echo "Choose a sign-in method"
   for i in 0 1 2; do [ $i = $at ] && m='▶' || m=' '; echo "$m Way $i"; done
   echo "Select ↑/↓ | Continue Enter | Cancel Esc"
   IFS= read -rsn1 k
   [ -z "$k" ] && break
-  read -rsn2 k; sleep 0.8; [ "$k" = '[B' ] && [ $at -lt 2 ] && at=$((at+1)); [ "$k" = '[A' ] && at=0
+  read -rsn2 k; [ $lost = 1 ] && { lost=0; continue; }
+  sleep 0.8; [ "$k" = '[B' ] && [ $at -lt 2 ] && at=$((at+1)); [ "$k" = '[A' ] && at=0
 done
 echo "picked $at"; echo "Open https://accounts.x.ai/device?picked=$at"; sleep 30
-""")
+""".replace("LOST", str(int(how != "draws late"))))
     os.chmod(here.home / "fake/cursor-agent", 0o755)
     methods.start("wulver", "cursor", "signin")
     for _ in range(80):

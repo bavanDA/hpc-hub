@@ -11,6 +11,7 @@ use crate::testapp::folder;
 /// Font files left out: COLRv1 builds name themselves so (Fedora's Noto-COLRv1.ttf, Noto-COLRv1-noflags.ttf).
 pub const REJECT: &str = "*COLRv1*";
 const SYSTEM: &str = "/etc/fonts/fonts.conf";
+const FOLDERS: [&str; 2] = ["hpc-hub", "hpc-hub-dev"]; // HPC Hub's and HPC Hub Dev's (testapp::folder)
 
 fn xml(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -42,9 +43,14 @@ pub fn plan(
         return None;
     }
     let ours = cache.join(folder(false)).join("fonts.conf");
+    let theirs = |c: &str| FOLDERS.iter().any(|f| Path::new(c) == cache.join(f).join("fonts.conf"));
     let base = current.filter(|c| !c.is_empty()).unwrap_or(SYSTEM);
-    if Path::new(base) == ours || !exists(Path::new(base)) {
+    if Path::new(base) == ours {
         return None; // never include itself (a second start from this one)
+    }
+    let base = if theirs(base) { SYSTEM } else { base }; // started from the other app: two that include each other
+    if !exists(Path::new(base)) {
+        return None;
     }
     Some((ours, config(base)))
 }
@@ -142,6 +148,16 @@ mod tests {
         assert!(plan(true, false, None, Path::new(CACHE), |_| false).is_none());
         let ours = format!("{CACHE}/{}/fonts.conf", folder(false));
         assert!(plan(true, false, Some(&ours), Path::new(CACHE), yes).is_none());
+    }
+
+    #[test]
+    fn never_includes_the_other_apps_file() {
+        assert!(FOLDERS.contains(&folder(false)));
+        let other = FOLDERS.iter().find(|f| **f != folder(false)).unwrap();
+        let theirs = format!("{CACHE}/{other}/fonts.conf");
+        let (file, text) = plan(true, false, Some(&theirs), Path::new(CACHE), yes).unwrap();
+        assert_eq!(file, Path::new(CACHE).join(folder(false)).join("fonts.conf"));
+        assert!(text.contains(SYSTEM) && !text.contains(&theirs));
     }
 
     #[test]

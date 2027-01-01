@@ -230,7 +230,7 @@
       "newest": "You have the newest version."
     },
     "update": {
-      "title": "Update HPC Hub",
+      "title": "Update {app}",
       "titleVersion": "{app} {version}",
       "check": "Check for updates",
       "checking": "Checking…",
@@ -238,7 +238,7 @@
       "versionReady": "Version {version} is ready to install",
       "readyToast": "{app} {version} is ready to install",
       "update": "Update",
-      "ready": "A new version of HPC Hub is ready. It installs in a minute and the app opens again by itself.",
+      "ready": "A new version of {app} is ready. It installs in a minute and the app opens again by itself.",
       "keepsRunning": "Your terminals, agents and jobs keep running on the clusters while it restarts.",
       "byHand": "Download by hand",
       "download": "Download",
@@ -247,18 +247,18 @@
       "updateRestart": "Update and restart",
       "mb": "{n} MB",
       "of": "{done} of {total}",
-      "restartsSoon": "Installing. HPC Hub restarts in a moment…",
+      "restartsSoon": "Installing. {app} restarts in a moment…",
       "couldNotCheck": "Could not check for updates: {error}",
       "notInstalled": "The update didn't install: {error}.",
-      "notKept": "what you typed in Papers can't be kept on this device, so the restart would lose it. Save it first, then try again. If you can't save it, copy the text to another app, quit HPC Hub, open it again and update",
-      "notInstalledRestarts": "The update didn't install: {error}. HPC Hub restarts in a few seconds.",
+      "notKept": "what you typed in Papers can't be kept on this device, so the restart would lose it. Save it first, then try again. If you can't save it, copy the text to another app, quit {app}, open it again and update",
+      "notInstalledRestarts": "The update didn't install: {error}. {app} restarts in a few seconds.",
       "noAnswer": "no answer from GitHub",
-      "unfinished": "The update didn't finish. Part of HPC Hub is still on {version}. Install again puts it right.",
-      "unfinishedOlder": "The update didn't finish. Part of HPC Hub is still an older version. Install again puts it right.",
+      "unfinished": "The update didn't finish. Part of {app} is still on {version}. Install again puts it right.",
+      "unfinishedOlder": "The update didn't finish. Part of {app} is still an older version. Install again puts it right.",
       "again": "Install again",
-      "againNotes": "Installs this version again. The last update didn't finish, so part of HPC Hub is still older. Your work on the cluster keeps running.",
+      "againNotes": "Installs this version again. The last update didn't finish, so part of {app} is still older. Your work on the cluster keeps running.",
       "againNone": "Couldn't find this version to install again. Download it from the releases page.",
-      "restarted": "HPC Hub's window stopped and was loaded again. Your clusters, jobs and terminals kept running."
+      "restarted": "{app}'s window stopped and was loaded again. Your clusters, jobs and terminals kept running."
     },
     "backupFile": {
       "whereTitle": "Save backup",

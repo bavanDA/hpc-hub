@@ -23,7 +23,7 @@ export function UpdateDialog({ onClose }: { onClose: () => void }) {
   const version = 'version' in s ? s.version : undefined
   const notes = 'notes' in s ? s.notes : ''
   return (
-    <EDialog title={version ? t('app.update.titleVersion', { app: appName(), version }) : t('app.update.title')} icon={Download}
+    <EDialog title={version ? t('app.update.titleVersion', { app: appName(), version }) : t('app.update.title', { app: appName() })} icon={Download}
       onClose={busy ? () => {} : onClose}
       actions={s.kind === 'error'
         ? <div className="flex w-full gap-2">
@@ -35,14 +35,14 @@ export function UpdateDialog({ onClose }: { onClose: () => void }) {
               : t('app.update.updateRestart')}
           </MainButton>}>
       <div className="flex flex-col gap-3 px-5">
-        <p>{t('app.update.ready')}</p>
+        <p>{t('app.update.ready', { app: appName() })}</p>
         {notes && <p className="max-h-48 overflow-auto rounded-lg bg-soft px-3 py-2 text-sm whitespace-pre-wrap">{notes}</p>}
         <p className="text-sm text-dim">{t('app.update.keepsRunning')}</p>
         {s.kind === 'downloading' && <div className="flex flex-col gap-1.5">
           <Bar value={s.total ? s.done / s.total : 0} label={t('app.update.download')} />
           <span className="text-sm text-dim tabular-nums">{s.total ? t('app.update.of', { done: mb(s.done), total: mb(s.total) }) : mb(s.done)}</span>
         </div>}
-        {s.kind === 'installing' && <p className="text-sm text-dim">{t('app.update.restartsSoon')}</p>}
+        {s.kind === 'installing' && <p className="text-sm text-dim">{t('app.update.restartsSoon', { app: appName() })}</p>}
         {s.kind === 'error' && <p role="alert" className="flex items-start gap-2 rounded-lg bg-bad-bg px-3 py-2
           font-semibold text-bad"><TriangleAlert size={16} className="mt-0.5 shrink-0" />{s.text}</p>}
       </div>

@@ -10,15 +10,16 @@
 // version over itself from inside the app.
 import { t } from '../../i18n'
 import { call } from '../../rpc'
+import { appName } from './name'
 import { inTauri } from './platform'
 
 export type AppVersion = { version: string; fix?: number | null; build?: string }
 
 /** What to tell you, or null: the same version, or a backend that isn't a frozen one (build ""). */
 export function unfinishedNote(v: AppVersion): string | null {
-  if (v.build === undefined) return t('app.update.unfinishedOlder')
+  if (v.build === undefined) return t('app.update.unfinishedOlder', { app: appName() })
   if (!v.build || v.build === v.version) return null
-  return t('app.update.unfinished', { version: v.build })
+  return t('app.update.unfinished', { app: appName(), version: v.build })
 }
 
 let note: string | null = null
@@ -44,7 +45,7 @@ export function onUnfinished(fn: (note: string) => void): () => void {
 /** rpc.ts: the backend answered -32601 (no such method). Only the app's own window asks for methods, so a backend
  *  without one is older than the window. */
 export function missingMethod(_method: string) {
-  if (inTauri) found(t('app.update.unfinishedOlder'))  // the method is in the report's log (noteFailure)
+  if (inTauri) found(t('app.update.unfinishedOlder', { app: appName() }))  // the method is in the report's log (noteFailure)
 }
 
 export async function unfinishedUpdate(): Promise<string | null> {

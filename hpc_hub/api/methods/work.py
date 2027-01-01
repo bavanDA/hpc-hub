@@ -217,7 +217,7 @@ def opened(cluster: str, tool: str) -> dict:
     return {}
 
 
-@method("tools.work_pick")
+@method("tools.work_pick", slow=True)
 def pick(cluster: str, tool: str, choice: str) -> dict:
     """The way to sign in you picked, in the menu that waits for it. Its screen is read again before each key: they go
     only to a menu that has this choice, and Enter only once the arrow stands on it."""
@@ -230,7 +230,8 @@ def pick(cluster: str, tool: str, choice: str) -> dict:
             return {}
         before, job.picked, job.work.choices = job.work.choices, time.monotonic(), []
         try:
-            for _ in range(work.MENU_MAX + 1):
+            again = True  # a key can get lost, once
+            for _ in range(work.MENU_MAX + 2):
                 names, at = work.menu(tmux.read_on(s.ssh, "", work.read_line(tool)).stdout)
                 if choice not in names:
                     raise RuntimeError(t("backend.research.work.gone"))
@@ -244,7 +245,10 @@ def pick(cluster: str, tool: str, choice: str) -> dict:
                 until = time.monotonic() + ARROW_WAIT
                 while work.menu(tmux.read_on(s.ssh, "", work.read_line(tool)).stdout) in ((names, at), ([], 0)):
                     if time.monotonic() > until:
-                        raise RuntimeError(t("backend.research.work.gone"))
+                        if not again:
+                            raise RuntimeError(t("backend.research.work.gone"))
+                        again = False
+                        break
                     time.sleep(0.2)
             raise RuntimeError(t("backend.research.work.gone"))
         except RuntimeError:
