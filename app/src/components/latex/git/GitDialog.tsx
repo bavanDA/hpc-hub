@@ -2,7 +2,6 @@ import { ArrowDown, ArrowUp, ChevronRight, Copy } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 
 import { t } from '../../../i18n'
-import { useGo } from '../../../nav'
 import { call, type CallError } from '../../../rpc'
 import type { GitInfo } from '../../../types/latex'
 import { ReportLink } from '../../report/ReportLink'
@@ -11,8 +10,8 @@ import { Dialog } from '../../ui/Dialog'
 import { Spinner } from '../../ui/Spinner'
 import { useToast } from '../../useToast'
 import { CommitDialog } from './CommitDialog'
-import { ghDetails, ghGuide } from './github'
-import { signInWithGh } from './signIn'
+import { GhGuide } from './GhGuide'
+import { type GhDetails, ghDetails } from './github'
 import { Prop } from './Prop'
 import { lastLine, type Where } from './where'
 
@@ -21,11 +20,11 @@ const DONE = { commit: 'latex.git.gitDialog.committed', pull: 'latex.git.gitDial
 export function GitDialog({ where, before, onClose, onPulled }:
   { where: Where; before: () => Promise<boolean>; onClose: () => void; onPulled: () => void }) {
   const toast = useToast()
-  const go = useGo()
   const [info, setInfo] = useState<GitInfo | null>(null)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState('')
+  const [turnedDown, setTurnedDown] = useState<{ what: 'pull' | 'push'; gh: GhDetails } | null>(null)
   const [shown, setShown] = useState<{ hash: string; subject: string } | null>(null)
   const load = useCallback(() => {
     call<GitInfo>('latex.git_info', where).then((i) => { setInfo(i); setError('') })
@@ -36,6 +35,7 @@ export function GitDialog({ where, before, onClose, onPulled }:
   const run = async (what: 'commit' | 'pull' | 'push') => {
     if (busy || !(await before())) return
     setBusy(what)
+    setTurnedDown(null)
     try {
       await call(`latex.git_${what}`, what === 'commit' ? { ...where, message } : where)
       toast(t(DONE[what]))
@@ -45,10 +45,8 @@ export function GitDialog({ where, before, onClose, onPulled }:
     } catch (e) {
       const err = e as CallError
       const gh = ghDetails(err.kind, err.details)
-      // GitHub turned down the sign-in: sign in with gh in a terminal, then Pull or Push again
-      toast(t('latex.git.gitDialog.gitError', { error: lastLine(err.message) }), gh ? { stay: true, report: false, action: { label: ghGuide(gh).button,
-        run: () => void signInWithGh(where.cluster, go).catch((x: Error) => toast(x.message, { kind: 'error' })) } }
-        : undefined)
+      if (gh && what !== 'commit') setTurnedDown({ what, gh })  // sign in right here, then it is tried again
+      else toast(t('latex.git.gitDialog.gitError', { error: lastLine(err.message) }))
     } finally { setBusy('') }
   }
   const copy = (url: string) => navigator.clipboard.writeText(url).then(() => toast(t('common.copied')))
@@ -83,6 +81,8 @@ export function GitDialog({ where, before, onClose, onPulled }:
                 <Button className="!h-8" disabled={!!busy} onClick={() => run('push')}>
                   {busy === 'push' ? <Spinner size={14} /> : <ArrowUp size={14} />} {t('latex.git.gitDialog.push')}</Button>
               </div>
+              {turnedDown && <div className="mb-3">
+                <GhGuide cluster={where.cluster} details={turnedDown.gh} onSigned={() => void run(turnedDown.what)} /></div>}
               <div className="divide-y divide-line overflow-hidden rounded-xl bg-card shadow-[var(--shadow-card)]">
                 {info.changes.slice(0, 30).map((c) => (
                   <div key={c.path} className="flex items-center gap-3 px-4 py-2 text-sm">

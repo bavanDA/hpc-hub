@@ -12,8 +12,6 @@ import os
 import random
 import re
 import subprocess
-import time
-import types
 
 import pytest
 
@@ -293,17 +291,6 @@ def test_a_saved_versions_files_are_named_as_they_are(paper):
 def test_a_saved_version_made_before_still_lists_its_files():
     """Versions saved by an older HPC Hub carry "files: a.tex b.tex" on one line."""
     assert saved.files_of("files: a.tex b.tex \n") == ["a.tex", "b.tex"]
-
-
-def test_two_github_sign_ins_in_one_second_are_two_terminals(monkeypatch):
-    """Two sign-in terminals started in the same second get names of their own."""
-    from hpc_hub.api.methods.latex import github as gh_methods
-    ssh = types.SimpleNamespace(argv=lambda line, tty=False: [line])
-    monkeypatch.setattr(gh_methods, "hub", lambda: types.SimpleNamespace(
-        connected=lambda c: types.SimpleNamespace(ssh=ssh)))
-    monkeypatch.setattr(time, "strftime", lambda fmt, *a: "141500")
-    a, b = gh_methods.gh_sign_in("wulver"), gh_methods.gh_sign_in("wulver")
-    assert a["name"] != b["name"] and a["name"].startswith("hpchub-gh-")
 
 
 class Seen(LocalShell):

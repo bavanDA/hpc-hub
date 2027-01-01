@@ -22,14 +22,14 @@ describe('a sign-in GitHub turned down', () => {
     expect(g.button).toBe('Install gh and sign in')
     expect(g.steps.join(' ')).toContain('example/paper')
     expect(g.steps.join(' ')).toContain('no root')
-    expect(g.steps.at(-1)).toContain('Try again')
+    expect(g.steps.at(-1)).toContain('tried again')
   })
 
   it('signs in with gh when gh is not signed in', () => {
     const g = ghGuide({ gh: 'signed-out', account: '', repo: 'example/paper' })
     expect(g.button).toBe('Sign in with GitHub (gh)')
     expect(g.steps.join(' ')).toContain('not signed in')
-    expect(g.steps.join(' ')).toContain('github.com/login/device')
+    expect(g.steps.join(' ')).not.toContain('terminal')
   })
 
   it('names the account that has no access, and who can fix it', () => {

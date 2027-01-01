@@ -1,21 +1,7 @@
-"""Sign in to GitHub with gh, in a terminal on the login node, so you see its one-time code. When gh isn't on the
-cluster, its official release goes into ~/.local/bin first (no root)."""
-
-import shlex
-
-from ....agents.work import PATH_LINE
-from ....latex.github import FIND_GH
-from ....terminals import tmux
-from ...hub import hub
-from ...server import method
+"""GitHub's own gh on a cluster that doesn't have it: its official release goes into ~/.local/bin (no root)."""
 
 GH_VERSION = "2.105.0"  # when GitHub's API doesn't answer with the latest release
 RELEASES = "https://github.com/cli/cli/releases"  # gh's official builds, with their checksums
-LOGIN = "auth login --hostname github.com --git-protocol https --web"
-
-
-def _say(*lines: str) -> str:
-    return "; ".join(f"echo {shlex.quote(x)}" if x else "echo" for x in lines)
 
 
 def install_gh() -> str:
@@ -43,41 +29,3 @@ def install_gh() -> str:
         'mkdir -p "$HOME/.local/bin" && cp "$t/$f/bin/gh" "$HOME/.local/bin/gh" && chmod 755 "$HOME/.local/bin/gh";',
         'ok=$?; rm -rf "$t"; [ "$ok" = 0 ]; fi',
     ])
-
-
-def sign_in_script() -> str:
-    """What the terminal runs: gh installed if it isn't there, then gh's sign-in in the browser, then what to do
-    next. Never writes ~/.gitconfig itself; ends in a shell, so the terminal stays open to read."""
-    path = (f"if ! bash -ic 'type -t gh' >/dev/null 2>&1 </dev/null; then "
-            f"printf '\\n%s\\n' {shlex.quote(PATH_LINE)} >> ~/.bashrc && "
-            "echo 'Added ~/.local/bin to your PATH in ~/.bashrc.'; fi")
-    install = ('if [ -z "$hpchub_gh" ]; then '
-               + _say("gh, GitHub's own command line tool, is not on this cluster yet.",
-                      "Installing its official release in your home folder (~/.local/bin), no root needed:") + "; "
-               f'if {install_gh()}; then hpchub_gh="$HOME/.local/bin/gh"; echo "gh $v is installed."; {path}; '
-               f"else echo; {_say('gh did not install. The lines above say why.')}; fi; fi")
-    login = ('if [ -n "$hpchub_gh" ]; then echo; '
-             + _say("Signing in to GitHub with gh. It shows a one-time code: open https://github.com/login/device",
-                    "in your browser, type the code there and approve. (If gh asks you to press Enter to open a",
-                    "browser, press it: there is no browser here, so it shows the address instead.)", "",
-                    'If gh asks "Authenticate Git with your GitHub credentials?": Yes also makes the git you run',
-                    "yourself use gh (it changes ~/.gitconfig). HPC Hub uses gh for github.com either way.", "") + "; "
-             f'if "$hpchub_gh" {LOGIN}; then echo; '
-             + _say("Signed in. Go back to the paper in HPC Hub and press Try again.", "",
-                    "Optional: to make the git you run yourself in a terminal use gh too, run:",
-                    "  gh auth setup-git") + "; "
-             f"else echo; {_say('The sign-in did not finish. Run this again from HPC Hub, or here:')}; "
-             f"echo {shlex.quote('  gh ' + LOGIN)}; fi; fi")
-    return "; ".join(["set -o pipefail", FIND_GH.rstrip("; "), install, login, "exec bash -l"])
-
-
-@method("latex.gh_sign_in")
-def gh_sign_in(cluster: str) -> dict:
-    """A terminal on the login node that signs in to GitHub with gh (installing it first when it isn't there), for
-    the Papers' pull and push to github.com. The app's git then uses gh, and nothing else changes."""
-    s = hub().connected(cluster)
-    # tmux.stamp(): the time to the second and a random part, so two sign-ins in one second are two terminals (tmux
-    # attaches a name it already has)
-    name, title = f"hpchub-gh-{tmux.stamp()}", "Sign in to GitHub"
-    line = tmux.open_line(name, f"bash -c {shlex.quote(sign_in_script())}", title)
-    return {"argv": s.ssh.argv(line, tty=True), "name": name, "node": "", "title": title, "color": ""}

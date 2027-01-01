@@ -109,6 +109,7 @@ const files: Record<string, string> = {
 }
 const extra = ['figures/loss.png', 'figures/architecture.pdf', 'figures/stations.png', 'data/stations.csv']
 const folders = new Set<string>()
+let pushed = 0
 let tree: TreeEntry[] = []
 function retree() {
   const all = [...Object.keys(files), ...extra]
@@ -286,7 +287,13 @@ export const answers: Record<string, unknown> = {
     return { output: `[main ${git.history[0].hash}] ${message}`, left_out: [] }
   },
   'latex.git_pull': async () => { await wait(700); return 'Already up to date.' },
-  'latex.git_push': async () => { await wait(900); return 'To github.com:jdoe/sparse-downscaling.git' },
+  // ?push=signin or install: GitHub turns the first push down, to see the sign-in
+  'latex.git_push': async () => {
+    await wait(900)
+    const gh = { signin: 'signed-out', install: 'missing' }[new URLSearchParams(location.search).get('push') ?? '']
+    if (!pushed++ && gh) throw Object.assign(new Error('GitHub turned down the sign-in'), { kind: 'github-auth', details: { gh, account: '', repo: 'jdoe/sparse-downscaling' } })
+    return 'To github.com:jdoe/sparse-downscaling.git'
+  },
   'latex.git_show': ({ commit }: { commit: string }) => {
     const c = git.history.find((x) => x.hash === commit)
     return `commit ${commit}1f0e3b9a2c\nAuthor: ${c?.author} <jdoe@example.edu>\nDate:   ${c?.date}\n\n    ${

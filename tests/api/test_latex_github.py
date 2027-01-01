@@ -1,5 +1,5 @@
-"""Sign in to GitHub with gh from the Papers: the terminal's script for real, with curl and gh standing in (no
-network). jdoe and the version 9.9.9 are made up."""
+"""gh's install for the Papers' GitHub sign-in: the script for real, with curl standing in (no network). The version
+9.9.9 is made up."""
 
 import hashlib
 import io
@@ -11,35 +11,8 @@ import tarfile
 import pytest
 
 from hpc_hub.agents.work import PATH_LINE
-from hpc_hub.api.methods.latex import github
+from hpc_hub.api.methods import research
 from tests.helpers import GNU_PATH, on_linux_cluster
-
-
-class FakeSsh:
-    def argv(self, command=None, tty=False):
-        return ["ssh", "-tt", "jdoe@cluster", command]
-
-
-class FakeHub:
-    def connected(self, cluster):
-        return type("S", (), {"ssh": FakeSsh()})()
-
-
-def test_sign_in_opens_a_terminal_on_the_login_node(monkeypatch):
-    monkeypatch.setattr(github, "hub", lambda: FakeHub())
-    got = github.gh_sign_in("wulver")
-    line = got["argv"][-1]
-    assert got["title"] == "Sign in to GitHub" and got["node"] == "" and got["name"].startswith("hpchub-gh-")
-    assert "auth login --hostname github.com --git-protocol https --web" in line and "srun" not in line
-
-
-def test_the_script_never_writes_gits_settings_itself():
-    script = github.sign_in_script()
-    assert "auth login --hostname github.com --git-protocol https --web" in script
-    assert "gh auth setup-git" in script  # said, as an option
-    assert "setup-git;" not in script and ".git-credentials" not in script and "git config" not in script
-    assert script.endswith("exec bash -l")
-
 
 FAKE_GH = """#!/bin/sh
 echo "$@" >> "$HOME/gh-ran"
@@ -90,7 +63,7 @@ if [ -n "$out" ]; then cp "{files}/$f" "$out"; else cat "{files}/$f"; fi
                     (tools / name).symlink_to(src)
     path = f"{fake}:{tools}"
     (home / ".bashrc").write_text(f"export PATH={path}\n")
-    script = github.sign_in_script().replace("exec bash -l", "true")
+    script = research.gh_install_script()
     run = subprocess.run(["bash", "-c", script], env={"HOME": str(home), "PATH": path}, capture_output=True,
                          text=True, timeout=60)
     return home, run
@@ -98,13 +71,10 @@ if [ -n "$out" ]; then cp "{files}/$f" "$out"; else cat "{files}/$f"; fi
 
 @on_linux_cluster
 @pytest.mark.skipif(not _arch(), reason="gh has releases for amd64 and arm64")
-def test_the_sign_in_installs_gh_from_its_release_then_signs_in(tmp_path):
+def test_gh_is_installed_from_its_release(tmp_path):
     home, run = _run(tmp_path, _release(tmp_path))
-    out = run.stdout + run.stderr
-    assert "gh 9.9.9 is installed" in out and "Signed in. Go back to the paper" in out, out
+    assert run.stdout.splitlines()[-2:] == ["version=9.9.9", "path=added"], run.stdout + run.stderr
     assert (home / ".local/bin/gh").exists()
-    assert (home / "gh-ran").read_text().split() == ["auth", "login", "--hostname", "github.com", "--git-protocol",
-                                                     "https", "--web"]
     asked = (home / "curl-asked").read_text()
     assert f"github.com/cli/cli/releases/download/v9.9.9/gh_9.9.9_linux_{_arch()}.tar.gz" in asked
     assert PATH_LINE in (home / ".bashrc").read_text()  # a new shell finds gh in ~/.local/bin
@@ -114,5 +84,5 @@ def test_the_sign_in_installs_gh_from_its_release_then_signs_in(tmp_path):
 @pytest.mark.skipif(not _arch(), reason="gh has releases for amd64 and arm64")
 def test_a_release_that_does_not_match_its_sum(tmp_path):
     home, run = _run(tmp_path, _release(tmp_path, good=False))
-    assert "gh did not install" in run.stdout and "Signed in" not in run.stdout
-    assert not (home / ".local/bin/gh").exists() and not (home / "gh-ran").exists()
+    assert run.stdout.splitlines()[-1] == "failed=sum"
+    assert not (home / ".local/bin/gh").exists()

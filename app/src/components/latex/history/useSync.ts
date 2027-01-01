@@ -18,8 +18,8 @@ import { useJob } from './useJob'
 // where: your branch follows one with another name, so the push asks where it goes
 type Run = { id: string; push: boolean; error: string; gh?: GhDetails | null; where?: PushWhere | null }
 
-// A push or Get the latest that GitHub turned down, kept while you sign in with gh in Terminals: back on the paper
-// it is shown again, with Try again
+// A push or Get the latest that GitHub turned down, kept while you look at something else: back on the paper it is
+// shown again, with the sign-in and Try again
 const failed = new Map<string, Run>()
 const key = (w: Where) => `${w.cluster}:${w.folder}`
 
@@ -48,7 +48,7 @@ export function useSync({ where, commits, onSave, onPause, onFiles, refresh, set
   const [pulled, setPulled] = useState<Set<string>>(new Set())
   const before = useRef<HCommit[]>([])
   const shown = useRef(run)
-  useEffect(() => {  // back from signing in with gh: the push that GitHub turned down, with Try again
+  useEffect(() => {  // back on the paper: the push that GitHub turned down, with Try again
     if (shown.current) { shown.current = null; setSel({ kind: 'sync' }) }
   }, [setSel])
 

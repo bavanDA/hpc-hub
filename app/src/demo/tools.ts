@@ -139,7 +139,6 @@ export const answers: Record<string, unknown> = {
     return started(`hpchub-${agent}-123456-${now}`, `${a.name} · ${label || folder.split('/').pop() || folder}`,
       colors[agent])
   },
-  'latex.gh_sign_in': () => started(`hpchub-gh-${now}`, 'Sign in to GitHub', ''),
   // named by its folder, as the backend names it (the prompt stays off the tab's command line)
   'tools.ask_start': ({ folder, out }: { folder: string; out: string }) =>
     started(`hpchub-ask-123456-${now}`, `Ask all · ${folder.replace(/\/+$/, '').split('/').pop() || folder}`,
