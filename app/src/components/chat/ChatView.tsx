@@ -868,14 +868,17 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     setCodexPick(pick)
     send(line).catch((e: Error) => { setCodexPick({}); fail(e) })
   }
+  // a model the list doesn't have: its levels aren't known, so none of another model's are offered
+  const codexLevels = effortChoices(codexNow ? codexList.find((x) => x.slug === codexNow) : codexList[0])
   const codexMenus = codexList.length > 0 && <>
     <Menu label={t('terminals.chat.view.model')} value={codexNow} choices={modelChoices(codexList, codexNow)} note={t('terminals.chat.view.sends', { command: '/model', who })}
       onPick={(v) => {
         const m = codexList.find((x) => x.slug === v)
         if (m) codexGo(modelLine(m, codexEffort), { model: v })
       }} />
-    <Menu label={t('terminals.chat.view.effort')} value={codexEffort} choices={effortChoices(codexList.find((x) => x.slug === codexNow) ?? codexList[0])}
-      note={t('terminals.chat.view.sends', { command: '/model', who })} onPick={(v) => codexGo(effortLine(v), { effort: v })} />
+    {codexLevels.length > 0 && (
+      <Menu label={t('terminals.chat.view.effort')} value={codexEffort} choices={codexLevels}
+        note={t('terminals.chat.view.sends', { command: '/model', who })} onPick={(v) => codexGo(effortLine(v), { effort: v })} />)}
   </>
   const codexModel = (
     <button type="button" aria-disabled={codexBusy} onClick={() => {
@@ -886,7 +889,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
         ${phone ? 'h-9 px-3' : 'h-8 px-2.5'}`}>
       <span className="text-dim">{t('terminals.chat.view.model')}</span>
       <b className="font-semibold">{codexSays || 'ChatGPT'}</b>
-      {shownUsing.effort && <><span className="text-dim">·</span><b className="font-semibold">{shownUsing.effort}</b></>}
+      {(shownUsing.effort ?? used.effort) && <><span className="text-dim">·</span><b className="font-semibold">{shownUsing.effort ?? used.effort}</b></>}
       <ChevronDown size={12} className="text-dim" />
     </button>
   )

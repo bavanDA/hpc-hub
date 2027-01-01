@@ -294,6 +294,7 @@ WRITES_NO = 'while [ $# -gt 0 ]; do [ "$1" = -o ] && echo no > "$2"; shift; done
 
 
 @pytest.mark.parametrize("curl,why", [("return 7", "net"), ("return 6", "net"), ("return 28", "net"),
+                                      ("return 18", "net"), ("return 23", "save"),
                                       ("return 22", "download"), (WRITES_NO, "sum")])
 def test_a_gh_that_cant_be_installed_says_why_and_the_old_one_stays(home, curl, why):
     gh = home / ".local/bin/gh"

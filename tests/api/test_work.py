@@ -271,8 +271,6 @@ def test_a_menu_of_ways_to_sign_in_is_offered():
     assert got["step"] == "run" and not got["lines"]
     assert work.read("cursor", said(*GROK, "Opening your browser"))["choices"] == []  # picked already
     assert work.read("cursor", said("Select ↑/↓"))["choices"] == []
-    assert work.pick_line("cursor", 1).count("Down") == 1 and "Up" not in work.pick_line("cursor", 1)
-    assert work.pick_line("cursor", -2).count("Up") == 2
 
 
 @linux
@@ -283,6 +281,7 @@ while :; do
   printf '\033[H\033[2J'; echo "Choose a sign-in method"
   for i in 0 1; do
     [ $i = $at ] && m='▶' || m=' '; [ $i = 0 ] && n='Grok Build' || n=Grok; echo "$m Sign in with $n"
+    [ $i = 0 ] && echo "  For teams"
   done
   echo "Select ↑/↓ | Continue Enter | Cancel Esc"
   IFS= read -rsn1 k
@@ -297,10 +296,13 @@ echo "picked $at"; echo "Open https://accounts.x.ai/device?picked=$at"; sleep 30
         if got := methods.look("wulver", "cursor")["choices"]:
             break
         time.sleep(0.1)
-    assert got == ["Sign in with Grok Build", "Sign in with Grok"]
+    assert got == ["Sign in with Grok Build", "For teams", "Sign in with Grok"]  # a line of words looks like one
     with pytest.raises(RuntimeError):
         methods.pick("wulver", "cursor", "Something else")
+    with pytest.raises(RuntimeError):
+        methods.pick("wulver", "cursor", "For teams")  # the arrow never stands there: no Enter
     methods.pick("wulver", "cursor", "Sign in with Grok")
+    assert methods.pick("wulver", "cursor", "Sign in with Grok") == {}  # clicked twice
     got = until("signin", "cursor")
     assert got["url"] == "https://accounts.x.ai/device?picked=1" and got["choices"] == []
     assert here.ssh.on_login("tmux kill-server").returncode == 0

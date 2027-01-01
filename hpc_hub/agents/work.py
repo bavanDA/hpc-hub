@@ -155,11 +155,9 @@ def menu(text: str) -> tuple[list[str], int]:
     return [], 0
 
 
-def pick_line(tool: str, moves: int) -> str:
-    """The keys that go from the arrow to your pick, a moment apart, then Enter."""
-    target = shlex.quote("=" + SESSION + tool + ":")
-    keys = ["Down" if moves > 0 else "Up"] * abs(moves) + ["Enter"]
-    return " && sleep 0.15 && ".join(f"tmux send-keys -t {target} {k}" for k in keys)
+def key_line(tool: str, key: str) -> str:
+    """One key for its menu, and a moment for it to draw the next screen."""
+    return f"tmux send-keys -t {shlex.quote('=' + SESSION + tool + ':')} {key} && sleep 0.2"
 
 
 def offline(lines: list[str]) -> bool:

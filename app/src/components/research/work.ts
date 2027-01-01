@@ -73,7 +73,8 @@ function poll(cluster: string, tool: string, round: number, lost = 0) {
   call<Work>('tools.work', { cluster, tool }).then((w) => {
     if (!mine()) return  // cancelled or begun again meanwhile
     if (w.step === 'done') { set(key, null); ends.get(key)?.(w.kind); return }
-    if (w.step === 'signin' && all.get(key)?.step !== 'signin') turns.get(key)?.()
+    const waits = (x?: Work) => x?.step === 'signin' || !!x?.choices?.length
+    if (waits(w) && !waits(all.get(key))) turns.get(key)?.()
     set(key, w)
     if (w.step === 'fail') fails.get(key)?.(w.error)
     else timers.set(key, setTimeout(() => poll(cluster, tool, round), 1000))

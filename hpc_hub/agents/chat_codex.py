@@ -684,7 +684,7 @@ def used(lines: list[dict]) -> dict:
     isn't there while Codex works, asks, or has ended (2027-01-01 report: "why doesn't it show what model")."""
     for d in reversed(lines):
         if d.get("type") == "turn_context" and d["payload"].get("model"):
-            return {k: d["payload"][k] for k in ("model", "effort") if d["payload"].get(k)}
+            return {"model": d["payload"]["model"], "effort": d["payload"].get("effort") or ""}
     return {}
 
 

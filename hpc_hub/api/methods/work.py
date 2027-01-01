@@ -218,19 +218,31 @@ def opened(cluster: str, tool: str) -> dict:
 
 @method("tools.work_pick")
 def pick(cluster: str, tool: str, choice: str) -> dict:
-    """The way to sign in you picked, in the menu that waits for it. Its screen is read again first: the keys go only to
-    a menu that has this choice now."""
+    """The way to sign in you picked, in the menu that waits for it. Its screen is read again before each key: they go
+    only to a menu that has this choice, and Enter only once the arrow stands on it."""
     s = hub().connected(cluster)
     with _turn(cluster, tool):
         job = _jobs.get((cluster, tool))
         if not job or not job.session:
             raise RuntimeError(t("backend.research.work.gone"))
-        names, at = work.menu(tmux.read_on(s.ssh, "", work.read_line(tool)).stdout)
-        if choice not in names:
+        if time.monotonic() - job.picked < PICKED:  # a second click: the first one is on its way
+            return {}
+        before, job.picked, job.work.choices = job.work.choices, time.monotonic(), []
+        try:
+            for _ in range(work.MENU_MAX + 1):
+                names, at = work.menu(tmux.read_on(s.ssh, "", work.read_line(tool)).stdout)
+                if choice not in names:
+                    raise RuntimeError(t("backend.research.work.gone"))
+                to = names.index(choice)
+                if to == at:
+                    tmux.run(s.ssh, work.key_line(tool, "Enter"))
+                    job.picked = time.monotonic()
+                    return {}
+                tmux.run(s.ssh, work.key_line(tool, "Down" if to > at else "Up"))
             raise RuntimeError(t("backend.research.work.gone"))
-        tmux.run(s.ssh, work.pick_line(tool, names.index(choice) - at))
-        job.picked, job.work.choices = time.monotonic(), []
-    return {}
+        except RuntimeError:
+            job.picked, job.work.choices = -1e9, before
+            raise
 
 
 @method("tools.work_code")

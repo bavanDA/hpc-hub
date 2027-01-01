@@ -36,10 +36,11 @@ it('says what failed on the cluster, and gives up after ten minutes without an a
 })
 
 it('a picked way to sign in goes to the cluster, and one that is refused is said', async () => {
-  const failed = vi.fn()
+  const failed = vi.fn(), yourTurn = vi.fn()
   looks = [() => Promise.resolve({ ...W, choices: ['One', 'Two'] })]
-  startWork('wulver', 'cursor', 'signin', () => {}, undefined, failed)
+  startWork('wulver', 'cursor', 'signin', () => {}, yourTurn, failed)
   await vi.advanceTimersByTimeAsync(10)
+  expect(yourTurn).toHaveBeenCalledOnce()
   call.mockImplementation((m: string) => (m === 'tools.work_pick' ? Promise.reject(new Error('gone')) : Promise.resolve(W)))
   pickWay('wulver', 'cursor', 'Two')
   await vi.advanceTimersByTimeAsync(10)

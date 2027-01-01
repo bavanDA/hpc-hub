@@ -35,8 +35,9 @@ def install_gh() -> str:
         'echo "  $u/$f.tar.gz"; why=save; t=$(mktemp -d) &&',
         '{ why=download; curl -fsSL --connect-timeout 15 -o "$t/$f.tar.gz" "$u/$f.tar.gz" &&',
         'curl -fsSL --connect-timeout 15 -o "$t/sums" "$u/gh_${v}_checksums.txt" ||',
-        # curl's own numbers: no such host (5, 6), no connection (7), no answer in time (28), cut off (35, 52, 56)
-        '{ case $? in 5|6|7|28|35|52|56) why=net;; esac; false; }; } &&',
+        # curl's own numbers: no such host (5, 6), no connection (7), no answer in time (28), cut off (18, 35, 52, 56);
+        # 23: the file can't be written
+        '{ case $? in 5|6|7|18|28|35|52|56) why=net;; 23) why=save;; esac; false; }; } &&',
         '{ why=sum; ( cd "$t" && grep " $f.tar.gz$" sums | sha256sum -c --quiet - ); } &&',
         '{ why=save; tar -xzf "$t/$f.tar.gz" -C "$t"; } &&',
         'mkdir -p "$HOME/.local/bin" && cp "$t/$f/bin/gh" "$HOME/.local/bin/gh" && chmod 755 "$HOME/.local/bin/gh";',
