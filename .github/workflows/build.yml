@@ -167,6 +167,8 @@ jobs:
       - name: Window shell tests
         if: runner.os == 'Linux'
         working-directory: app/src-tauri
+        env:
+          HPC_HUB_TEST_APP: ${{ env.VITE_TEST_APP }}
         run: |
           mkdir -p vpn  # tauri.linux.conf.json ships it; the VPN tunnel goes in below
           cargo test --locked --lib

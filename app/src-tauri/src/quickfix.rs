@@ -402,7 +402,9 @@ mod tests {
     #[test]
     fn the_key_is_the_update_key() {
         let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        assert_eq!(conf["plugins"]["updater"]["pubkey"].as_str(), Some(PUBKEY));
+        let key = conf["plugins"]["updater"]["pubkey"].as_str();
+        // HPC Hub Dev has an update key of its own, and takes no quick fixes (build.yml, "A test build's own name")
+        assert_eq!(key == Some(PUBKEY), !crate::testapp::TEST_APP, "{key:?}");
     }
 
     #[test]
