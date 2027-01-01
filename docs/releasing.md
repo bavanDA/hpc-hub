@@ -145,9 +145,10 @@ The installed app gets its updates from files with the version in their names; t
 The installers are also there without a version, for the links in the README.
 
 The workflow never makes the `dev-build` release, because an immutable one could not be updated (see
-[Immutable releases](#immutable-releases)). Make it once, while that setting is off:
+[Immutable releases](#immutable-releases)). Make it once, while that setting is off. Its target is a
+commit, not the branch: OpenSSF Scorecard would rate `dev` as a release branch.
 
-    gh release create dev-build -R bavanDA/hpc-hub --target dev --prerelease --latest=false --title "HPC Hub Dev" --notes "The app built from dev."
+    gh release create dev-build -R bavanDA/hpc-hub --target "$(git rev-parse origin/dev)" --prerelease --latest=false --title "HPC Hub Dev" --notes "The app built from dev."
 
 ### Immutable releases
 
