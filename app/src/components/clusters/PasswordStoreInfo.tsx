@@ -19,6 +19,10 @@ const NAMES: Record<Exclude<PasswordStore, 'phone' | 'none'>, TextKey> = {
   windows: 'clusters.passwordStore.windows',
 }
 
+/** The store by its name, for a line of text. */
+export const storeName = (store: PasswordStore) =>
+  t(store === 'phone' || store === 'none' ? 'clusters.passwordStore.phoneFile' : NAMES[store] ?? NAMES['gnome-keyring'])
+
 /** The note's four lines for this store: on the phone the encrypted file has no name of its own. */
 export function storeLines(store: PasswordStore): string[] {
   if (store === 'none') return [t('clusters.passwordStore.noKeyring')]

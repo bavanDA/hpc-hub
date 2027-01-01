@@ -3,7 +3,7 @@ import { failure } from '../rpc'
 import type { Profile } from '../types/clusters'
 import { demoCluster } from './clusters'
 import { agentInstalled } from './research'
-import type { AgentInfo, Chat, Chats, Opened, Started, ToolSetup, VsFound, VsStarted, VsStatus } from '../types/tools'
+import type { AgentInfo, Chat, Chats, KeyState, Opened, Started, ToolSetup, VsFound, VsStarted, VsStatus } from '../types/tools'
 
 const now = Math.floor(Date.now() / 1000)
 const profile: Profile = { cpus: 4, mem_gb: 16, time: '04:00:00', partition: 'general', account: 'mygroup', qos: '',
@@ -99,7 +99,25 @@ function vscodeStatus({ job }: { job: string }): VsStatus {
     follow: follow(job) }
 }
 
+// The API key on this computer: none at first, then one tab that uses it
+let keySaved = false
+let keyTabs: KeyState['tabs'] = []
+const keyState = (): KeyState => ({ saved: keySaved, store: 'gnome-keyring', tabs: keyTabs })
+const keyAnswers = {
+  'agent_keys.state': keyState,
+  'agent_keys.save': ({ key }: { key: string }) => {
+    if (!key.startsWith('sk-ant-')) throw failure('This does not look like an Anthropic API key. It starts with sk-ant-.')
+    keySaved = true
+    keyTabs = [{ cluster: 'wulver', tab: 'hpchub-claude-123456-a1b2c3d4', title: 'Claude · heatwave', spent: 0.42,
+      dollars: 5, ends: now + 6 * 3600, over: '' }]
+    return keyState()
+  },
+  'agent_keys.forget': () => { keySaved = false; keyTabs = []; return keyState() },
+  'agent_keys.stop': ({ tab }: { tab: string }) => { keyTabs = keyTabs.filter((x) => x.tab !== tab); return keyState() },
+}
+
 export const answers: Record<string, unknown> = {
+  ...keyAnswers,
   'tools.setup': setup,
   'tools.chats': chats,
   'tools.chats_cached': () => null,

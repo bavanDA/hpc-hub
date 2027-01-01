@@ -1152,7 +1152,8 @@
       "gnomeKeyring": "GNOME Keyring",
       "kwallet": "KWallet",
       "keychain": "Keychain",
-      "windows": "Windows Credential Manager"
+      "windows": "Windows Credential Manager",
+      "phoneFile": "this phone's encrypted file"
     },
     "queuePickers": {
       "queue": "Queue",
@@ -4234,7 +4235,30 @@
       "newChat": "New chat",
       "start": "Start",
       "where": "Where should it work?",
-      "another": "Another folder…"
+      "another": "Another folder…",
+      "key": {
+        "title": "Use an API key that stays on this computer",
+        "sub": "For Anthropic API keys. Claude runs on the cluster, and HPC Hub adds the key here, so the key is never on the cluster. Keep HPC Hub open and connected.",
+        "summary": "API key on this computer, up to ${dollars}",
+        "field": "Anthropic API key",
+        "save": "Save the key",
+        "saving": "Saving…",
+        "where": "It is kept in {store}. You pay Anthropic for what Claude uses.",
+        "saved": "Key saved in {store}",
+        "savedSub": "HPC Hub sends it to Anthropic only.",
+        "remove": "Remove",
+        "dollars": "Stop after",
+        "dollarsUnit": "dollars",
+        "dollarsNote": "Worked out from Anthropic's prices. Answers that are being written still finish.",
+        "hours": "Ends after",
+        "hoursUnit": "hours",
+        "hoursNote": "Disconnect ends it too. A lost connection only pauses it.",
+        "using": "Using the key now",
+        "used": "About ${spent} of ${dollars} used. Ends at {when}.",
+        "usedUp": "Used the ${dollars} you allowed.",
+        "stop": "Stop",
+        "failed": "Could not read the saved key: {error}"
+      }
     }
   },
   "latex": {
@@ -8731,6 +8755,27 @@
       "portTaken": "Port {port} on this server is in use, maybe by another person's sign-in, and the web page needs it to come back. So the sign-in goes on as with --paste.",
       "portNoIpv6": "IPv6 is off on this server, and the web page needs it to come back. So the sign-in goes on as with --paste.",
       "portFailed": "The web page can't come back to port {port} on this server ({why}). So the sign-in goes on as with --paste."
+    },
+    "agentKey": {
+      "badKey": "This does not look like an Anthropic API key. It starts with sk-ant-.",
+      "noKeyring": "This computer has no keyring to keep the key in, so it was not saved. On Linux, install GNOME Keyring or KWallet.",
+      "noKey": "No Anthropic API key is saved on this computer. Add one in the settings of the start window.",
+      "badLimits": "Choose whole numbers: 1 to {dollars} dollars and 1 to {hours} hours.",
+      "linking": "Connecting Claude on {cluster} to the key on this computer…",
+      "noLink": "Claude was not started: it could not be connected to the key on this computer. {why}",
+      "noAnswerThere": "The cluster's computer did not answer. It needs Python 3.",
+      "notWritten": "Claude was not started: a file it needs could not be written on the cluster. {error}",
+      "noPass": "This tab can't use the API key any more. Press Restart in HPC Hub to go on with this chat.",
+      "notAllowed": "HPC Hub only passes on messages to Claude. This request was something else.",
+      "busy": "Many requests at once. HPC Hub lets the next one through in a moment.",
+      "noAnswer": "Your computer could not reach Anthropic. Check its internet connection.",
+      "keyRefused": "Anthropic did not accept the API key saved on your computer. Save a new one in HPC Hub.",
+      "over": {
+        "stopped": "You stopped this tab's use of the API key. Press Restart in HPC Hub to go on with this chat.",
+        "time": "The time you gave this tab for the API key is over. Press Restart in HPC Hub to go on with this chat.",
+        "money": "This tab has used the ${dollars} you allowed. Press Restart in HPC Hub to go on with this chat with a new limit."
+      },
+      "away": "HPC Hub is not connected to this cluster right now. Open it on your computer: the API key is there."
     }
   }
 }

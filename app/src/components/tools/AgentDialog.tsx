@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { t } from '../../i18n'
 import { useGo } from '../../nav'
 import { call } from '../../rpc'
-import type { AgentInfo, Chats, ToolSetup } from '../../types/tools'
+import type { AgentInfo, Chats, KeyChoice, ToolSetup } from '../../types/tools'
 import { shortName } from '../clusters/loginCopy'
 import { noSlurm } from '../clusters/server'
 import { useClusters } from '../clusters/store'
@@ -25,6 +25,7 @@ export function AgentDialog({ setup, agent: a, project = '', onClose, onBack }:
   const [options, setOptions] = useState<Record<string, string>>(
     () => Object.fromEntries(a.options.map((o) => [o.key, String(s[o.key] ?? '')])))
   const shownOptions = useLiveAgentOptions(setup.connected ? setup.id : '', a.id, a.options, options.model ?? '')
+  const [key, setKey] = useState<KeyChoice>({ here: s.key_here ?? false, dollars: s.key_dollars ?? 5, hours: s.key_hours ?? 8 })
   const [task, setTask] = useState('')
   const [profile, setProfile] = useState(a.profile)
   const [fits, setFits] = useState(true)
@@ -50,7 +51,8 @@ export function AgentDialog({ setup, agent: a, project = '', onClose, onBack }:
   const run = (where: string, chatId: string, label = '') => {
     onClose()
     startAgent(setup.id, { agent: a.id, name: a.name, folder: where, chat_id: chatId, label, task: task.trim(),
-      options, new_node: newNode && !bare, remote_control: remote, profile: asks ? sendable(profile) : null }, go)
+      options, new_node: newNode && !bare, remote_control: remote, profile: asks ? sendable(profile) : null,
+      ...(a.id === 'claude' && { key }) }, go)
   }
 
   const title = project ? t('terminals.tools.agent.titleIn', { agent: a.name, folder: basename(project) })
@@ -63,7 +65,7 @@ export function AgentDialog({ setup, agent: a, project = '', onClose, onBack }:
   const folders = [...new Set([project || s.workdir || '~', ...list.map((c) => short(c.cwd, home) || '~')])].slice(0, 5)
   const x: StartState = { setup, agent: a, title, home, folder, setFolder, folders, chats: list, loading: !chats && !error, status,
     task, setTask, options: shownOptions, values: options, setValue: (key, v) => setOptions({ ...options, [key]: v }),
-    remote, setRemote, bare, newNode, setNewNode, asks, profile, setProfile, fits, setFits, onClose, onBack,
+    remote: remote && !key.here, setRemote, key, setKey, bare, newNode, setNewNode, asks, profile, setProfile, fits, setFits, onClose, onBack,
     start: (where, chat) => run(where, chat?.id ?? '', chat?.name.slice(0, 40)) }
   return <DesignA x={x} />
 }
