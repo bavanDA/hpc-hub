@@ -571,8 +571,12 @@ jobs:
         # latest.json last: an app that reads it finds the files it names. An offer may be a little old, so the files
         # of the two builds before this one stay
         run: |
-          names() { gh release view dev-build --json assets --jq '.assets[].name' | { grep -E '^HPC-Hub-Dev_[0-9.]+-dev[.][0-9]+_' || true; }; }
-          newest=$({ names | cut -d_ -f2; echo "$V"; } | sort -V | tail -n 1)
+          names() {  # the files with a version in their names; no answer from GitHub ends the step
+            local all; all=$(gh release view dev-build --json assets --jq '.assets[].name') || return 1
+            grep -E '^HPC-Hub-Dev_[0-9.]+-dev[.][0-9]+_' <<< "$all" || true
+          }
+          names=$(names)
+          newest=$({ cut -d_ -f2 <<< "$names"; echo "$V"; } | sort -V | tail -n 1)
           if [ "$newest" != "$V" ]; then  # an old run, started again
             echo "::error::$newest is there, and newer than $V. Start a new build"; exit 1
           fi
