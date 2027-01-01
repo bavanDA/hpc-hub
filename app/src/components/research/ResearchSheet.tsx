@@ -148,7 +148,7 @@ function WorkRow({ cluster, place, tool, icon, name, line, installed, signIn = f
   const button = (label: string, kind: WorkKind) => <EButton small onClick={() => start(kind)}>{label}</EButton>
   return (
     <ToolRow icon={icon} name={name} line={work ? workLine(work) : line}
-      below={work && <WorkPanel cluster={cluster} tool={tool} name={name} place={place} work={work} onAgain={start} onEnd={ended} />}>
+      below={work && <WorkPanel cluster={cluster} tool={tool} name={name} place={place} work={work} onAgain={start} onEnd={ended} onFail={failed} />}>
       {!work && <>
         {!installed && button(t('terminals.research.sheet.install'), 'install')}
         {signIn && button(t('terminals.research.sheet.signIn'), 'signin')}

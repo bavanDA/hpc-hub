@@ -7,13 +7,13 @@ import { Field } from '../e/Field'
 import { copyText } from '../terminals/xterm'
 import { cancelWork, giveCode, openSignIn, startWork, type Work, type WorkKind } from './work'
 
-export function WorkPanel({ cluster, tool, name, place, work: w, onAgain, onEnd }:
-  { cluster: string; tool: string; name: string; place: string; work: Work; onAgain: (kind: WorkKind) => void; onEnd: (kind: WorkKind) => void }) {
+export function WorkPanel({ cluster, tool, name, place, work: w, onAgain, onEnd, onFail }:
+  { cluster: string; tool: string; name: string; place: string; work: Work; onAgain: (kind: WorkKind) => void; onEnd: (kind: WorkKind) => void; onFail: (why: string) => void }) {
   const [details, setDetails] = useState(false)
   const [code, setCode] = useState('')
   const [copied, setCopied] = useState(false)
   const cancel = () => cancelWork(cluster, tool)
-  const again = () => (w.kind === 'signout' ? startWork(cluster, tool, w.kind, onEnd) : onAgain(w.kind))
+  const again = () => (w.kind === 'signout' ? startWork(cluster, tool, w.kind, onEnd, undefined, onFail) : onAgain(w.kind))
   const log = details && w.lines.length > 0 && (
     <pre className="mt-3 max-h-40 overflow-auto rounded-lg bg-inset p-3 font-mono text-xs whitespace-pre-wrap">{w.lines.join('\n')}</pre>)
   const show = w.lines.length > 0 && (

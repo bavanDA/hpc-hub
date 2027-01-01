@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from hpc_hub.connect import vpn_helper
+from hpc_hub.connect import vpn, vpn_helper
 from hpc_hub.connect.vpn import VpnError
 from hpc_hub.core import reset
 from hpc_hub.core.config import ClusterConfig
@@ -55,8 +55,33 @@ def test_uninstalling_a_test_build_leaves_the_apps_own_files(tmp_path, monkeypat
 def test_a_test_build_never_replaces_the_apps_vpn_helper(monkeypatch):
     monkeypatch.setattr(vpn_helper, "TEST_APP", True)
     monkeypatch.setattr(vpn_helper, "installed_version", lambda a=None: "1")
-    vpn = object.__new__(vpn_helper.HelperVpn)
-    vpn.cfg = ClusterConfig(id="yale", name="Yale")
-    vpn.cfg.vpn.gateway, vpn.cfg.vpn.split_tunnel, vpn.address = "vpn.example.edu", False, ""
+    mine = helper_vpn()
     with pytest.raises(VpnError, match="test build"):
-        vpn.ensure_profile()
+        mine.ensure_profile()
+    monkeypatch.setattr(vpn_helper, "run_elevated", lambda args: pytest.fail("it asked for permission"))
+    monkeypatch.setattr(vpn_helper, "installed_version", lambda a=None: vpn_helper.VERSION)
+    with pytest.raises(VpnError, match="test build"):  # the same version, for one more server
+        vpn_helper.install(["vpn.example.edu"])
+
+
+def helper_vpn():
+    mine = object.__new__(vpn_helper.HelperVpn)
+    mine.cfg = ClusterConfig(id="yale", name="Yale")
+    mine.cfg.vpn.gateway, mine.cfg.vpn.split_tunnel, mine.address = "vpn.example.edu", False, ""
+    return mine
+
+
+def test_a_test_build_starts_no_second_whole_computer_vpn(monkeypatch):
+    asked = []
+    monkeypatch.setattr(vpn_helper, "TEST_APP", True)
+    monkeypatch.setattr(vpn_helper, "installed_version", lambda a=None: vpn_helper.VERSION)
+    monkeypatch.setattr(vpn_helper, "request", lambda m, **k: asked.append(m["name"]) or {"ok": True, "state": "up"})
+    with pytest.raises(VpnError, match="Disconnect it there"):
+        helper_vpn().ensure_profile()
+    assert asked == ["yale"]
+    monkeypatch.setattr(vpn, "TEST_APP", True)
+    nm = vpn.Vpn(helper_vpn().cfg, print)
+    said = subprocess.CompletedProcess([], 0, "lo\nHPC Hub - Yale\n", "")
+    monkeypatch.setattr(nm, "_nmcli", lambda *a, **k: said)
+    with pytest.raises(VpnError, match="Disconnect it there"):
+        nm.ensure_profile()
