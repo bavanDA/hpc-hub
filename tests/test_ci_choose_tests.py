@@ -501,6 +501,12 @@ def test_dev_runs_the_chosen_tests_and_main_every_one():
     assert test.count("choose_tests.py --list HEAD^1 HEAD") == 1 and "        default: false\n" in test
     assert "    branches: [dev]\n" in dev and "      quick: true\n" in dev
     # its checks have names of their own: one that is skipped there never stands for one that main requires
-    assert re.findall(r"\n  ([\w-]+):\n", dev[dev.index("\njobs:"):]) == ["quick", "dev-tests", "nightly"]
-    assert "if: ${{ always() && github.event_name == 'pull_request' }}" in dev
-    assert dev.count("actions: write") == 1 and dev.index("actions: write") > dev.index("\n  nightly:")
+    assert re.findall(r"\n  ([\w-]+):\n", dev[dev.index("\njobs:"):]) == ["quick", "dev-tests"]
+    assert "if: ${{ always() }}" in dev and "write" not in dev and "schedule" not in dev
+    assert "--ref dev" in (flows / "nightly.yml").read_text(encoding="utf-8")
+
+
+def test_a_test_with_an_odd_name_makes_all_tests_run(tree):
+    """--list has one name a line, and pytest takes a line as an argument."""
+    got, why = ct.choose(tree, [*TREE, "tests/a\n-k=none/test_x.py"], [("M", "hpc_hub/a/mid.py")])
+    assert "no name for a list" in why and {"tests/a/test_top.py"} < got

@@ -104,7 +104,7 @@ its screens in `app/src/components/`.
 | --- | --- | --- |
 | Contains | New work that passed its checks | Work that people also tested by hand. Every release is built from it |
 | Gets pull requests from | Your branch or fork | `dev` |
-| Tests on the pull request | Code style, screen tests and the backend tests that the change needs, on Linux | Every test on every system |
+| Tests on the pull request | Code style, screen tests and the backend tests that the change needs, on Linux. The real app also runs on Windows | Every test on every system |
 | Approval | Not required | One reviewer, after the manual tests |
 
 Every test also runs on `dev` each night.

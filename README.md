@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/tour.gif" alt="A short tour of HPC Hub: Clusters, Add a server, Jobs, a chat with Claude, Files and Usage" width="1000">
+  <img src="docs/screenshots/tour.gif" alt="A short tour of HPC Hub: sign in, get a compute node, chat with Claude, update a tool, files, jobs and usage" width="1000">
 </p>
 
 HPC Hub is a free desktop app for people who use university and research clusters. It signs you in, gets a compute node

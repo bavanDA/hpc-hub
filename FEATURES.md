@@ -67,7 +67,7 @@ ends.
   uv, Conda and each AI agent. Install gh (checked against GitHub's checksums) and sign in with a code, install Lean or
   uv, sign out of an agent, or uninstall it with or without its sign-in. Chats always stay.
 
-<p align="center"><img src="docs/screenshots/terminals.png" alt="Terminal sessions on two clusters" width="720"></p>
+<p align="center"><img src="docs/screenshots/terminals.png" alt="A chat with Claude on a compute node, beside the other sessions" width="720"></p>
 
 ## Projects
 
