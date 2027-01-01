@@ -95,9 +95,8 @@ function progress({ cluster, tool }: { cluster: string; tool: string }): Work {
   if (j.kind === 'install' || j.kind === 'update') j.lines = STEPS.slice(0, 1 + Math.floor(j.percent / 25))
   if (j.percent < 100) return { ...j }
   if (j.kind !== 'signin') finish(cluster, tool, j.kind)
-  const d = get(cluster)
   const asks = j.kind === 'signin' || (j.kind === 'install' && tool !== 'lean' && tool !== 'uv'
-    && !(tool === 'gh' ? d.gh : find(cluster, tool)).signed_in)
+    && (tool === 'gh' || !find(cluster, tool).signed_in))
   if (asks) Object.assign(j, { kind: 'signin', step: 'signin', paste: PASTE.includes(tool), code: PASTE.includes(tool) ? '' : 'KX7P-2MQD', url: 'https://example.com/sign-in', waiting: false })
   else j.step = 'done'
   return { ...j }

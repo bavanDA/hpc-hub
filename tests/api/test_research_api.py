@@ -118,6 +118,8 @@ def test_gh_sign_in_answers_the_code(ssh):
     assert research.gh_login_poll("wulver") == {"state": "waiting"}
     ssh.answer = "user=jdoe\ntoken=yes\nlast=✓ Logged in as jdoe\n"
     assert research.gh_login_poll("wulver") == {"state": "done", "user": "jdoe"}
+    ssh.answer = "user=jdoe\ntoken=yes\nexit=1\nlast=error: the code ran out\n"  # an older one stays
+    assert research.gh_login_poll("wulver") == {"state": "failed", "message": "error: the code ran out"}
     ssh.answer = "user=\nlast=error: expired_token gho_abcdef\n"
     got = research.gh_login_poll("wulver")
     assert got["state"] == "failed" and "gho_" not in got["message"]

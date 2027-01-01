@@ -4480,6 +4480,8 @@
         "signIn": "Sign in with GitHub (gh)",
         "setupGit": "Optional: run {command} in a terminal on the cluster, and the git you run yourself uses gh for github.com too (it adds gh to {file}). HPC Hub uses gh without it.",
         "back": "Once you are signed in, it is tried again.",
+        "signedIn": "You are signed in to GitHub",
+        "again": "Try again",
         "thisRepo": "this repository",
         "yourAccount": "your account",
         "turnedDown": "GitHub turned down the sign-in git has on the cluster for {repo}.",
@@ -4488,7 +4490,7 @@
         "signInHere": "Sign in with gh here: HPC Hub then uses it for github.com.",
         "noAccessTitle": "{who} has no access to {repo}",
         "noAccess": "gh is signed in to GitHub as {who}, and GitHub says {who} can't reach {repo}.",
-        "askOwner": "Ask the owner of {repo} to add {who} (with write access, to push), then press Try again.",
+        "askOwner": "Ask the owner of {repo} to add {who} (with write access, to push), then try again.",
         "otherAccount": "Or sign in with gh as the account that has access."
       }
     },

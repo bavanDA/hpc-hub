@@ -110,7 +110,7 @@ def gh_login_poll(cluster: str) -> dict:
     got = research.parse(answer.out)
     if got.get("running") == "yes":
         return {"state": "waiting"}
-    if got.get("token") == "yes":
+    if got.get("token") == "yes" and got.get("exit", "0") in ("0", ""):  # "": begun by an earlier version
         return {"state": "done", "user": got.get("user", "")}
     if answer.unreachable:
         return {"state": "failed", "message": t("backend.research.signInElsewhere", node=answer.host)}
