@@ -2,7 +2,10 @@
 of the release environment (main only) get it."""
 
 import re
+import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = (ROOT / ".github" / "workflows" / "build.yml").read_text()
@@ -53,7 +56,7 @@ def test_only_fsevents_needs_an_install_script():
 SIGNING = re.compile(r"secrets\.(TAURI_SIGNING_PRIVATE_KEY|MACOS_SIGN_P12)")  # and their _PASSWORD secrets
 ALWAYS = "    environment: release\n"
 RELEASES_AND_MAIN = ("    environment: ${{ (inputs.publish || inputs.beta || github.ref == 'refs/heads/main') "
-                     "&& 'release' || '' }}\n")
+                     "&& 'release' || inputs.dev && 'dev' || '' }}\n")
 
 
 def jobs(workflow: Path) -> dict[str, str]:
@@ -78,6 +81,62 @@ def test_signing_secrets_are_only_in_jobs_of_the_release_environment():
     assert set(found) == {"build.yml:installers", "quick-fix.yml:sign"}, sorted(found)
     assert RELEASES_AND_MAIN in found["build.yml:installers"]
     assert ALWAYS in found["quick-fix.yml:sign"]
+
+
+def test_hpc_hub_dev_has_its_own_key_and_address():
+    """A build of dev can't update the HPC Hub that users have: another key signs it, and it goes to another release."""
+    import json
+    conf = json.loads((ROOT / "app" / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
+    key = re.search(r"\n          DEV_KEY: (\S+)\n", BUILD)[1]
+    assert len(key) > 80 and key != conf["plugins"]["updater"]["pubkey"]
+    assert "DEV_UPDATES: https://github.com/bavanDA/hpc-hub/releases/download/dev-build/latest.json\n" in BUILD
+    first = next(s for s in steps(installers_job()) if s.startswith("name: HPC Hub Dev is built from dev"))
+    assert ("inputs.publish || inputs.beta || github.ref != 'refs/heads/dev' || env.HAS_UPDATE_KEY != 'true'" in first
+            and "exit 1" in first)
+    dev = jobs(ROOT / ".github" / "workflows" / "build.yml")["dev-release"]
+    assert "    if: inputs.dev\n    needs: installers\n" in dev and "secrets." not in dev
+    assert set(re.findall(r"gh release \w+ (\S+)", dev)) == {"dev-build"}
+    assert dev.index("upload dev-build out/*") < dev.index("upload dev-build latest.json")
+
+
+def rewritten(tmp_path: Path, dev: str) -> tuple[dict, str]:
+    """The app's settings and the later steps' environment after the step that makes it an app of its own."""
+    import json
+    import os
+    import shutil
+    import subprocess
+    import textwrap
+    step = next(s for s in steps(installers_job()) if s.startswith("name: A test build's own name"))
+    values = {k: v for k, v in re.findall(r"^          (DEV_\w+): (\S+)$", step, re.M)}
+    place = tmp_path / dev
+    (place / "app" / "src-tauri").mkdir(parents=True)
+    for name in ("tauri.conf.json", "tauri.macos.conf.json"):
+        shutil.copy(ROOT / "app" / "src-tauri" / name, place / "app" / "src-tauri" / name)
+    script = textwrap.dedent(step.split("        run: |\n")[1])
+    env = os.environ | values | {"DEV": dev, "GITHUB_ENV": "env.txt", "RUNNER_OS": "macOS"}
+    subprocess.run(["bash", "-e", "-c", script], cwd=place, env=env, check=True, timeout=60)
+    return (json.loads((place / "app" / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8")),
+            (place / "env.txt").read_text(encoding="utf-8"))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the step runs in bash; Linux checks it")
+def test_other_builds_than_mains_trust_only_the_dev_key(tmp_path):
+    import json
+    theirs = json.loads((ROOT / "app" / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
+    for dev in ("true", "false"):
+        conf, env = rewritten(tmp_path, dev)
+        updater = conf["plugins"]["updater"]
+        assert updater["pubkey"] != theirs["plugins"]["updater"]["pubkey"]
+        assert updater["endpoints"] == ["https://github.com/bavanDA/hpc-hub/releases/download/dev-build/latest.json"]
+        assert conf["identifier"] != theirs["identifier"] and conf["productName"] == "HPC Hub Dev"
+        assert "VITE_TEST_APP=1\n" in env and ("VITE_DEV_UPDATES=1\n" in env) == (dev == "true")
+
+
+def test_a_merge_into_dev_builds_all_three_systems_for_hpc_hub_dev():
+    text = (ROOT / ".github" / "workflows" / "dev-app.yml").read_text(encoding="utf-8")
+    assert "    branches: [dev]\n" in text and "pull_request" not in text.split("\njobs:")[0]
+    assert "build.yml --ref dev -f dev=true -f linux=true -f windows=true -f macos=true" in text
+    assert "${{" not in text.split("        run: |\n")[1]  # the commit's message comes in as a variable
 
 
 def test_publishing_jobs_need_the_jobs_that_entered_the_environment():

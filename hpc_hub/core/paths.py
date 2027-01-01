@@ -5,11 +5,11 @@ from pathlib import Path
 
 from .text import t
 
-# A test build of a branch is an app of its own, "HPC Hub Test", beside the installed one: other folders for its
+# A test build of a branch is an app of its own, "HPC Hub Dev", beside the installed one: other folders for its
 # settings, logs and connections (app/src-tauri/src/testapp.rs sets this; docs/releasing.md)
 TEST_APP = os.environ.get("HPC_HUB_TEST_APP") == "1"
-FOLDER = "hpc-hub-test" if TEST_APP else "hpc-hub"
-WINDOWS_FOLDER = "HPC Hub Test" if TEST_APP else "HPC Hub"
+FOLDER = "hpc-hub-dev" if TEST_APP else "hpc-hub"
+WINDOWS_FOLDER = "HPC Hub Dev" if TEST_APP else "HPC Hub"
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -103,7 +103,7 @@ def log_dir() -> Path:
 
 
 # app/src-tauri/tauri.conf.json: the app window's browser data is kept under it
-WINDOW_ID = "local.hpchub.HpcHubTest" if TEST_APP else "local.hpchub.HpcHub"
+WINDOW_ID = "local.hpchub.HpcHubDev" if TEST_APP else "local.hpchub.HpcHub"
 
 
 def private_window_data() -> None:

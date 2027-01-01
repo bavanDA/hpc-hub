@@ -47,9 +47,9 @@
 ; per-user install that folder is one any program running as you can change. The prompt names "Windows Command
 ; Processor" from Microsoft Windows; saying no leaves the helper and uninstalls the rest. /d: no AutoRun commands.
 ; An update never runs this: the installer skips the old uninstaller in update mode, and $UpdateMode is checked too.
-; HPC Hub Test (a test build of a branch) leaves it: the helper is the installed HPC Hub's.
+; HPC Hub Dev (a test build of a branch) leaves it: the helper is the installed HPC Hub's.
 !macro NSIS_HOOK_PREUNINSTALL
-  !if "${PRODUCTNAME}" != "HPC Hub Test"
+  !if "${PRODUCTNAME}" != "HPC Hub Dev"
   ${If} $UpdateMode <> 1
   ${If} ${FileExists} "$PROGRAMFILES64\HPC Hub VPN\hpc-hub-vpn-helper.exe"
   ${OrIf} ${FileExists} "$PROGRAMFILES64\HPC Hub VPN setup.*"

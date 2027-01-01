@@ -551,7 +551,7 @@ def _run_as_admin_windows(program: str, parameters: str, seconds: int = ELEVATED
 
 # -- the tunnel -----------------------------------------------------------------------------------------
 
-def tunnel_name(cluster_id: str, own: str = "test-" if TEST_APP else "") -> str:
+def tunnel_name(cluster_id: str, own: str = "dev-" if TEST_APP else "") -> str:
     """The helper's name for a cluster's tunnel: 1 to 32 of a-z, 0-9 and -. own: a test build's tunnels
     have names of their own, so it never ends the installed app's."""
     name = re.sub(r"[^a-z0-9-]+", "-", own + cluster_id.lower()).strip("-")[:32].strip("-")

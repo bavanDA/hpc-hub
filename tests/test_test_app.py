@@ -1,4 +1,4 @@
-"""A test build of a branch ("HPC Hub Test") runs beside the installed app: they share no folder."""
+"""A test build of a branch ("HPC Hub Dev") runs beside the installed app: they share no folder."""
 
 import os
 import subprocess
@@ -36,7 +36,7 @@ def test_a_test_build_shares_no_folder_with_the_app(tmp_path, off):
     app, test = said(tmp_path, off), said(tmp_path, "1")
     assert len(app) == len(test) == 11
     assert not set(app) & set(test)
-    assert all("test" in x.lower() for x in test[:10])
+    assert all("dev" in x.lower() for x in test[:10])
     assert (app[10], test[10]) == ("fixes", "no fixes")
 
 
@@ -56,11 +56,11 @@ def test_a_test_build_never_replaces_the_apps_vpn_helper(monkeypatch):
     monkeypatch.setattr(vpn_helper, "TEST_APP", True)
     monkeypatch.setattr(vpn_helper, "installed_version", lambda a=None: "1")
     mine = helper_vpn()
-    with pytest.raises(VpnError, match="test build"):
+    with pytest.raises(VpnError, match="HPC Hub Dev"):
         mine.ensure_profile()
     monkeypatch.setattr(vpn_helper, "run_elevated", lambda args: pytest.fail("it asked for permission"))
     monkeypatch.setattr(vpn_helper, "installed_version", lambda a=None: vpn_helper.VERSION)
-    with pytest.raises(VpnError, match="test build"):  # the same version, for one more server
+    with pytest.raises(VpnError, match="HPC Hub Dev"):  # the same version, for one more server
         vpn_helper.install(["vpn.example.edu"])
 
 

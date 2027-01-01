@@ -7,7 +7,7 @@
 <p align="center"><b>Focus on your research, not on the cluster.</b><br>Every HPC cluster you use, in one simple app.</p>
 
 <p align="center">
-  <a href="https://github.com/bavanDA/hpc-hub/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/bavanDA/hpc-hub?include_prereleases"></a>
+  <a href="https://github.com/bavanDA/hpc-hub/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/bavanDA/hpc-hub"></a>
   <a href="https://hpchub.staylazy.app/install.html"><img alt="Windows, macOS, Linux and Android" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-blue"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/bavanDA/hpc-hub"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/bavanDA/hpc-hub"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/bavanDA/hpc-hub/badge"></a>
@@ -154,6 +154,18 @@ report it privately, as [SECURITY.md](SECURITY.md) describes.
 | --- | --- |
 | `dev` | New work that passed its checks. Send your pull request here |
 | `main` | Work that people also tested by hand. Every release is built from it |
+
+**HPC Hub Dev** is the app built from `dev`. It runs beside your installed HPC Hub, with its own settings, and offers each
+new build as an update. Expect rough edges.
+
+| System | HPC Hub Dev |
+| --- | --- |
+| Windows | [Installer](https://github.com/bavanDA/hpc-hub/releases/download/dev-build/HPC-Hub-Dev_windows_x64-setup.exe) |
+| macOS (Apple silicon) | [Disk image](https://github.com/bavanDA/hpc-hub/releases/download/dev-build/HPC-Hub-Dev_macos_apple-silicon.dmg) |
+| Linux | [AppImage](https://github.com/bavanDA/hpc-hub/releases/download/dev-build/HPC-Hub-Dev_linux_x86_64.AppImage) |
+
+Sign in to one of the two apps at a time. Both see the same sessions and the same compute node on a cluster, so releasing
+the node in one releases it in the other.
 
 Changes move from `dev` to `main` in one pull request. It lists what to test by hand, and it is merged when every test
 has passed and a reviewer has tested the app and approved it.
