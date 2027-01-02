@@ -8,11 +8,13 @@ import type { Tab } from '../tabs'
 import { theme } from '../xterm'
 import type { Row } from './sgr'
 import type { HistoryView } from './view'
+import { leaves, rowsIn, wheelRows } from './wholeRows'
 
 const OVERSCAN = 30
 const LONG_PRESS = 430
 const MOVE_SLOP = 8
 const SCROLL_MS = 400
+const SETTLE_MS = 180  // without a scroll event: the scroll is over
 const TYPED = (key: string) => key.length === 1 ? key : key === 'Enter' ? '\r' : key === 'Backspace' ? '\x7f' : ''
 
 export const rowHeight = (phone: boolean) => phone ? 16 : 18
@@ -51,7 +53,9 @@ function Line({ row, y, top, phone, marked, first, last, name, onGutter, flashAt
 
 export function ReadingView({ view, tab, phone, onMark }: { view: HistoryView; tab: Tab; phone: boolean
   onMark: (row: number) => void }) {
+  const frame = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLDivElement>(null)
+  const [fits, setFits] = useState(view.visibleRows)
   const [, setTick] = useState(0)
   const h = rowHeight(phone)
   const fontSize = phone ? 12 : Number(tab.term.options.fontSize) || 14
@@ -62,17 +66,17 @@ export function ReadingView({ view, tab, phone, onMark }: { view: HistoryView; t
   useLayoutEffect(() => {
     const el = box.current
     if (el) { el.scrollTop = view.top * h; setTick((n) => n + 1) }
-  }, [view.jumps, h, view])
+  }, [view.jumps, h, view, fits])
 
-  useEffect(() => {
-    const el = box.current!
+  useLayoutEffect(() => {
+    const el = frame.current!
     const measure = () => {
-      if (el.clientHeight > 0) { view.visibleRows = Math.max(3, Math.ceil(el.clientHeight / h)); view.ensure() }
+      if (el.clientHeight > 0) { view.visibleRows = rowsIn(el.clientHeight, h); setFits(view.visibleRows); view.ensure() }
     }
     measure()
     const watch = new ResizeObserver(measure)
     watch.observe(el)
-    el.focus({ preventScroll: true })
+    box.current!.focus({ preventScroll: true })
     return () => watch.disconnect()
   }, [view, h])
 
@@ -85,13 +89,39 @@ export function ReadingView({ view, tab, phone, onMark }: { view: HistoryView; t
     const down = el.scrollTop > before.current
     before.current = el.scrollTop
     if (down && Date.now() - moved.current < SCROLL_MS && atEnd(el)) return view.back()  // back at the end: live again
-    view.scrolled(Math.max(0, Math.floor(el.scrollTop / h)))
+    view.scrolled(Math.max(0, Math.round(el.scrollTop / h)))
     setTick((n) => n + 1)
   }, [view, h])  // eslint-disable-line react-hooks/exhaustive-deps
-  const wheel = (e: React.WheelEvent) => {
-    moved.current = Date.now()
-    if (e.deltaY > 0 && box.current && atEnd(box.current)) view.back()
-  }
+
+  // by whole rows, as the terminal underneath moves; a finger or a key may stop between two, and then it settles on one
+  const rest = useRef(0)
+  useEffect(() => {
+    const el = box.current!
+    const wheel = (e: WheelEvent) => {
+      if (leaves(e)) return
+      moved.current = Date.now()
+      if (e.deltaY > 0 && atEnd(el)) { e.preventDefault(); return view.back() }
+      // a turn that began sideways can't be taken over any more: the browser moves the copy, and it settles after
+      if (e.isTrusted && !e.cancelable) return
+      e.preventDefault()
+      const go = wheelRows(rest.current, e.deltaY, e.deltaMode, h, el.clientHeight)
+      rest.current = go.left
+      if (go.rows) el.scrollTop = (Math.round(el.scrollTop / h) + go.rows) * h
+    }
+    const snap = () => {
+      const to = Math.round(el.scrollTop / h) * h
+      if (Math.abs(el.scrollTop - to) < 1) return
+      moved.current = 0  // not by hand: settling near the end must not close the copy
+      el.scrollTop = to
+    }
+    let still = 0
+    const later = () => { clearTimeout(still); still = window.setTimeout(snap, SETTLE_MS) }
+    const end = 'onscrollend' in window ? 'scrollend' : 'scroll'  // an older WebKit doesn't say when a scroll is over
+    const settle = end === 'scrollend' ? snap : later
+    el.addEventListener('wheel', wheel, { passive: false })
+    el.addEventListener(end, settle)
+    return () => { clearTimeout(still); el.removeEventListener('wheel', wheel); el.removeEventListener(end, settle) }
+  }, [view, h])  // eslint-disable-line react-hooks/exhaustive-deps
 
   // the line nearest the middle of the screen that has something on it
   const center = () => {
@@ -139,13 +169,14 @@ export function ReadingView({ view, tab, phone, onMark }: { view: HistoryView; t
   const live = view.marks.filter((m) => m.live)
 
   return (
-    <div ref={box} tabIndex={0} role="region" aria-label={t('terminals.history.sessionHistory')} onScroll={onScroll} onKeyDown={key} onWheel={wheel}
+    <div ref={frame} className="absolute inset-0 z-[5]" style={{ background: colors.background as string }}>
+    <div ref={box} tabIndex={0} role="region" aria-label={t('terminals.history.sessionHistory')} onScroll={onScroll} onKeyDown={key}
       onTouchMove={() => { moved.current = Date.now() }}
       onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={cancelPress} onPointerCancel={cancelPress}
       onContextMenu={(e) => { if (phone) e.preventDefault() }}
-      className={`absolute inset-0 z-[5] overflow-auto overscroll-contain outline-none [scrollbar-width:none]
+      className={`absolute inset-x-0 top-0 overflow-auto overscroll-contain outline-none [scrollbar-width:none]
         ${phone ? 'select-none [touch-action:pan-x_pan-y]' : 'select-text'}`}
-      style={{ background: colors.background as string, color: colors.foreground as string, outline: 'none',
+      style={{ height: fits * h, color: colors.foreground as string, outline: 'none',
         fontFamily: tab.term.options.fontFamily, fontSize }}>
       <div className="relative" style={{ height: Math.max(view.total * h, 1) }}>
         {lines.map((y) => {
@@ -158,6 +189,7 @@ export function ReadingView({ view, tab, phone, onMark }: { view: HistoryView; t
       {!anyLoaded && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center text-sm text-dim">{t('terminals.history.reading')}</div>
       )}
+    </div>
     </div>
   )
 }

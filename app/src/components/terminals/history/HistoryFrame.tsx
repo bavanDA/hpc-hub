@@ -101,9 +101,7 @@ export function HistoryFrame({ tab, shown, phone = false, useBack = noBack, slot
       if (view.reading) {
         e.preventDefault()
         e.stopPropagation()
-        const copy = el.querySelector('[role=region]')
-        if (copy) copy.dispatchEvent(new WheelEvent('wheel', { deltaY: e.deltaY, bubbles: false }))
-        copy?.scrollBy({ top: e.deltaY })
+        el.querySelector('[role=region]')?.dispatchEvent(new WheelEvent('wheel', { deltaY: e.deltaY, deltaMode: e.deltaMode, bubbles: false }))
       } else if (view.wheel(e.deltaY)) {
         e.preventDefault()
         e.stopPropagation()
