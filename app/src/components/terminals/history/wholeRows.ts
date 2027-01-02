@@ -13,3 +13,8 @@ export function wheelRows(left: number, delta: number, mode: number, row: number
   const rows = Math.trunc(sum / row)
   return { rows: rows || 0, left: sum - rows * row }  // no -0
 }
+
+/** A turn of the wheel that is not for the rows: a zoom, or sideways, to read a long line to its end (with Shift, which
+ * Chromium tells as an upright turn). */
+export const leaves = (e: { ctrlKey: boolean; shiftKey: boolean; deltaX: number; deltaY: number }) =>
+  e.ctrlKey || e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)

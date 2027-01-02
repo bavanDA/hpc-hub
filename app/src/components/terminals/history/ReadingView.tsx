@@ -8,12 +8,13 @@ import type { Tab } from '../tabs'
 import { theme } from '../xterm'
 import type { Row } from './sgr'
 import type { HistoryView } from './view'
-import { rowsIn, wheelRows } from './wholeRows'
+import { leaves, rowsIn, wheelRows } from './wholeRows'
 
 const OVERSCAN = 30
 const LONG_PRESS = 430
 const MOVE_SLOP = 8
 const SCROLL_MS = 400
+const SETTLE_MS = 180  // without a scroll event: the scroll is over
 const TYPED = (key: string) => key.length === 1 ? key : key === 'Enter' ? '\r' : key === 'Backspace' ? '\x7f' : ''
 
 export const rowHeight = (phone: boolean) => phone ? 16 : 18
@@ -97,18 +98,29 @@ export function ReadingView({ view, tab, phone, onMark }: { view: HistoryView; t
   useEffect(() => {
     const el = box.current!
     const wheel = (e: WheelEvent) => {
-      if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return  // a zoom, or a long line read to its end
-      e.preventDefault()
+      if (leaves(e)) return
       moved.current = Date.now()
-      if (e.deltaY > 0 && atEnd(el)) return view.back()
+      if (e.deltaY > 0 && atEnd(el)) { e.preventDefault(); return view.back() }
+      // a turn that began sideways can't be taken over any more: the browser moves the copy, and it settles after
+      if (e.isTrusted && !e.cancelable) return
+      e.preventDefault()
       const go = wheelRows(rest.current, e.deltaY, e.deltaMode, h, el.clientHeight)
       rest.current = go.left
       if (go.rows) el.scrollTop = (Math.round(el.scrollTop / h) + go.rows) * h
     }
-    const snap = () => { const to = Math.round(el.scrollTop / h) * h; if (Math.abs(el.scrollTop - to) >= 1) el.scrollTop = to }
+    const snap = () => {
+      const to = Math.round(el.scrollTop / h) * h
+      if (Math.abs(el.scrollTop - to) < 1) return
+      moved.current = 0  // not by hand: settling near the end must not close the copy
+      el.scrollTop = to
+    }
+    let still = 0
+    const later = () => { clearTimeout(still); still = window.setTimeout(snap, SETTLE_MS) }
+    const end = 'onscrollend' in window ? 'scrollend' : 'scroll'  // an older WebKit doesn't say when a scroll is over
+    const settle = end === 'scrollend' ? snap : later
     el.addEventListener('wheel', wheel, { passive: false })
-    el.addEventListener('scrollend', snap)
-    return () => { el.removeEventListener('wheel', wheel); el.removeEventListener('scrollend', snap) }
+    el.addEventListener(end, settle)
+    return () => { clearTimeout(still); el.removeEventListener('wheel', wheel); el.removeEventListener(end, settle) }
   }, [view, h])  // eslint-disable-line react-hooks/exhaustive-deps
 
   // the line nearest the middle of the screen that has something on it
