@@ -79,9 +79,10 @@ CODEX = Agent("codex", "ChatGPT", t("backend.agents.remote.chatgptRemote"), t("b
     Option("effort", _option("reasoningEffort"), "-c", EFFORT[:5], prefix="model_reasoning_effort=")))
 AGY = Agent("agy", "Antigravity", t("backend.agents.remote.remoteControl"),
             t("backend.agents.remote.antigravityHint"), (
-    Option("model", _option("model"), "--model", (DEFAULT, ("gemini-4-neon-high", "Gemini 4 Neon"),
-                                                ("gemini-4-carbon-high", "Gemini 4 Carbon"),
-                                                ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen"),
+    Option("model", _option("model"), "--model", (DEFAULT, ("gemini-4-neon-high", "Gemini Neon"),
+                                                ("gemini-4-carbon-high", "Gemini Carbon"),
+                                                ("gemini-helium-high", "Gemini Helium"),
+                                                ("gemini-4-hydrogen-high", "Gemini Hydrogen"),
                                                 ("claude-opus-5-5-high", "Claude Opus 5.5"),
                                                 ("claude-sonnet-5-5-high", "Claude Sonnet 5.5")), dynamic=True),
     Option("mode", _option("mode"), "--mode",

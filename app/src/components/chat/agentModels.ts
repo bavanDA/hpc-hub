@@ -19,11 +19,13 @@ const LEVELS: Record<string, TextKey> = {
 }
 
 export const AGY_FALLBACK: AgentModel[] = [
-  { slug: 'gemini-4-neon', name: 'Gemini 4 Neon', default: 'high',
+  { slug: 'gemini-4-neon', name: 'Gemini Neon', default: 'high',
     efforts: ['low', 'medium', 'high', 'xhigh'].map((v) => ({ value: v, slug: `gemini-4-neon-${v}` })) },
-  { slug: 'gemini-4-carbon', name: 'Gemini 4 Carbon', default: 'high',
+  { slug: 'gemini-4-carbon', name: 'Gemini Carbon', default: 'high',
     efforts: ['low', 'medium', 'high'].map((v) => ({ value: v, slug: `gemini-4-carbon-${v}` })) },
-  { slug: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', default: 'high',
+  { slug: 'gemini-helium', name: 'Gemini Helium', default: 'high',
+    efforts: ['low', 'medium', 'high', 'xhigh'].map((v) => ({ value: v, slug: `gemini-helium-${v}` })) },
+  { slug: 'gemini-4-hydrogen', name: 'Gemini Hydrogen', default: 'high',
     efforts: ['low', 'medium', 'high', 'xhigh'].map((v) => ({ value: v, slug: `gemini-4-hydrogen-${v}` })) },
   { slug: 'claude-opus-5-5', name: 'Claude Opus 5.5', default: 'high',
     efforts: ['low', 'medium', 'high'].map((v) => ({ value: v, slug: `claude-opus-5-5-${v}` })) },

@@ -143,7 +143,7 @@ const GPT_NOTES: Record<string, string> = {
 }
 const GPT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
 const gpt = (name: string, note: string, start: string, levels = GPT_LEVELS) =>
-  ({ slug: name.toLowerCase(), name, note, default: start, efforts: levels.map((value) => ({ value, note: GPT_NOTES[value] })) })
+  ({ slug: name.toLowerCase().replace(' ', '-'), name, note, default: start, efforts: levels.map((value) => ({ value, note: GPT_NOTES[value] })) })
 const agy = (slug: string, name: string, levels = ['low', 'medium', 'high']) =>
   ({ slug, name, default: 'high', efforts: levels.map((value) => ({ value, slug: `${slug}-${value}` })) })
 
@@ -159,7 +159,12 @@ export const answers: Record<string, unknown> = {
     gpt('GPT-6.3-Astra', 'Our most capable and intuitive model.', 'low', [...GPT_LEVELS, 'persistent']),
     gpt('GPT-6.2-Astra', 'Previous generation model for complex coding and professional work.', 'low'),
     gpt('GPT-6.2-Sol', 'Fast, go-to model for coding and everyday work.', 'low'),
+    gpt('GPT-6.1 Terra', 'Efficient model that excels at visual understanding and computer use.', 'low'),
+    gpt('GPT-6.1-Sol', 'Previous generation model for coding and everyday work.', 'low'),
+    gpt('GPT-6-Astra', 'Previous generation model for complex coding and professional work.', 'low'),
+    gpt('GPT-6-Sol', 'Legacy model for coding and everyday work.', 'medium'),
     gpt('GPT-6-Luna', 'Fast and affordable model for easier tasks.', 'medium', GPT_LEVELS.slice(0, 5)),
+    gpt('GPT-5.6-Luna', 'Legacy fast model for simpler tasks.', 'medium', GPT_LEVELS.slice(0, 5)),
   ],
   'chat.agy_models': () => [
     agy('gemini-4-neon', 'Gemini Neon', ['low', 'medium', 'high', 'xhigh']),
