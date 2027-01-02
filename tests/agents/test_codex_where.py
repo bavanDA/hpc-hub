@@ -239,3 +239,33 @@ def test_chats_that_cannot_be_read_now_are_not_taken_for_never_saved(tmp_path, m
         assert not isinstance(e.value, chat_view.NotSaved)
     finally:
         place.chmod(0o700)
+
+
+@pytest.mark.parametrize("started, folder, sure", [
+    ("2026-11-24T19:30:40", "/home/jdoe/thesis", False),  # five hours away
+    ("2026-11-24T20:00:20", "/home/jdoe/thesis", False),  # five and a half
+    ("2026-11-24T19:30:40", "/home/jdoe/other", True),  # the tab's title names another folder
+    ("2026-11-24T19:37:00", "/home/jdoe/thesis", True),  # no zone differs by that
+    ("2026-11-23T19:30:40", "/home/jdoe/thesis", True),  # the tab's job wasn't there yet
+])
+def test_a_tab_that_a_computer_in_another_time_zone_started_is_never_called_without_a_chat(
+        tmp_path, started, folder, sure):
+    sacct(tmp_path, "2026-11-24T14:00:00", "2026-11-24T22:00:00")
+    rollout(tmp_path, A, started, folder, "2026-11-24T21:00:00")
+    with pytest.raises(chat_view.NotSaved) as e:
+        where(tmp_path)
+    assert isinstance(e.value, chat_view.NotSure) is not sure
+
+
+def test_the_chat_view_reads_only_the_chats_of_the_last_days(tmp_path):
+    """It asks every few seconds, and without the job's start every saved chat would be opened each time."""
+    rollout(tmp_path, A, ago(10, "14:30:20"), "/home/jdoe/thesis", ago(9))
+    seen = []
+
+    class Seen(Here):
+        def run(self, cmd, timeout=60):
+            seen.append(super().run(cmd, timeout))
+            return seen[-1]
+    assert codex_where.find(Seen(tmp_path), SESSION, TITLE, tz=UTC) is None
+    assert codex_where.look(Seen(tmp_path), SESSION, TITLE, tz=UTC) == (None, False)
+    assert [len(json.loads(r.stdout)["chats"]) for r in seen] == [0, 1]
