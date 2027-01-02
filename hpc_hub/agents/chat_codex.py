@@ -937,7 +937,8 @@ MENU_HINTS = ("enter to confirm", "esc to cancel", "press enter", "enter to cont
               "enter select", "esc back", "enter default", "enter continue", "esc skip",
               "esc close", "esc to close", "esc to exit")
 # the footer under the box: "GPT-6-Astra medium · ~/survey", the model and reasoning level in use
-USING = re.compile(r"^\s*(\S.*?) (minimal|low|medium|high|extra high|xhigh|max|ultra|default) · ", re.I)
+LEVELS = "minimal|low|medium|high|extra high|xhigh|max|ultra|persistent|default"
+USING = re.compile(rf"^\s*([^\s∞][^∞]*?) ({LEVELS}) · ", re.I)  # not "∞ Persistent · ", a notice
 OVERLAY_HINTS = ("esc close", "esc to close", "esc to exit", "esc back", "esc to cancel")
 SPLIT_COL_MIN = 20
 SPLIT_EDGES = "│╰└┴╭┌┬├"
@@ -1012,14 +1013,40 @@ def _dim(raw_row: str) -> bool:
 # the last row under the box: "? for shortcuts" while it is empty, "tab to queue message" with text in it at work, none
 # with text otherwise. A notice may stand at its right
 UNDER = re.compile(r"^  (?:← for agents · \? for shortcuts|← for agents|\? for shortcuts|tab to queue message)"
-                   r"(?: {3,}⚠ .*)?$")
+                   r"(?: {3,}(?:⚠ .*|∞ Persistent(?: · ⚠ .*)?))?$")
 MODE_ROW = re.compile(r"^ {3,}\S+ mode \(shift\+tab to cycle\)$")  # at the right, under the others on a narrow pane
 # the footer's rows, whole, where no empty row stands over them: words like "for agents" in a draft are the draft's
-FOOTER_USING = re.compile(r"  \S.* (?:default|minimal|low|medium|high|extra high|xhigh|max|ultra) · [~/].*", re.I)
+FOOTER_USING = re.compile(rf"  \S.* (?:{LEVELS}) · [~/].*", re.I)
 FOOTER_HINTS = re.compile(
     r"  (?:(?:← for agents|\? for shortcuts|esc to interrupt|\d+% context left)(?:\s*·\s*|\s{2,}|$))+", re.I)
-NOTICE_ROW = re.compile(r"^ {3,}⚠ \d+ warnings? · f2 to view$")  # the same, alone while there is text in the box
+# the same, alone while there is text in the box
+NOTICE_ROW = re.compile(r"^ {3,}(?:∞ Persistent$|(?:∞ Persistent · )?⚠ \d+ warnings? · f2 to view$)")
 FOOT_REACH = 8  # rows the footer takes at most: on a narrow pane the folder and the chat's name go on over several
+
+
+RULE = re.compile(r"^─{10,}$")
+
+
+def _edge_under(lines: list[str]) -> int:
+    """The rule right under the input box of Codex 0.180: the footer starts after it, or the pane ends with it, where a
+    low pane has no room for a footer. -1 without one."""
+    at = _foot(lines) - 1
+    at = at if at >= 0 else len(lines) - 1
+    return at if at >= 0 and RULE.match(lines[at]) else -1
+
+
+def _ruled(lines: list[str]) -> tuple[int, int] | None:
+    """The input box of Codex 0.180, which stands between two rules over the whole pane: its first row, and the rule
+    under it. None without one, or with a text so long that its first rows are out of sight (an arrow at its right)."""
+    end = _edge_under(lines)
+    if end < 0:
+        return None
+    top = next((i for i in range(end - 1, -1, -1) if lines[i].strip() and not lines[i].startswith("  ")), -1)
+    if top < 1 or lines[top - 1] != lines[end] or not COMPOSER.match(lines[top]) \
+            or _choices(lines, top, end):
+        return None
+    return None if any(re.search(r" [↑↓]$", ln) and _columns(ln) == _columns(lines[end]) for ln in lines[top:end]) \
+        else (top, end)
 
 
 def _compact(lines: list[str]) -> int:
@@ -1040,7 +1067,7 @@ def _foot(lines: list[str]) -> int:
         at -= 1
     rows = lines[at:]
     over = lines[at - 1] if at else "?"  # an empty row, or the box itself
-    if not rows or over.strip() and not COMPOSER.match(over) or any(_hint(ln) for ln in rows):
+    if not rows or over.strip() and not COMPOSER.match(over) and not RULE.match(over) or any(_hint(ln) for ln in rows):
         return -1
     # a very narrow pane breaks it before the folder
     first = rows[0] + (rows[1][1:] if rows[1:] and rows[1].startswith("  · ") else "")
@@ -1051,6 +1078,8 @@ def _foot(lines: list[str]) -> int:
 
 def _lost(lines: list[str]) -> bool:
     """Is the pane full of a text whose first row is above it, as a long one in the box is? Not Codex's first page."""
+    if _edge_under(lines) >= 0:  # a box between rules that can't be read whole
+        return True
     rows = [ln for ln in lines[-12:] if ln.strip()]
     return len(rows) > 7 and all(ln.startswith("  ") for ln in rows) and not any("OpenAI Codex" in ln for ln in rows)
 
@@ -1084,6 +1113,8 @@ def _choices(lines: list[str], top: int, end: int) -> bool:
 def _box(lines: list[str]) -> tuple[int, int] | None:
     """Codex's input box, its first row and the one after its last, or None: the › row over the rows that stand under
     the box, with only its own lines between them."""
+    if _edge_under(lines) >= 0:
+        return _ruled(lines)
     end = _compact(lines)
     end = _foot(lines) if end < 0 else end
     for i in range(end - 1, max(-1, end - 60), -1):
@@ -1112,7 +1143,7 @@ def _at_work(lines: list[str], top: int) -> bool:
     """Does the row over the box say "• Working (12s • esc to interrupt)"? A narrow pane cuts it short. Messages that
     wait may stand between."""
     for ln in reversed(lines[max(0, top - 12):top]):
-        if ln.strip() and not ln.startswith(("  ", "• Queued ")):
+        if ln.strip() and not RULE.match(ln) and not ln.startswith(("  ", "• Queued ")):
             return bool(re.match(r"^[•◦] [^(•]*\([^()]* • (?:esc to interrupt\)$|[esc to interup]*…$)", ln))
     return False
 
@@ -1154,7 +1185,7 @@ def parse_screen(text: str, working: bool = False) -> dict:
         out["lost"] = True
     if up:  # what a message is typed into (chat_ask.guarded), with the rows under it
         # its last row is an empty one, or, where the footer stands right under it, your text's
-        last = where[1] - (_compact(lines) != where[1])
+        last = where[1] - (_compact(lines) != where[1] and not RULE.match(lines[where[1]]))
         out["at"] = {"box": chat_ask.rows_of(whole[where[0]:]), "rows": (where[0], last),
                      "high": where[1] - where[0]}
     if warn := chat_view.limit_warning(lines):
@@ -1180,7 +1211,7 @@ def _using(lines: list[str]) -> dict:
     """The model and reasoning level Codex shows under its box, for the Chat view's top ({} when it shows none)."""
     for ln, under in zip(reversed(lines[-8:]), ["", *reversed(lines[-8:])]):
         m = USING.match(ln + (under[1:] if under.startswith("  · ") else ""))
-        if m:
+        if m and not _hint(ln):  # "enter default · s session" under a menu
             return {"model": m.group(1).strip(), "effort": m.group(2).lower()}
     return {}
 

@@ -79,9 +79,10 @@ CODEX = Agent("codex", "ChatGPT", t("backend.agents.remote.chatgptRemote"), t("b
     Option("effort", _option("reasoningEffort"), "-c", EFFORT[:5], prefix="model_reasoning_effort=")))
 AGY = Agent("agy", "Antigravity", t("backend.agents.remote.remoteControl"),
             t("backend.agents.remote.antigravityHint"), (
-    Option("model", _option("model"), "--model", (DEFAULT, ("gemini-4-neon-high", "Gemini 4 Neon"),
-                                                ("gemini-4-carbon-high", "Gemini 4 Carbon"),
-                                                ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen"),
+    Option("model", _option("model"), "--model", (DEFAULT, ("gemini-4-neon-high", "Gemini Neon"),
+                                                ("gemini-4-carbon-high", "Gemini Carbon"),
+                                                ("gemini-helium-high", "Gemini Helium"),
+                                                ("gemini-4-hydrogen-high", "Gemini Hydrogen"),
                                                 ("claude-opus-5-5-high", "Claude Opus 5.5"),
                                                 ("claude-sonnet-5-5-high", "Claude Sonnet 5.5")), dynamic=True),
     Option("mode", _option("mode"), "--mode",
@@ -91,10 +92,11 @@ AGY = Agent("agy", "Antigravity", t("backend.agents.remote.remoteControl"),
            switch=True)), task_flag="-i")
 CURSOR = Agent("cursor", "Cursor", "", "", (
     Option("model", _option("model"), "--model", (DEFAULT, _choice("auto", "auto"), ("composer-2.5", "Composer 2.5"),
-                                                ("claude-opus-5-thinking-high", "Claude Opus 5"),
-                                                ("claude-sonnet-5-thinking-high", "Claude Sonnet 5"),
-                                                ("gpt-5.6-sol-high", "GPT-5.6 Sol"),
-                                                ("gemini-3.7-flash-high", "Gemini 3.7 Flash")), dynamic=True),
+                                                ("claude-opus-5-6-high", "Claude Opus 5.6"),
+                                                ("claude-sonnet-5-6-high", "Claude Sonnet 5.6"),
+                                                ("gpt-6.3-astra-high", "GPT-6.3 Astra"),
+                                                ("gemini-3.8-flash-high", "Gemini 3.8 Flash"),
+                                                ("grok-4.7-high", "Grok 4.7")), dynamic=True),
     Option("mode", _option("mode"), "--mode", (DEFAULT, _choice("plan", "planOnly"), _choice("ask", "askReadOnly"))),
     Option("sandbox", _option("sandbox"), "--sandbox",
            (DEFAULT, _choice("enabled", "on"), _choice("disabled", "off")))))

@@ -1,0 +1,16 @@
+  /status[2m - show current session configuration[0m
+  /permissions[2m - choose what Codex is allowed to do[0m
+  /model[2m - choose what model and reasoning effort to use[0m
+  /review[2m - review any changes and find issues[0m
+  Local  [1m^x b[0;2m cycle[0m
+
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────
+[1m[39m›[0m line 19 of it                                                                [2m↑
+[0m  line 20 of it
+  line 21 of it
+  line 22 of it
+  line 23 of it
+  line 24 of it
+  line 25 of it
+
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────

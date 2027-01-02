@@ -509,11 +509,13 @@ EFFORT_SUFFIX = re.compile(r"^(.+)-(none|low|medium|high|xhigh|max)$")
 LABEL_EFFORT = re.compile(r"^(.+)\((None|Low|Medium|High|XHigh|Max)\)$", re.I)
 
 DEFAULT_MODELS = [
-    {"slug": "gemini-4-neon", "name": "Gemini 4 Neon", "default": "high",
+    {"slug": "gemini-4-neon", "name": "Gemini Neon", "default": "high",
      "efforts": [{"value": e, "slug": f"gemini-4-neon-{e}"} for e in ("low", "medium", "high", "xhigh")]},
-    {"slug": "gemini-4-carbon", "name": "Gemini 4 Carbon", "default": "high",
+    {"slug": "gemini-4-carbon", "name": "Gemini Carbon", "default": "high",
      "efforts": [{"value": e, "slug": f"gemini-4-carbon-{e}"} for e in ("low", "medium", "high")]},
-    {"slug": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen", "default": "high",
+    {"slug": "gemini-helium", "name": "Gemini Helium", "default": "high",
+     "efforts": [{"value": e, "slug": f"gemini-helium-{e}"} for e in ("low", "medium", "high", "xhigh")]},
+    {"slug": "gemini-4-hydrogen", "name": "Gemini Hydrogen", "default": "high",
      "efforts": [{"value": e, "slug": f"gemini-4-hydrogen-{e}"} for e in ("low", "medium", "high", "xhigh")]},
     {"slug": "claude-opus-5-5", "name": "Claude Opus 5.5", "default": "high",
      "efforts": [{"value": e, "slug": f"claude-opus-5-5-{e}"} for e in ("low", "medium", "high")]},

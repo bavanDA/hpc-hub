@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -235,6 +236,62 @@ def test_parse_agy_and_cursor_models():
     assert cp[1]["slug"] == "claude-opus-5-thinking"
     assert [e["value"] for e in cp[1]["efforts"]] == ["low", "high"]
 
+
+
+def test_cursors_models_are_named_without_their_level():
+    """As Cursor lists them (2027-01-01): the level is in the name, and a fast model is one of its own."""
+    got = chat_cursor.parse_models("\n".join([
+        "Available models", "",
+        "gpt-5.6-sol-high - GPT-5.6 Sol 1M High",
+        "gpt-5.6-sol-high-fast - GPT-5.6 Sol 1M High Fast",
+        "gpt-5.6-sol-xhigh-fast - GPT-5.6 Sol 1M Extra High Fast\u200b\u200b",
+        "claude-opus-5-5-low - Claude Opus 5.5 1M Low",
+        "claude-opus-5-5-medium - Claude Opus 5.5 1M",
+        "claude-opus-5-5-xhigh - Claude Opus 5.5 1M Extra High",
+        "claude-fable-5-thinking-xhigh - Claude Fable 5 1M Extra High Thinking (NO ZDR)",
+        "claude-haiku-5-5-low - Claude Haiku 5.5 Low No Thinking",
+        "muse-ember-1.1-minimal - Muse Ember 1.1 Minimal",
+        "kimi-k2.7-code - Kimi K2.7 Code", "",
+        "Tip: use --model <id> (or /model <id> in interactive mode) to switch."]))
+    assert [(m["slug"], m["name"], m["default"], [e["value"] for e in m["efforts"]]) for m in got] == [
+        ("gpt-5.6-sol", "GPT-5.6 Sol 1M", "high", ["high"]),
+        ("gpt-5.6-sol-fast", "GPT-5.6 Sol 1M Fast", "high", ["high", "xhigh"]),
+        ("claude-opus-5-5", "Claude Opus 5.5 1M", "medium", ["low", "medium", "xhigh"]),
+        ("claude-fable-5-thinking", "Claude Fable 5 1M Thinking (NO ZDR)", "xhigh", ["xhigh"]),
+        ("claude-haiku-5-5", "Claude Haiku 5.5 No Thinking", "low", ["low"]),
+        ("muse-ember-1.1", "Muse Ember 1.1", "minimal", ["minimal"]),
+        ("kimi-k2.7-code", "Kimi K2.7 Code", "", []),
+    ]
+    assert got[1]["efforts"][1]["slug"] == "gpt-5.6-sol-xhigh-fast"
+
+
+def test_every_model_cursor_lists_can_be_chosen_once():
+    """Cursor's whole list of 2027-01-01."""
+    text = (Path(__file__).parent / "screens" / "cursor-models.txt").read_text(encoding="utf-8")
+    listed = [ln.split(" - ")[0].strip() for ln in text.splitlines() if " - " in ln and not ln.startswith("Tip")]
+    got = chat_cursor.parse_models(text)
+    slugs = [s for m in got for s in ([e["slug"] for e in m["efforts"]] or [m["slug"]])]
+    assert len(listed) == 398 and sorted(slugs) == sorted(listed)
+    assert len({m["name"] for m in got}) == len(got)
+    assert not [m["name"] for m in got if m["default"] in ("none", "minimal")]
+    assert all(m["default"] in [e["value"] for e in m["efforts"]] for m in got if m["efforts"])
+
+
+@pytest.mark.parametrize("lines", [
+    ["gpt-5.2 - GPT-5.2", "gpt-5.2-low - GPT-5.2 Low", "gpt-5.2-high - GPT-5.2 High"],
+    ["gpt-5.2-low - GPT-5.2 Low", "gpt-5.2-high - GPT-5.2 High", "gpt-5.2 - GPT-5.2"]])
+def test_cursors_name_without_a_level_is_the_level_it_leaves_out(lines):
+    [model] = chat_cursor.parse_models("\n".join(lines))
+    assert (model["name"], model["default"]) == ("GPT-5.2", "medium")
+    assert [(e["value"], e["slug"]) for e in model["efforts"]] == [
+        ("low", "gpt-5.2-low"), ("medium", "gpt-5.2"), ("high", "gpt-5.2-high")]
+
+
+def test_cursors_names_keep_a_word_that_is_not_their_level():
+    got = chat_cursor.parse_models("gpt-5.1-codex-max-medium - GPT-5.1 Codex Max\n"
+                                   "gpt-5.5-extra-high - GPT-5.5 1M Extra High\ngpt-5.5-high - GPT-5.5 1M High")
+    assert [(m["name"], [e["value"] for e in m["efforts"]]) for m in got] == [
+        ("GPT-5.1 Codex Max", ["medium"]), ("GPT-5.5 1M", ["high", "xhigh"])]
 
 def test_agy_and_cursor_where(tmp_path):
     ssh = LocalHomeSsh(tmp_path)

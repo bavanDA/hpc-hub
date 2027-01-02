@@ -16,8 +16,8 @@ const AGENTS: AgentChoice['agents'] = [
   { id: 'codex', name: 'ChatGPT', models: [], efforts: EFFORT.slice(0, 5) },
   { id: 'agy', name: 'Antigravity', models: [], efforts: EFFORT },
   { id: 'cursor', name: 'Cursor', models: [['', 'Default'], ['auto', 'Auto'], ['composer-2.5', 'Composer 2.5'],
-    ['claude-opus-5-thinking-high', 'Claude Opus 5'], ['claude-sonnet-5-thinking-high', 'Claude Sonnet 5'],
-    ['gpt-5.6-sol-high', 'GPT-5.6 Sol'], ['gemini-3.7-flash-high', 'Gemini 3.7 Flash']], efforts: [] },
+    ['claude-opus-5-6-high', 'Claude Opus 5.6'], ['claude-sonnet-5-6-high', 'Claude Sonnet 5.6'],
+    ['gpt-6.3-astra-high', 'GPT-6.3 Astra'], ['gemini-3.8-flash-high', 'Gemini 3.8 Flash'], ['grok-4.7-high', 'Grok 4.7']], efforts: [] },
 ]
 const DEFAULT: AgentPick = { agent: 'claude', model: 'haiku', effort: 'low' }
 let pick: AgentPick & { split: boolean } = { ...DEFAULT, split: true }

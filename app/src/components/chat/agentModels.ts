@@ -9,6 +9,7 @@ export type AgentModel = {
 }
 
 const LEVELS: Record<string, TextKey> = {
+  none: 'terminals.chat.level.none',
   minimal: 'terminals.chat.level.minimal',
   low: 'terminals.chat.level.low',
   medium: 'terminals.chat.level.medium',
@@ -19,11 +20,13 @@ const LEVELS: Record<string, TextKey> = {
 }
 
 export const AGY_FALLBACK: AgentModel[] = [
-  { slug: 'gemini-4-neon', name: 'Gemini 4 Neon', default: 'high',
+  { slug: 'gemini-4-neon', name: 'Gemini Neon', default: 'high',
     efforts: ['low', 'medium', 'high', 'xhigh'].map((v) => ({ value: v, slug: `gemini-4-neon-${v}` })) },
-  { slug: 'gemini-4-carbon', name: 'Gemini 4 Carbon', default: 'high',
+  { slug: 'gemini-4-carbon', name: 'Gemini Carbon', default: 'high',
     efforts: ['low', 'medium', 'high'].map((v) => ({ value: v, slug: `gemini-4-carbon-${v}` })) },
-  { slug: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', default: 'high',
+  { slug: 'gemini-helium', name: 'Gemini Helium', default: 'high',
+    efforts: ['low', 'medium', 'high', 'xhigh'].map((v) => ({ value: v, slug: `gemini-helium-${v}` })) },
+  { slug: 'gemini-4-hydrogen', name: 'Gemini Hydrogen', default: 'high',
     efforts: ['low', 'medium', 'high', 'xhigh'].map((v) => ({ value: v, slug: `gemini-4-hydrogen-${v}` })) },
   { slug: 'claude-opus-5-5', name: 'Claude Opus 5.5', default: 'high',
     efforts: ['low', 'medium', 'high'].map((v) => ({ value: v, slug: `claude-opus-5-5-${v}` })) },
@@ -34,14 +37,16 @@ export const AGY_FALLBACK: AgentModel[] = [
 export const CURSOR_FALLBACK: AgentModel[] = [
   { slug: 'auto', name: 'Auto', default: '', efforts: [] },
   { slug: 'composer-2.5', name: 'Composer 2.5', default: '', efforts: [] },
-  { slug: 'claude-opus-5-thinking', name: 'Claude Opus 5', default: 'high',
-    efforts: ['low', 'medium', 'high'].map((v) => ({ value: v, slug: `claude-opus-5-thinking-${v}` })) },
-  { slug: 'claude-sonnet-5-thinking', name: 'Claude Sonnet 5', default: 'high',
-    efforts: ['low', 'medium', 'high'].map((v) => ({ value: v, slug: `claude-sonnet-5-thinking-${v}` })) },
-  { slug: 'gpt-5.6-sol', name: 'GPT-5.6 Sol', default: 'high',
-    efforts: ['low', 'medium', 'high'].map((v) => ({ value: v, slug: `gpt-5.6-sol-${v}` })) },
-  { slug: 'gemini-3.7-flash', name: 'Gemini 3.7 Flash', default: 'high',
-    efforts: ['low', 'medium', 'high'].map((v) => ({ value: v, slug: `gemini-3.7-flash-${v}` })) },
+  { slug: 'claude-opus-5-6', name: 'Claude Opus 5.6', default: 'high',
+    efforts: ['low', 'medium', 'high'].map((v) => ({ value: v, slug: `claude-opus-5-6-${v}` })) },
+  { slug: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6', default: 'high',
+    efforts: ['low', 'medium', 'high'].map((v) => ({ value: v, slug: `claude-sonnet-5-6-${v}` })) },
+  { slug: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', default: 'high',
+    efforts: ['low', 'medium', 'high'].map((v) => ({ value: v, slug: `gpt-6.3-astra-${v}` })) },
+  { slug: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', default: 'high',
+    efforts: ['low', 'medium', 'high'].map((v) => ({ value: v, slug: `gemini-3.8-flash-${v}` })) },
+  { slug: 'grok-4.7', name: 'Grok 4.7', default: 'high',
+    efforts: ['low', 'medium', 'high'].map((v) => ({ value: v, slug: `grok-4.7-${v}` })) },
 ]
 
 export const agentModelChoices = (list: AgentModel[]) =>

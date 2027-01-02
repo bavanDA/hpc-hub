@@ -3349,13 +3349,15 @@
         "haiku": "Quickest, for small edits"
       },
       "level": {
+        "none": "None",
         "minimal": "Minimal",
         "low": "Low",
         "medium": "Medium",
         "high": "High",
         "xhigh": "Extra high",
         "max": "Max",
-        "ultra": "Ultra"
+        "ultra": "Ultra",
+        "persistent": "Persistent"
       },
       "effort": {
         "low": "Quick answers, least thinking",
