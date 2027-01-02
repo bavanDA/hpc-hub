@@ -6,13 +6,16 @@ export type CodexModel = { slug: string; name: string; note: string; default: st
 
 const LEVELS: Record<string, TextKey> = { minimal: 'terminals.chat.level.minimal', low: 'terminals.chat.level.low',
   medium: 'terminals.chat.level.medium', high: 'terminals.chat.level.high', xhigh: 'terminals.chat.level.xhigh',
-  max: 'terminals.chat.level.max', ultra: 'terminals.chat.level.ultra' }
+  max: 'terminals.chat.level.max', ultra: 'terminals.chat.level.ultra',
+  persistent: 'terminals.chat.level.persistent' }
 
-/** The model the footer names ("GPT-6.2-Astra"), as its slug in the list; '' when the list doesn't have it. */
+/** The model the footer names, as its slug in the list; '' when the list doesn't have it. The footer may write a space
+ *  where the list has a dash: "GPT-6.3 Astra" is "GPT-6.3-Astra". */
 export function codexSlug(list: CodexModel[], shown: string | undefined): string {
-  const low = (shown ?? '').trim().toLowerCase()
-  if (!low) return ''
-  return list.find((m) => m.name.toLowerCase() === low || m.slug.toLowerCase() === low)?.slug ?? ''
+  const plain = (s: string) => s.trim().toLowerCase().replace(/[\s-]+/g, '-')
+  const now = plain(shown ?? '')
+  if (!now) return ''
+  return list.find((m) => plain(m.name) === now || plain(m.slug) === now)?.slug ?? ''
 }
 
 /** The level as the footer says it ("extra high") to the value /model takes ("xhigh"). */

@@ -524,6 +524,36 @@ def test_codex_footer_says_the_model_and_level_in_use():
     assert r["using"] == {"model": "GPT-6-Astra", "effort": "medium"}
 
 
+@pytest.mark.parametrize("name, draft, model, effort", [
+    ("persistent-draft", "fix the plot", "GPT-6.3 Astra", "persistent"),
+    ("persistent-narrow", "", "GPT-6.3 Astra", "persistent"),
+    ("draft", "first line of a draft\nsecond line\n\n" + " ".join(["word"] * 40), "GPT-6.3 Astra", "medium"),
+    ("working", "", "GPT-6 Luna", "low"),
+    ("tiny", "", "GPT-6.3 Astra", "medium"),
+])
+def test_the_box_between_two_rules_is_found(name, draft, model, effort):
+    text = _screen(f"codex-180-{name}.txt")
+    r = chat_codex.parse_screen(text)
+    assert r["box"] and r["ready"] and r["ask"] is None
+    assert r["draft"] == draft
+    assert r["using"] == {"model": model, "effort": effort}
+    assert r["busy"] == (name == "working")
+    top, end = r["at"]["rows"]  # the cursor is in the box on its text's rows, and nowhere under them
+    rows = [chat_codex.TERMINAL_CODES.sub("", ln) for ln in text.splitlines()]
+    assert rows[top].startswith("›") and rows[end].startswith("─" * 20) and rows[top - 1] == rows[end]
+
+
+def test_a_draft_longer_than_the_box_is_not_taken_for_the_whole_draft():
+    r = chat_codex.parse_screen(_screen("codex-180-long-draft.txt"))
+    assert not r["box"] and not r["ready"] and r["lost"]
+
+
+def test_a_menus_hints_are_no_model():
+    r = chat_codex.parse_screen(_screen("codex-180-effort.txt"))
+    assert r["using"] == {}
+    assert [o["label"].split(" · ")[0] for o in r["ask"]["options"]][-2:] == ["Persistent", "More reasoning…"]
+
+
 # The Model and Effort menus (2026-12-01, the owner: "why is ChatGPT not like this", Claude's two menus): the list
 # comes from Codex's own ~/.codex/models_cache.json, and one /model line changes both, no menu opens.
 CACHE = {"fetched_at": "2026-12-01T10:00:00Z", "models": [

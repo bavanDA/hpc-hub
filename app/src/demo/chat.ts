@@ -110,8 +110,8 @@ const FIGURE: ChatEvent[] = [
 ]
 type Other = { file: string; cwd: string; events: ChatEvent[]; model: string; effort: string }
 const OTHERS: Record<string, Other> = {
-  codex: { file: '~/.codex/sessions/rollout-demo.jsonl', cwd: '/home/jdoe/paper-reading', events: READING, model: 'GPT-X', effort: 'medium' },
-  agy: { file: '~/.gemini/antigravity-cli/demo.jsonl', cwd: `${CWD}/figures`, events: FIGURE, model: 'Gemini 4 Neon', effort: 'high' },
+  codex: { file: '~/.codex/sessions/rollout-demo.jsonl', cwd: '/home/jdoe/paper-reading', events: READING, model: 'GPT-6.3-Astra', effort: 'medium' },
+  agy: { file: '~/.gemini/antigravity-cli/demo.jsonl', cwd: `${CWD}/figures`, events: FIGURE, model: 'Gemini Neon', effort: 'high' },
 }
 const agentOf = (session: string) => /^hpchub-(codex|agy)-/.exec(session)?.[1] ?? ''
 const other = (session: string): Other | undefined => OTHERS[agentOf(session)]
@@ -134,6 +134,19 @@ function terminal({ session, cols, typed }: { session: string; cols: number; typ
   return { text: [...(chatRows(session, cols) ?? []), ...foot.rows].join('\r\n'), up: foot.up, right: foot.right, asks: !!ask }
 }
 
+// The names, levels and notes as the agents list them themselves (2027-01-01)
+const GPT_NOTES: Record<string, string> = {
+  low: 'Fast responses with lighter reasoning', medium: 'Balances speed and reasoning depth for everyday tasks',
+  high: 'Greater reasoning depth for complex problems', xhigh: 'Extra high reasoning depth for complex problems',
+  max: 'Maximum reasoning depth for the hardest problems', ultra: 'Maximum reasoning with automatic task delegation',
+  persistent: 'Keep working on long-running tasks',
+}
+const GPT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+const gpt = (name: string, note: string, start: string, levels = GPT_LEVELS) =>
+  ({ slug: name.toLowerCase(), name, note, default: start, efforts: levels.map((value) => ({ value, note: GPT_NOTES[value] })) })
+const agy = (slug: string, name: string, levels = ['low', 'medium', 'high']) =>
+  ({ slug, name, default: 'high', efforts: levels.map((value) => ({ value, slug: `${slug}-${value}` })) })
+
 export const answers: Record<string, unknown> = {
   'demo.terminal': terminal,
   'chat.read': (a: { session: string; offset: number }) => {
@@ -143,18 +156,18 @@ export const answers: Record<string, unknown> = {
   'chat.elsewhere': () => ({ ago: null }),
   'chat.read_before': () => ({ start: 0, trimmed: false, events: [], links: [] }),  // the demo chat is whole
   'chat.codex_models': () => [
-    { slug: 'gpt-x', name: 'GPT-X', note: 'Most capable, for complex coding and research.', default: 'medium',
-      efforts: [{ value: 'low', note: 'Fast, lighter reasoning' }, { value: 'medium', note: 'Balanced' },
-        { value: 'high', note: 'Deeper reasoning' }, { value: 'xhigh', note: 'Extra deep, for hard problems' }] },
-    { slug: 'gpt-x-mini', name: 'GPT-X Mini', note: 'Fast and affordable, for easier tasks.', default: 'medium',
-      efforts: [{ value: 'low', note: 'Fast, lighter reasoning' }, { value: 'medium', note: 'Balanced' },
-        { value: 'high', note: 'Deeper reasoning' }] },
+    gpt('GPT-6.3-Astra', 'Our most capable and intuitive model.', 'low', [...GPT_LEVELS, 'persistent']),
+    gpt('GPT-6.2-Astra', 'Previous generation model for complex coding and professional work.', 'low'),
+    gpt('GPT-6.2-Sol', 'Fast, go-to model for coding and everyday work.', 'low'),
+    gpt('GPT-6-Luna', 'Fast and affordable model for easier tasks.', 'medium', GPT_LEVELS.slice(0, 5)),
   ],
   'chat.agy_models': () => [
-    { slug: 'gemini-4-neon', name: 'Gemini 4 Neon', default: 'high',
-      efforts: ['low', 'medium', 'high', 'xhigh'].map((value) => ({ value, slug: `gemini-4-neon-${value}` })) },
-    { slug: 'claude-opus-5-5', name: 'Claude Opus 5.5', default: 'high',
-      efforts: ['low', 'medium', 'high'].map((value) => ({ value, slug: `claude-opus-5-5-${value}` })) },
+    agy('gemini-4-neon', 'Gemini Neon', ['low', 'medium', 'high', 'xhigh']),
+    agy('gemini-4-carbon', 'Gemini Carbon'),
+    agy('gemini-helium', 'Gemini Helium', ['low', 'medium', 'high', 'xhigh']),
+    agy('gemini-4-hydrogen', 'Gemini Hydrogen', ['low', 'medium', 'high', 'xhigh']),
+    agy('claude-opus-5-5', 'Claude Opus 5.5'),
+    agy('claude-sonnet-5-5', 'Claude Sonnet 5.5'),
   ],
   'chat.cursor_models': () => [
     { slug: 'auto', name: 'Auto', default: '', efforts: [] },

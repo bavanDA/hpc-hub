@@ -14,6 +14,8 @@ describe("ChatGPT's Model and Effort menus, like Claude's", () => {
     expect(codexSlug(LIST, 'GPT-X')).toBe('gpt-x')
     expect(codexSlug(LIST, 'gpt-y')).toBe('gpt-y')
     expect(codexSlug(LIST, 'GPT-Z')).toBe('')
+    // a newer footer writes a space where the list has a dash
+    expect(codexSlug([{ ...LIST[0], slug: 'gpt-6.3-astra', name: 'GPT-6.3-Astra' }], 'GPT-6.3 Astra')).toBe('gpt-6.3-astra')
     expect(effortValue('extra high')).toBe('xhigh')
     expect(effortValue('High')).toBe('high')
   })
@@ -25,6 +27,12 @@ describe("ChatGPT's Model and Effort menus, like Claude's", () => {
     expect(modelChoices(LIST, 'gpt-y')).toHaveLength(2)
     expect(effortChoices(LIST[0])).toEqual([{ value: 'low', label: 'Low', note: 'Lighter' },
       { value: 'xhigh', label: 'Extra high', note: 'Extra' }])
+  })
+
+  it('names every level ChatGPT has', () => {
+    const levels = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']
+    const m = { ...LIST[0], efforts: levels.map((value) => ({ value, note: '' })) }
+    expect(effortChoices(m).map((c) => c.label)).toEqual(['Low', 'Medium', 'High', 'Extra high', 'Max', 'Ultra', 'Persistent'])
   })
 
   it('changes both with one /model line, keeping the level when the new model has it', () => {
