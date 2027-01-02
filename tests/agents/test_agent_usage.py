@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -262,6 +263,35 @@ def test_cursors_models_are_named_without_their_level():
         ("kimi-k2.7-code", "Kimi K2.7 Code", "", []),
     ]
     assert got[1]["efforts"][1]["slug"] == "gpt-5.6-sol-xhigh-fast"
+
+
+def test_every_model_cursor_lists_can_be_chosen_once():
+    """Cursor's whole list of 2027-01-01."""
+    text = (Path(__file__).parent / "screens" / "cursor-models.txt").read_text()
+    listed = [ln.split(" - ")[0].strip() for ln in text.splitlines() if " - " in ln and not ln.startswith("Tip")]
+    got = chat_cursor.parse_models(text)
+    slugs = [s for m in got for s in ([e["slug"] for e in m["efforts"]] or [m["slug"]])]
+    assert len(listed) == 398 and sorted(slugs) == sorted(listed)
+    assert len({m["name"] for m in got}) == len(got)
+    assert not [m["name"] for m in got if m["default"] in ("none", "minimal")]
+    assert all(m["default"] in [e["value"] for e in m["efforts"]] for m in got if m["efforts"])
+
+
+@pytest.mark.parametrize("lines", [
+    ["gpt-5.2 - GPT-5.2", "gpt-5.2-low - GPT-5.2 Low", "gpt-5.2-high - GPT-5.2 High"],
+    ["gpt-5.2-low - GPT-5.2 Low", "gpt-5.2-high - GPT-5.2 High", "gpt-5.2 - GPT-5.2"]])
+def test_cursors_name_without_a_level_is_the_level_it_leaves_out(lines):
+    [model] = chat_cursor.parse_models("\n".join(lines))
+    assert (model["name"], model["default"]) == ("GPT-5.2", "medium")
+    assert [(e["value"], e["slug"]) for e in model["efforts"]] == [
+        ("low", "gpt-5.2-low"), ("medium", "gpt-5.2"), ("high", "gpt-5.2-high")]
+
+
+def test_cursors_names_keep_a_word_that_is_not_their_level():
+    got = chat_cursor.parse_models("gpt-5.1-codex-max-medium - GPT-5.1 Codex Max\n"
+                                   "gpt-5.5-extra-high - GPT-5.5 1M Extra High\ngpt-5.5-high - GPT-5.5 1M High")
+    assert [(m["name"], [e["value"] for e in m["efforts"]]) for m in got] == [
+        ("GPT-5.1 Codex Max", ["medium"]), ("GPT-5.5 1M", ["high", "xhigh"])]
 
 def test_agy_and_cursor_where(tmp_path):
     ssh = LocalHomeSsh(tmp_path)

@@ -543,6 +543,14 @@ def test_the_box_between_two_rules_is_found(name, draft, model, effort):
     assert rows[top].startswith("›") and rows[end].startswith("─" * 20) and rows[top - 1] == rows[end]
 
 
+def test_a_question_between_two_rules_is_not_a_draft():
+    rule = "─" * 80
+    screen = "\n".join(["• I want to run a command.", "", rule, "› 1. Yes, proceed (y)", "  2. No (esc)", rule,
+                        "  gpt-6.3-astra medium · ~/work"])
+    r = chat_codex.parse_screen(screen)
+    assert r["ask"] and not r["box"] and not r["draft"]
+
+
 def test_a_draft_longer_than_the_box_is_not_taken_for_the_whole_draft():
     r = chat_codex.parse_screen(_screen("codex-180-long-draft.txt"))
     assert not r["box"] and not r["ready"] and r["lost"]

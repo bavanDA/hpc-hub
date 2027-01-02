@@ -241,10 +241,21 @@ def where(ssh: SshMaster, session: str) -> dict:
     return {"chat_id": data["chat_id"], "folder": data.get("folder") or ""}
 
 
-EFFORT_SUFFIX = re.compile(r"^(.+?)-(none|minimal|low|medium|high|xhigh|max)(-fast)?$")
-# the level in a model's name: "Claude Opus 5.6 Extra High", "GPT-5.6 Sol 1M High Fast", "Claude Opus 5 1M Low Thinking"
-LEVEL_WORD = re.compile(r"(?<!\s)\s+\(?(?:None|Minimal|Low|Medium|Extra High|XHigh|High|Max)\)?"
-                        r"(?=(?:\s+(?:No )?Thinking)?(?:\s+Fast)?(?:\s+\([^()]*\))?$)", re.I)
+EFFORT_SUFFIX = re.compile(r"^(.+?)-(none|minimal|low|medium|extra-high|high|xhigh|max)(-fast)?$")
+RANK = {"none": 0, "minimal": 1, "low": 2, "medium": 3, "high": 4, "xhigh": 5, "max": 6}
+# a model none of whose names goes without a level starts with the first of these it has
+FIRST = ("high", "medium", "low", "xhigh", "max", "minimal", "none")
+
+
+def _level_word(effort: str) -> re.Pattern:
+    """The level in a model's name: "Claude Opus 5.6 Extra High", "GPT-5.6 Sol 1M High Fast", "Claude Opus 5 1M Low
+    Thinking". Only the level its slug says: "Codex Max" is a name."""
+    word = "(?:Extra High|XHigh)" if effort == "xhigh" else "(?<!Extra )High" if effort == "high" else effort
+    return re.compile(rf"(?<!\s)\s+\(?{word}\)?(?=(?:\s+(?:No )?Thinking)?(?:\s+Fast)?(?:\s+\([^()]*\))?$)", re.I)
+
+
+LEVEL_WORDS = {e: _level_word(e) for e in RANK}
+
 
 DEFAULT_MODELS = [
     {"slug": "auto", "name": "Auto", "default": "", "efforts": []},
@@ -265,6 +276,7 @@ DEFAULT_MODELS = [
 def parse_models(text: str) -> list[dict]:
     """Parse `cursor-agent --list-models` output (`slug - Display Name` or `slug\\tDisplay Name`)."""
     groups: dict[str, dict] = {}
+    plain: dict[str, str] = {}  # the slugs without a level, and their names
     order: list[str] = []
     for raw in text.splitlines():
         line = chat_view.TERMINAL_CODES.sub("", raw).strip().lstrip("*•>- ").strip()
@@ -282,22 +294,36 @@ def parse_models(text: str) -> list[dict]:
         label = re.sub(r"[\u200b-\u200d\ufeff]", "", label)
         label = re.sub(r"(?<!\s)\s*\((current|default)\)\s*$", "", label, flags=re.I).strip() or slug
         m = EFFORT_SUFFIX.match(slug)
-        if m:
-            base, effort = m.group(1) + (m.group(3) or ""), m.group(2).lower()
-            if base not in groups:
-                name = LEVEL_WORD.sub("", label, count=1).strip() or label
-                groups[base] = {"slug": base, "name": name, "default": effort, "efforts": []}
+        if not m:
+            if slug not in groups and slug not in plain:
+                order.append(slug)
+            plain.setdefault(slug, label)
+            continue
+        base, effort = m.group(1) + (m.group(3) or ""), "xhigh" if m.group(2) == "extra-high" else m.group(2)
+        word = LEVEL_WORDS[effort]
+        if base not in groups:
+            groups[base] = {"slug": base, "name": word.sub("", label, count=1).strip() or label, "default": "",
+                            "efforts": []}
+            if base not in plain:
                 order.append(base)
-            if not LEVEL_WORD.search(label):  # Cursor names its own choice of level without one
-                groups[base]["default"] = effort
-            if not any(e["value"] == effort for e in groups[base]["efforts"]):
-                groups[base]["efforts"].append({"value": effort, "slug": slug})
-        elif slug not in groups:
+        if not word.search(label):  # Cursor names its own choice of level without one
+            groups[base]["default"] = effort
+        if not any(e["value"] == effort for e in groups[base]["efforts"]):
+            groups[base]["efforts"].append({"value": effort, "slug": slug})
+    for slug, label in plain.items():
+        g = groups.get(slug)
+        if not g:
             groups[slug] = {"slug": slug, "name": label, "default": "", "efforts": []}
-            order.append(slug)
-    rank = {"none": 0, "minimal": 1, "low": 2, "medium": 3, "high": 4, "xhigh": 5, "max": 6}
+        else:  # "gpt-5.2" beside "gpt-5.2-low" and "-high": Cursor's own level of that model, the one not listed
+            level = next(e for e in ("medium", "high", "low", "xhigh", "max", "minimal", "none", "")
+                         if all(x["value"] != e for x in g["efforts"]))
+            g.update(name=label, default=level)
+            g["efforts"].append({"value": level, "slug": slug})
     for g in groups.values():
-        g["efforts"].sort(key=lambda e: rank.get(e["value"], 99))
+        g["efforts"].sort(key=lambda e: RANK.get(e["value"], 99))
+        has = [e["value"] for e in g["efforts"]]
+        if has and not g["default"]:
+            g["default"] = next((e for e in FIRST if e in has), has[0])
     return [groups[k] for k in order]
 
 

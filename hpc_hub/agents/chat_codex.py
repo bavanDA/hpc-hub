@@ -1042,7 +1042,8 @@ def _ruled(lines: list[str]) -> tuple[int, int] | None:
     if end < 0:
         return None
     top = next((i for i in range(end - 1, -1, -1) if lines[i].strip() and not lines[i].startswith("  ")), -1)
-    if top < 1 or lines[top - 1] != lines[end] or not COMPOSER.match(lines[top]):
+    if top < 1 or lines[top - 1] != lines[end] or not COMPOSER.match(lines[top]) \
+            or _choices(lines, top, end):
         return None
     return None if any(re.search(r" [↑↓]$", ln) and _columns(ln) == _columns(lines[end]) for ln in lines[top:end]) \
         else (top, end)
