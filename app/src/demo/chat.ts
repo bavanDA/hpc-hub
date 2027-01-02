@@ -144,7 +144,7 @@ const GPT_NOTES: Record<string, string> = {
 const GPT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
 const gpt = (name: string, note: string, start: string, levels = GPT_LEVELS) =>
   ({ slug: name.toLowerCase().replace(' ', '-'), name, note, default: start, efforts: levels.map((value) => ({ value, note: GPT_NOTES[value] })) })
-const agy = (slug: string, name: string, levels = ['low', 'medium', 'high']) =>
+const leveled = (slug: string, name: string, levels = ['low', 'medium', 'high']) =>
   ({ slug, name, default: 'high', efforts: levels.map((value) => ({ value, slug: `${slug}-${value}` })) })
 
 export const answers: Record<string, unknown> = {
@@ -167,18 +167,26 @@ export const answers: Record<string, unknown> = {
     gpt('GPT-5.6-Luna', 'Legacy fast model for simpler tasks.', 'medium', GPT_LEVELS.slice(0, 5)),
   ],
   'chat.agy_models': () => [
-    agy('gemini-4-neon', 'Gemini Neon', ['low', 'medium', 'high', 'xhigh']),
-    agy('gemini-4-carbon', 'Gemini Carbon'),
-    agy('gemini-helium', 'Gemini Helium', ['low', 'medium', 'high', 'xhigh']),
-    agy('gemini-4-hydrogen', 'Gemini Hydrogen', ['low', 'medium', 'high', 'xhigh']),
-    agy('claude-opus-5-5', 'Claude Opus 5.5'),
-    agy('claude-sonnet-5-5', 'Claude Sonnet 5.5'),
+    leveled('gemini-4-neon', 'Gemini Neon', ['low', 'medium', 'high', 'xhigh']),
+    leveled('gemini-4-carbon', 'Gemini Carbon'),
+    leveled('gemini-helium', 'Gemini Helium', ['low', 'medium', 'high', 'xhigh']),
+    leveled('gemini-4-hydrogen', 'Gemini Hydrogen', ['low', 'medium', 'high', 'xhigh']),
+    leveled('claude-opus-5-5', 'Claude Opus 5.5'),
+    leveled('claude-sonnet-5-5', 'Claude Sonnet 5.5'),
   ],
   'chat.cursor_models': () => [
     { slug: 'auto', name: 'Auto', default: '', efforts: [] },
     { slug: 'composer-2.5', name: 'Composer 2.5', default: '', efforts: [] },
-    { slug: 'claude-opus-5-thinking', name: 'Claude Opus 5', default: 'high',
-      efforts: ['low', 'medium', 'high'].map((value) => ({ value, slug: `claude-opus-5-thinking-${value}` })) },
+    leveled('claude-opus-5-6', 'Claude Opus 5.6', ['low', 'medium', 'high', 'xhigh', 'max']),
+    leveled('claude-sonnet-5-6', 'Claude Sonnet 5.6', ['low', 'medium', 'high', 'xhigh', 'max']),
+    leveled('claude-haiku-5-5-thinking', 'Claude Haiku 5.5', ['low', 'medium', 'high', 'xhigh', 'max']),
+    leveled('claude-fable-5-2', 'Claude Fable 5.2 1M (NO ZDR)', ['low', 'medium', 'high', 'xhigh', 'max']),
+    leveled('gpt-6.3-astra', 'GPT-6.3 Astra', ['low', 'medium', 'high', 'xhigh', 'max']),
+    leveled('gpt-6.2-sol', 'GPT-6.2 Sol', ['low', 'medium', 'high', 'xhigh', 'max']),
+    leveled('gemini-4-neon', 'Gemini Neon', ['low', 'medium', 'high', 'xhigh']),
+    leveled('gemini-3.8-flash', 'Gemini 3.8 Flash'),
+    leveled('grok-4.7', 'Grok 4.7', ['low', 'medium', 'high', 'xhigh']),
+    leveled('kimi-k3', 'Kimi K3', ['low', 'high', 'max']),
   ],
   'chat.agent_usage': () => {
     const now = Math.floor(Date.now() / 1000)

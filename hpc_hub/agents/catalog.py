@@ -92,10 +92,11 @@ AGY = Agent("agy", "Antigravity", t("backend.agents.remote.remoteControl"),
            switch=True)), task_flag="-i")
 CURSOR = Agent("cursor", "Cursor", "", "", (
     Option("model", _option("model"), "--model", (DEFAULT, _choice("auto", "auto"), ("composer-2.5", "Composer 2.5"),
-                                                ("claude-opus-5-thinking-high", "Claude Opus 5"),
-                                                ("claude-sonnet-5-thinking-high", "Claude Sonnet 5"),
-                                                ("gpt-5.6-sol-high", "GPT-5.6 Sol"),
-                                                ("gemini-3.7-flash-high", "Gemini 3.7 Flash")), dynamic=True),
+                                                ("claude-opus-5-6-high", "Claude Opus 5.6"),
+                                                ("claude-sonnet-5-6-high", "Claude Sonnet 5.6"),
+                                                ("gpt-6.3-astra-high", "GPT-6.3 Astra"),
+                                                ("gemini-3.8-flash-high", "Gemini 3.8 Flash"),
+                                                ("grok-4.7-high", "Grok 4.7")), dynamic=True),
     Option("mode", _option("mode"), "--mode", (DEFAULT, _choice("plan", "planOnly"), _choice("ask", "askReadOnly"))),
     Option("sandbox", _option("sandbox"), "--sandbox",
            (DEFAULT, _choice("enabled", "on"), _choice("disabled", "off")))))

@@ -236,6 +236,33 @@ def test_parse_agy_and_cursor_models():
     assert [e["value"] for e in cp[1]["efforts"]] == ["low", "high"]
 
 
+
+def test_cursors_models_are_named_without_their_level():
+    """As Cursor lists them (2027-01-01): the level is in the name, and a fast model is one of its own."""
+    got = chat_cursor.parse_models("\n".join([
+        "Available models", "",
+        "gpt-5.6-sol-high - GPT-5.6 Sol 1M High",
+        "gpt-5.6-sol-high-fast - GPT-5.6 Sol 1M High Fast",
+        "gpt-5.6-sol-xhigh-fast - GPT-5.6 Sol 1M Extra High Fast\u200b\u200b",
+        "claude-opus-5-5-low - Claude Opus 5.5 1M Low",
+        "claude-opus-5-5-medium - Claude Opus 5.5 1M",
+        "claude-opus-5-5-xhigh - Claude Opus 5.5 1M Extra High",
+        "claude-fable-5-thinking-xhigh - Claude Fable 5 1M Extra High Thinking (NO ZDR)",
+        "claude-haiku-5-5-low - Claude Haiku 5.5 Low No Thinking",
+        "muse-ember-1.1-minimal - Muse Ember 1.1 Minimal",
+        "kimi-k2.7-code - Kimi K2.7 Code", "",
+        "Tip: use --model <id> (or /model <id> in interactive mode) to switch."]))
+    assert [(m["slug"], m["name"], m["default"], [e["value"] for e in m["efforts"]]) for m in got] == [
+        ("gpt-5.6-sol", "GPT-5.6 Sol 1M", "high", ["high"]),
+        ("gpt-5.6-sol-fast", "GPT-5.6 Sol 1M Fast", "high", ["high", "xhigh"]),
+        ("claude-opus-5-5", "Claude Opus 5.5 1M", "medium", ["low", "medium", "xhigh"]),
+        ("claude-fable-5-thinking", "Claude Fable 5 1M Thinking (NO ZDR)", "xhigh", ["xhigh"]),
+        ("claude-haiku-5-5", "Claude Haiku 5.5 No Thinking", "low", ["low"]),
+        ("muse-ember-1.1", "Muse Ember 1.1", "minimal", ["minimal"]),
+        ("kimi-k2.7-code", "Kimi K2.7 Code", "", []),
+    ]
+    assert got[1]["efforts"][1]["slug"] == "gpt-5.6-sol-xhigh-fast"
+
 def test_agy_and_cursor_where(tmp_path):
     ssh = LocalHomeSsh(tmp_path)
     # Antigravity log

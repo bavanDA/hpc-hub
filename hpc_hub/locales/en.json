@@ -3349,6 +3349,7 @@
         "haiku": "Quickest, for small edits"
       },
       "level": {
+        "none": "None",
         "minimal": "Minimal",
         "low": "Low",
         "medium": "Medium",

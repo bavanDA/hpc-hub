@@ -241,19 +241,24 @@ def where(ssh: SshMaster, session: str) -> dict:
     return {"chat_id": data["chat_id"], "folder": data.get("folder") or ""}
 
 
-EFFORT_SUFFIX = re.compile(r"^(.+?)-(low|medium|high|xhigh|max)$")
+EFFORT_SUFFIX = re.compile(r"^(.+?)-(none|minimal|low|medium|high|xhigh|max)(-fast)?$")
+# the level in a model's name: "Claude Opus 5.6 Extra High", "GPT-5.6 Sol 1M High Fast", "Claude Opus 5 1M Low Thinking"
+LEVEL_WORD = re.compile(r"(?<!\s)\s+\(?(?:None|Minimal|Low|Medium|Extra High|XHigh|High|Max)\)?"
+                        r"(?=(?:\s+(?:No )?Thinking)?(?:\s+Fast)?(?:\s+\([^()]*\))?$)", re.I)
 
 DEFAULT_MODELS = [
     {"slug": "auto", "name": "Auto", "default": "", "efforts": []},
     {"slug": "composer-2.5", "name": "Composer 2.5", "default": "", "efforts": []},
-    {"slug": "claude-opus-5-thinking", "name": "Claude Opus 5", "default": "high",
-     "efforts": [{"value": e, "slug": f"claude-opus-5-thinking-{e}"} for e in ("low", "medium", "high")]},
-    {"slug": "claude-sonnet-5-thinking", "name": "Claude Sonnet 5", "default": "high",
-     "efforts": [{"value": e, "slug": f"claude-sonnet-5-thinking-{e}"} for e in ("low", "medium", "high")]},
-    {"slug": "gpt-5.6-sol", "name": "GPT-5.6 Sol", "default": "high",
-     "efforts": [{"value": e, "slug": f"gpt-5.6-sol-{e}"} for e in ("low", "medium", "high")]},
-    {"slug": "gemini-3.7-flash", "name": "Gemini 3.7 Flash", "default": "high",
-     "efforts": [{"value": e, "slug": f"gemini-3.7-flash-{e}"} for e in ("low", "medium", "high")]},
+    {"slug": "claude-opus-5-6", "name": "Claude Opus 5.6", "default": "high",
+     "efforts": [{"value": e, "slug": f"claude-opus-5-6-{e}"} for e in ("low", "medium", "high")]},
+    {"slug": "claude-sonnet-5-6", "name": "Claude Sonnet 5.6", "default": "high",
+     "efforts": [{"value": e, "slug": f"claude-sonnet-5-6-{e}"} for e in ("low", "medium", "high")]},
+    {"slug": "gpt-6.3-astra", "name": "GPT-6.3 Astra", "default": "high",
+     "efforts": [{"value": e, "slug": f"gpt-6.3-astra-{e}"} for e in ("low", "medium", "high")]},
+    {"slug": "gemini-3.8-flash", "name": "Gemini 3.8 Flash", "default": "high",
+     "efforts": [{"value": e, "slug": f"gemini-3.8-flash-{e}"} for e in ("low", "medium", "high")]},
+    {"slug": "grok-4.7", "name": "Grok 4.7", "default": "high",
+     "efforts": [{"value": e, "slug": f"grok-4.7-{e}"} for e in ("low", "medium", "high")]},
 ]
 
 
@@ -274,21 +279,23 @@ def parse_models(text: str) -> list[dict]:
         slug = slug.split()[0]
         if not slug or not re.fullmatch(r"[\w.:-]+", slug):
             continue
+        label = re.sub(r"[\u200b-\u200d\ufeff]", "", label)
         label = re.sub(r"(?<!\s)\s*\((current|default)\)\s*$", "", label, flags=re.I).strip() or slug
         m = EFFORT_SUFFIX.match(slug)
         if m:
-            base, effort = m.group(1), m.group(2).lower()
-            clean_name = re.sub(r"(?<!\s)\s*\((low|medium|high|xhigh|max)\)\s*$", "", label, flags=re.I).strip()
-            clean_name = clean_name or label
+            base, effort = m.group(1) + (m.group(3) or ""), m.group(2).lower()
             if base not in groups:
-                groups[base] = {"slug": base, "name": clean_name, "default": effort, "efforts": []}
+                name = LEVEL_WORD.sub("", label, count=1).strip() or label
+                groups[base] = {"slug": base, "name": name, "default": effort, "efforts": []}
                 order.append(base)
+            if not LEVEL_WORD.search(label):  # Cursor names its own choice of level without one
+                groups[base]["default"] = effort
             if not any(e["value"] == effort for e in groups[base]["efforts"]):
                 groups[base]["efforts"].append({"value": effort, "slug": slug})
         elif slug not in groups:
             groups[slug] = {"slug": slug, "name": label, "default": "", "efforts": []}
             order.append(slug)
-    rank = {"low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5}
+    rank = {"none": 0, "minimal": 1, "low": 2, "medium": 3, "high": 4, "xhigh": 5, "max": 6}
     for g in groups.values():
         g["efforts"].sort(key=lambda e: rank.get(e["value"], 99))
     return [groups[k] for k in order]
