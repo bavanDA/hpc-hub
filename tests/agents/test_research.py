@@ -339,8 +339,42 @@ def test_gh_sign_in_gives_the_code_then_finishes(cluster):
         got = research.parse(run(research.gh_login_poll_script()).stdout)
         if got.get("running") != "yes":
             break
-    assert got.get("token") == "yes" and got.get("user") == "jdoe"
+    assert got.get("token") == "yes" and got.get("user") == "jdoe" and got.get("exit") == "0"
     assert TOKEN not in str(got)
+
+
+@on_linux_cluster
+@pytest.mark.parametrize("setsid", [True, False])
+def test_a_gh_sign_in_that_is_stopped_or_fails_isnt_taken_for_the_one_before(cluster, setsid):
+    home, run = cluster
+    fake_gh(home)  # signed in already
+    gh = home / ".local/bin/gh"
+    gh.rename(home / ".local/bin/gh-before")
+    gh.write_text('#!/bin/sh\n[ "$1 $2" = "auth login" ] || exec "$HOME/.local/bin/gh-before" "$@"\n'
+                  'echo "First copy your one-time code: 8F3A-2C1D"; echo $$ > "$HOME/gh-number"\n'
+                  'while [ ! -e "$HOME/gh-fail" ]; do sleep 0.1; done; echo "error: the code ran out"; exit 1\n')
+    gh.chmod(0o755)
+    start = research.gh_login_start_script()
+    if not setsid:
+        start = start.replace("command -v setsid", "command -v no-setsid-here")
+
+    def ends():
+        number = int((home / "gh-number").read_text())
+        end = time.monotonic() + 20
+        while time.monotonic() < end:
+            got = research.parse(run(research.gh_login_poll_script()).stdout)
+            if got.get("running") != "yes" and not os.path.exists(f"/proc/{number}"):
+                return got
+            time.sleep(0.1)
+        raise AssertionError("it still runs")
+    run(start)
+    assert research.parse(run(research.gh_login_poll_script()).stdout).get("running") == "yes"
+    run(research.gh_login_cancel_script())
+    assert ends().get("exit") != "0"
+    run(start)
+    (home / "gh-fail").touch()
+    got = ends()
+    assert got.get("token") == "yes" and got.get("exit") == "1" and got.get("last") == "error: the code ran out"
 
 
 @on_linux_cluster

@@ -330,14 +330,17 @@ GH_LOGIN = "gh auth login"  # not looked for in the command line: your gh can be
 
 def gh_login_start_script() -> str:
     """Start `gh auth login --web` in the background (it waits for you on github.com) and print its code and link.
-    Its log is private and holds no token (gh never prints one)."""
+    Its log is private and holds no token (gh never prints one). gh-login.exit gets its exit status: gh can keep an
+    older sign-in when this one fails."""
     return PRELUDE + f"""D="{GH_DIR}"; mkdir -p "$D" && chmod 700 "$D"
 command -v gh >/dev/null 2>&1 || {{ echo "error=gh is not installed"; exit 2; }}
 {noted.SH}
 hh_end "$(cat "$D/gh-login.pid" 2>/dev/null)"
 : > "$D/gh-login.log"; chmod 600 "$D/gh-login.log"
 S=""; if command -v setsid >/dev/null 2>&1; then S=setsid; fi
-GH_BROWSER=true BROWSER=true GH_PROMPT_DISABLED=1 nohup $S {GH_LOGIN} -h github.com -p https -w \\
+echo waiting > "$D/gh-login.exit"
+GH_BROWSER=true BROWSER=true GH_PROMPT_DISABLED=1 nohup $S sh -c 'trap "kill \\$c 2>/dev/null" TERM
+{GH_LOGIN} -h github.com -p https -w </dev/null & c=$!; wait $c; echo $? > "$1"' sh "$D/gh-login.exit" \\
   </dev/null >"$D/gh-login.log" 2>&1 &
 hh_note $! > "$D/gh-login.pid"
 i=0; while [ $i -lt 40 ] && ! grep -q 'one-time code' "$D/gh-login.log"; do sleep 0.5; i=$((i+1)); done
@@ -352,6 +355,7 @@ if hh_same "$(cat "$D/gh-login.pid" 2>/dev/null)"; then o running yes; fi
 echo "hh=$hh_is"
 o user "$(t 10 gh config get user -h github.com 2>/dev/null)"
 if t 10 gh auth token -h github.com >/dev/null 2>&1; then o token yes; fi
+o exit "$(cat "$D/gh-login.exit" 2>/dev/null)"
 o last "$(tail -n 3 "$D/gh-login.log" 2>/dev/null | grep -v '^$' | tail -n 1)"
 """
 

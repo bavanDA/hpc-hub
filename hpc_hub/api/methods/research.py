@@ -65,17 +65,20 @@ def check(cluster: str) -> dict:
 GH_FAILED = ("link", "build", "net", "download", "sum", "save")  # install_gh's $why
 
 
+def gh_install_script() -> str:
+    return (f"set -o pipefail; if {install_gh()}; then echo \"version=$v\"; "
+            f"if ! bash -ic 'type -t gh' >/dev/null 2>&1 </dev/null; then "
+            f"printf '\\n%s\\n' {shlex.quote(PATH_LINE)} >> ~/.bashrc && echo path=added; fi; "
+            "else echo \"failed=$why\"; fi")
+
+
 @method("tools.gh_install", slow=True)
 def gh_install(cluster: str) -> dict:
     """gh's official release for this machine into ~/.local/bin, checked against the checksum file GitHub publishes
-    (the same install as the Papers' GitHub sign-in). Then ~/.local/bin goes on PATH in ~/.bashrc if a new shell
+    (latex/github.py). Then ~/.local/bin goes on PATH in ~/.bashrc if a new shell
     can't find gh, as for the agents."""
     s = hub().connected(cluster)
-    script = (f"set -o pipefail; if {install_gh()}; then echo \"version=$v\"; "
-              f"if ! bash -ic 'type -t gh' >/dev/null 2>&1 </dev/null; then "
-              f"printf '\\n%s\\n' {shlex.quote(PATH_LINE)} >> ~/.bashrc && echo path=added; fi; "
-              "else echo \"failed=$why\"; fi")
-    got = research.parse(_run(s, script, timeout=300))
+    got = research.parse(_run(s, gh_install_script(), timeout=300))
     if got.get("failed") or not got.get("version"):
         why = got.get("failed", "")
         applog.note(f"{cluster}: gh did not install: {why or 'no answer'}")
@@ -107,7 +110,7 @@ def gh_login_poll(cluster: str) -> dict:
     got = research.parse(answer.out)
     if got.get("running") == "yes":
         return {"state": "waiting"}
-    if got.get("token") == "yes":
+    if got.get("token") == "yes" and got.get("exit", "0") in ("0", ""):  # "": begun by an earlier version
         return {"state": "done", "user": got.get("user", "")}
     if answer.unreachable:
         return {"state": "failed", "message": t("backend.research.signInElsewhere", node=answer.host)}

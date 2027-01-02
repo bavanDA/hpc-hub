@@ -4474,30 +4474,24 @@
         "lastCommits": "· last {n} commits",
         "noCommits": "No commits yet."
       },
-      "ghGuide": {
-        "couldNotOpen": "Could not open the sign-in: {error}"
-      },
       "github": {
         "title": "Sign in to GitHub with gh",
         "install": "Install gh and sign in",
         "signIn": "Sign in with GitHub (gh)",
         "setupGit": "Optional: run {command} in a terminal on the cluster, and the git you run yourself uses gh for github.com too (it adds gh to {file}). HPC Hub uses gh without it.",
-        "code": "gh shows a one-time code: open {url} in your browser, type the code and approve.",
-        "back": "Come back here and press Try again.",
+        "back": "Once you are signed in, it is tried again.",
+        "signedIn": "You are signed in to GitHub",
+        "again": "Try again",
         "thisRepo": "this repository",
         "yourAccount": "your account",
         "turnedDown": "GitHub turned down the sign-in git has on the cluster for {repo}.",
-        "canInstall": "HPC Hub can install gh, GitHub's own tool, in your home folder (no root needed), then start its sign-in in a terminal.",
+        "canInstall": "HPC Hub can install gh, GitHub's own tool, in your home folder (no root needed), then sign you in.",
         "notSignedIn": "GitHub turned down the sign-in git has on the cluster for {repo}. gh is installed, but not signed in.",
-        "signInThere": "Sign in with gh in a terminal: HPC Hub then uses it for github.com.",
+        "signInHere": "Sign in with gh here: HPC Hub then uses it for github.com.",
         "noAccessTitle": "{who} has no access to {repo}",
         "noAccess": "gh is signed in to GitHub as {who}, and GitHub says {who} can't reach {repo}.",
-        "askOwner": "Ask the owner of {repo} to add {who} (with write access, to push), then press Try again.",
+        "askOwner": "Ask the owner of {repo} to add {who} (with write access, to push), then try again.",
         "otherAccount": "Or sign in with gh as the account that has access."
-      },
-      "signIn": {
-        "banner": "Signed in? Go back to the paper and press Try again.",
-        "back": "Back to the paper"
       }
     },
     "picker": {

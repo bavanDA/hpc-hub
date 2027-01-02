@@ -6,9 +6,9 @@ import { ghDetails, ghGuide } from './github'
 describe('a sign-in GitHub turned down', () => {
   it('is a github-auth error with what gh is like', () => {
     expect(ghDetails('github-auth', { gh: 'no-access', account: 'octocat-example', repo: 'example/paper' }))
-      .toEqual({ gh: 'no-access', account: 'octocat-example', repo: 'example/paper' })
-    expect(ghDetails('github-auth', null)).toEqual({ gh: 'signed-out', account: '', repo: '' })
-    expect(ghDetails('github-auth', { gh: 'odd', account: 3 })).toEqual({ gh: 'signed-out', account: '', repo: '' })
+      .toEqual({ gh: 'no-access', account: 'octocat-example', repo: 'example/paper', at: expect.any(Number) })
+    expect(ghDetails('github-auth', null)).toEqual({ gh: 'signed-out', account: '', repo: '', at: expect.any(Number) })
+    expect(ghDetails('github-auth', { gh: 'odd', account: 3 })).toEqual({ gh: 'signed-out', account: '', repo: '', at: expect.any(Number) })
   })
 
   it('is nothing for other errors', () => {
@@ -22,14 +22,14 @@ describe('a sign-in GitHub turned down', () => {
     expect(g.button).toBe('Install gh and sign in')
     expect(g.steps.join(' ')).toContain('example/paper')
     expect(g.steps.join(' ')).toContain('no root')
-    expect(g.steps.at(-1)).toContain('Try again')
+    expect(g.steps.at(-1)).toContain('tried again')
   })
 
   it('signs in with gh when gh is not signed in', () => {
     const g = ghGuide({ gh: 'signed-out', account: '', repo: 'example/paper' })
     expect(g.button).toBe('Sign in with GitHub (gh)')
     expect(g.steps.join(' ')).toContain('not signed in')
-    expect(g.steps.join(' ')).toContain('github.com/login/device')
+    expect(g.steps.join(' ')).not.toContain('terminal')
   })
 
   it('names the account that has no access, and who can fix it', () => {
