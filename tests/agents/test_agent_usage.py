@@ -267,7 +267,7 @@ def test_cursors_models_are_named_without_their_level():
 
 def test_every_model_cursor_lists_can_be_chosen_once():
     """Cursor's whole list of 2027-01-01."""
-    text = (Path(__file__).parent / "screens" / "cursor-models.txt").read_text()
+    text = (Path(__file__).parent / "screens" / "cursor-models.txt").read_text(encoding="utf-8")
     listed = [ln.split(" - ")[0].strip() for ln in text.splitlines() if " - " in ln and not ln.startswith("Tip")]
     got = chat_cursor.parse_models(text)
     slugs = [s for m in got for s in ([e["slug"] for e in m["efforts"]] or [m["slug"]])]
